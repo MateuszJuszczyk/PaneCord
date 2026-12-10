@@ -91,6 +91,17 @@ public struct ProxySettingsStore: @unchecked Sendable {
         return settings
     }
 
+    /// Launch fast path: puts a proxy that needs no Keychain read in effect at once and
+    /// returns false; returns true (activating nothing) when a stored user name means the
+    /// password must be read, so the caller can run `activate()` off the main actor.
+    public func activateWithoutKeychain() -> Bool {
+        let stored = defaults.dictionary(forKey: Self.key) as? [String: String] ?? [:]
+        let mode = stored["mode"].flatMap(ProxySettings.Mode.init(rawValue:)) ?? .system
+        if mode != .system, !(stored["username"] ?? "").isEmpty { return true }
+        activate()
+        return false
+    }
+
     private func password() -> String {
         var request = query
         request[kSecReturnData as String] = true

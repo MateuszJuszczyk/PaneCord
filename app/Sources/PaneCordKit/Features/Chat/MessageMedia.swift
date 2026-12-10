@@ -116,12 +116,14 @@ struct RemoteImage: View {
     var fill = true
     var cornerRadius: CGFloat = 0
     var placeholder: Color = Color.primary.opacity(0.06)
+    /// A memory-cache hit the caller already looked up, so it is not looked up twice.
+    var cached: DecodedImage? = nil
     @State private var loaded: DecodedImage?
     @State private var loadedKey: String?
 
     var body: some View {
         let key = request?.key
-        let image = request.flatMap { MediaPipeline.shared.cached($0) } ?? (loadedKey == key ? loaded : nil)
+        let image = cached ?? request.flatMap { MediaPipeline.shared.cached($0) } ?? (loadedKey == key ? loaded : nil)
         ZStack {
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(placeholder)
             MediaLayer(image: image, fill: fill, cornerRadius: cornerRadius)
@@ -154,7 +156,7 @@ struct MediaImage: View {
             if cached == nil {
                 Text(initials).font(.system(size: size * 0.36, weight: .semibold, design: .rounded)).foregroundStyle(.white)
             }
-            if request != nil { RemoteImage(request: request, placeholder: .clear) }
+            if request != nil { RemoteImage(request: request, placeholder: .clear, cached: cached) }
         }
         .frame(width: size, height: size)
         .clipped()
@@ -543,13 +545,28 @@ struct ViewerItem: Sendable {
 
 /// Quick Look–style window for full-size images, with Open in Browser and Save.
 @MainActor
-final class MediaViewer {
+final class MediaViewer: NSObject, NSWindowDelegate {
     static let shared = MediaViewer()
-    private var window: NSWindow?
+    private(set) var window: NSWindow?
 
     func dismiss() {
         window?.close()
         window?.contentView = nil
+        window = nil
+    }
+
+    /// Closing by any route drops the hosting view, so the full-size (possibly animated)
+    /// image and its frame-budget lease are released now rather than at the next `show`.
+    /// Makes `window` the viewer's window and observes its closing.
+    func attach(_ window: NSWindow) {
+        window.delegate = self
+        self.window = window
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let closing = notification.object as? NSWindow, closing === window else { return }
+        closing.contentView = nil
+        closing.delegate = nil
         window = nil
     }
 
@@ -564,6 +581,7 @@ final class MediaViewer {
             w.backgroundColor = .black
             return w
         }()
+        attach(window)
         let root = ViewerContent(
             item: item,
             owner: MediaPipeline.shared.sessionID,

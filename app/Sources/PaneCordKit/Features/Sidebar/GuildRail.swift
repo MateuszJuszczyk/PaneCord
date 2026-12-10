@@ -34,7 +34,7 @@ struct GuildRail: View {
                 ForEach(model.guildNodes, id: \.folderKey) { node in
                     switch node {
                     case .guild(let guild):
-                        GuildButton(guild: guild)
+                        GuildButton(guild: guild, isSelected: model.scope == .guild(guild.id))
                             .modifier(RailDraggable(item: .guild(guild.id)))
                     case .folder(let folder): FolderView(folder: folder)
                     }
@@ -88,10 +88,12 @@ struct GuildRail: View {
 private struct GuildButton: View {
     @Environment(AppModel.self) private var model
     var guild: Guild
+    /// Passed in so switching guilds redraws only the two affected buttons.
+    var isSelected: Bool
     var size: CGFloat = 44
 
     var body: some View {
-        let selected = model.scope == .guild(guild.id)
+        let selected = isSelected
         RailItem(isSelected: selected, hasUnread: guild.hasUnread, mentions: guild.mentionCount, id: "guild-\(guild.id)", help: guild.name) {
             Task { await model.select(scope: .guild(guild.id)) }
         } icon: { selected in
@@ -194,7 +196,7 @@ private struct FolderView: View {
             .contextMenu { folderMenu }
             if expanded {
                 ForEach(folder.guilds) { guild in
-                    GuildButton(guild: guild)
+                    GuildButton(guild: guild, isSelected: model.scope == .guild(guild.id))
                         .modifier(RailDraggable(item: .guild(guild.id), folder: folder.id))
                 }
             }

@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import CoreImage.CIFilterBuiltins
 import Foundation
 import Observation
@@ -107,8 +108,11 @@ public final class AppSession {
         self.toasts = toasts
         self.savedAccounts = self.accounts.accounts
         // The proxy must be in place before the first connection; injected sessions stay direct.
-        if credentials is SessionKeychain { ProxySettingsStore.system.activate() }
+        // A proxy with a password is activated off the main actor in `restore()`, before
+        // the first client is made, so the Keychain read never blocks launch.
+        if credentials is SessionKeychain { proxyNeedsKeychain = ProxySettingsStore.system.activateWithoutKeychain() }
     }
+    @ObservationIgnored private var proxyNeedsKeychain = false
 
     public func restore() {
         guard !restored else { return }
@@ -119,8 +123,13 @@ public final class AppSession {
         // Keychain IPC and SQLite cache hydration are independent; run them in parallel on
         // production launches so both finish while the main window is coming up.
         let credentials = self.credentials
+        let activateProxy = proxyNeedsKeychain
+        proxyNeedsKeychain = false
         let prewarmClient: Task<PaneClient, Never>? = clientFactory == nil
-            ? Task.detached(priority: .userInitiated) { Self.makeClient() }
+            ? Task.detached(priority: .userInitiated) {
+                if activateProxy { ProxySettingsStore.system.activate() }
+                return Self.makeClient()
+            }
             : nil
         loginTask = Task { [weak self] in
             let loaded = await Task.detached(priority: .userInitiated) { Result { try credentials.load() } }.value
@@ -367,7 +376,7 @@ public final class AppSession {
     /// only written when it changed: with a changed code signature every Keychain write asks
     /// for the login password.
     private func registerActiveAccount(core: PaneClient) {
-        guard let token = sessionToken, let id = core.navigationSnapshot().userId, id != 0 else { return }
+        guard let token = sessionToken, let id = core.currentUserId(), id != 0 else { return }
         activeAccountID = id
         let known = accounts.account(id)
         guard accounts.upsert(known ?? SavedAccount(id: id, username: "", displayName: "")) else {
@@ -478,7 +487,7 @@ public final class AppSession {
         refreshRoster()
     }
 
-    @discardableResult private func resetAttempt(logout: Bool = false) -> UUID {
+    @discardableResult private func resetAttempt(logout: Bool = false, clearMedia: Bool? = nil) -> UUID {
         lifecycle.stop()
         rotatedToken = nil
         CaptchaCenter.shared.cancelAll()
@@ -486,7 +495,15 @@ public final class AppSession {
         gatewayState = "idle"
         webLoginPresented = false
         signInProblem = nil
-        mediaPipeline.endAccount()
+        // A quit or switch keeps the account's namespaced disk cache for its next launch;
+        // only a logout deletes it. Decoded, account-bound render caches go either way.
+        let leavingAccount = model != nil || mediaStarted
+        mediaPipeline.endAccount(clearDisk: clearMedia ?? logout)
+        if leavingAccount {
+            ChatRenderCaches.clearAll()
+            Twemoji.clearCache()
+            GIFSearchPreviewLoader.clear()
+        }
         mediaStarted = false
         sessionToken = nil
         EmojiStore.shared.clear()
@@ -564,7 +581,14 @@ public final class AppSession {
                 install(core: core, generation: generation, offline: true)
                 return
             }
-            _ = try await core.accountUser()
+            // The REST token check runs beside the gateway instead of in front of it, so
+            // READY is not held back by a serial GET /users/@me. A failed check shuts the
+            // core down, which ends the loop below, and its error is rethrown there.
+            let validation = Task.detached(priority: .userInitiated) {
+                do { _ = try await core.accountUser() }
+                catch { await core.shutdown(logout: false); throw error }
+            }
+            defer { validation.cancel() }
             var ready = false
             while let batch = await core.nextChanges() {
                 guard attempt == generation, !Task.isCancelled else { await core.shutdown(logout: false); return }
@@ -572,8 +596,9 @@ public final class AppSession {
                     if case .authInvalid = change { throw CoreError.AuthInvalid }
                     if case .sessionInvalid(let reason) = change { throw SessionFailure.gateway(reason) }
                 }
-                if core.navigationSnapshot().userId != nil { ready = true; break }
+                if core.currentUserId() != nil { ready = true; break }
             }
+            try await validation.value
             guard ready else { throw SessionFailure.unavailable }
             guard attempt == generation, !Task.isCancelled else { await core.shutdown(logout: false); return }
             do { try credentials.save(token) }
@@ -595,6 +620,21 @@ public final class AppSession {
         }
     }
 
+    /// A reset for the account already on screen (cached startup reaching live READY, or a
+    /// reconnect) reconciles in place; anything else is a new account and resets fully.
+    nonisolated static func reconcilesSameAccount(shown: Snowflake?, live: UInt64?) -> Bool {
+        guard let shown, let live, live != 0 else { return false }
+        return shown == live
+    }
+
+    /// A stable, non-secret media-cache folder name for one account, so avatars and guild
+    /// icons survive restarts. Derived from the account id (not the token) so a rotated
+    /// token keeps the same cache.
+    nonisolated static func mediaNamespace(account: UInt64) -> String {
+        let digest = SHA256.hash(data: Data("panecord-media:\(account)".utf8))
+        return digest.map { String(format: "%02x", $0) }.joined().prefix(32).description
+    }
+
     func consume(_ batch: ChangeBatch, model: AppModel) {
         let trace = PerformanceTrace.begin(.consume)
         defer { PerformanceTrace.end(.consume, trace) }
@@ -604,7 +644,7 @@ public final class AppSession {
             projectionTask?.cancel()
             projectionTask = nil
             pendingAccountRefresh = nil
-            model.handleSessionReset()
+            model.handleSessionReset(reconcilingSameAccount: Self.reconcilesSameAccount(shown: model.currentUser?.id, live: client?.currentUserId()))
             if let token = sessionToken {
                 do { try credentials.save(token) }
                 catch { sessionWarning = Self.persistenceWarning }
@@ -693,7 +733,7 @@ public final class AppSession {
                 // The old token was retired by the account's own security change.
                 if rotatedToken != nil { adoptRotatedToken(); return }
                 let revoked = activeAccountID
-                _ = resetAttempt()
+                _ = resetAttempt(clearMedia: true)
                 model.clearTyping()
                 self.model = nil
                 try? credentials.remove()
@@ -828,7 +868,8 @@ public final class AppSession {
     private func startMedia(core: PaneClient) {
         guard !mediaStarted else { return }
         mediaStarted = true
-        mediaPipeline.beginAccount()
+        let namespace = core.currentUserId().flatMap { $0 == 0 ? nil : Self.mediaNamespace(account: $0) }
+        mediaPipeline.beginAccount(namespace: namespace)
         mediaPipeline.urlRefresher = { [weak core] urls in
             guard let core, let pairs = try? await core.refreshAttachmentUrls(urls: urls.map(\.absoluteString)) else { return [:] }
             return Dictionary(pairs.compactMap { p in URL(string: p.original).flatMap { o in URL(string: p.refreshed).map { (o, $0) } } }, uniquingKeysWith: { a, _ in a })
@@ -843,7 +884,7 @@ public final class AppSession {
             try core.setDetectedGame(account: account, name: name)
         }
         model.isMemberListVisible = false
-        if let accountID = core.navigationSnapshot().userId, accountID != 0 {
+        if let accountID = core.currentUserId(), accountID != 0 {
             lastSelection = Self.loadSelection(for: accountID)
         }
         model.restoredSelection = lastSelection

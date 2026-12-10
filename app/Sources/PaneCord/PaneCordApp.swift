@@ -46,8 +46,9 @@ struct PaneCordApp: App {
         }
         _session = State(initialValue: session)
         _mockModel = State(initialValue: mock)
-        // Installed plugins load at launch; the built-ins are registered on first use.
-        PluginHost.shared.reload()
+        // Installed plugins load from RootView's launch task, off the main actor and after
+        // the window is up; the built-ins are registered on first use.
+        LaunchWarmup.start()
     }
     /// Fixed shortcuts for the composer's formatting commands, matching Discord's own.
     private static func formatShortcut(_ style: ComposerFormatStyle) -> KeyboardShortcut? {

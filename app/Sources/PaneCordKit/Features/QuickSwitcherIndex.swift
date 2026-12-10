@@ -44,6 +44,23 @@ final class QuickSwitcherIndex {
         for dm in privateChannels where seen.insert(dm.id).inserted {
             result.append(Entry(id: dm.id, guildID: nil, title: dm.displayName, subtitle: "Direct Messages", kind: nil, hasUnread: dm.hasUnread))
         }
+        // One FFI read for every guild when the core offers it; the per-guild path below
+        // stays as the fallback for services without it.
+        if let bulk = await service.quickSwitcherChannels() {
+            guard !Task.isCancelled, generation == current else { return }
+            let byGuild = Dictionary(grouping: bulk, by: \.guildID)
+            for guild in guilds {
+                for channel in (cached[guild.id] ?? []) + (byGuild[guild.id] ?? [])
+                    where channel.guildID == guild.id && channel.kind.isMessageable && channel.kind != .category {
+                    guard seen.insert(channel.id).inserted else { continue }
+                    result.append(Entry(id: channel.id, guildID: guild.id, title: channel.name, subtitle: guild.name, kind: channel.kind, hasUnread: channel.hasUnread))
+                }
+            }
+            entries = result
+            isPartial = false
+            isLoading = false
+            return
+        }
         for guild in guilds {
             let listing = await service.projectedChannels(guild: guild.id)
             let policy = await service.channelVisibilities(guild: guild.id)

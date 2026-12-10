@@ -22,6 +22,7 @@ struct MessageListPlan: Equatable {
                 return Self(removals: IndexSet(), insertions: IndexSet(), reloads: reloads)
             }
         }
+        if assumeUniqueOld, let tail = appendPlan(old: old, new: new) { return tail }
         var oldIndex = Dictionary<TimelineItem.ID, Int>(minimumCapacity: old.count)
         for (i, item) in old.enumerated() {
             guard oldIndex.updateValue(i, forKey: item.id) == nil else { return nil }
@@ -49,6 +50,23 @@ struct MessageListPlan: Equatable {
             removals.insert(i)
         }
         return Self(removals: removals, insertions: insertions, reloads: reloads)
+    }
+
+    /// Live tail append: `new` keeps every old row in place and adds rows after them. Same
+    /// result as the general diff, without hashing every row into a dictionary. Row equality
+    /// on unchanged rows is cheap because their storage is shared with `old`.
+    private static func appendPlan(old: [TimelineItem], new: [TimelineItem]) -> Self? {
+        guard old.count < new.count, let last = old.last, new[old.count - 1].id == last.id else { return nil }
+        var tailIDs = Set<TimelineItem.ID>(minimumCapacity: new.count - old.count)
+        for item in new[old.count...] {
+            guard tailIDs.insert(item.id).inserted else { return nil }
+        }
+        var reloads = IndexSet()
+        for i in old.indices {
+            guard old[i].id == new[i].id, !tailIDs.contains(old[i].id) else { return nil }
+            if old[i] != new[i] { reloads.insert(i) }
+        }
+        return Self(removals: IndexSet(), insertions: IndexSet(integersIn: old.count..<new.count), reloads: reloads)
     }
 }
 

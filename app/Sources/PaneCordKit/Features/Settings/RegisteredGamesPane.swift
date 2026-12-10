@@ -96,7 +96,7 @@ struct RegisteredGamesPane: View {
     }
 
     private func refresh() {
-        let catalog = MacGameCatalog.cached(in: .standard)
+        let catalog = MacGameCatalog.defaultFile.flatMap(MacGameCatalog.cached(at:))
         let own = Bundle.main.bundleURL.standardizedFileURL.path
         var seen = Set<String>()
         running = NSWorkspace.shared.runningApplications.compactMap { app -> Running? in

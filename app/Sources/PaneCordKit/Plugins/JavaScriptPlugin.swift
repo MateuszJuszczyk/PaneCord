@@ -98,7 +98,8 @@ final class JavaScriptPlugin: PaneCordPlugin {
     let manifest: PluginManifest
     let commands: [PluginCommand]
     let folder: URL
-    private let source: String
+    /// `main.js` is read from disk when the engine is created, so a disabled plugin keeps
+    /// no copy of its script in memory.
     private let sourceURL: URL
     /// Created on first enable, never at load: a disabled plugin's script must not run
     /// (top-level side effects included) just because its folder was scanned.
@@ -107,9 +108,9 @@ final class JavaScriptPlugin: PaneCordPlugin {
     /// Limits for one hook call. Display calls run while a row is drawn, so they get less.
     nonisolated static let hookTimeLimit: TimeInterval = 0.5
     nonisolated static let displayTimeLimit: TimeInterval = 0.1
-    static let scriptSizeLimit = 1_000_000
+    nonisolated static let scriptSizeLimit = 1_000_000
     /// `manifest.json` larger than this is refused before it is parsed.
-    static let manifestSizeLimit = 256 * 1024
+    nonisolated static let manifestSizeLimit = 256 * 1024
     /// Heap size of a plugin's own VM past which the watchdog disables the plugin
     /// after a hook call. Display hooks get the same budget: they run per message drawn.
     static let memoryBudget: UInt64 = 128 * 1024 * 1024
@@ -121,15 +122,38 @@ final class JavaScriptPlugin: PaneCordPlugin {
     /// Wedged engines abandoned so far (teardown can only abandon a spinning thread).
     var abandonedEngineCount: Int { abandonedEngines.count }
 
-    private init(manifest: PluginManifest, commands: [PluginCommand], folder: URL, source: String, sourceURL: URL, host: PluginHost) {
+    private init(manifest: PluginManifest, commands: [PluginCommand], folder: URL, sourceURL: URL, host: PluginHost) {
         self.manifest = manifest; self.commands = commands; self.folder = folder
-        self.source = source; self.sourceURL = sourceURL; self.host = host
+        self.sourceURL = sourceURL; self.host = host
+    }
+
+    /// What a folder scan found: everything `load` validates, with no script text kept.
+    struct Scanned: Sendable {
+        let manifest: PluginManifest
+        let commands: [PluginCommand]
+        let folder: URL
+        let scriptURL: URL
+    }
+
+    convenience init(scanned: Scanned, host: PluginHost) {
+        self.init(manifest: scanned.manifest, commands: scanned.commands, folder: scanned.folder, sourceURL: scanned.scriptURL, host: host)
+    }
+
+    /// Reads one script within the size limit, or nil.
+    nonisolated static func readScript(_ url: URL) -> String? {
+        guard let data = try? Data(contentsOf: url), data.count <= scriptSizeLimit else { return nil }
+        return String(data: data, encoding: .utf8)
     }
 
     /// Parses and validates the manifest and script file without evaluating the script.
     /// Evaluating `main.js` (and creating its engine) happens in `ensureEngine()`, which
     /// only enabling the plugin reaches.
     static func load(folder: URL, host: PluginHost) throws -> JavaScriptPlugin {
+        JavaScriptPlugin(scanned: try scan(folder: folder), host: host)
+    }
+
+    /// The file-system half of `load`, safe off the main actor.
+    nonisolated static func scan(folder: URL) throws -> Scanned {
         if (try? folder.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true {
             throw JavaScriptPluginError.missingManifest
         }
@@ -140,11 +164,11 @@ final class JavaScriptPlugin: PaneCordPlugin {
         do { decoded = try JSONDecoder().decode(ScriptManifest.self, from: data) }
         catch { throw JavaScriptPluginError.invalidManifest(String(describing: error)) }
         let manifest = try decoded.pluginManifest()
-        if PluginHost.builtInPlugins().contains(where: { $0.manifest.id == manifest.id }) {
+        if PluginHost.builtInPluginIDs.contains(manifest.id) {
             throw JavaScriptPluginError.reservedID(manifest.id)
         }
         let scriptURL = folder.appendingPathComponent("main.js")
-        guard let scriptData = try? Data(contentsOf: scriptURL), let source = String(data: scriptData, encoding: .utf8) else {
+        guard let scriptData = try? Data(contentsOf: scriptURL), String(data: scriptData, encoding: .utf8) != nil else {
             throw JavaScriptPluginError.missingScript
         }
         guard scriptData.count <= scriptSizeLimit else { throw JavaScriptPluginError.scriptTooLarge }
@@ -155,7 +179,7 @@ final class JavaScriptPlugin: PaneCordPlugin {
             }
             return PluginCommand(name: command.name, summary: command.description ?? "")
         }
-        return JavaScriptPlugin(manifest: manifest, commands: commands, folder: folder, source: source, sourceURL: scriptURL, host: host)
+        return Scanned(manifest: manifest, commands: commands, folder: folder, scriptURL: scriptURL)
     }
 
     func start(runtime: PluginRuntime) {
@@ -213,6 +237,10 @@ final class JavaScriptPlugin: PaneCordPlugin {
             abandon(old)
         }
         let id = manifest.id
+        guard let source = Self.readScript(sourceURL) else {
+            host?.reportFailure(pluginID: id, message: JavaScriptPluginError.missingScript.localizedDescription, fatal: true)
+            return false
+        }
         do {
             engine = try JavaScriptEngine(source: source, sourceURL: sourceURL, timeLimit: Self.hookTimeLimit,
                                           memoryBudget: Self.memoryBudget,

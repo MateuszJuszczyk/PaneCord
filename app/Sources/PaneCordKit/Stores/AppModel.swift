@@ -155,7 +155,9 @@ public final class AppModel {
     public private(set) var voiceChannelEffects: [Snowflake: VoiceChannelEffect] = [:]
     /// Why the last emoji burst could not be sent, or nil.
     public private(set) var voiceEffectError: String?
-    public internal(set) var channelsByGuild: [Snowflake: [Channel]] = [:]
+    public internal(set) var channelsByGuild: [Snowflake: [Channel]] = [:] {
+        didSet { selectOptionsCache.removeAll() }
+    }
     /// Every voice region Discord offers, as last read.
     public private(set) var voiceRegions: [VoiceRegion] = []
     /// The regions each guild may pick from, as last read.
@@ -164,8 +166,72 @@ public final class AppModel {
     public private(set) var voiceRegionError: String?
     /// The last voice channel status write failure, cleared by the next success.
     public private(set) var voiceStatusError: String?
-    public private(set) var membersByGuild: [Snowflake: [Member]] = [:]
-    private var rolesByGuild: [Snowflake: [Role]] = [:]
+    public private(set) var membersByGuild: [Snowflake: [Member]] = [:] {
+        didSet {
+            invalidateRenderCaches()
+            membersRevision &+= 1
+            guard !trimmingMembers else { return }
+            for key in membersByGuild.keys where !memberRecency.contains(key) { memberRecency.append(key) }
+            memberRecency.removeAll { membersByGuild[$0] == nil }
+            trimMembers(keeping: Self.retainedMemberGuilds)
+        }
+    }
+    /// Bumped on every member-list write, so views can key on it instead of comparing
+    /// whole `[Member]` arrays on each body pass.
+    public private(set) var membersRevision = 0
+    /// How many guilds' member lists stay loaded. The selected guild is always kept.
+    static let retainedMemberGuilds = 3
+    /// Guilds with loaded members, least recently used first.
+    @ObservationIgnored private(set) var memberRecency: [Snowflake] = []
+    @ObservationIgnored private var trimmingMembers = false
+    private var rolesByGuild: [Snowflake: [Role]] = [:] { didSet { selectOptionsCache.removeAll() } }
+    @ObservationIgnored private var memberRenderCache: [Snowflake: (colors: [Snowflake: UInt32], names: [Snowflake: String])] = [:]
+    @ObservationIgnored private var selectOptionsCache: [Snowflake: MessageSelectOptions] = [:]
+
+    func invalidateRenderCaches() {
+        memberRenderCache.removeAll()
+        selectOptionsCache.removeAll()
+    }
+
+    private var selectedGuildID: Snowflake? {
+        if case .guild(let id) = scope { return id }
+        return nil
+    }
+
+    /// Drops the least recently used guilds' member lists down to `limit`, never the
+    /// selected guild's. Called on every member write and by the background trim.
+    func trimMembers(keeping limit: Int) {
+        guard membersByGuild.count > limit else { return }
+        let selected = selectedGuildID
+        trimmingMembers = true
+        defer { trimmingMembers = false }
+        while membersByGuild.count > limit, let victim = memberRecency.first(where: { $0 != selected }) {
+            memberRecency.removeAll { $0 == victim }
+            membersByGuild.removeValue(forKey: victim)
+        }
+        invalidateRenderCaches()
+    }
+
+    private func touchMembers(guild: Snowflake) {
+        guard memberRecency.last != guild else { return }
+        memberRecency.removeAll { $0 == guild }
+        memberRecency.append(guild)
+    }
+
+    /// Role colours and nicknames by user for one guild's rows, built once per member
+    /// list instead of on every chat body pass.
+    func memberRenderMaps(guild: Snowflake) -> (colors: [Snowflake: UInt32], names: [Snowflake: String]) {
+        let members = membersByGuild[guild] ?? [] // read first so the caller observes members
+        if let cached = memberRenderCache[guild] { return cached }
+        var colors: [Snowflake: UInt32] = [:]
+        var names: [Snowflake: String] = [:]
+        for member in members {
+            if let color = member.colorRole?.color { colors[member.id] = color }
+            if let nick = member.nickname { names[member.id] = nick }
+        }
+        memberRenderCache[guild] = (colors, names)
+        return (colors, names)
+    }
     public private(set) var memberPresentation: MemberPresentation?
     public internal(set) var memberLoadError: String?
     /// The last profile or account-settings failure, cleared by the next success.
@@ -545,7 +611,16 @@ public final class AppModel {
     func stopAutoRead() { visibleReadWindow = nil; visibleReadTarget = nil; autoReadLoadingSelection = false; autoRead.reset() }
 
     public private(set) var showingFriends = false
-    public private(set) var friends: [RelationshipEntry] = []
+    public private(set) var friends: [RelationshipEntry] = [] {
+        didSet {
+            var map: [Snowflake: String] = [:]
+            for entry in friends { if map[entry.id] == nil, let nick = entry.nickname { map[entry.id] = nick } }
+            friendNicknameByUserID = map
+        }
+    }
+    /// Friend nicknames by user, rebuilt when `friends` changes, so DM rows look one up
+    /// instead of scanning the friends list.
+    @ObservationIgnored private(set) var friendNicknameByUserID: [Snowflake: String] = [:]
     public private(set) var friendsLoading = false
     @ObservationIgnored private(set) var friendsRefreshTask: Task<Void, Never>?
     private var friendsGeneration: UInt64 = 0
@@ -728,7 +803,8 @@ public final class AppModel {
     }
 
     public func friendNickname(for user: Snowflake) -> String? {
-        friends.first { $0.id == user }?.nickname ?? relationshipsByUser[user]?.nickname
+        _ = friends.count // observe friends for callers' bodies
+        return friendNicknameByUserID[user] ?? relationshipsByUser[user]?.nickname
     }
 
     public func refreshFriends() async {
@@ -928,10 +1004,40 @@ public final class AppModel {
         // until then they stay empty rather than showing whatever account ran last.
         // A pending debounced draft save must not lose the last keystrokes at quit.
         if persistsDrafts {
-            NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { [weak self] _ in
+            observers.append(NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { [weak self] _ in
                 Task { @MainActor in self?.flushDrafts() }
-            }
+            })
         }
+        if persistsAppearance {
+            // Hidden app: give back decoded media, parse caches and inactive member lists.
+            observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didHideNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.trimForBackground() }
+            })
+        }
+    }
+
+    /// Notification tokens removed in `deinit`, so a discarded model (account switch,
+    /// logout) leaves no observer behind.
+    @ObservationIgnored nonisolated(unsafe) private var observers: [any NSObjectProtocol] = []
+
+    deinit {
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+    }
+
+    /// Releases memory the hidden app does not need: decoded images and render caches,
+    /// every member list but the selected guild's, and timelines other than the selected
+    /// one and those that must not be evicted (pending sends, uploads).
+    public func trimForBackground() {
+        MediaPipeline.shared.trimForBackground()
+        ChatRenderCaches.trimForBackground()
+        GIFSearchPreviewLoader.clear()
+        Twemoji.clearCache()
+        trimMembers(keeping: selectedGuildID.map { membersByGuild[$0] == nil ? 0 : 1 } ?? 0)
+        for (id, timeline) in timelines where id != selectedChannelID && !timeline.preventsEviction {
+            timeline.retire()
+            timelines.removeValue(forKey: id)
+        }
+        timelineRecency.removeAll { timelines[$0] == nil }
     }
 
     /// Applies the Light/Dark/System override app-wide. The `-PaneCordAppearance light|dark`
@@ -1289,7 +1395,12 @@ public final class AppModel {
     /// from the guild it already has loaded. A DM has no guild, so every list is empty.
     public func selectOptions(guild: Snowflake?) -> MessageSelectOptions {
         guard let guild, guild != 0 else { return .none }
-        let members = (membersByGuild[guild] ?? []).map { member in
+        // Touch every input so a caller's body still observes them, then serve the cache.
+        let sourceMembers = membersByGuild[guild] ?? []
+        _ = rolesByGuild[guild]
+        _ = channelsByGuild[guild]
+        if let cached = selectOptionsCache[guild] { return cached }
+        let members = sourceMembers.map { member in
             MessageSelectOption(label: member.user.displayName,
                                 description: member.user.username.isEmpty ? nil : member.user.username,
                                 value: String(member.user.id))
@@ -1302,7 +1413,9 @@ public final class AppModel {
             .map { channel in
                 MessageSelectOption(label: "#\(channel.name)", value: String(channel.id))
             }
-        return MessageSelectOptions(members: members, roles: roles, channels: channels)
+        let options = MessageSelectOptions(members: members, roles: roles, channels: channels)
+        selectOptionsCache[guild] = options
+        return options
     }
 
     /// Loads one guild's role list once. A failure leaves it unloaded so the next
@@ -1371,14 +1484,27 @@ public final class AppModel {
     /// failure leaves the account projection's order in place and surfaces through
     /// `folderError`.
     public func loadGuildFolders() async {
-        do {
-            let layout = try await service.guildFolders()
-            folderError = nil
-            apply(folderLayout: layout)
-        } catch {
-            folderError = ServiceErrorMessage.text(error)
+        // Startup asks from bootstrap and from the first account refresh; overlapping
+        // calls share one settings-blob read instead of firing it two or three times.
+        if let guildFoldersLoad { await guildFoldersLoad.value; return }
+        let reset = resetGeneration
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let layout = try await self.service.guildFolders()
+                guard reset == self.resetGeneration else { return }
+                self.folderError = nil
+                self.apply(folderLayout: layout)
+            } catch {
+                guard reset == self.resetGeneration else { return }
+                self.folderError = ServiceErrorMessage.text(error)
+            }
         }
+        guildFoldersLoad = task
+        await task.value
+        if guildFoldersLoad == task { guildFoldersLoad = nil }
     }
+    @ObservationIgnored private var guildFoldersLoad: Task<Void, Never>?
 
     /// Saves an edited layout. The edit is applied optimistically so the rail responds at
     /// once, then replaced by what Discord confirmed; a refused save restores the layout
@@ -3257,10 +3383,13 @@ public final class AppModel {
     public func sidebarSections(guild: Snowflake) -> [(category: Channel?, channels: [Channel])] {
         let all = (channelsByGuild[guild] ?? []).sorted { $0.position < $1.position }
         var sections: [(Channel?, [Channel])] = [(nil, all.filter { $0.kind != .category && $0.parentID == nil && isListed($0, category: nil) })]
+        // Children grouped once (order kept), instead of one full scan per category.
+        var childrenByParent: [Snowflake: [Channel]] = [:]
+        for channel in all { if let parent = channel.parentID { childrenByParent[parent, default: []].append(channel) } }
         for category in all where category.kind == .category {
             // A category the list leaves out takes its channels with it, but one holding the
             // open channel stays so the way back to it is visible.
-            let children = all.filter { $0.parentID == category.id }
+            let children = childrenByParent[category.id] ?? []
             guard isListed(category, category: nil) || children.contains(where: { $0.id == selectedChannelID }) else { continue }
             let listed = children.filter { isListed($0, category: category) }
             if listed.isEmpty && !children.isEmpty { continue }
@@ -3304,7 +3433,12 @@ public final class AppModel {
 
     public func discardUploadPayloads() { for timeline in timelines.values { timeline.discardUploadPayloads() } }
 
-    public func handleSessionReset() {
+    /// Drops session-bound state after the core reports a new gateway session.
+    /// `reconcilingSameAccount` is the cached-startup → live READY (or reconnect) case for
+    /// the account already on screen: the projection the window is drawing stays in place
+    /// and is refreshed in the background, so the UI never blanks behind the bootstrap
+    /// surface. An account switch or fresh session passes false and gets the full reset.
+    public func handleSessionReset(reconcilingSameAccount: Bool = false) {
         activeForum?.cancel()
         activeForum = nil
         activityShelfRequest = nil
@@ -3325,20 +3459,24 @@ public final class AppModel {
         memberSyncRequests.removeAll()
         screeningUnavailable.removeAll()
         liveAuthors.removeAll()
-        beginNavigationIntent()
-        stopAutoRead()
-        readStates.reset()
-        resetGeneration += 1
+        if !reconcilingSameAccount {
+            beginNavigationIntent()
+            stopAutoRead()
+            readStates.reset()
+            resetGeneration += 1
+        }
         ringingChannels.removeAll()
         ringError = nil
         dmCalls = []
-        accountRefreshGeneration += 1
-        searchNavigationGeneration += 1
-        currentUser = nil
-        userSettings = nil
-        guildNodes = []
-        folderLayout = nil
-        privateChannels = []
+        if !reconcilingSameAccount {
+            accountRefreshGeneration += 1
+            searchNavigationGeneration += 1
+            currentUser = nil
+            userSettings = nil
+            guildNodes = []
+            folderLayout = nil
+            privateChannels = []
+        }
         relationshipsByUser = [:]
         requestPreviews = [:]
         requestError = nil
@@ -3358,15 +3496,17 @@ public final class AppModel {
         inviteError = nil
         guildNotificationsByGuild = [:]
         guildNotificationError = nil
-        membersByGuild = [:]
-        memberPresentation = nil
-        channelReadGeneration += 1
-        selectionGeneration += 1
-        channelsByGuild = [:]
-        unfilteredChannelsByGuild = [:]
-        projectedIDs = [:]
-        visibilityByGuild = [:]
-        manageableByGuild = [:]
+        if !reconcilingSameAccount {
+            membersByGuild = [:]
+            memberPresentation = nil
+            channelReadGeneration += 1
+            selectionGeneration += 1
+            channelsByGuild = [:]
+            unfilteredChannelsByGuild = [:]
+            projectedIDs = [:]
+            visibilityByGuild = [:]
+            manageableByGuild = [:]
+        }
         pinnedMessageIDs = [:]
         pinError = nil
         followedChannels = [:]
@@ -3408,7 +3548,7 @@ public final class AppModel {
         soundboardError = nil
         interactionNotice = nil
         modalForm = nil
-        threads = [:]
+        if !reconcilingSameAccount { threads = [:] }
         // Every per-account cache not cleared above: roles, server settings, templates,
         // webhooks, application commands, discovery, previews and the rest. A reset must
         // never let one account's cached answer surface under the next account.
@@ -3478,7 +3618,8 @@ public final class AppModel {
         deepLinkError = nil
         typingUsers = [:]
         guildReadGenerations = [:]
-        knownUserIndex = [:]
+        if reconcilingSameAccount { rebuildKnownUserIndex() } else { knownUserIndex = [:] }
+        invalidateRenderCaches()
         let resetScope = scope
         Task { await self.refreshChannelsAfterReset(scope: resetScope) }
 
@@ -3487,7 +3628,11 @@ public final class AppModel {
             timelines.removeValue(forKey: id)
         }
         timelineRecency.removeAll { timelines[$0] == nil }
-        selectedChannelID.flatMap { timelines[$0] }?.resync()
+        if let selected = selectedChannelID.flatMap({ timelines[$0] }) {
+            // A live first read already in flight is the reconciliation; restarting it
+            // would only fetch the same page twice.
+            if !(reconcilingSameAccount && selected.isLoadingInitial) { selected.resync() }
+        }
     }
 
     private func refreshChannelsAfterReset(scope resetScope: SidebarScope) async {
@@ -3553,19 +3698,15 @@ public final class AppModel {
         await select(scope: newScope, preferredChannel: nil, intent: intent)
     }
 
-    private func select(scope newScope: SidebarScope, preferredChannel: Snowflake?, intent: UUID) async {
+    func select(scope newScope: SidebarScope, preferredChannel: Snowflake?, intent: UUID) async {
         navigationIntent = intent
         searchNavigationGeneration += 1
         selectionGeneration += 1
         let generation = selectionGeneration
         showingFriends = false
-        scope = newScope
-        selectedChannelID = nil
-        memberPresentation = nil
-        await service.selectMembers(guild: nil, channel: nil)
-        guard selectionGeneration == generation, navigationIntent == intent else { return }
-        await service.activate(channel: nil)
-        guard selectionGeneration == generation, navigationIntent == intent else { return }
+        // The old channel stays on screen until the destination is known, then scope and
+        // channel switch together: ChatView never drops to its empty state (and tears
+        // down the message table and composer) on the way to a guild with channels.
         if case .guild(let id) = newScope, channelsByGuild[id] == nil {
             do {
                 let read = channelReadGeneration
@@ -3596,33 +3737,38 @@ public final class AppModel {
         }
         if case .guild(let id) = newScope { await refreshReadStates(ids: Set((channelsByGuild[id] ?? []).map(\.id))) }
         guard selectionGeneration == generation, navigationIntent == intent else { return }
-        if case .guild(let id) = newScope, membersByGuild[id] == nil {
-            let members = try? await service.members(guild: id)
-            guard selectionGeneration == generation, navigationIntent == intent else { return }
-            membersByGuild[id] = members
-            rebuildKnownUserIndex()
-        }
+        // Members load in `selectChannel` through `refreshMembers`; reading them here as
+        // well only doubled the FFI work on every switch.
+        let destination: Snowflake?
         if let preferredChannel,
            case .guild(let id) = newScope,
            channelsByGuild[id]?.contains(where: { $0.id == preferredChannel }) == true {
-            await select(channel: preferredChannel, intent: intent)
-            return
-        }
-        if let remembered = lastChannelByScope[newScope],
+            destination = preferredChannel
+        } else if let remembered = lastChannelByScope[newScope],
            (newScope == .home ? privateChannels.contains { $0.id == remembered } : channelsByGuild.values.joined().contains { $0.id == remembered } || threads[remembered] != nil) {
-            await select(channel: remembered, intent: intent)
+            destination = remembered
+        } else {
+            switch newScope {
+            case .home:
+                destination = privateChannels.first?.id
+            case .guild(let id):
+                let sections = sidebarSections(guild: id)
+                // `-PaneCordInitialChannel <name>` picks another first channel (screenshots, demos).
+                let name = UserDefaults.standard.string(forKey: "PaneCordInitialChannel") ?? "general"
+                destination = (sections.flatMap(\.channels).first { $0.name == name } ?? sections.flatMap(\.channels).first { $0.kind.isMessageable && $0.kind != .voice })?.id
+            }
+        }
+        scope = newScope
+        guard let destination else {
+            // Nothing to open: only now does the old channel and its subscriptions go.
+            selectedChannelID = nil
+            memberPresentation = nil
+            await service.selectMembers(guild: nil, channel: nil)
+            guard selectionGeneration == generation, navigationIntent == intent else { return }
+            await service.activate(channel: nil)
             return
         }
-        switch newScope {
-        case .home:
-            if let dm = privateChannels.first { await select(channel: dm.id, intent: intent) }
-        case .guild(let id):
-            let sections = sidebarSections(guild: id)
-            // `-PaneCordInitialChannel <name>` picks another first channel (screenshots, demos).
-            let name = UserDefaults.standard.string(forKey: "PaneCordInitialChannel") ?? "general"
-            let preferred = sections.flatMap(\.channels).first { $0.name == name } ?? sections.flatMap(\.channels).first { $0.kind.isMessageable && $0.kind != .voice }
-            if let preferred { await select(channel: preferred.id, intent: intent) }
-        }
+        await select(channel: destination, intent: intent)
     }
 
     public func select(channel id: Snowflake, loadHistory: Bool = true, intent: UUID = UUID()) async {
@@ -3665,6 +3811,7 @@ public final class AppModel {
         }
         switch scope {
         case .guild(let guild):
+            touchMembers(guild: guild)
             await service.selectMembers(guild: guild, channel: id)
             await requestMemberSync(guild: guild)
             await loadRoles(guild: guild)
@@ -3829,13 +3976,8 @@ public final class AppModel {
         if privateChannels.contains(where: { $0.id == id }) {
             scope = .home
         } else if let gid = guild(owningChannel: id) {
+            // Scope and channel change together in `selectChannel`, which also loads members.
             scope = .guild(gid)
-            selectedChannelID = nil
-            if membersByGuild[gid] == nil {
-                let members = try? await service.members(guild: gid)
-                guard selectionGeneration == generation else { return }
-                membersByGuild[gid] = members
-            }
         } else { return }
         guard selectionGeneration == generation else { return }
         await selectChannel(id, loadHistory: loadHistory)
@@ -3848,7 +3990,8 @@ public final class AppModel {
         case .channel(let guild, let channel, let message):
             guard self.guild(guild) != nil else { deepLinkError = Self.unavailableLink; return }
             if scope != .guild(guild) || channelsByGuild[guild] == nil {
-                await select(scope: .guild(guild))
+                // Go straight to the linked channel instead of opening #general first.
+                await select(scope: .guild(guild), preferredChannel: channel, intent: beginNavigationIntent())
             }
             guard scope == .guild(guild), channelsByGuild[guild] != nil else { deepLinkError = Self.unavailableLink; return }
             guard channelsByGuild[guild]?.contains(where: { $0.id == channel }) == true || threads[channel]?.guildID == guild else {
@@ -5417,7 +5560,6 @@ public final class AppModel {
         let requested = all ? cached : cached.intersection(ids)
         readStates.invalidate(requested)
         reevaluateAutoRead()
-        applyReadStates()
         await readStates.refresh(ids: requested, service: service)
         for id in requested {
             if let marker = readStates.states[id]?.acknowledgedID { autoRead.observeAcknowledged(channel: id, message: marker) }
@@ -5426,26 +5568,58 @@ public final class AppModel {
         reevaluateAutoRead()
     }
 
-    private func applyReadStates() {
-        for index in privateChannels.indices {
-            let channel = privateChannels[index]
-            privateChannels[index].hasUnread = readStates.states[channel.id]?.unread(latest: channel.latestMessageID) == true
-            privateChannels[index].mentionCount = Int(clamping: readStates.states[channel.id]?.projectedMentionCount ?? 0)
-        }
-        for guild in Array(channelsByGuild.keys) {
-            for index in channelsByGuild[guild, default: []].indices {
-                let channel = channelsByGuild[guild]![index]
-                channelsByGuild[guild]![index].hasUnread = readStates.states[channel.id]?.unread(latest: channel.latestMessageID) == true
-                channelsByGuild[guild]![index].mentionCount = Int(clamping: readStates.states[channel.id]?.projectedMentionCount ?? 0)
+    /// Projects read state onto the lists. Only what changed is written: every write to
+    /// an observed list redraws its sidebar, so an unchanged pass must write nothing.
+    func applyReadStates() {
+        var dms = privateChannels
+        var dmsChanged = false
+        for index in dms.indices {
+            let state = readStates.states[dms[index].id]
+            let unread = state?.unread(latest: dms[index].latestMessageID) == true
+            let mentions = Int(clamping: state?.projectedMentionCount ?? 0)
+            if dms[index].hasUnread != unread || dms[index].mentionCount != mentions {
+                dms[index].hasUnread = unread
+                dms[index].mentionCount = mentions
+                dmsChanged = true
             }
         }
-        let channelSnapshot = channelsByGuild
-        guildNodes = guildNodes.map { node in
+        if dmsChanged { privateChannels = dms }
+        var guildsChanged = false
+        var channelSnapshot = channelsByGuild
+        for guild in Array(channelSnapshot.keys) {
+            var list = channelSnapshot[guild]!
+            var changed = false
+            for index in list.indices {
+                let state = readStates.states[list[index].id]
+                let unread = state?.unread(latest: list[index].latestMessageID) == true
+                let mentions = Int(clamping: state?.projectedMentionCount ?? 0)
+                if list[index].hasUnread != unread || list[index].mentionCount != mentions {
+                    list[index].hasUnread = unread
+                    list[index].mentionCount = mentions
+                    changed = true
+                }
+            }
+            if changed { channelSnapshot[guild] = list; guildsChanged = true }
+        }
+        if guildsChanged { channelsByGuild = channelSnapshot }
+        var nodesChanged = false
+        let nodes = guildNodes.map { node -> GuildNode in
             func project(_ value: Guild) -> Guild {
+                guard let channels = channelSnapshot[value.id] else {
+                    // Unloaded guilds project as read, as before; skip the copy when they already are.
+                    if !value.hasUnread && value.mentionCount == 0 { return value }
+                    var value = value
+                    value.hasUnread = false; value.mentionCount = 0
+                    nodesChanged = true
+                    return value
+                }
+                let unread = channels.contains { $0.hasUnread }
+                let mentions = channels.reduce(0) { $0 + $1.mentionCount }
+                guard value.hasUnread != unread || value.mentionCount != mentions else { return value }
                 var value = value
-                let channels = channelSnapshot[value.id] ?? []
-                value.hasUnread = channels.contains { $0.hasUnread }
-                value.mentionCount = channels.reduce(0) { $0 + $1.mentionCount }
+                value.hasUnread = unread
+                value.mentionCount = mentions
+                nodesChanged = true
                 return value
             }
             switch node {
@@ -5453,6 +5627,7 @@ public final class AppModel {
             case .folder(var folder): folder.guilds = folder.guilds.map(project); return .folder(folder)
             }
         }
+        if nodesChanged { guildNodes = nodes }
         refreshDockBadge()
     }
 

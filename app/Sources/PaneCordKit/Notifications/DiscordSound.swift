@@ -23,13 +23,18 @@ enum DiscordSound: CaseIterable {
     }
 
     private static var loaded: [DiscordSound: NSSound] = [:]
+    /// One load per sound at a time, shared by prefetch and play.
+    private static var loading: [DiscordSound: Task<SoundBox?, Never>] = [:]
 
     /// Nothing plays outside the bundled app, which keeps test runs silent and offline.
     private static var isAudible: Bool { Bundle.main.bundleIdentifier?.hasPrefix("app.panecord.") == true }
 
+    /// Loads every sound in parallel off the main actor; playing never waits for it.
     static func prefetch() async {
         guard isAudible else { return }
-        for sound in allCases { _ = await sound.load() }
+        await withTaskGroup(of: Void.self) { group in
+            for sound in allCases { group.addTask { _ = await sound.load() } }
+        }
     }
 
     func play() {
@@ -62,22 +67,43 @@ enum DiscordSound: CaseIterable {
 
     private func load() async -> NSSound? {
         if let sound = Self.loaded[self] { return sound }
+        let task = Self.loading[self] ?? {
+            let asset = asset
+            let task = Task.detached(priority: .utility) { await Self.fetch(asset) }
+            Self.loading[self] = task
+            return task
+        }()
+        let box = await task.value
+        Self.loading[self] = nil
+        if let sound = Self.loaded[self] { return sound }
+        Self.loaded[self] = box?.sound
+        return box?.sound
+    }
+
+    /// An NSSound made off the main actor and handed over once; nothing else touches it meanwhile.
+    final class SoundBox: @unchecked Sendable {
+        let sound: NSSound
+        init(_ sound: NSSound) { self.sound = sound }
+    }
+
+    private static let session: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        NetworkProxy.current?.apply(to: configuration)
+        return URLSession(configuration: configuration)
+    }()
+
+    /// File checks, download, disk write and decoding, all off the main actor.
+    private nonisolated static func fetch(_ asset: String) async -> SoundBox? {
         guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first,
               let source = URL(string: "https://discord.com/assets/\(asset).mp3") else { return nil }
         let folder = caches.appending(path: "PaneCord/Sounds")
         let file = folder.appending(path: "\(asset).mp3")
         if !FileManager.default.fileExists(atPath: file.path) {
-            let configuration = URLSessionConfiguration.ephemeral
-            NetworkProxy.current?.apply(to: configuration)
-            let session = URLSession(configuration: configuration)
-            defer { session.finishTasksAndInvalidate() }
             guard let (data, response) = try? await session.data(from: source),
                   (response as? HTTPURLResponse)?.statusCode == 200, data.count < 1_000_000 else { return nil }
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try? data.write(to: file, options: .atomic)
         }
-        let sound = NSSound(contentsOf: file, byReference: false)
-        Self.loaded[self] = sound
-        return sound
+        return NSSound(contentsOf: file, byReference: false).map(SoundBox.init)
     }
 }

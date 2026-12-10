@@ -1276,7 +1276,7 @@ fn project_member(s: &pc_account::AccountSnapshot, guild: u64, id: &str) -> Opti
     Some(MemberView { user_id, user: s.users.get(id).and_then(project_user),
         nick: m.and_then(|m| m.nick.clone()),
         guild_avatar_url: m.and_then(|m| m.avatar.as_deref()).filter(|h| asset_hash(h)).map(|h| format!("https://cdn.discordapp.com/guilds/{guild}/users/{user_id}/avatars/{h}.webp?size=128")),
-        role_ids: m.map(|m| m.roles.iter().filter_map(|r| r.parse().ok()).collect()).unwrap_or_default(),
+        role_ids: m.map(|m| m.role_ids.iter().flatten().filter_map(|r| r.parse().ok()).collect()).unwrap_or_default(),
         timeout_until: None,
         mute: m.and_then(|m| m.mute),
         deaf: m.and_then(|m| m.deaf),
@@ -1555,7 +1555,7 @@ impl PaneClient {
                     event = rx.recv() => match event { Some(event) => event, None => break },
                     Some((epoch, settings)) = settings_rx.recv() => {
                         // Apply on the projection owner, serially with READY and dispatches.
-                        if navigation.snapshot().epoch == epoch {
+                        if navigation.epoch() == epoch {
                             let _ = account.apply_dispatch("USER_SETTINGS_PROTO_UPDATE", serde_json::json!({"settings":settings,"partial":false}));
                             gateway_presence.settings(&account, false, false);
                             hub.push(pc_store::Change::AccountInvalidated);
@@ -1606,10 +1606,8 @@ impl PaneClient {
                                     .apply_ready_ref(&payload.d, &changes)
                                     .map_err(|_| "Invalid READY navigation".to_owned())?;
                                 drop(messages);
-                                if let Some(disk) = &ready_disk
-                                    && let Ok(navigation) = serde_json::to_string(&snapshot)
-                                {
-                                    disk.submit(disk::DiskOp::Ready { account: payload.d, navigation });
+                                if let Some(disk) = &ready_disk {
+                                    disk.submit(disk::DiskOp::Ready { account: payload.d, navigation: Box::new(snapshot) });
                                 }
                                 Ok::<_, String>(())
                             })
@@ -1622,7 +1620,7 @@ impl PaneClient {
                                 if account.with_snapshot(|s| s.guild_folders.is_empty() && !s.guilds.is_empty()) {
                                     let rest = session_rest.clone();
                                     let results = settings_tx.clone();
-                                    let epoch = navigation.snapshot().epoch;
+                                    let epoch = navigation.epoch();
                                     settings_task = Some(rt().spawn(async move {
                                         if let Ok(settings) = rest.user_settings().await {
                                             let _ = results.send((epoch, settings)).await;
@@ -1671,7 +1669,9 @@ impl PaneClient {
                                 gateway_presence.settings(&account, payload.d.get("status").is_some(), payload.d.get("custom_status").is_some());
                             }
                             let represented = applied && narrow_account.load(std::sync::atomic::Ordering::Relaxed)
-                                && narrow_event_fully_represented(kind, &narrow);
+                                && (narrow_event_fully_represented(kind, &narrow)
+                                    || (kind == "READY_SUPPLEMENTAL"
+                                        && ready_supplemental_represented(&payload.d, &narrow)));
                             if applied {
                                 if let Some(guild) = changed_guild {
                                     hub.push(pc_store::Change::ChannelsChanged { guild });
@@ -1864,7 +1864,6 @@ impl PaneClient {
         let _guard = self.selection_lock.lock().unwrap();
         self.account.clear_member_list();
         self.selection.send_replace(None);
-        self.hub.push(pc_store::Change::AccountInvalidated);
     }
     /// Missing users are omitted; callers can detect them by ID.
     pub fn projected_users(&self, ids: Vec<u64>) -> Vec<AccountUser> {
@@ -1987,13 +1986,53 @@ impl PaneClient {
     pub fn account_projection(&self) -> AccountProjection {
         self.account.with_snapshot(project_account)
     }
+    /// The signed-in user's id, without projecting the account or navigation.
+    pub fn current_user_id(&self) -> Option<u64> {
+        self.navigation.user_id().or_else(|| {
+            self.account
+                .with_snapshot(|s| s.current_user_id.as_deref().and_then(|id| id.parse().ok()))
+        })
+    }
+    /// The account's private notes about other users, sorted by user id. Same data as
+    /// `AccountProjection.notes`, without projecting the rest of the account.
+    pub fn projected_user_notes(&self) -> Vec<UserNoteView> {
+        self.account.with_snapshot(project_notes)
+    }
+    /// Every known guild channel the quick switcher can list, read under one account lock.
+    /// Guilds follow the account's guild order; channels follow the sidebar order.
+    pub fn quick_switcher_channels(&self) -> Vec<QuickSwitcherChannelView> {
+        self.account.with_snapshot(project_quick_switcher)
+    }
     /// The signed-in account's Nitro tier (`premium_type`: 0 none, 1 Classic, 2 Nitro,
     /// 3 Basic), or `None` before the gateway reports it.
     pub fn account_premium_type(&self) -> Option<u8> {
         self.account.with_snapshot(|snapshot| snapshot.premium_type)
     }
     pub fn projected_guild_channels(&self, guild: u64) -> Option<GuildChannelListing> {
-        let (channels, list_received) = self.account.guild_channel_listing(&guild.to_string())?;
+        let guild_key = guild.to_string();
+        // One lock for channels and streams; streams are grouped only when any exist.
+        let (channels, list_received, mut streams) = self.account.with_snapshot(|s| {
+            let channels = s.guild_channels(&guild_key)?;
+            let mut streams: std::collections::HashMap<u64, Vec<StreamView>> = Default::default();
+            if let Some(known) = s.guild_channels.get(&guild_key) {
+                for stream in s.streams.values() {
+                    if let Some(id) = stream.channel_id.as_deref()
+                        && known.contains_key(id)
+                        && let Ok(channel) = id.parse()
+                    {
+                        streams
+                            .entry(channel)
+                            .or_default()
+                            .push(project_stream(stream));
+                    }
+                }
+            }
+            Some((
+                channels,
+                s.channel_lists_received.contains(&guild_key),
+                streams,
+            ))
+        })?;
         Some(GuildChannelListing {
             guild_id: guild,
             list_received,
@@ -2001,7 +2040,7 @@ impl PaneClient {
                 .into_iter()
                 .filter_map(project_guild_channel)
                 .map(|mut channel| {
-                    channel.live_streams = self.channel_streams(channel.id);
+                    channel.live_streams = streams.remove(&channel.id).unwrap_or_default();
                     channel
                 })
                 .collect(),
@@ -2103,10 +2142,11 @@ impl PaneClient {
                 message: "At most 256 channel IDs per call".into(),
             });
         }
-        Ok(ids
-            .into_iter()
-            .map(|id| project_read_state(id, self.account.channel_read_state(&id.to_string())))
-            .collect())
+        Ok(self.account.with_snapshot(|s| {
+            ids.into_iter()
+                .map(|id| project_read_state(id, s.read_states.get(&id.to_string()).cloned()))
+                .collect()
+        }))
     }
     /// Server success does not mutate the projection; gateway updates remain authoritative.
     /// Acknowledge several channels in one go, so "mark all as read" reaches Discord instead
@@ -2171,9 +2211,7 @@ impl PaneClient {
                 changes.push(pc_store::Change::AccountInvalidated);
             }
             Ok(account
-                .snapshot()
-                .user(&id.to_string())
-                .and_then(project_user)
+                .with_snapshot(|s| s.user(&id.to_string()).and_then(project_user))
                 .unwrap_or_else(|| user.into()))
         })
         .await
@@ -2203,9 +2241,7 @@ impl PaneClient {
             );
             changes.push(pc_store::Change::AccountInvalidated);
             Ok(account
-                .snapshot()
-                .user(&id.to_string())
-                .and_then(project_user)
+                .with_snapshot(|s| s.user(&id.to_string()).and_then(project_user))
                 .unwrap_or_else(|| user.into()))
         })
         .await
@@ -2411,19 +2447,20 @@ impl PaneClient {
         action: RelationshipAction,
         captcha: Option<CaptchaSolution>,
     ) -> Result<(), CoreError> {
-        let snapshot = self.account.snapshot();
-        let own_id = snapshot
-            .current_user()
-            .and_then(|u| u.id.parse().ok())
-            .ok_or_else(|| CoreError::InvalidState {
-                message: "Authenticated user is unavailable".into(),
-            })?;
-        if matches!(action, RelationshipAction::Accept)
-            && !snapshot
-                .relationships
-                .values()
-                .any(|r| r.user_id == user_id.to_string() && r.kind.is_some_and(|k| k.raw() == 3))
-        {
+        let (own_id, incoming) = self.account.with_snapshot(|snapshot| {
+            (
+                snapshot
+                    .current_user()
+                    .and_then(|u| u.id.parse::<u64>().ok()),
+                snapshot.relationships.values().any(|r| {
+                    r.user_id == user_id.to_string() && r.kind.is_some_and(|k| k.raw() == 3)
+                }),
+            )
+        });
+        let own_id = own_id.ok_or_else(|| CoreError::InvalidState {
+            message: "Authenticated user is unavailable".into(),
+        })?;
+        if matches!(action, RelationshipAction::Accept) && !incoming {
             return Err(CoreError::InvalidState {
                 message: "The incoming request is no longer available".into(),
             });
@@ -2453,9 +2490,7 @@ impl PaneClient {
     pub async fn set_user_note(&self, user_id: u64, note: String) -> Result<String, CoreError> {
         let own_id = self
             .account
-            .snapshot()
-            .current_user()
-            .and_then(|u| u.id.parse::<u64>().ok())
+            .with_snapshot(|s| s.current_user().and_then(|u| u.id.parse::<u64>().ok()))
             .ok_or_else(|| CoreError::InvalidState {
                 message: "Authenticated user is unavailable".into(),
             })?;
@@ -2489,13 +2524,11 @@ impl PaneClient {
             let _barrier = self.projection_barrier.lock().unwrap();
             let own_id = self
                 .account
-                .snapshot()
-                .current_user()
-                .and_then(|u| u.id.parse::<u64>().ok())
+                .with_snapshot(|s| s.current_user().and_then(|u| u.id.parse::<u64>().ok()))
                 .ok_or_else(|| CoreError::InvalidState {
                     message: "Authenticated user is unavailable".into(),
                 })?;
-            (self.navigation.snapshot().epoch, own_id)
+            (self.navigation.epoch(), own_id)
         };
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
@@ -2516,7 +2549,7 @@ impl PaneClient {
         }
         let _barrier = self.projection_barrier.lock().unwrap();
         let lifecycle = self.lifecycle.lock().unwrap();
-        if lifecycle.closed || self.navigation.snapshot().epoch != epoch {
+        if lifecycle.closed || self.navigation.epoch() != epoch {
             return Err(CoreError::Cancelled);
         }
         self.account
@@ -2998,7 +3031,7 @@ impl PaneClient {
     }
     /// Leave one guild.
     pub async fn leave_guild(&self, guild: u64) -> Result<(), CoreError> {
-        let epoch = self.navigation.snapshot().epoch;
+        let epoch = self.navigation.epoch();
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
         rt().spawn(async move {
@@ -3010,7 +3043,7 @@ impl PaneClient {
         .map_err(|_| CoreError::Cancelled)??;
         let _barrier = self.projection_barrier.lock().unwrap();
         let lifecycle = self.lifecycle.lock().unwrap();
-        if lifecycle.closed || self.navigation.snapshot().epoch != epoch {
+        if lifecycle.closed || self.navigation.epoch() != epoch {
             return Err(CoreError::Cancelled);
         }
         let _ = self
@@ -3070,13 +3103,11 @@ impl PaneClient {
             let _barrier = self.projection_barrier.lock().unwrap();
             let own_id = self
                 .account
-                .snapshot()
-                .current_user()
-                .and_then(|u| u.id.parse::<u64>().ok())
+                .with_snapshot(|s| s.current_user().and_then(|u| u.id.parse::<u64>().ok()))
                 .ok_or_else(|| CoreError::InvalidState {
                     message: "Authenticated user is unavailable".into(),
                 })?;
-            (self.navigation.snapshot().epoch, own_id)
+            (self.navigation.epoch(), own_id)
         };
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
@@ -3090,7 +3121,7 @@ impl PaneClient {
             .map_err(|_| CoreError::Cancelled)??;
         let _barrier = self.projection_barrier.lock().unwrap();
         let lifecycle = self.lifecycle.lock().unwrap();
-        if lifecycle.closed || self.navigation.snapshot().epoch != epoch {
+        if lifecycle.closed || self.navigation.epoch() != epoch {
             return Err(CoreError::Cancelled);
         }
         self.account
@@ -3131,7 +3162,7 @@ impl PaneClient {
             });
         }
         let is_setting_icon = icon.as_ref().is_some_and(Option::is_some);
-        let epoch = self.navigation.snapshot().epoch;
+        let epoch = self.navigation.epoch();
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
         let channel = rt()
@@ -3144,7 +3175,7 @@ impl PaneClient {
             .map_err(|_| CoreError::Cancelled)??;
         let _barrier = self.projection_barrier.lock().unwrap();
         let lifecycle = self.lifecycle.lock().unwrap();
-        if lifecycle.closed || self.navigation.snapshot().epoch != epoch {
+        if lifecycle.closed || self.navigation.epoch() != epoch {
             return Err(CoreError::Cancelled);
         }
         if is_setting_icon && group_dm_icon_url(channel.id.0, channel.icon.as_deref()).is_none() {
@@ -3166,7 +3197,7 @@ impl PaneClient {
     }
     /// Add one recipient to a group conversation.
     pub async fn add_group_recipient(&self, channel: u64, user: u64) -> Result<(), CoreError> {
-        let epoch = self.navigation.snapshot().epoch;
+        let epoch = self.navigation.epoch();
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
         rt().spawn(async move {
@@ -3183,7 +3214,7 @@ impl PaneClient {
     }
     /// Remove one recipient from a group conversation.
     pub async fn remove_group_recipient(&self, channel: u64, user: u64) -> Result<(), CoreError> {
-        let epoch = self.navigation.snapshot().epoch;
+        let epoch = self.navigation.epoch();
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
         rt().spawn(async move {
@@ -3212,7 +3243,7 @@ impl PaneClient {
         .map_err(|_| CoreError::Cancelled)?
     }
     pub async fn leave_channel(&self, channel: u64) -> Result<(), CoreError> {
-        let epoch = self.navigation.snapshot().epoch;
+        let epoch = self.navigation.epoch();
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
         rt().spawn(async move {
@@ -3224,7 +3255,7 @@ impl PaneClient {
         .map_err(|_| CoreError::Cancelled)??;
         let _barrier = self.projection_barrier.lock().unwrap();
         let lifecycle = self.lifecycle.lock().unwrap();
-        if lifecycle.closed || self.navigation.snapshot().epoch != epoch {
+        if lifecycle.closed || self.navigation.epoch() != epoch {
             return Err(CoreError::Cancelled);
         }
         let _ = self.account.apply_dispatch(
@@ -3268,7 +3299,7 @@ impl PaneClient {
         .map_err(|_| CoreError::Cancelled)??;
         let _barrier = self.projection_barrier.lock().unwrap();
         let lifecycle = self.lifecycle.lock().unwrap();
-        if lifecycle.closed || self.navigation.snapshot().epoch != epoch {
+        if lifecycle.closed || self.navigation.epoch() != epoch {
             return Err(CoreError::Cancelled);
         }
         if self.account.clear_message_request(&id) {
@@ -4797,7 +4828,7 @@ impl PaneClient {
             (None, true) => Some(None),
             _ => None,
         };
-        let epoch = self.navigation.snapshot().epoch;
+        let epoch = self.navigation.epoch();
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
         let channel = rt()
@@ -4815,7 +4846,7 @@ impl PaneClient {
         let guild = channel.guild_id.map(|id| id.0);
         let _barrier = self.projection_barrier.lock().unwrap();
         let lifecycle = self.lifecycle.lock().unwrap();
-        if lifecycle.closed || self.navigation.snapshot().epoch != epoch {
+        if lifecycle.closed || self.navigation.epoch() != epoch {
             return Err(CoreError::Cancelled);
         }
         if let Some(guild) = guild {
@@ -4840,7 +4871,7 @@ impl PaneClient {
         let kind = u8::try_from(kind).map_err(|_| CoreError::InvalidState {
             message: "Invalid channel kind".into(),
         })?;
-        let epoch = self.navigation.snapshot().epoch;
+        let epoch = self.navigation.epoch();
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
         let channel = rt()
@@ -4853,7 +4884,7 @@ impl PaneClient {
             .map_err(|_| CoreError::Cancelled)??;
         let _barrier = self.projection_barrier.lock().unwrap();
         let lifecycle = self.lifecycle.lock().unwrap();
-        if lifecycle.closed || self.navigation.snapshot().epoch != epoch {
+        if lifecycle.closed || self.navigation.epoch() != epoch {
             return Err(CoreError::Cancelled);
         }
         let _ = self.account.apply_dispatch(
@@ -4865,14 +4896,13 @@ impl PaneClient {
     }
     /// Delete one guild channel or thread.
     pub async fn delete_channel(&self, channel: u64) -> Result<(), CoreError> {
-        let guild = self
-            .account
-            .snapshot()
-            .guild_channels
-            .iter()
-            .find(|(_, channels)| channels.contains_key(&channel.to_string()))
-            .and_then(|(guild, _)| guild.parse::<u64>().ok());
-        let epoch = self.navigation.snapshot().epoch;
+        let guild = self.account.with_snapshot(|s| {
+            s.guild_channels
+                .iter()
+                .find(|(_, channels)| channels.contains_key(&channel.to_string()))
+                .and_then(|(guild, _)| guild.parse::<u64>().ok())
+        });
+        let epoch = self.navigation.epoch();
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
         rt().spawn(async move {
@@ -4884,7 +4914,7 @@ impl PaneClient {
         .map_err(|_| CoreError::Cancelled)??;
         let _barrier = self.projection_barrier.lock().unwrap();
         let lifecycle = self.lifecycle.lock().unwrap();
-        if lifecycle.closed || self.navigation.snapshot().epoch != epoch {
+        if lifecycle.closed || self.navigation.epoch() != epoch {
             return Err(CoreError::Cancelled);
         }
         let _ = self.account.apply_dispatch(
@@ -6025,7 +6055,7 @@ impl PaneClient {
     fn apply_recipient_change(&self, channel: u64, user: u64, added: bool, epoch: u32) -> bool {
         let _barrier = self.projection_barrier.lock().unwrap();
         let lifecycle = self.lifecycle.lock().unwrap();
-        if lifecycle.closed || self.navigation.snapshot().epoch != epoch {
+        if lifecycle.closed || self.navigation.epoch() != epoch {
             return false;
         }
         let mut payload = serde_json::json!({
@@ -7606,6 +7636,28 @@ fn narrow_event_fully_represented(kind: &str, changes: &[pc_store::Change]) -> b
         _ => false,
     }
 }
+/// READY_SUPPLEMENTAL carries presences (reported as all users changed), lazy private
+/// channels (PrivateChannelsChanged) and voice states. No narrow change names voice
+/// states, so only a supplement without any keeps the broad refresh away.
+fn ready_supplemental_represented(v: &serde_json::Value, changes: &[pc_store::Change]) -> bool {
+    let has_voice = |v: &serde_json::Value| {
+        v.get("voice_states")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|a| !a.is_empty())
+    };
+    let voice = has_voice(v)
+        || v.get("guilds")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|guilds| guilds.iter().any(has_voice));
+    let users = changes
+        .iter()
+        .any(|c| matches!(c, pc_store::Change::UsersChanged { all: true, .. }));
+    let private = v.get("lazy_private_channels").is_none()
+        || changes
+            .iter()
+            .any(|c| matches!(c, pc_store::Change::PrivateChannelsChanged));
+    !voice && users && private
+}
 // Classification uses the pre-mutation projection for sparse private channel events.
 fn account_delta(
     account: &pc_account::AccountState,
@@ -8042,27 +8094,28 @@ fn project_permission_overwrites(
     account: &pc_account::AccountState,
     channel: u64,
 ) -> Vec<PermissionOverwriteView> {
-    let snapshot = account.snapshot();
-    let Some(channel) = snapshot
-        .guild_channels
-        .values()
-        .find_map(|channels| channels.get(&channel.to_string()))
-    else {
-        return Vec::new();
-    };
-    channel
-        .permission_overwrites
-        .iter()
-        .flatten()
-        .filter_map(|overwrite| {
-            Some(PermissionOverwriteView {
-                target: overwrite.id.parse().ok()?,
-                kind: overwrite.kind,
-                allow: overwrite.allow.clone(),
-                deny: overwrite.deny.clone(),
+    account.with_snapshot(|snapshot| {
+        let Some(channel) = snapshot
+            .guild_channels
+            .values()
+            .find_map(|channels| channels.get(&channel.to_string()))
+        else {
+            return Vec::new();
+        };
+        channel
+            .permission_overwrites
+            .iter()
+            .flatten()
+            .filter_map(|overwrite| {
+                Some(PermissionOverwriteView {
+                    target: overwrite.id.parse().ok()?,
+                    kind: overwrite.kind,
+                    allow: overwrite.allow.clone(),
+                    deny: overwrite.deny.clone(),
+                })
             })
-        })
-        .collect()
+            .collect()
+    })
 }
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct GuildChannelListing {
@@ -8385,6 +8438,83 @@ pub struct UserNoteView {
     pub user_id: u64,
     pub note: String,
 }
+fn project_notes(snapshot: &pc_account::AccountSnapshot) -> Vec<UserNoteView> {
+    let mut notes: Vec<UserNoteView> = snapshot
+        .notes
+        .iter()
+        .filter_map(|(id, note)| {
+            Some(UserNoteView {
+                user_id: id.parse().ok()?,
+                note: note.clone(),
+            })
+        })
+        .collect();
+    notes.sort_by_key(|n| n.user_id);
+    notes
+}
+/// One guild channel as the quick switcher lists it.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct QuickSwitcherChannelView {
+    pub guild_id: u64,
+    pub channel_id: u64,
+    pub name: Option<String>,
+    /// Raw Discord channel type.
+    pub kind: Option<u64>,
+    pub parent_id: Option<u64>,
+    pub topic: Option<String>,
+    pub position: Option<i64>,
+    /// VIEW_CHANNEL for the signed-in account; `Unknown` while the projection is incomplete.
+    pub visibility: ChannelVisibility,
+}
+fn project_quick_switcher(s: &pc_account::AccountSnapshot) -> Vec<QuickSwitcherChannelView> {
+    let mut out = Vec::new();
+    // Guild positions first, then any guild they do not name, in id order.
+    let mut guilds: Vec<&str> = s
+        .guild_positions
+        .iter()
+        .map(String::as_str)
+        .filter(|id| s.guilds.contains_key(*id))
+        .collect();
+    let named: std::collections::HashSet<&str> = guilds.iter().copied().collect();
+    guilds.extend(
+        s.guilds
+            .keys()
+            .map(String::as_str)
+            .filter(|id| !named.contains(id)),
+    );
+    for guild in guilds {
+        let Ok(guild_id) = guild.parse::<u64>() else {
+            continue;
+        };
+        let Some(channels) = s.guild_channels(guild) else {
+            continue;
+        };
+        let visibility: std::collections::HashMap<String, pc_account::permissions::Visibility> = s
+            .guild_channel_visibilities(guild)
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        out.extend(channels.into_iter().filter_map(|c| {
+            Some(QuickSwitcherChannelView {
+                guild_id,
+                channel_id: c.id.parse().ok()?,
+                visibility: match visibility.get(&c.id) {
+                    Some(pc_account::permissions::Visibility::Allowed) => {
+                        ChannelVisibility::Allowed
+                    }
+                    Some(pc_account::permissions::Visibility::Denied) => ChannelVisibility::Denied,
+                    _ => ChannelVisibility::Unknown,
+                },
+                name: c.name,
+                kind: c.kind,
+                parent_id: c.parent_id.and_then(|id| id.parse().ok()),
+                topic: c.topic,
+                position: c.position,
+            })
+        }));
+    }
+    out
+}
 /// The account preferences the client can change. A field is `None` until the gateway
 /// reports it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
@@ -8560,16 +8690,7 @@ fn project_account(snapshot: &pc_account::AccountSnapshot) -> AccountProjection 
         private_channels,
         application_ids: snapshot.application_ids(),
         settings: project_user_settings(snapshot.user_settings()),
-        notes: snapshot
-            .notes
-            .iter()
-            .filter_map(|(id, note)| {
-                Some(UserNoteView {
-                    user_id: id.parse().ok()?,
-                    note: note.clone(),
-                })
-            })
-            .collect(),
+        notes: project_notes(snapshot),
     }
 }
 
@@ -17559,6 +17680,20 @@ mod narrow_compatibility_tests {
             assert!(!narrow_event_fully_represented(kind, &private));
         }
     }
+
+    #[test]
+    fn ready_supplemental_without_voice_states_is_narrow() {
+        let account = pc_account::AccountState::default();
+        account
+            .apply_ready(serde_json::json!({"user":{"id":"1"}}))
+            .unwrap();
+        let plain = serde_json::json!({"merged_presences":{"friends":[]},"lazy_private_channels":[{"id":"9","type":1}],"guilds":[{"id":"2","voice_states":[]}]});
+        let changes = account_delta(&account, "READY_SUPPLEMENTAL", &plain);
+        assert!(ready_supplemental_represented(&plain, &changes));
+        let voice = serde_json::json!({"guilds":[{"id":"2","voice_states":[{"user_id":"3","channel_id":"4"}]}]});
+        let changes = account_delta(&account, "READY_SUPPLEMENTAL", &voice);
+        assert!(!ready_supplemental_represented(&voice, &changes));
+    }
 }
 
 #[cfg(test)]
@@ -17610,6 +17745,73 @@ mod bulk_delete_bridge_tests {
             "fixture-token".into(),
         )));
         client
+    }
+
+    fn offline_client() -> Arc<PaneClient> {
+        client_with(Arc::new(DeleteHttp {
+            requests: Mutex::new(Vec::new()),
+        }))
+    }
+
+    #[tokio::test]
+    async fn clearing_the_member_list_does_not_invalidate_the_account() {
+        let client = offline_client();
+        client.select_member_list(2, 3);
+        assert_eq!(
+            client.hub.next().await.unwrap().changes,
+            vec![pc_store::Change::MemberListChanged { guild: 2 }]
+        );
+        client.clear_member_list();
+        client.hub.push(pc_store::Change::CallsChanged);
+        assert_eq!(
+            client.hub.next().await.unwrap().changes,
+            vec![pc_store::Change::CallsChanged]
+        );
+    }
+
+    #[test]
+    fn lightweight_getters_read_without_projecting_the_account() {
+        let client = offline_client();
+        assert_eq!(client.current_user_id(), None);
+        client
+            .account
+            .apply_ready(serde_json::json!({
+                "user":{"id":"1"},
+                "notes":{"7":"seven","3":"three"},
+                "guild_folders":[],
+                "guilds":[
+                    {"id":"20","channels":[{"id":"201","type":0,"name":"b","position":1},{"id":"200","type":4,"name":"cat","position":0}]},
+                    {"id":"10","channels":[{"id":"101","type":0,"name":"a","topic":"t","parent_id":"100"}]}
+                ]
+            }))
+            .unwrap();
+        assert_eq!(client.current_user_id(), Some(1));
+        assert_eq!(
+            client.projected_user_notes(),
+            vec![
+                UserNoteView {
+                    user_id: 3,
+                    note: "three".into()
+                },
+                UserNoteView {
+                    user_id: 7,
+                    note: "seven".into()
+                },
+            ]
+        );
+        assert_eq!(
+            client.projected_user_notes(),
+            client.account_projection().notes
+        );
+        let channels = client.quick_switcher_channels();
+        let ids: Vec<(u64, u64)> = channels
+            .iter()
+            .map(|c| (c.guild_id, c.channel_id))
+            .collect();
+        assert_eq!(ids, [(10, 101), (20, 200), (20, 201)]);
+        assert_eq!(channels[0].topic.as_deref(), Some("t"));
+        assert_eq!(channels[0].parent_id, Some(100));
+        assert_eq!(client.channel_read_states(vec![101, 999]).unwrap().len(), 2);
     }
 
     #[tokio::test]

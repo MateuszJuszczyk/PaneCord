@@ -7,7 +7,8 @@ import Foundation
         func current() -> Bool { !Task.isCancelled && model.navigationIntent == intent }
         guard current() else { return .superseded }
         let scope: SidebarScope = entry.guildID.map { .guild($0) } ?? .home
-        if model.scope != scope { await model.select(scope: scope, intent: intent) }
+        // Cross-guild jumps go straight to the entry instead of opening #general first.
+        if model.scope != scope { await model.select(scope: scope, preferredChannel: entry.id, intent: intent) }
         guard current(), model.scope == scope else { return .superseded }
         let available: Bool
         if let guild = entry.guildID {
@@ -25,7 +26,7 @@ import Foundation
             available = model.privateChannels.contains { $0.id == entry.id }
         }
         guard available else { return .unavailable }
-        await model.select(channel: entry.id, intent: intent)
+        if model.selectedChannelID != entry.id { await model.select(channel: entry.id, intent: intent) }
         guard current(), model.scope == scope, model.selectedChannelID == entry.id else { return .superseded }
         return .opened
     }

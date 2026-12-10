@@ -897,7 +897,8 @@ impl Decoder {
             WsFrame::Text(text) => text.into_bytes(),
             WsFrame::Binary(data) => {
                 let mut input = InBuffer::around(&data);
-                let mut bytes = Vec::new();
+                // Compressed READY frames inflate several times; reserve up front.
+                let mut bytes = Vec::with_capacity(data.len().saturating_mul(4).min(MAX_PAYLOAD));
                 loop {
                     let before = input.pos();
                     let mut chunk = [0; 65536];

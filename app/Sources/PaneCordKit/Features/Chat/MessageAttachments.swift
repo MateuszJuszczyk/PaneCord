@@ -124,7 +124,26 @@ private struct VisualAttachment: View {
     }
 }
 
+/// Poll expiry timestamps, parsed by formatters built once rather than per render.
+enum PollExpiry {
+    nonisolated(unsafe) private static let plain = ISO8601DateFormatter()
+    nonisolated(unsafe) private static let fractional: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+    static func date(from string: String) -> Date? {
+        plain.date(from: string) ?? fractional.date(from: string)
+    }
+}
+
 struct FileCard: View {
+    nonisolated(unsafe) static let sizeFormatter: ByteCountFormatter = {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        return formatter
+    }()
+
     var attachment: Attachment
 
     private var downloadURL: URL? { attachment.url ?? attachment.proxyURL }
@@ -137,7 +156,7 @@ struct FileCard: View {
                 .frame(width: 32)
             VStack(alignment: .leading, spacing: 2) {
                 Text(attachment.filename).font(.system(size: 13.5, weight: .medium)).lineLimit(1).truncationMode(.middle)
-                Text(ByteCountFormatter.string(fromByteCount: Int64(attachment.size), countStyle: .file))
+                Text(FileCard.sizeFormatter.string(fromByteCount: Int64(attachment.size)))
                     .font(.system(size: 11.5)).foregroundStyle(.secondary).monospacedDigit()
             }
             Spacer(minLength: 8)
@@ -760,9 +779,7 @@ struct PollView: View {
     private var ended: Bool {
         if poll.results?.isFinalized == true { return true }
         guard let expiry = poll.expiry else { return false }
-        let formatter = ISO8601DateFormatter()
-        let date = formatter.date(from: expiry) ?? { formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return formatter.date(from: expiry) }()
-        return date.map { $0 <= Date() } == true
+        return PollExpiry.date(from: expiry).map { $0 <= Date() } == true
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {

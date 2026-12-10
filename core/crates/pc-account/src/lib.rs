@@ -740,7 +740,6 @@ pub struct Member {
     pub user_id: String,
     pub nick: Option<String>,
     pub avatar: Option<String>,
-    pub roles: Vec<String>,
     /// Server mute and deafen; None when the member payload omits them.
     pub mute: Option<bool>,
     pub deaf: Option<bool>,
@@ -1090,8 +1089,6 @@ pub struct AccountSnapshot {
     /// event that names other members; the per-channel `member` object names the account
     /// alone.
     pub thread_rosters: BTreeMap<String, ThreadRoster>,
-    // Retained verbatim for forward compatibility; no settings write-back is performed.
-    pub settings_payloads: Vec<Vec<u8>>,
 }
 impl AccountSnapshot {
     /// Clones only this guild's known channels. None means the guild is not current.
@@ -1105,18 +1102,16 @@ impl AccountSnapshot {
             .into_iter()
             .flat_map(|channels| channels.values().cloned())
             .collect();
-        channels.sort_by(|a, b| {
-            a.position
-                .is_none()
-                .cmp(&b.position.is_none())
-                .then_with(|| a.position.cmp(&b.position))
-                .then_with(|| match (a.id.parse::<u64>(), b.id.parse::<u64>()) {
-                    (Ok(a), Ok(b)) => a.cmp(&b),
-                    (Ok(_), Err(_)) => std::cmp::Ordering::Less,
-                    (Err(_), Ok(_)) => std::cmp::Ordering::Greater,
-                    (Err(_), Err(_)) => a.id.cmp(&b.id),
-                })
-                .then_with(|| a.id.cmp(&b.id))
+        // Numeric ids sort before text ids; keys are parsed once per channel.
+        channels.sort_by_cached_key(|c| {
+            let numeric = c.id.parse::<u64>().ok();
+            (
+                c.position.is_none(),
+                c.position,
+                numeric.is_none(),
+                numeric,
+                c.id.clone(),
+            )
         });
         Some(channels)
     }
@@ -1567,15 +1562,18 @@ fn member(s: &mut AccountSnapshot, guild: &str, v: &Value) -> Option<String> {
     if let Some(u) = v.get("user") {
         user(s, u);
     }
-    let m = s
-        .members
-        .entry(guild.to_owned())
-        .or_default()
-        .entry(id.clone())
-        .or_insert_with(|| Member {
-            user_id: id.clone(),
-            ..Default::default()
-        });
+    let members = s.members.entry(guild.to_owned()).or_default();
+    if !members.contains_key(&id) && members.len() >= MAX_GUILD_MEMBERS {
+        // The user stays known; only the member projection is capped.
+        if let Some(p) = v.get("presence") {
+            presence(s, p);
+        }
+        return Some(id);
+    }
+    let m = members.entry(id.clone()).or_insert_with(|| Member {
+        user_id: id.clone(),
+        ..Default::default()
+    });
     assign(&mut m.nick, v, "nick");
     assign(&mut m.avatar, v, "avatar");
     optional(&mut m.mute, v, "mute", Value::as_bool);
@@ -1584,9 +1582,6 @@ fn member(s: &mut AccountSnapshot, guild: &str, v: &Value) -> Option<String> {
         m.role_ids = value
             .as_array()
             .and_then(|a| a.iter().map(string).collect());
-        if let Some(ids) = &m.role_ids {
-            m.roles = ids.clone();
-        }
     }
     if let Some(p) = v.get("presence") {
         presence(s, p);
@@ -2247,12 +2242,47 @@ fn guild_channel_lists(s: &mut AccountSnapshot, guild_id: &str, v: &Value) {
 fn channel(s: &mut AccountSnapshot, v: &Value) {
     let Some(id) = field(v, "id") else { return };
     let pos = s.private_channels.iter().position(|c| c.id == id);
-    let mut c = pos
+    let c = pos
         .map(|i| s.private_channels.remove(i))
         .unwrap_or_else(|| PrivateChannel {
             id,
             ..Default::default()
         });
+    let c = merge_channel(s, c, v);
+    s.private_channels.push(c);
+}
+/// Applies many private channel payloads with an id index, so a large list stays linear.
+fn channels(s: &mut AccountSnapshot, list: &[Value]) {
+    let mut out = std::mem::take(&mut s.private_channels);
+    let mut index: std::collections::HashMap<String, usize> = out
+        .iter()
+        .enumerate()
+        .map(|(i, c)| (c.id.clone(), i))
+        .collect();
+    for v in list {
+        let Some(id) = field(v, "id") else { continue };
+        match index.get(&id) {
+            Some(&i) => {
+                let c = std::mem::take(&mut out[i]);
+                out[i] = merge_channel(s, c, v);
+            }
+            None => {
+                let c = merge_channel(
+                    s,
+                    PrivateChannel {
+                        id: id.clone(),
+                        ..Default::default()
+                    },
+                    v,
+                );
+                index.insert(id, out.len());
+                out.push(c);
+            }
+        }
+    }
+    s.private_channels = out;
+}
+fn merge_channel(s: &mut AccountSnapshot, mut c: PrivateChannel, v: &Value) -> PrivateChannel {
     assign(&mut c.name, v, "name");
     assign(&mut c.last_message_id, v, "last_message_id");
     if let Some(k) = v.get("type").and_then(Value::as_u64) {
@@ -2286,18 +2316,48 @@ fn channel(s: &mut AccountSnapshot, v: &Value) {
     if let Some(rs) = v.get("recipient_ids").and_then(Value::as_array) {
         c.recipient_ids = rs.iter().filter_map(string).collect();
     }
-    s.private_channels.push(c);
+    c
+}
+/// Drops users no longer referenced by the account, a remaining guild member, a private
+/// channel, a relationship, a note, a presence-bearing voice state or a thread roster.
+fn prune_users(s: &mut AccountSnapshot) {
+    let mut keep: BTreeSet<&str> = BTreeSet::new();
+    if let Some(id) = s.current_user_id.as_deref() {
+        keep.insert(id);
+    }
+    for members in s.members.values() {
+        keep.extend(members.keys().map(String::as_str));
+    }
+    for c in &s.private_channels {
+        keep.extend(c.recipient_ids.iter().map(String::as_str));
+    }
+    for r in s.relationships.values() {
+        keep.insert(r.user_id.as_str());
+    }
+    keep.extend(s.notes.keys().map(String::as_str));
+    keep.extend(s.voice_states.keys().map(String::as_str));
+    for roster in s.thread_rosters.values() {
+        keep.extend(roster.members.iter().filter_map(|m| m.user_id.as_deref()));
+    }
+    if let Some(list) = &s.selected_member_list {
+        keep.extend(list.items.values().filter_map(|item| match item {
+            MemberListItem::Member(id) => Some(id.as_str()),
+            MemberListItem::Group { .. } => None,
+        }));
+    }
+    let keep: BTreeSet<String> = keep.into_iter().map(str::to_owned).collect();
+    s.users.retain(|id, _| keep.contains(id));
 }
 fn sort(s: &mut AccountSnapshot) {
-    s.private_channels.sort_by(|a, b| {
-        let key = |c: &PrivateChannel| {
-            c.last_message_id
-                .as_deref()
-                .and_then(|x| x.parse::<u64>().ok())
-                .or_else(|| c.id.parse().ok())
-                .unwrap_or(0)
-        };
-        key(b).cmp(&key(a)).then_with(|| a.id.cmp(&b.id))
+    // Newest activity first, then id. Keys are parsed once per channel, not per comparison.
+    s.private_channels.sort_by_cached_key(|c| {
+        let key = c
+            .last_message_id
+            .as_deref()
+            .and_then(|x| x.parse::<u64>().ok())
+            .or_else(|| c.id.parse().ok())
+            .unwrap_or(0);
+        (std::cmp::Reverse(key), c.id.clone())
     });
 }
 fn aggregate_session(v: &Value) -> Option<&Value> {
@@ -2335,10 +2395,6 @@ fn settings(s: &mut AccountSnapshot, v: &Value, full: bool) -> Result<(), String
         // Partial dispatches can omit the entire status section.
         if full && !bytes.is_empty() {
             s.user_settings.show_current_game.get_or_insert(true);
-        }
-        s.settings_payloads.push(bytes);
-        if s.settings_payloads.len() > 32 {
-            s.settings_payloads.remove(0);
         }
         if let Some(settings) = decoded.status
             && let Some(id) = s.current_user_id.clone()
@@ -2630,9 +2686,7 @@ impl AccountState {
             }
         }
         if let Some(a) = v.get("private_channels").and_then(Value::as_array) {
-            for c in a {
-                channel(&mut s, c);
-            }
+            channels(&mut s, a);
         }
         if let Some(p) = v.get("presences") {
             presences(&mut s, p);
@@ -2690,6 +2744,8 @@ impl AccountState {
     /// clone every dispatch before projecting it.
     pub fn apply_dispatch_ref(&self, name: &str, v: &Value) -> Result<(), String> {
         let mut s = self.inner.write().map_err(|e| e.to_string())?;
+        // Only events that add or reorder private channels pay for a re-sort.
+        let mut resort = false;
         match name {
             "READY" => {
                 drop(s);
@@ -2713,9 +2769,8 @@ impl AccountState {
                     project_voice_states(&mut s, None, vs);
                 }
                 if let Some(a) = v.get("lazy_private_channels").and_then(Value::as_array) {
-                    for c in a {
-                        channel(&mut s, c);
-                    }
+                    channels(&mut s, a);
+                    resort = true;
                 }
             }
             "PRESENCE_UPDATE" => presence(&mut s, v),
@@ -2754,6 +2809,7 @@ impl AccountState {
                     && let Some(c) = s.private_channels.iter_mut().find(|c| c.id == channel)
                 {
                     c.last_message_id = field(v, "id");
+                    resort = true;
                 }
                 if let (Some(guild), Some(channel), Some(message)) =
                     (field(v, "guild_id"), field(v, "channel_id"), field(v, "id"))
@@ -2819,9 +2875,11 @@ impl AccountState {
                     if let Some(channels) = s.guild_channels.remove(&id) {
                         for channel_id in channels.keys() {
                             s.read_states.remove(channel_id);
+                            s.thread_rosters.remove(channel_id);
                         }
                     }
                     s.channel_lists_received.remove(&id);
+                    prune_users(&mut s);
                 }
             }
 
@@ -2900,6 +2958,7 @@ impl AccountState {
                         || matches!(v.get("type").and_then(Value::as_u64), Some(1 | 3)))
                 {
                     channel(&mut s, v);
+                    resort = true;
                 }
             }
             "CHANNEL_RECIPIENT_ADD" | "CHANNEL_RECIPIENT_REMOVE" => {
@@ -2930,6 +2989,7 @@ impl AccountState {
             "CHANNEL_DELETE" | "THREAD_DELETE" => {
                 if let Some(id) = field(v, "id") {
                     s.read_states.remove(&id);
+                    s.thread_rosters.remove(&id);
                     s.private_channels.retain(|c| c.id != id);
                     for channels in s.guild_channels.values_mut() {
                         channels.remove(&id);
@@ -2938,7 +2998,9 @@ impl AccountState {
             }
             _ => {}
         }
-        sort(&mut s);
+        if resort {
+            sort(&mut s);
+        }
         Ok(())
     }
     /// Clone relationships and their known user profiles, including presence, under one lock.
@@ -4049,7 +4111,6 @@ mod fidelity_tests {
             .unwrap();
         let snapshot = state.snapshot();
         assert_eq!(snapshot.guild_folders[0].guild_ids, ["42"]);
-        assert_eq!(snapshot.settings_payloads[0], wire);
     }
 
     /// The custom status pair as the app reads it: text from `state`, emoji from `name`.
@@ -6779,5 +6840,154 @@ mod privacy_settings_tests {
         assert_eq!(with(2), Some(2));
         // Level 3 has no legacy equivalent, so it is not projected rather than mislabelled.
         assert_eq!(with(3), None);
+    }
+}
+
+#[cfg(test)]
+mod perf_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn guild_delete_drops_rosters_and_unreferenced_users() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({
+                "user":{"id":"1"},
+                "guilds":[
+                    {"id":"g","channels":[{"id":"c","type":0}],"members":[{"user":{"id":"2"}},{"user":{"id":"3"}}]},
+                    {"id":"h","members":[{"user":{"id":"3"}}]}
+                ],
+                "private_channels":[{"id":"d","type":1,"recipients":[{"id":"4"}]}]
+            }))
+            .unwrap();
+        state
+            .apply_dispatch(
+                "THREAD_MEMBER_LIST_UPDATE",
+                json!({"guild_id":"g","id":"c","members":[{"user_id":"2"}]}),
+            )
+            .unwrap();
+        assert!(state.thread_roster("c").is_some());
+        state
+            .apply_dispatch("GUILD_DELETE", json!({"id":"g"}))
+            .unwrap();
+        state.with_snapshot(|s| {
+            assert!(s.thread_rosters.is_empty());
+            assert!(s.users.contains_key("1"));
+            assert!(!s.users.contains_key("2"));
+            assert!(s.users.contains_key("3"));
+            assert!(s.users.contains_key("4"));
+        });
+    }
+
+    #[test]
+    fn thread_delete_drops_its_roster() {
+        let state = AccountState::default();
+        state
+            .apply_ready(
+                json!({"user":{"id":"1"},"guilds":[{"id":"g","channels":[{"id":"t","type":11}]}]}),
+            )
+            .unwrap();
+        state
+            .apply_dispatch(
+                "THREAD_MEMBER_LIST_UPDATE",
+                json!({"guild_id":"g","id":"t","members":[{"user_id":"2"}]}),
+            )
+            .unwrap();
+        assert!(state.thread_roster("t").is_some());
+        state
+            .apply_dispatch("THREAD_DELETE", json!({"id":"t","guild_id":"g"}))
+            .unwrap();
+        assert!(state.thread_roster("t").is_none());
+    }
+
+    #[test]
+    fn ready_dedupes_private_channels_and_sorts_newest_first() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({
+                "user":{"id":"1"},
+                "private_channels":[
+                    {"id":"10","type":1,"last_message_id":"5"},
+                    {"id":"11","type":1,"last_message_id":"9"},
+                    {"id":"10","type":1,"last_message_id":"20"}
+                ]
+            }))
+            .unwrap();
+        let ids: Vec<_> = state.with_snapshot(|s| {
+            s.private_channels
+                .iter()
+                .map(|c| (c.id.clone(), c.last_message_id.clone()))
+                .collect()
+        });
+        assert_eq!(
+            ids,
+            [
+                ("10".to_owned(), Some("20".to_owned())),
+                ("11".to_owned(), Some("9".to_owned()))
+            ]
+        );
+    }
+
+    #[test]
+    fn guild_message_and_presence_leave_private_order_alone() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"user":{"id":"1"},"private_channels":[{"id":"10","type":1,"last_message_id":"5"},{"id":"11","type":1,"last_message_id":"9"}]}))
+            .unwrap();
+        // Force a non-canonical order: only private-channel events may re-sort it.
+        state.inner.write().unwrap().private_channels.reverse();
+        state
+            .apply_dispatch(
+                "PRESENCE_UPDATE",
+                json!({"user":{"id":"2"},"status":"online"}),
+            )
+            .unwrap();
+        state
+            .apply_dispatch(
+                "MESSAGE_CREATE",
+                json!({"id":"30","channel_id":"99","guild_id":"g","author":{"id":"2"}}),
+            )
+            .unwrap();
+        assert_eq!(
+            state.with_snapshot(|s| s.private_channels[0].id.clone()),
+            "10"
+        );
+        state
+            .apply_dispatch(
+                "MESSAGE_CREATE",
+                json!({"id":"31","channel_id":"11","author":{"id":"2"}}),
+            )
+            .unwrap();
+        assert_eq!(
+            state.with_snapshot(|s| s.private_channels[0].id.clone()),
+            "11"
+        );
+    }
+
+    #[test]
+    fn member_inserts_respect_the_guild_cap() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"user":{"id":"1"},"guilds":[{"id":"g"}]}))
+            .unwrap();
+        {
+            let mut s = state.inner.write().unwrap();
+            let members = s.members.entry("g".into()).or_default();
+            for i in 0..MAX_GUILD_MEMBERS {
+                members.insert(format!("m{i}"), Member::default());
+            }
+        }
+        state
+            .apply_dispatch(
+                "GUILD_MEMBER_ADD",
+                json!({"guild_id":"g","user":{"id":"new"}}),
+            )
+            .unwrap();
+        state.with_snapshot(|s| {
+            assert_eq!(s.members["g"].len(), MAX_GUILD_MEMBERS);
+            assert!(!s.members["g"].contains_key("new"));
+            assert!(s.users.contains_key("new"));
+        });
     }
 }

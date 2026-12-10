@@ -1,6 +1,7 @@
 import AppKit
 import CryptoKit
 import ImageIO
+import os
 
 /// Reservations follow decoded objects, including objects retained outside NSCache.
 final class AnimationFrameBudget: @unchecked Sendable {
@@ -23,6 +24,16 @@ final class AnimationFrameBudget: @unchecked Sendable {
         fileprivate init(budget: AnimationFrameBudget, bytes: Int) { self.budget = budget; self.bytes = bytes }
         deinit { budget.lock.withLock { budget.used -= bytes } }
     }
+}
+
+/// A Bool readable without a lock (relaxed is enough: the cache it guards is thread-safe).
+final class AtomicFlag: @unchecked Sendable {
+    private let storage = UnsafeMutablePointer<Bool>.allocate(capacity: 1)
+    private let lock = os_unfair_lock_t.allocate(capacity: 1)
+    init(_ value: Bool = false) { storage.initialize(to: value); lock.initialize(to: os_unfair_lock()) }
+    deinit { storage.deallocate(); lock.deallocate() }
+    func load() -> Bool { os_unfair_lock_lock(lock); defer { os_unfair_lock_unlock(lock) }; return storage.pointee }
+    func store(_ value: Bool) { os_unfair_lock_lock(lock); storage.pointee = value; os_unfair_lock_unlock(lock) }
 }
 
 private actor MediaDownloadSlots {
@@ -69,11 +80,31 @@ final class DecodedImage: @unchecked Sendable {
 }
 
 /// What to load: URL, longest-edge pixel budget, and whether animation should be kept.
+/// `key` and `expiry` are computed once here, so render-time cache lookups never parse URLs.
 struct MediaRequest: Hashable, Sendable {
-    var url: URL
-    var maxPixel: Int
-    var animated: Bool
-    var key: String { "\(MediaPipeline.cacheIdentity(url))|\(maxPixel)|\(animated ? 1 : 0)" }
+    let url: URL
+    /// Bucketed, so one avatar shown at several sizes shares a single decoded entry.
+    let maxPixel: Int
+    let animated: Bool
+    let key: String
+    let expiry: Date?
+
+    init(url: URL, maxPixel: Int, animated: Bool) {
+        self.url = url
+        self.maxPixel = Self.bucket(maxPixel)
+        self.animated = animated
+        key = "\(MediaPipeline.cacheIdentity(url))|\(self.maxPixel)|\(animated ? 1 : 0)"
+        expiry = MediaPipeline.expiry(url)
+    }
+
+    /// Small sizes snap up to 64/128/256/512; larger ones round up to a multiple of 128.
+    static func bucket(_ pixels: Int) -> Int {
+        for step in [64, 128, 256, 512] where pixels <= step { return step }
+        return (pixels + 127) / 128 * 128
+    }
+
+    static func == (a: Self, b: Self) -> Bool { a.key == b.key && a.url == b.url }
+    func hash(into hasher: inout Hasher) { hasher.combine(key) }
 }
 
 private final class MediaDiskCancellation: @unchecked Sendable {
@@ -146,12 +177,20 @@ final class MediaPipeline: @unchecked Sendable {
     private var signatures: [String: [URLQueryItem]] = [:]
     private var batcher = RefreshBatcher()
     private var disk: (any MediaDiskStore)?
+    private var persistentNamespace = false
     private let diskFactory: @Sendable (URL) -> any MediaDiskStore
     private let diskQueue = DispatchQueue(label: "app.panecord.media-disk", qos: .utility)
     private let diskOperation: (@Sendable (String) -> Void)?
     private let diskRoot: URL?
     private var generation = UUID()
-    private var active = false
+    private var active = false {
+        didSet { activeFlag.store(active) }
+    }
+    /// Mirror of `active` for the lock-free `cached(_:)` hot path.
+    private let activeFlag = AtomicFlag()
+    /// Pooled transport; one HTTP/2 session per proxy configuration.
+    private let transport = BoundedMediaDownload()
+    private static let signatureLimit = 1_024
     private var playbackFiles: [UUID: (url: URL, bytes: Int)] = [:]
     private let playbackLeaseLimit = 8
     private let playbackByteLimit = 256 << 20
@@ -166,20 +205,36 @@ final class MediaPipeline: @unchecked Sendable {
     func isCurrent(_ id: UUID?) -> Bool { lock.withLock { active && id == generation } }
 
     /// A fresh random namespace per validated login; no account ID or credential is persisted.
-    func beginAccount() {
+    /// With a stable, non-secret `namespace` (such as a hash of the account ID) the disk cache
+    /// survives restarts in a deterministic folder; `endAccount(clearDisk: false)` keeps it.
+    func beginAccount(namespace: String? = nil) {
         defer { postAccountEnded() }
         lock.withLock {
             endAccountLocked()
             generation = UUID()
             active = true
-            disk = diskRoot.map { diskFactory($0.appendingPathComponent(generation.uuidString)) }
+            let folder = namespace.flatMap(Self.safeNamespace).map { "account-\($0)" } ?? generation.uuidString
+            persistentNamespace = namespace.flatMap(Self.safeNamespace) != nil
+            disk = diskRoot.map { diskFactory($0.appendingPathComponent(folder)) }
         }
     }
 
-    /// Logical invalidation is complete on return; owned disk deletion is queued.
-    func endAccount() {
-        lock.withLock { endAccountLocked() }
+    /// Only plain, short folder names; anything else falls back to a random namespace.
+    private static func safeNamespace(_ name: String) -> String? {
+        guard !name.isEmpty, name.count <= 64, name.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) else { return nil }
+        return name
+    }
+
+    /// Logical invalidation is complete on return; owned disk deletion is queued. A persistent
+    /// namespace's disk cache is kept for the next launch unless `clearDisk` (logout) is true.
+    func endAccount(clearDisk: Bool = true) {
+        lock.withLock { endAccountLocked(clearDisk: clearDisk) }
         postAccountEnded()
+    }
+
+    /// Drops decoded images (the disk cache stays) when the app hides or goes to the background.
+    func trimForBackground() {
+        lock.withLock { memory.removeAllObjects() }
     }
 
     /// Posted (object: the pipeline) after a session ends, so idle consumers such as a
@@ -187,7 +242,7 @@ final class MediaPipeline: @unchecked Sendable {
     static let accountDidEnd = Notification.Name("MediaPipeline.accountDidEnd")
     private func postAccountEnded() { NotificationCenter.default.post(name: Self.accountDidEnd, object: self) }
 
-    private func endAccountLocked() {
+    private func endAccountLocked(clearDisk: Bool = true) {
         active = false
         generation = UUID()
         let files = playbackFiles.values.map(\.url)
@@ -205,13 +260,14 @@ final class MediaPipeline: @unchecked Sendable {
         let oldBatcher = batcher
         Task { await oldBatcher.cancel() }
         batcher = RefreshBatcher()
-        if let disk {
+        if let disk, clearDisk || !persistentNamespace {
             diskQueue.async { [diskOperation] in
                 diskOperation?("purge")
                 disk.purge()
             }
         }
         disk = nil
+        persistentNamespace = false
     }
 
     /// Wired by the session to `PaneClient.refreshAttachmentUrls`.
@@ -220,7 +276,7 @@ final class MediaPipeline: @unchecked Sendable {
         set { lock.withLock { refresher = newValue } }
     }
 
-    init(session injectedSession: URLSession? = nil, diskCache: Bool = true, cacheRoot: URL? = nil, downloader: (@Sendable (URL, Int) async -> Data?)? = nil, beforeCacheWrite: (@Sendable () async -> Void)? = nil, downloadLimit: Int = 4, diskOperation: (@Sendable (String) -> Void)? = nil, diskFactory: (@Sendable (URL) -> any MediaDiskStore)? = nil) {
+    init(session injectedSession: URLSession? = nil, diskCache: Bool = true, cacheRoot: URL? = nil, downloader: (@Sendable (URL, Int) async -> Data?)? = nil, beforeCacheWrite: (@Sendable () async -> Void)? = nil, downloadLimit: Int = 12, diskOperation: (@Sendable (String) -> Void)? = nil, diskFactory: (@Sendable (URL) -> any MediaDiskStore)? = nil) {
         let config = URLSessionConfiguration.ephemeral
         config.httpMaximumConnectionsPerHost = 6
         config.timeoutIntervalForRequest = 20
@@ -250,11 +306,13 @@ final class MediaPipeline: @unchecked Sendable {
     }
 
     deinit {
+        transport.invalidate()
         memoryPressure?.cancel()
+        let persistent = persistentNamespace
         let files = playbackFiles.values.map(\.url)
         diskQueue.async { files.forEach { try? FileManager.default.removeItem(at: $0) } }
         // Only this instance's currently owned namespace; never scan cache roots.
-        if let disk { diskQueue.async { disk.purge() } }
+        if let disk, !persistent { diskQueue.async { disk.purge() } }
     }
 
     /// Empties the memory cache and everything under the disk cache, including folders an
@@ -304,22 +362,21 @@ final class MediaPipeline: @unchecked Sendable {
         }
     }
 
-    private func diskWrite(_ key: String, data: Data, owner: UUID) async {
-        let cancellation = MediaDiskCancellation()
-        await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                lock.withLock {
-                    guard active, generation == owner, let disk else { continuation.resume(); return }
-                    diskQueue.async { [self] in
-                        diskOperation?("write")
-                        // Submission and purge are ordered under the lifecycle lock. If logout
-                        // races this write, its queued purge runs after the write completes.
-                        if !cancellation.isCancelled, isCurrent(owner) { disk.write(key, data) }
-                        continuation.resume()
-                    }
-                }
+    /// Queues the write. Image loads do not wait for it (the bytes go to the decoder at once);
+    /// byte consumers do, so a logout racing the write still rejects their bytes.
+    /// `waitForDiskOperations()` drains it, and a logout's purge is queued after it.
+    private func diskWrite(_ key: String, data: Data, owner: UUID, cancellation: MediaDiskCancellation? = nil,
+                           completion: (@Sendable () -> Void)? = nil) {
+        lock.withLock {
+            guard active, generation == owner, let disk else { completion?(); return }
+            diskQueue.async { [self] in
+                diskOperation?("write")
+                // Submission and purge are ordered under the lifecycle lock. If logout
+                // races this write, its queued purge runs after the write completes.
+                if cancellation?.isCancelled != true, isCurrent(owner) { disk.write(key, data) }
+                completion?()
             }
-        } onCancel: { cancellation.cancel() }
+        }
     }
 
     // MARK: URL policy
@@ -371,12 +428,12 @@ final class MediaPipeline: @unchecked Sendable {
 
     // MARK: Images
 
+    /// Lock-free: NSCache is thread-safe, and a logout empties it under the lock before any
+    /// new session can fill it again.
     func cached(_ request: MediaRequest) -> DecodedImage? {
-        lock.withLock {
-            guard active || request.url.scheme == Self.mockScheme else { return nil }
-            guard Self.expiry(request.url).map({ $0 > Date() }) ?? true else { return nil }
-            return memory.object(forKey: request.key as NSString)
-        }
+        guard activeFlag.load() || request.url.scheme == Self.mockScheme else { return nil }
+        if let expiry = request.expiry, expiry <= Date() { return nil }
+        return memory.object(forKey: request.key as NSString)
     }
 
     /// Loads, decodes and caches; concurrent requests for the same key share one load.
@@ -398,8 +455,9 @@ final class MediaPipeline: @unchecked Sendable {
             let task = Task.detached(priority: .userInitiated) { [weak self] () -> DecodedImage? in
                 guard let self else { return nil }
                 defer { self.lock.withLock { if self.inFlight[key]?.id == loadID { _ = self.inFlight.removeValue(forKey: key) } } }
-                guard let data = await self.data(for: request.url, limit: request.animated ? 24 << 20 : 12 << 20, expectedOwner: owner) else { return nil }
-                let decoded = await self.decode(data, maxPixel: request.maxPixel, animated: request.animated)
+                guard let data = await self.data(for: request.url, limit: request.animated ? 24 << 20 : 12 << 20, expectedOwner: owner, awaitWrite: false) else { return nil }
+                // Inline animations decode at most 512 px; the full-size viewer asks for more.
+                let decoded = await self.decode(data, maxPixel: request.animated && request.maxPixel <= 640 ? min(512, request.maxPixel) : request.maxPixel, animated: request.animated)
                 return self.lock.withLock {
                     guard self.generation == owner, !Task.isCancelled else { return nil }
                     if let decoded { self.memory.setObject(decoded, forKey: key as NSString, cost: decoded.cost) }
@@ -553,14 +611,14 @@ final class MediaPipeline: @unchecked Sendable {
     static let originalByteLimit = 100 << 20
     func originalData(for url: URL) async -> Data? { await data(for: url, limit: Self.originalByteLimit) }
 
-    private func data(for url: URL, limit: Int, expectedOwner: UUID? = nil) async -> Data? {
+    private func data(for url: URL, limit: Int, expectedOwner: UUID? = nil, awaitWrite: Bool = true) async -> Data? {
         if url.scheme == Self.mockScheme { return Self.mockSchemeEnabled ? MockMedia.data(for: url) : nil }
         let id = UUID()
         let owner = lock.withLock { generation }
         let task: Task<Data?, Never>? = lock.withLock {
             guard active, generation == owner, expectedOwner == nil || expectedOwner == generation, !Task.isCancelled else { return nil }
             let owner = generation
-            let task = Task.detached { [self] in await loadData(url, limit: limit, owner: owner) }
+            let task = Task.detached { [self] in await loadData(url, limit: limit, owner: owner, awaitWrite: awaitWrite) }
             byteTasks[id] = task
             return task
         }
@@ -570,7 +628,7 @@ final class MediaPipeline: @unchecked Sendable {
         return Task.isCancelled || !isCurrent(owner) ? nil : result
     }
 
-    private func loadData(_ url: URL, limit: Int, owner: UUID) async -> Data? {
+    private func loadData(_ url: URL, limit: Int, owner: UUID, awaitWrite: Bool) async -> Data? {
         guard Self.allowed(url) else { return nil }
         let identity = Self.cacheIdentity(url)
         // Never read cached bytes through an expired signature.
@@ -588,7 +646,16 @@ final class MediaPipeline: @unchecked Sendable {
         guard case .data(let data) = result, data.count <= limit else { return nil }
         await beforeCacheWrite?()
         guard isCurrent(owner), !Task.isCancelled else { return nil }
-        await diskWrite(identity, data: data, owner: owner)
+        if awaitWrite {
+            let cancellation = MediaDiskCancellation()
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { continuation in
+                    diskWrite(identity, data: data, owner: owner, cancellation: cancellation) { continuation.resume() }
+                }
+            } onCancel: { cancellation.cancel() }
+        } else {
+            diskWrite(identity, data: data, owner: owner)
+        }
         return isCurrent(owner) && !Task.isCancelled ? data : nil
     }
 
@@ -605,7 +672,7 @@ final class MediaPipeline: @unchecked Sendable {
     private func performDownload(_ url: URL, limit: Int) async -> Download {
         guard !Task.isCancelled else { return .failed }
         if let downloader { return await downloader(url, limit).map(Download.data) ?? .failed }
-        switch await BoundedMediaDownload.fetch(url, limit: limit, configuration: sessionConfiguration) {
+        switch await transport.fetch(url, limit: limit, configuration: sessionConfiguration) {
         case .data(let data): return .data(data)
         case .expired: return .expired
         case .failed: return .failed
@@ -632,7 +699,11 @@ final class MediaPipeline: @unchecked Sendable {
               let items = URLComponents(url: refreshed, resolvingAgainstBaseURL: false)?.queryItems?.filter({ ["ex", "is", "hm"].contains($0.name) }),
               !items.isEmpty else { return nil }
         guard isCurrent(owner), !Task.isCancelled else { return nil }
-        lock.withLock { if generation == owner { signatures[url.path] = items } }
+        lock.withLock {
+            guard generation == owner else { return }
+            if signatures.count >= Self.signatureLimit, signatures[url.path] == nil { signatures.removeAll(keepingCapacity: true) }
+            signatures[url.path] = items
+        }
         return Self.applying(items, to: url)
     }
 
@@ -693,6 +764,8 @@ private final class DiskCache: MediaDiskStore, @unchecked Sendable {
     private let directory: URL
     private let limit: @Sendable () -> Int
     private var writes = 0
+    private var prepared = false
+    private static let hex = Array("0123456789abcdef".utf8)
 
     init(directory: URL, limit: @escaping @Sendable () -> Int) {
         self.directory = directory
@@ -700,26 +773,37 @@ private final class DiskCache: MediaDiskStore, @unchecked Sendable {
     }
 
     private func prepare() -> Bool {
+        if prepared, FileManager.default.fileExists(atPath: directory.path) { return true }
         do {
             let root = directory.deletingLastPathComponent()
             if (try? root.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true { return false }
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            prepared = true
             return true
         } catch { return false }
     }
 
-    func purge() { try? FileManager.default.removeItem(at: directory) }
+    func purge() { prepared = false; try? FileManager.default.removeItem(at: directory) }
 
     private func file(_ key: String) -> URL {
-        let digest = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
-        return directory.appendingPathComponent(digest)
+        var chars: [UInt8] = []
+        chars.reserveCapacity(64)
+        for byte in SHA256.hash(data: Data(key.utf8)) {
+            chars.append(Self.hex[Int(byte >> 4)])
+            chars.append(Self.hex[Int(byte & 0x0f)])
+        }
+        return directory.appendingPathComponent(String(decoding: chars, as: UTF8.self))
     }
 
     func read(_ key: String) -> Data? {
         guard prepare() else { return nil }
         let url = file(key)
         guard let data = try? Data(contentsOf: url) else { return nil }
-        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
+        // LRU touch, skipped when the file was used in the last five minutes.
+        let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+        if Date().timeIntervalSince(modified) > 300 {
+            try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
+        }
         return data
     }
 

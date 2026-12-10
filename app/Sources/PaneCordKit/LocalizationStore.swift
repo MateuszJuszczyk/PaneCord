@@ -56,5 +56,6 @@ public final class LocalizationStore {
         language = next
         defaults.set(next ?? LocalizedString.followSystem,
                      forKey: LocalizedString.languageDefaultsKey)
+        LocalizedString.invalidateLanguageCache()
     }
 }

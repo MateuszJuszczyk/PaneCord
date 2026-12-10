@@ -270,22 +270,26 @@ struct AvatarView: View {
             .accessibilityLabel(user.displayName)
     }
 
-    private var avatar: some View {
-        MediaImage(url: user.avatarURL, size: size, initials: user.initials)
+    /// The cut-out for the status dot needs an offscreen compositing pass; plain avatars
+    /// (every chat row) skip it.
+    @ViewBuilder private var avatar: some View {
+        let clipped = MediaImage(url: user.avatarURL, size: size, initials: user.initials)
             .clipShape(Circle())
             .frame(width: size, height: size)
-            .mask {
+        if showsDot {
+            clipped.mask {
                 ZStack(alignment: .bottomTrailing) {
                     Rectangle()
-                    if showsDot {
-                        Circle()
-                            .frame(width: dotSize * 1.32, height: dotSize * 1.32)
-                            .offset(x: dotOffset, y: dotOffset)
-                            .blendMode(.destinationOut)
-                    }
+                    Circle()
+                        .frame(width: dotSize * 1.32, height: dotSize * 1.32)
+                        .offset(x: dotOffset, y: dotOffset)
+                        .blendMode(.destinationOut)
                 }
                 .compositingGroup()
             }
+        } else {
+            clipped
+        }
     }
 }
 

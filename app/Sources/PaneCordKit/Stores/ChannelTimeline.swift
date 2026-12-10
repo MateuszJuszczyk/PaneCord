@@ -14,7 +14,10 @@ public final class ChannelTimeline {
     public let pageSize: Int
     public let messageLimit: Int
     /// History remains available remotely, but this retained window is full.
-    public var isHistoryCapped: Bool { hasMoreOlder && messages.lazy.filter { $0.delivery == .sent }.count >= messageLimit }
+    public var isHistoryCapped: Bool { hasMoreOlder && sentCount >= messageLimit }
+    /// How many rows in `messages` are delivered, kept in step with every commit so
+    /// `isHistoryCapped` is O(1).
+    @ObservationIgnored public private(set) var sentCount = 0
     var preventsEviction: Bool { outstandingSnapshots > 0 || messages.contains { $0.delivery != .sent } }
     @ObservationIgnored var retentionDidChange: (() -> Void)?
     /// Parses a fetched page's Markdown off the main thread before it is committed.
@@ -186,7 +189,14 @@ public final class ChannelTimeline {
         var shownFromCache: Set<Snowflake> = []
         if messages.isEmpty {
             let cached = await service.cachedMessages(channel: channelID, limit: min(pageSize, messageLimit))
-            await prewarm?(cached)
+            // Only the newest rows paint first, so only they hold up the first frame; the
+            // older cached rows warm in the background.
+            let firstPaint = 25
+            await prewarm?(Array(cached.suffix(firstPaint)))
+            if cached.count > firstPaint, let prewarm {
+                let older = Array(cached.dropLast(firstPaint))
+                Task.detached(priority: .utility) { await prewarm(older) }
+            }
             if ticket == generation, messages.isEmpty, !cached.isEmpty {
                 shownFromCache = Set(cached.map(\.id))
                 commit(cached, change: .reload)
@@ -201,10 +211,15 @@ public final class ChannelTimeline {
             hasMoreOlder = page.count == min(pageSize, messageLimit)
             // Cached rows the gateway has not touched since give way to the live page, so a
             // row deleted while away does not survive and no gap is left below the page.
+            let shown = messages
             if !shownFromCache.isEmpty {
                 messages = messages.filter { !shownFromCache.contains($0.id) || baseline[$0.id] != $0 }
             }
-            commit(merge(page: page, baseline: baseline), change: .reload)
+            let merged = merge(page: page, baseline: baseline)
+            // The live page matched what the cache already painted: keep the rows on screen
+            // rather than reloading the table for nothing.
+            if !shown.isEmpty, merged == shown { messages = shown; return }
+            commit(merged, change: .reload)
         } catch {
             if ticket == generation { lastError = ServiceErrorMessage.text(error) }
         }
@@ -256,9 +271,15 @@ public final class ChannelTimeline {
                 guard message.delivery != .sent || baseline[message.id] != message else { return false }
                 return !restrictToLatest || message.delivery != .sent || (lower.map { message.id >= $0 } ?? false)
             }
+            let shown = messages
             if !reconcile || gap || restrictToLatest { messages = changed }
             hasMoreOlder = page.count == min(pageSize, messageLimit)
-            commit(merge(page: page, baseline: baseline), change: reconcile ? .update : .reload)
+            let merged = merge(page: page, baseline: baseline)
+            if merged == shown, isLoaded {
+                messages = shown
+            } else {
+                commit(merged, change: reconcile ? .update : .reload)
+            }
             isLoaded = true
             if restrictToLatest { contextTarget = nil; contextMutations.removeAll() }
         } catch { if ticket == generation { lastError = ServiceErrorMessage.text(error) } }
@@ -354,7 +375,7 @@ public final class ChannelTimeline {
     public func loadOlder() async {
         guard !isLoadingContext, !isRetired, isLoaded, !isHistoryCapped, hasMoreOlder, !isLoadingOlder, let oldest = messages.first(where: { $0.delivery == .sent }) else { return }
         let ticket = generation
-        let requestLimit = min(pageSize, messageLimit - messages.filter { $0.delivery == .sent }.count)
+        let requestLimit = min(pageSize, messageLimit - sentCount)
         isLoadingOlder = true
         beginSnapshot()
         defer { if ticket == generation { isLoadingOlder = false }; endSnapshot() }
@@ -376,7 +397,7 @@ public final class ChannelTimeline {
     public func loadNewer() async {
         guard !isRetired, isLoaded, !isLoadingNewer, let newest = messages.last(where: { $0.delivery == .sent }) else { return }
         let ticket = generation
-        let requestLimit = min(pageSize, messageLimit - messages.filter { $0.delivery == .sent }.count)
+        let requestLimit = min(pageSize, messageLimit - sentCount)
         guard requestLimit > 0 else { return }
         isLoadingNewer = true
         beginSnapshot()
@@ -523,7 +544,7 @@ public final class ChannelTimeline {
         lastError = nil
         beginSnapshot()
         defer { endSnapshot() }
-        for message in failed { remove(id: message.id) }
+        if !failed.isEmpty { apply(failed.map { .remove($0.id) }) }
         guard !sent.isEmpty else { return failed.count }
         guard sent.count <= 100 else {
             lastError = LocalizedString.string("chat.bulkDelete.tooMany", 100)
@@ -535,7 +556,7 @@ public final class ChannelTimeline {
             } else {
                 _ = try await service.bulkDeleteMessages(channel: channelID, ids: sent.map(\.id))
             }
-            for message in sent { remove(id: message.id) }
+            apply(sent.map { .remove($0.id) })
             return failed.count + sent.count
         } catch {
             lastError = ServiceErrorMessage.text(error)
@@ -674,6 +695,7 @@ public final class ChannelTimeline {
                 return
             }
         }
+        if appendLiveTail(operations) { return }
         var slots: [Message?] = messages.map { $0 }
         var ranks = Array(messages.indices)
         var ids = Dictionary<Snowflake, [Int]>(minimumCapacity: messages.count)
@@ -768,6 +790,43 @@ public final class ChannelTimeline {
             }
         }
         commit(indices.map { slots[$0]! }, change: change)
+    }
+
+    /// Live tail append: brand-new delivered messages, strictly newer than everything held,
+    /// that fit under the cap. Appends rows in O(|operations|) and produces exactly what the
+    /// general reducer followed by a full rebuild would. Returns false when it does not apply.
+    private func appendLiveTail(_ operations: [Mutation]) -> Bool {
+        guard let indexMap = idIndex, !isLoadingContext, contextTarget == nil,
+              deletedDuringSnapshots.isEmpty, messageItemIndex.count == messages.count,
+              messages.count + operations.count <= messageLimit else { return false }
+        var lastID = messages.last?.id
+        for operation in operations {
+            guard case .upsert(let message) = operation, message.nonce == nil,
+                  message.delivery == .sent, indexMap[message.id] == nil else { return false }
+            if let lastID, message.id <= lastID { return false }
+            lastID = message.id
+        }
+        let trace = PerformanceTrace.begin(.timelineCommit)
+        defer { PerformanceTrace.end(.timelineCommit, trace) }
+        var nextMessages = messages
+        var nextItems = items
+        var nextIndex = indexMap
+        nextMessages.reserveCapacity(messages.count + operations.count)
+        for operation in operations {
+            guard case .upsert(let message) = operation else { continue }
+            Timeline.append(message, after: nextMessages.last, to: &nextItems, calendar: calendar)
+            nextIndex[message.id] = nextMessages.count
+            messageItemIndex.append(nextItems.count - 1)
+            nextMessages.append(message)
+        }
+        messages = nextMessages
+        items = nextItems
+        idIndex = nextIndex
+        sentCount += operations.count
+        lastChange = .append(fromMe: false)
+        revision += 1
+        retentionDidChange?()
+        return true
     }
 
     /// Single-message entry points share the ordered batch reducer.
@@ -946,6 +1005,7 @@ public final class ChannelTimeline {
         if messages.count < newMessages.count { hasMoreOlder = true }
         items = Timeline.build(messages, calendar: calendar)
         rebuildFastIndexes()
+        sentCount = messages.reduce(0) { $0 + ($1.delivery == .sent ? 1 : 0) }
         lastChange = messages.count == newMessages.count ? change : .reload
         revision += 1
         retentionDidChange?()

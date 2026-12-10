@@ -15,7 +15,7 @@ pub(crate) enum DiskOp {
     /// READY is serialized on the writer thread, after the projection has used it.
     Ready {
         account: serde_json::Value,
-        navigation: String,
+        navigation: Box<pc_store::NavigationSnapshot>,
     },
     /// Clears the cache after everything queued before it; `done` fires afterwards.
     Clear { done: mpsc::Sender<()> },
@@ -90,7 +90,9 @@ fn apply(cache: &pc_cache::CacheStore, op: DiskOp) {
             if let Ok(json) = serde_json::to_string(&account) {
                 let _ = cache.put_snapshot("account", &json);
             }
-            let _ = cache.put_snapshot("navigation", &navigation);
+            if let Ok(json) = serde_json::to_string(&navigation) {
+                let _ = cache.put_snapshot("navigation", &json);
+            }
         }
         DiskOp::Clear { done } => {
             let _ = cache.clear();

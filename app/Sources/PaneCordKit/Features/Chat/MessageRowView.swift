@@ -245,6 +245,13 @@ enum MessageAnnouncement {
     /// Rows ask for this on every body pass, so the parse is kept out of the scroll path.
     private static var bodyCache: [BodyKey: String] = [:]
 
+    /// Drops the spoken timestamp and body caches, for logout and memory pressure.
+    static func clearCaches() {
+        timestampCache.removeAll()
+        cachedDayAnchor = nil
+        bodyCache.removeAll()
+    }
+
     static func replyText(_ reply: ReplyPreview, names: [Snowflake: String] = [:]) -> String {
         let author = names[reply.author.id] ?? reply.author.displayName
         switch reply.state {
@@ -292,7 +299,6 @@ struct MessageRowView: View {
     /// True when mounted inside the offscreen height sizer: skips interactive modifiers,
     /// hover/context menus, profile popovers, and VoiceOver text synthesis without changing layout.
     var isMeasuring: Bool = false
-    @State private var localSpoilers = SpoilerRevealState()
 
     var body: some View {
         Group {
@@ -309,7 +315,7 @@ struct MessageRowView: View {
                     let rows = components.isEmpty ? MessageComponents.from(message.components) : components
                     let row = MessageRow(message: message, groupStart: groupStart, context: context, actions: actions,
                                          components: rows, selectOptions: selectOptions, isMeasuring: isMeasuring)
-                        .environment(\.spoilerContext, SpoilerContext(state: actions?.spoilers ?? localSpoilers,
+                        .environment(\.spoilerContext, SpoilerContext(state: actions?.spoilers ?? SpoilerRevealState.fallback,
                             message: .init(channelID: message.channelID, messageID: message.id)))
                     if isMeasuring {
                         row
@@ -342,7 +348,38 @@ private struct DaySeparator: View {
         let calendar = Calendar.current
         if calendar.isDateInToday(date) { return LocalizedString.string("chat.row.today") }
         if calendar.isDateInYesterday(date) { return LocalizedString.string("chat.row.yesterday") }
-        return date.formatted(.dateTime.weekday(.wide).month(.wide).day().year())
+        return RowTimeFormat.dayLabel(date)
+    }
+}
+
+/// Memoized row date strings. Rows are rebuilt on every scroll, and `Date.formatted` is not
+/// free, so each minute (hover time) and day (separator) is formatted once.
+@MainActor enum RowTimeFormat {
+    private static var times: [Int: String] = [:]
+    private static var days: [Int: String] = [:]
+    private static let limit = 2_048
+
+    static func shortTime(_ date: Date) -> String {
+        let bucket = Int((date.timeIntervalSinceReferenceDate / 60).rounded(.down))
+        if let hit = times[bucket] { return hit }
+        let value = date.formatted(date: .omitted, time: .shortened)
+        if times.count >= limit { times.removeAll(keepingCapacity: true) }
+        times[bucket] = value
+        return value
+    }
+
+    static func dayLabel(_ date: Date) -> String {
+        let key = Int(date.timeIntervalSinceReferenceDate.rounded(.down))
+        if let hit = days[key] { return hit }
+        let value = date.formatted(.dateTime.weekday(.wide).month(.wide).day().year())
+        if days.count >= limit { days.removeAll(keepingCapacity: true) }
+        days[key] = value
+        return value
+    }
+
+    static func clear() {
+        times.removeAll()
+        days.removeAll()
     }
 }
 
@@ -364,8 +401,10 @@ private struct MessageRow: View {
         context.roleColors[message.author.id].map { Color.roleColor($0, for: colorScheme) } ?? .primary
     }
 
-    var body: some View {
-        let content = VStack(alignment: .leading, spacing: 4) {
+    /// The row's stack, built once per render. The measuring host gets no interactive
+    /// modifiers and no actions, which leaves layout unchanged.
+    private var stack: some View {
+        VStack(alignment: .leading, spacing: 4) {
             if groupStart, let reply = message.reply {
                 ReplyLine(reply: reply, context: context, avatar: metrics.avatar)
                     .accessibilityHidden(true)
@@ -393,38 +432,18 @@ private struct MessageRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(.leading, LayoutMetrics.columnInset)
-        .padding(.trailing, 24)
-        .padding(.top, groupStart ? metrics.groupSpacing / 2 : metrics.rowVertical)
-        .padding(.bottom, metrics.rowVertical)
-        .padding(.top, groupStart ? metrics.groupSpacing / 2 : 0)
+    }
 
+    var body: some View {
         if isMeasuring {
-            content
+            stack
+                .padding(.leading, LayoutMetrics.columnInset)
+                .padding(.trailing, 24)
+                .padding(.top, groupStart ? metrics.groupSpacing / 2 : metrics.rowVertical)
+                .padding(.bottom, metrics.rowVertical)
+                .padding(.top, groupStart ? metrics.groupSpacing / 2 : 0)
         } else {
-            VStack(alignment: .leading, spacing: 4) {
-                if groupStart, let reply = message.reply {
-                    ReplyLine(reply: reply, context: context, avatar: metrics.avatar)
-                        .accessibilityHidden(true)
-                }
-                HStack(alignment: .top, spacing: 12) {
-                    gutter
-                    VStack(alignment: .leading, spacing: 4) {
-                        if groupStart { header.accessibilityHidden(true) }
-                        MessageBody(message: message, context: context, actions: actions, components: components,
-                                    selectOptions: selectOptions)
-                            .environment(\.openMentionProfile, { id in
-                                if actions?.loadProfile != nil { mentionedUser = MentionProfileTarget(id: id) }
-                            })
-                            .popover(item: $mentionedUser) { target in
-                                if let actions {
-                                    MentionProfilePopover(id: target.id, actions: actions, developerMode: context.developerMode, canMessage: target.id != context.meID)
-                                }
-                            }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
+            stack
             .padding(.leading, LayoutMetrics.columnInset)
             .padding(.trailing, 24)
             .padding(.top, groupStart ? metrics.groupSpacing / 2 : metrics.rowVertical)
@@ -540,7 +559,9 @@ private struct MessageRow: View {
             }
             .popover(item: $inlineEmoji) { EmojiDetailsCard(emoji: $0, animates: context.display.animatesEmoji) }
             .accessibilityElement(children: .contain)
-            .accessibilityLabel(announcement)
+            // Synthesized only for VoiceOver: it walks the whole message, which every
+            // scrolled-in row would otherwise pay for.
+            .accessibilityLabel(NSWorkspace.shared.isVoiceOverEnabled ? announcement : "")
             .accessibilityAddTraits(.isButton)
             .accessibilityHint(LocalizedString.string("chat.row.openMenu"))
             .accessibilityActions { accessibilityRowActions }
@@ -592,14 +613,17 @@ private struct MessageRow: View {
             if isMeasuring {
                 Color.clear.frame(width: metrics.avatar, height: 1)
             } else {
-                Text(message.timestamp.formatted(date: .omitted, time: .shortened))
-                    .font(.system(size: 10, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(.tertiary)
-                    .frame(width: metrics.avatar, alignment: .trailing)
-                    .padding(.top, 3)
-                    .opacity(hovering ? 1 : 0)
-                    .accessibilityHidden(true)
+                if hovering {
+                    Text(RowTimeFormat.shortTime(message.timestamp))
+                        .font(.system(size: 10, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(.tertiary)
+                        .frame(width: metrics.avatar, alignment: .trailing)
+                        .padding(.top, 3)
+                        .accessibilityHidden(true)
+                } else {
+                    Color.clear.frame(width: metrics.avatar, height: 1)
+                }
             }
         }
     }

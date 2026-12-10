@@ -268,7 +268,7 @@ enum FakeNitroRules {
 /// Off by default; enabling it warns that it breaks Discord's Terms of Service.
 @MainActor
 final class FakeNitroPlugin: PaneCordPlugin {
-    static let id = "fakeNitro"
+    nonisolated static let id = "fakeNitro"
     private var runtime: PluginRuntime?
     /// Downloads an animated sticker and returns it as GIF data. Tests replace it.
     var convertAnimatedSticker: @Sendable (Sticker, Int) async throws -> Data = AnimatedStickerConverter.fetchAndConvert

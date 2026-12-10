@@ -6,7 +6,9 @@ import Observation
 /// only, so nothing is installed system-wide.
 @MainActor @Observable
 public final class FontLibrary {
-    public static let shared = FontLibrary()
+    /// Registers saved fonts on a background task so CoreText work never blocks launch;
+    /// `Typography.shared` switches to them once they are in.
+    public static let shared = FontLibrary(registersInBackground: true)
 
     public enum Role: String, CaseIterable, Sendable, Identifiable {
         case text, code
@@ -38,18 +40,33 @@ public final class FontLibrary {
     @ObservationIgnored private let typography: Typography
     public private(set) var faces: [Role: Face] = [:]
 
-    init(directory: URL? = nil, defaults: UserDefaults = .standard, typography: Typography? = nil) {
+    init(directory: URL? = nil, defaults: UserDefaults = .standard, typography: Typography? = nil, registersInBackground: Bool = false) {
         self.directory = directory ?? URL.applicationSupportDirectory.appending(path: "PaneCord/Fonts")
         self.defaults = defaults
         self.typography = typography ?? .shared
+        var saved: [(Role, Face)] = []
         for role in Role.allCases {
             guard let data = defaults.data(forKey: Self.key(role)),
-                  let face = try? JSONDecoder().decode(Face.self, from: data),
-                  register(self.directory.appending(path: face.file)).contains(face.postScriptName)
-            else { continue }
-            faces[role] = face
+                  let face = try? JSONDecoder().decode(Face.self, from: data) else { continue }
+            saved.append((role, face))
         }
-        publish()
+        guard !saved.isEmpty else { return }
+        let folder = self.directory
+        guard registersInBackground else {
+            for (role, face) in saved where Self.register(folder.appending(path: face.file)).contains(face.postScriptName) { faces[role] = face }
+            publish()
+            return
+        }
+        let pending = saved
+        Task { [weak self] in
+            let registered = await Task.detached(priority: .userInitiated) {
+                pending.filter { Self.register(folder.appending(path: $0.1.file)).contains($0.1.postScriptName) }
+            }.value
+            guard let self else { return }
+            // A face imported or removed meanwhile wins over the launch registration.
+            for (role, face) in registered where faces[role] == nil && defaults.data(forKey: Self.key(role)) != nil { faces[role] = face }
+            publish()
+        }
     }
 
     /// Copies, registers and selects the font in `url` for `role`.
@@ -69,7 +86,7 @@ public final class FontLibrary {
         } catch {
             throw Failure.unreadable
         }
-        guard let name = register(target).first else {
+        guard let name = Self.register(target).first else {
             try? FileManager.default.removeItem(at: target)
             throw Failure.unreadable
         }
@@ -92,7 +109,7 @@ public final class FontLibrary {
     }
 
     /// Registers a file and returns the PostScript names of the faces in it.
-    private func register(_ url: URL) -> [String] {
+    nonisolated private static func register(_ url: URL) -> [String] {
         guard let descriptors = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor],
               !descriptors.isEmpty else { return [] }
         var error: Unmanaged<CFError>?
@@ -110,5 +127,5 @@ public final class FontLibrary {
         typography.style.codeFont = faces[.code]?.postScriptName
     }
 
-    private static func key(_ role: Role) -> String { "PaneCord.font.\(role.rawValue)" }
+    nonisolated private static func key(_ role: Role) -> String { "PaneCord.font.\(role.rawValue)" }
 }

@@ -141,6 +141,8 @@ public final class PluginHost {
     }
 
     /// Every plugin compiled into the app, in the order their hooks run.
+    /// The built-ins' ids, readable off the main actor (a scanned plugin may not reuse one).
+    nonisolated static let builtInPluginIDs: Set<String> = [FakeNitroPlugin.id, FakeProfileThemesPlugin.id]
     static func builtInPlugins() -> [any PaneCordPlugin] {
         [FakeNitroPlugin(), FakeProfileThemesPlugin()]
     }
@@ -150,6 +152,46 @@ public final class PluginHost {
     /// Stops everything, re-reads the built-ins and the plugins folder, and starts the
     /// enabled plugins again.
     public func reload() { load(scansDirectory: true) }
+
+    @ObservationIgnored private var userPluginsLoaded = false
+
+    /// Launch path: scans the plugins folder and parses manifests off the main actor,
+    /// then adds the user plugins beside the already registered built-ins (which keep
+    /// running) and starts the enabled ones. Runs once; `reload()` is the manual rescan.
+    public func loadUserPluginsIfNeeded() async {
+        guard !userPluginsLoaded else { return }
+        userPluginsLoaded = true
+        guard let directory = pluginsDirectory else { return }
+        let scanned = await Task.detached(priority: .utility) { () -> [(URL, Result<JavaScriptPlugin.Scanned, Error>)] in
+            Self.scriptFolders(in: directory).map { folder in (folder, Result { try JavaScriptPlugin.scan(folder: folder) }) }
+        }.value
+        guard !scanned.isEmpty else { return }
+        var rows = entries
+        var added: [String] = []
+        for (folder, result) in scanned {
+            let fallbackID = folder.lastPathComponent
+            switch result {
+            case .success(let found):
+                let id = found.manifest.id
+                guard plugins[id] == nil else {
+                    rows.append(Entry(id: "\(fallbackID)#duplicate", folder: folder,
+                                      error: LocalizedString.string("plugins.error.duplicate", id)))
+                    continue
+                }
+                plugins[id] = JavaScriptPlugin(scanned: found, host: self)
+                rows.append(Entry(id: id, manifest: found.manifest, folder: folder))
+                added.append(id)
+            case .failure(let error):
+                rows.append(Entry(id: "\(fallbackID)#error", folder: folder, error: Self.describe(error)))
+            }
+        }
+        entries = rows
+        let enabled = added.filter { store.isEnabled($0) }
+        guard !enabled.isEmpty else { return }
+        enabledIDs.formUnion(enabled)
+        for id in enabled { start(id) }
+        invalidateDisplay()
+    }
 
     private func load(scansDirectory: Bool) {
         for id in enabledIDs { plugins[id]?.stop() }
@@ -184,8 +226,12 @@ public final class PluginHost {
     }
 
     private func scriptFolders() -> [URL] {
-        guard let directory = pluginsDirectory,
-              let items = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey],
+        guard let directory = pluginsDirectory else { return [] }
+        return Self.scriptFolders(in: directory)
+    }
+
+    nonisolated private static func scriptFolders(in directory: URL) -> [URL] {
+        guard let items = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey],
                                                                          options: [.skipsHiddenFiles]) else { return [] }
         return items.filter { url in
             guard let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]) else { return false }
