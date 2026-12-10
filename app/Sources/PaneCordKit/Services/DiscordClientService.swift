@@ -277,6 +277,10 @@ public protocol DiscordClientService: NavigationAdminService, ProfileExtrasServi
     /// field is left alone.
     func modifyWebhook(_ webhook: Snowflake, name: String?, channel: Snowflake?, avatar: String?) async throws -> Webhook
     func setPresence(status: PresenceStatus, customStatus: String?) async throws
+    /// Starts or stops the local Rich Presence IPC server (the `discord-ipc-N` Unix
+    /// sockets games publish to). Returns the socket path while running, or nil when
+    /// stopped. Only one instance of the app can own a socket at a time.
+    func setRichPresenceIPC(enabled: Bool) async throws -> String?
     func requestMembers(guild: Snowflake) async throws
     /// Guild custom emoji for the picker, including unavailable ones.
     func guildEmojis(guild: Snowflake) async throws -> [CustomEmoji]
@@ -510,6 +514,9 @@ public extension DiscordClientService {
     func endStage(channel: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func requestToSpeak(guild: Snowflake, channel: Snowflake, user: Snowflake?, timestamp: Date?) async throws { throw MessageSearchError.notImplemented }
     func setVoiceSuppressed(guild: Snowflake, user: Snowflake, suppressed: Bool) async throws { throw MessageSearchError.notImplemented }
+    func setSelfVoiceSuppressed(guild: Snowflake, suppressed: Bool) async throws { throw MessageSearchError.notImplemented }
+    func connectionAuthorizeURL(kind: String) async throws -> URL { throw MessageSearchError.notImplemented }
+    func setRichPresenceIPC(enabled: Bool) async throws -> String? { nil }
     func createGuildRole(guild: Snowflake, name: String?, color: UInt32?, hoist: Bool?, mentionable: Bool?) async throws -> Role { throw MessageSearchError.notImplemented }
     func modifyGuildRole(guild: Snowflake, role: Snowflake, name: String?, color: UInt32?, hoist: Bool?, mentionable: Bool?, permissions: UInt64?) async throws -> Role { throw MessageSearchError.notImplemented }
     func deleteGuildRole(guild: Snowflake, role: Snowflake) async throws { throw MessageSearchError.notImplemented }

@@ -45,6 +45,8 @@ mod presence;
 mod privacy_settings;
 mod profile_extras;
 mod prune;
+mod reports;
+mod rpc_ipc;
 mod screening;
 mod thread_admin;
 mod voice_settings;
@@ -699,6 +701,9 @@ pub struct PaneClient {
     cache: Option<Arc<pc_cache::CacheStore>>,
     disk: Option<disk::DiskWriter>,
     cached_startup: bool,
+    /// The running local Rich Presence IPC server, if the app started it. Dropping the
+    /// client stops it and removes its socket.
+    rpc: Mutex<Option<rpc_ipc::RpcIpcServer>>,
 }
 #[derive(Default)]
 struct Lifecycle {
@@ -719,6 +724,9 @@ impl Drop for PaneClient {
         }
         if let Some(session) = self.lifecycle.get_mut().unwrap().session.take() {
             let _ = session.stop.send(true);
+        }
+        if let Some(server) = self.rpc.get_mut().unwrap().take() {
+            server.shutdown();
         }
         self.voice.reset();
         self.hub.shutdown();
@@ -1473,6 +1481,7 @@ impl PaneClient {
             cache,
             disk,
             cached_startup,
+            rpc: Mutex::new(None),
         })
     }
     pub fn start(&self, token: String) -> Result<(), CoreError> {

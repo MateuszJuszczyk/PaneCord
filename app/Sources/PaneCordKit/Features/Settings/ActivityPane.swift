@@ -18,6 +18,7 @@ struct ActivityPane: View {
 
     private func form(_ presence: CustomPresence) -> some View {
         Form {
+            richPresenceIPCSection
             spotifySection
             Section(LocalizedString.string("activity.custom.preview")) {
                 if activity.name.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -106,6 +107,32 @@ struct ActivityPane: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: activity.timer)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: presence.isEnabled)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: presence.error)
+    }
+
+    /// Whether local apps (games, music players) may publish Rich Presence over the
+    /// `discord-ipc-N` sockets, and where the listener is bound while it runs.
+    @ViewBuilder private var richPresenceIPCSection: some View {
+        if let ipc = model.richPresenceIPC {
+            Section(LocalizedString.string("activity.ipc.section")) {
+                Toggle(LocalizedString.string("activity.ipc.allowApps"),
+                       isOn: Binding(get: { ipc.enabled },
+                                     set: { value in Task { await ipc.setEnabled(value) } }))
+                if ipc.enabled, let path = ipc.socketPath {
+                    Text(LocalizedString.string("activity.ipc.listening", path))
+                        .font(.caption).foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .contentTransition(.opacity)
+                        .accessibilityElement(children: .combine)
+                }
+                Text(LocalizedString.string("activity.ipc.note"))
+                    .font(.caption).foregroundStyle(.secondary)
+                if let error = ipc.errorMessage {
+                    Text(error).font(.caption).foregroundStyle(.red)
+                }
+            }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: ipc.socketPath)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: ipc.errorMessage)
+        }
     }
 
     /// Linked/local Spotify playback as a Listening to Spotify presence.

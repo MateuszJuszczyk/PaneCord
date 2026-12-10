@@ -461,6 +461,68 @@ pub fn external_image_url(value: &str) -> bool {
 }
 
 impl HttpClient {
+    /// The registered name of one application, as the desktop client asks when a game
+    /// connects over local RPC (`GET /oauth2/applications/{id}/rpc`). Rich Presence carries
+    /// no name of its own, so the name shown to other members comes from here.
+    pub async fn rpc_application_name(&self, application: u64) -> Result<String, Error> {
+        validate_id(application)?;
+        let body: Value = self
+            .request(
+                "GET",
+                format!("/oauth2/applications/{application}/rpc"),
+                None,
+            )
+            .await?;
+        let name = body
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty() && name.chars().count() <= 128)
+            .ok_or(Error::InvalidResponse)?;
+        Ok(name.to_string())
+    }
+
+    /// The uploaded Rich Presence assets of one application as `(name, id)` pairs, as the
+    /// desktop client asks when a game names an asset instead of giving its id
+    /// (`GET /oauth2/applications/{id}/assets`). Names are matched exactly as sent;
+    /// Discord folds uploaded names to lowercase, and so does the game.
+    pub async fn application_assets(
+        &self,
+        application: u64,
+    ) -> Result<Vec<(String, String)>, Error> {
+        validate_id(application)?;
+        let body: Value = self
+            .request(
+                "GET",
+                format!("/oauth2/applications/{application}/assets"),
+                None,
+            )
+            .await?;
+        let entries = body.as_array().ok_or(Error::InvalidResponse)?;
+        if entries.len() > 512 {
+            return Err(Error::InvalidResponse);
+        }
+        let mut assets = Vec::new();
+        for entry in entries {
+            let (Some(name), Some(id)) = (
+                entry.get("name").and_then(Value::as_str),
+                entry.get("id").and_then(Value::as_str),
+            ) else {
+                continue;
+            };
+            if name.is_empty()
+                || name.chars().count() > 128
+                || id.is_empty()
+                || id.len() > 32
+                || !id.bytes().all(|b| b.is_ascii_digit())
+            {
+                continue;
+            }
+            assets.push((name.to_string(), id.to_string()));
+        }
+        Ok(assets)
+    }
+
     /// Turns image URLs into the `mp:` keys a presence may carry. Discord fetches the image;
     /// this client never does. The answer is in request order.
     pub async fn external_assets(
@@ -754,6 +816,43 @@ mod tests {
                 .url
                 .ends_with("/applications/5/external-assets")
         );
+    }
+
+    #[tokio::test]
+    async fn rpc_application_name_and_assets_use_the_oauth2_routes() {
+        let (client, transport) = client(vec![
+            response(200, json!({"id":"5","name":"Fixture Game"}), &[]),
+            response(
+                200,
+                json!([
+                    {"id":"111","name":"cover","type":1},
+                    {"id":"not-a-snowflake","name":"bad","type":1},
+                    {"name":"no-id"},
+                    {"id":"222","name":"logo","type":2}
+                ]),
+                &[],
+            ),
+            response(200, json!({"name":"  "}), &[]),
+            response(200, json!({"name":42}), &[]),
+        ]);
+        assert_eq!(
+            client.rpc_application_name(5).await.unwrap(),
+            "Fixture Game"
+        );
+        assert!(client.rpc_application_name(0).await.is_err());
+        assert_eq!(
+            client.application_assets(5).await.unwrap(),
+            vec![
+                ("cover".to_string(), "111".to_string()),
+                ("logo".to_string(), "222".to_string())
+            ]
+        );
+        assert!(client.rpc_application_name(5).await.is_err());
+        assert!(client.rpc_application_name(5).await.is_err());
+        let requests = transport.requests.lock().unwrap();
+        assert_eq!(requests.len(), 4);
+        assert!(requests[0].1.url.ends_with("/oauth2/applications/5/rpc"));
+        assert!(requests[1].1.url.ends_with("/oauth2/applications/5/assets"));
     }
 
     #[tokio::test]

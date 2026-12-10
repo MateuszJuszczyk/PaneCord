@@ -21,6 +21,10 @@ struct Desired {
     game: Option<(String, String)>,
     /// The user's own Rich Presence, which replaces the detected game while it is set.
     custom_activity: Option<(String, Value)>,
+    /// A game publishing over the local RPC IPC socket. It replaces the detected game
+    /// while set, but stays below an explicit custom activity, so the settings-pane
+    /// presence and a connecting game never fight over the same slot.
+    ipc_activity: Option<(String, Value)>,
     /// Linked/local Spotify playback. Unlike the slots above it coexists with the game or
     /// custom activity, and it is not gated by the current-game sharing preference: its own
     /// switches are the connection's `show_activity`, the app's Spotify toggle and Invisible.
@@ -83,6 +87,11 @@ impl SessionPresence {
             && owned(id)
         {
             activities.push(custom.clone());
+        } else if let Some((id, ipc)) = &d.ipc_activity
+            && visible
+            && owned(id)
+        {
+            activities.push(ipc.clone());
         } else if let Some((id, game)) = &d.game
             && visible
             && owned(id)
@@ -162,6 +171,16 @@ impl SessionPresence {
             return;
         }
         d.custom_activity = activity.map(|activity| (id, activity));
+        self.publish(&d);
+    }
+
+    pub(crate) fn ipc_activity(&self, account: u64, activity: Option<Value>) {
+        let mut d = self.desired.lock().unwrap();
+        let id = account.to_string();
+        if d.account.as_ref().is_some_and(|connected| connected != &id) {
+            return;
+        }
+        d.ipc_activity = activity.map(|activity| (id, activity));
         self.publish(&d);
     }
 
@@ -475,6 +494,35 @@ fn spotify_activity_json(account: &str, view: &SpotifyActivityView) -> Result<Va
     Ok(value)
 }
 
+/// Builds the wire activity for one draft, resolving image URLs through Discord's media
+/// proxy first. Shared by the settings-pane custom presence and the local RPC IPC server,
+/// so both publish through exactly the same validation. A bad draft is rejected before
+/// any request is made.
+pub(crate) async fn resolved_activity_json(
+    rest: &Arc<pc_http::HttpClient>,
+    hub: &Arc<pc_store::ChangeHub>,
+    draft: &CustomActivityView,
+) -> Result<Value, CoreError> {
+    let urls = external_images(draft)?;
+    activity_json(draft, &urls)?;
+    let resolved = if urls.is_empty() {
+        Vec::new()
+    } else {
+        let rest = rest.clone();
+        let changes = hub.clone();
+        let application = draft.application_id.unwrap_or_default();
+        crate::rt()
+            .spawn(async move {
+                rest.external_assets(application, &urls)
+                    .await
+                    .map_err(|error| crate::rest_error(error, &changes))
+            })
+            .await
+            .map_err(|_| CoreError::Cancelled)??
+    };
+    activity_json(draft, &resolved)
+}
+
 #[uniffi::export(async_runtime = "tokio")]
 impl PaneClient {
     /// Only macOS registry rules and their public game titles cross the bridge.
@@ -502,25 +550,8 @@ impl PaneClient {
     ) -> Result<(), CoreError> {
         let value = match activity {
             Some(draft) => {
-                // Reject a bad draft before any request is made.
-                let urls = external_images(&draft)?;
-                activity_json(&draft, &urls)?;
-                let resolved = if urls.is_empty() {
-                    Vec::new()
-                } else {
-                    let rest = self.rest_client()?;
-                    let changes = self.hub.clone();
-                    let application = draft.application_id.unwrap_or_default();
-                    crate::rt()
-                        .spawn(async move {
-                            rest.external_assets(application, &urls)
-                                .await
-                                .map_err(|error| crate::rest_error(error, &changes))
-                        })
-                        .await
-                        .map_err(|_| CoreError::Cancelled)??
-                };
-                Some(activity_json(&draft, &resolved)?)
+                let rest = self.rest_client()?;
+                Some(resolved_activity_json(&rest, &self.hub, &draft).await?)
             }
             None => None,
         };
@@ -602,6 +633,40 @@ mod tests {
         assert_eq!(activities(), [custom]);
         presence.custom_activity(1, None);
         assert_eq!(activities(), [json!({"type":0,"name":"Chess"})]);
+    }
+
+    #[test]
+    fn an_ipc_activity_replaces_the_game_but_not_an_explicit_custom_activity() {
+        let account = AccountState::default();
+        account
+            .apply_ready(json!({
+                "user":{"id":"1"}, "sessions":[{"session_id":"all","status":"online"}],
+                "user_settings":{"status":"online","show_current_game":true}
+            }))
+            .unwrap();
+        let (sender, rx) = pc_gateway::presence_commands();
+        let presence = SessionPresence::new(sender);
+        presence.settings(&account, false, false);
+        presence.game(1, Some("Chess".into()));
+        let activities = || rx.borrow().clone().unwrap().activities;
+        let ipc = json!({"type":0,"name":"RPC Game","application_id":"42"});
+        presence.ipc_activity(1, Some(ipc.clone()));
+        assert_eq!(activities().as_slice(), std::slice::from_ref(&ipc));
+        // An explicit settings-pane presence still wins over a connecting game.
+        let custom = json!({"type":3,"name":"Films"});
+        presence.custom_activity(1, Some(custom.clone()));
+        assert_eq!(activities().as_slice(), std::slice::from_ref(&custom));
+        presence.custom_activity(1, None);
+        assert_eq!(activities().as_slice(), std::slice::from_ref(&ipc));
+        // Clearing on disconnect falls back to the detected game, and another
+        // account's IPC activity is never published.
+        presence.ipc_activity(2, Some(ipc.clone()));
+        presence.ipc_activity(1, None);
+        assert_eq!(activities(), [json!({"type":0,"name":"Chess"})]);
+        // Invisible hides the IPC activity like every other game slot.
+        presence.ipc_activity(1, Some(ipc));
+        presence.manual("invisible".into(), None);
+        assert!(activities().is_empty());
     }
 
     #[test]

@@ -343,6 +343,20 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
     public func deleteUserConnection(kind: String, id: String) async throws {
         try await client.deleteUserConnection(kind: kind, id: id)
     }
+    public func connectionAuthorizeURL(kind: String) async throws -> URL {
+        let raw = try await client.connectionAuthorizeUrl(kind: kind)
+        guard let url = URL(string: raw), url.scheme == "https" else {
+            throw DiscordServiceError.sendFailed("Invalid connection authorization address")
+        }
+        return url
+    }
+    public func setRichPresenceIPC(enabled: Bool) async throws -> String? {
+        if enabled {
+            return try client.startRpcIpc()
+        }
+        try client.stopRpcIpc()
+        return nil
+    }
     nonisolated static func connection(_ value: ConnectionView) -> AccountConnection {
         AccountConnection(id: value.id, name: value.name, kind: value.kind,
                           revoked: value.revoked, verified: value.verified,

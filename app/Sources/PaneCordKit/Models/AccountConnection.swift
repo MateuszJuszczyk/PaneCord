@@ -24,12 +24,23 @@ public struct AccountConnection: Identifiable, Hashable, Sendable {
         self.twoWayLink = twoWayLink; self.visibility = visibility
     }
 
+    /// The providers the official desktop client offers through its browser authorization
+    /// flow, in the order its list shows them. `domain` has no OAuth flow (Discord checks
+    /// a DNS TXT record instead), so it is not offered here.
+    public static let addableKinds: [String] = [
+        "spotify", "twitch", "youtube", "github", "steam", "epicgames", "xbox",
+        "battlenet", "riotgames", "leagueoflegends", "playstation", "facebook", "twitter",
+        "bluesky", "reddit", "bungie", "roblox", "soundcloud", "mastodon", "tiktok",
+    ]
+
     /// The service's display name. Discord's own client shows the type capitalised, with
     /// the two multi-word types spelled out.
     public var serviceName: String {
         switch kind {
+        case "amazon-music": "Amazon Music"
         case "battlenet": "Battle.net"
         case "bluesky": "Bluesky"
+        case "bungie": "Bungie.net"
         case "crunchyroll": "Crunchyroll"
         case "domain": "Domain"
         case "ebay": "eBay"
@@ -39,9 +50,15 @@ public struct AccountConnection: Identifiable, Hashable, Sendable {
         case "instagram": "Instagram"
         case "leagueoflegends": "League of Legends"
         case "mastodon": "Mastodon"
-        case "playstation": "PlayStation"
+        case "paypal": "PayPal"
+        case "playstation", "playstation-stg": "PlayStation"
         case "reddit": "Reddit"
         case "riotgames": "Riot Games"
+        case "roblox": "Roblox"
+        case "samsung": "Samsung Galaxy"
+        case "skype": "Skype"
+        case "soundcloud": "SoundCloud"
+        case "spotify": "Spotify"
         case "steam": "Steam"
         case "tiktok": "TikTok"
         case "twitch": "Twitch"

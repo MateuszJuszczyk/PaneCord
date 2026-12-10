@@ -37,6 +37,14 @@ public final class AppModel {
         let visible = currentUser?.status != .offline
         Task { await spotifyPresence.configure(account: account, visible: visible) }
     }
+    /// (Re)starts the Rich Presence IPC server for the current account when its toggle
+    /// is on. Called with the other account-change hooks so a session that was not
+    /// connected yet when the account first appeared retries once it is.
+    private func richPresenceIPCTask() {
+        guard let richPresenceIPC else { return }
+        let account = currentUser?.id
+        Task { await richPresenceIPC.configure(account: account) }
+    }
     /// Channels in the current scope that are unread and have a message to acknowledge.
     /// A channel with no known latest message cannot be acknowledged, so it is left out.
     public var scopeReadTargets: [(channel: Snowflake, message: Snowflake)] {
@@ -117,6 +125,7 @@ public final class AppModel {
             CosmeticPreferences.shared.ownID = currentUser?.id
             if currentUser == nil { customPresence?.configure(account: nil) }
             spotifyPresenceTask()
+            richPresenceIPCTask()
         }
     }
     let gifFavorites: AccountGIFFavoriteStore
@@ -176,6 +185,8 @@ public final class AppModel {
     public private(set) var customPresence: CustomPresence?
     /// Linked/local Spotify playback published as a Listening to Spotify presence.
     public private(set) var spotifyPresence: SpotifyPresence?
+    /// The local Rich Presence IPC server games publish to, started for the account.
+    public private(set) var richPresenceIPC: RichPresenceIPC?
     /// Names and artwork looked up for profile board games.
     var gameInfoByID: [Snowflake: GameInfo] = [:]
     public private(set) var userSettings: UserSettings? {
@@ -183,6 +194,7 @@ public final class AppModel {
             localGames?.configure(account: currentUser?.id, allowed: userSettings?.showCurrentGame == true)
             if userSettings != nil { customPresence?.configure(account: currentUser?.id) }
             spotifyPresenceTask()
+            richPresenceIPCTask()
         }
     }
     /// Age-restricted channels the reader has opened past the interstitial this session.
@@ -904,6 +916,9 @@ public final class AppModel {
             connections: { try await service.userConnections() },
             accessToken: { try await service.spotifyAccessToken(connectionID: $0) },
             publish: { account, track in try await service.setSpotifyActivity(account: account, track: track) })
+        self.richPresenceIPC = RichPresenceIPC(defaults: persistsAppearance ? .standard : nil) { enabled in
+            try await service.setRichPresenceIPC(enabled: enabled)
+        }
         // `persistsAppearance` is the flag that says this model owns persistent local
         // state; tests set it to false so they never touch the real defaults.
         // `localStateDefaults` overrides where drafts and the inbox persist (tests pass a
