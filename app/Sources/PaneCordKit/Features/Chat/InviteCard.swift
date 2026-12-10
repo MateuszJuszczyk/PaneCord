@@ -68,10 +68,11 @@ final class InvitePreviewCache {
 }
 
 /// One invite link drawn as a card: server icon and name, how many are online and how many are
-/// members, and a Join button that turns into "Joined".
+/// members, and a Join button that turns into "Joined". Without actions (the list's measuring
+/// host) it stays in its loading state, which has the loaded card's height, and fetches nothing.
 struct InviteCard: View {
     var code: String
-    var actions: RowActions
+    var actions: RowActions?
     @State private var preview: InvitePreview?
     @State private var loading = true
     @State private var joining = false
@@ -134,20 +135,21 @@ struct InviteCard: View {
         .paneMotion(value: failed, duration: 0.15)
         .accessibilityElement(children: .contain)
         .task(id: code) {
+            guard let resolve = actions?.invitePreview else { return }
             loading = true
-            preview = await actions.invitePreview?(code)
+            preview = await resolve(code)
             loading = false
         }
     }
 
     @ViewBuilder private func joinButton(_ preview: InvitePreview) -> some View {
-        let member = joined || (preview.guildID.map { actions.isGuildMember($0) } ?? false)
+        let member = joined || (preview.guildID.map { actions?.isGuildMember($0) ?? false } ?? false)
         Button(LocalizedString.string(member ? "invite.card.joined" : joining ? "invite.card.joining" : "invite.card.join")) {
             guard !member, !joining else { return }
             joining = true
             failed = false
             Task {
-                let ok = await actions.joinInvite?(code) ?? false
+                let ok = await actions?.joinInvite?(code) ?? false
                 joining = false
                 joined = ok
                 failed = !ok
@@ -155,7 +157,7 @@ struct InviteCard: View {
         }
         .buttonStyle(.borderedProminent)
         .controlSize(.regular)
-        .disabled(member || joining || actions.joinInvite == nil)
+        .disabled(member || joining || actions?.joinInvite == nil)
     }
 
     private func initials(_ name: String?) -> String {

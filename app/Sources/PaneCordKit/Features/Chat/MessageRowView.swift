@@ -404,7 +404,8 @@ private struct MessageRow: View {
     }
 
     /// The row's stack, built once per render. The measuring host gets no interactive
-    /// modifiers and no actions, which leaves layout unchanged.
+    /// modifiers and no actions; the thread and invite cards, which add height, still come
+    /// from `cards` so the sizer measures what the row draws.
     private var stack: some View {
         VStack(alignment: .leading, spacing: 4) {
             if groupStart, let reply = message.reply {
@@ -416,7 +417,7 @@ private struct MessageRow: View {
                 VStack(alignment: .leading, spacing: 4) {
                     if groupStart { header.accessibilityHidden(true) }
                     let bodyView = MessageBody(message: message, context: context, actions: isMeasuring ? nil : actions,
-                                               components: components, selectOptions: selectOptions)
+                                               cards: actions, components: components, selectOptions: selectOptions)
                     if isMeasuring {
                         bodyView
                     } else {
@@ -725,6 +726,9 @@ private struct MessageBody: View {
     var message: Message
     var context: RowContext
     var actions: RowActions?
+    /// Decides which thread and invite cards the body shows. Set in the measuring host too
+    /// (where `actions` is nil): a card left out of the measurement would overflow the row.
+    var cards: RowActions?
     var components: MessageComponents
     var selectOptions: MessageSelectOptions = .none
 
@@ -783,10 +787,10 @@ private struct MessageBody: View {
                                     showsInlineMedia: context.display.showsInlineMedia,
                                     playsGIFs: context.display.playsGIFs)
                 }
-                if let info = actions?.threadCard?(message) {
+                if let info = cards?.threadCard?(message) {
                     ThreadCard(info: info) { actions?.openThread?(info.id) }
                 }
-                if let actions, actions.invitePreview != nil, !message.hideContent {
+                if cards?.invitePreview != nil, !message.hideContent {
                     ForEach(InviteLinks.codes(in: message.content), id: \.self) { InviteCard(code: $0, actions: actions) }
                 }
                 if !message.stickers.isEmpty { StickersView(stickers: message.stickers, animatesEmoji: context.display.animatesEmoji) }
