@@ -1007,10 +1007,15 @@ extension VideoDecoder: VideoFrameDecoding {}
         playingScreenSerial = serial
         screenPlaybackTask = Task { [weak self] in
             while !Task.isCancelled {
-                let samples = await service.receiveScreenPCM(generation: generation, watchSerial: serial)
+                // The wait rides out the 20 ms cadence inside the core when no PCM is
+                // queued; a delivered tick keeps the same spacing as the old poll.
+                let samples = await service.receiveScreenPCM(generation: generation, watchSerial: serial,
+                                                             timeoutMilliseconds: 20)
                 guard !Task.isCancelled, self?.playingScreenSerial == serial else { return }
-                if !samples.isEmpty { self?.audio?.enqueueScreenPlayback(samples) }
-                try? await Task.sleep(for: .milliseconds(20))
+                if !samples.isEmpty {
+                    self?.audio?.enqueueScreenPlayback(samples)
+                    try? await Task.sleep(for: .milliseconds(20))
+                }
             }
         }
     }
@@ -1041,10 +1046,13 @@ extension VideoDecoder: VideoFrameDecoding {}
         let id = ticket
         videoReception = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(33))
-                guard !Task.isCancelled, let self, self.ticket == id,
+                guard let self, self.ticket == id,
                       self.voiceGeneration == generation else { return }
-                await self.drainVideoFrames()
+                // The 33 ms cadence now waits inside the core for frames instead of
+                // polling from Swift; an empty result means the wait timed out.
+                await self.drainVideoFrames(waitingMilliseconds: 33)
+                guard !Task.isCancelled, self.ticket == id,
+                      self.voiceGeneration == generation else { return }
                 await self.drainScreenFrames(generation: generation)
                 for (user, arrival) in self.lastVideoFrame where arrival.duration(to: .now) > .seconds(2) {
                     _ = self.videoTileRule.remove(user)
@@ -1056,9 +1064,15 @@ extension VideoDecoder: VideoFrameDecoding {}
 
     /// Drain encoded frames on a separate tick from the participant roster.
     func drainVideoFrames() async {
+        await drainVideoFrames(waitingMilliseconds: 0)
+    }
+
+    /// Drain encoded frames, waiting up to `waitingMilliseconds` for some to arrive.
+    func drainVideoFrames(waitingMilliseconds: UInt64) async {
         guard let service, let generation = voiceGeneration, isActive else { return }
         let id = ticket
-        let frames = await service.receiveVideoFrames(generation: generation)
+        let frames = await service.receiveVideoFrames(generation: generation,
+                                                      timeoutMilliseconds: waitingMilliseconds)
         guard ticket == id, voiceGeneration == generation else { return }
         applyVideoFrames(frames)
     }

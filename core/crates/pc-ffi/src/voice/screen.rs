@@ -238,6 +238,16 @@ impl ScreenSessions {
             .map_err(|_| invalid("Screen audio queue unavailable"))
     }
 
+    /// The viewer runtime's PCM activity signal, for waits that block on the
+    /// next playout tick instead of polling. `None` until the viewer connects.
+    pub(super) fn pcm_activity(&mut self, watch_serial: u64) -> Option<Arc<tokio::sync::Notify>> {
+        let viewer = self.attempt(false, watch_serial, Phase::Active)?;
+        viewer
+            .runtime
+            .as_ref()
+            .map(|runtime| runtime.pcm_activity())
+    }
+
     pub(super) fn receive_pcm(&mut self, watch_serial: u64) -> Vec<i16> {
         let Some(viewer) = self.attempt(false, watch_serial, Phase::Active) else {
             return Vec::new();

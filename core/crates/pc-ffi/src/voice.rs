@@ -803,6 +803,80 @@ impl PaneClient {
         s.screen.receive_pcm(watch_serial)
     }
 
+    /// Block until the watched stream's owner produces PCM or `timeout_ms`
+    /// elapses, whichever comes first. Wakes on the runtime's playout-tick
+    /// activity signal, so an empty result costs one wait inside the core
+    /// instead of a poll loop in Swift. Empty when the call cannot deliver
+    /// audio, matching `receive_voice_screen_pcm`.
+    pub async fn receive_voice_screen_pcm_wait(
+        &self,
+        generation: u64,
+        watch_serial: u64,
+        timeout_ms: u64,
+    ) -> Vec<i16> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
+        loop {
+            let (deliverable, notify) = {
+                let mut s = self.voice.state.lock_recover();
+                let deliverable = generation == s.generation
+                    && !s.deafened
+                    && s.error.is_none()
+                    && s.voice_ready();
+                let notify = if deliverable {
+                    s.screen.pcm_activity(watch_serial)
+                } else {
+                    None
+                };
+                (deliverable, notify)
+            };
+            if !deliverable {
+                // Nothing can wake this wait, and returning empty at once
+                // would send Swift straight back into a busy loop. Ride out
+                // the deadline on a short cadence, rechecking readiness in
+                // case the call becomes deliverable during the wait.
+                let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+                if remaining.is_zero() {
+                    return Vec::new();
+                }
+                tokio::time::sleep(remaining.min(std::time::Duration::from_millis(20))).await;
+                continue;
+            }
+            let Some(notify) = notify else {
+                // The viewer is not connected yet, so nothing can wake this
+                // wait. Retry on a short cadence instead of returning empty
+                // into a busy loop.
+                let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+                if remaining.is_zero() {
+                    return Vec::new();
+                }
+                tokio::time::sleep(remaining.min(std::time::Duration::from_millis(20))).await;
+                continue;
+            };
+            // Register before draining so a tick queued in between cannot be
+            // missed: the enabled future is woken even if the drain is empty.
+            let notified = notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            let samples = {
+                let mut s = self.voice.state.lock_recover();
+                if generation != s.generation || s.deafened || s.error.is_some() || !s.voice_ready()
+                {
+                    Vec::new()
+                } else {
+                    s.screen.receive_pcm(watch_serial)
+                }
+            };
+            if !samples.is_empty() {
+                return samples;
+            }
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                return Vec::new();
+            }
+            let _ = tokio::time::timeout(remaining, &mut notified).await;
+        }
+    }
+
     pub fn voice_snapshot(&self) -> VoiceSnapshot {
         self.voice.snapshot()
     }
@@ -1008,6 +1082,38 @@ impl PaneClient {
                     })
                 })
                 .collect()
+        }
+    }
+
+    /// Block until camera frames are available or `timeout_ms` elapses.
+    /// Songbird's packet queue exposes no wakeup hook (and the driver is
+    /// vendored), so the wait re-drains on a short cadence here instead of
+    /// round-tripping through Swift every 33 ms. Empty when the call cannot
+    /// deliver video, matching `receive_voice_video_frames`.
+    pub async fn receive_voice_video_frames_wait(
+        &self,
+        generation: u64,
+        timeout_ms: u64,
+    ) -> Vec<VoiceVideoFrame> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
+        loop {
+            let frames = self.receive_voice_video_frames(generation);
+            if !frames.is_empty() {
+                return frames;
+            }
+            // Ride out the redrain cadence until the deadline whether or not
+            // video is deliverable right now: returning empty at once would
+            // send Swift straight back into a busy loop, and the call may
+            // become deliverable during the wait.
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                return Vec::new();
+            }
+            tokio::time::sleep(remaining.min(std::time::Duration::from_millis(5))).await;
+            if remaining.is_zero() {
+                return Vec::new();
+            }
+            tokio::time::sleep(remaining.min(std::time::Duration::from_millis(5))).await;
         }
     }
 }

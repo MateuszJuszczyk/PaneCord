@@ -21,7 +21,7 @@ use std::{
     time::Duration,
 };
 use symphonia::core::io::MediaSource;
-use tokio::sync::{mpsc as async_mpsc, watch};
+use tokio::sync::{Notify, mpsc as async_mpsc, watch};
 
 pub const PCM_SAMPLES_PER_FRAME: usize = 1920;
 const QUEUE_FRAMES: usize = 12;
@@ -113,6 +113,9 @@ struct Events {
     speakers: Arc<Mutex<HashMap<u32, Speaker>>>,
     output: async_mpsc::Sender<ReceivedPcm>,
     users: async_mpsc::Sender<Vec<ReceivedUserPcm>>,
+    /// Woken whenever a playout tick queues PCM, so a waiter can block on the
+    /// next tick instead of polling `try_receive_*`.
+    activity: Arc<Notify>,
     users_wanted: Arc<AtomicBool>,
     screen_pcm_enabled: Option<Arc<Mutex<bool>>>,
     status: watch::Sender<Status>,
@@ -129,14 +132,21 @@ impl Events {
         if screen_pcm.as_deref() == Some(&false) {
             return;
         }
+        let mut queued = false;
         if let Some(samples) = mix_tick(voices.clone().map(|(_, _, samples)| samples)) {
-            let _ = self.output.try_send(ReceivedPcm { ssrc: 0, samples });
+            queued |= self
+                .output
+                .try_send(ReceivedPcm { ssrc: 0, samples })
+                .is_ok();
         }
         if self.users_wanted.load(Ordering::Relaxed) {
             let frames = split_tick(voices);
             if !frames.is_empty() {
-                let _ = self.users.try_send(frames);
+                queued |= self.users.try_send(frames).is_ok();
             }
+        }
+        if queued {
+            self.activity.notify_waiters();
         }
     }
 }
@@ -192,6 +202,7 @@ pub struct VoiceRuntime {
     input_rx: Arc<Mutex<Receiver<Vec<u8>>>>,
     output: async_mpsc::Receiver<ReceivedPcm>,
     users: async_mpsc::Receiver<Vec<ReceivedUserPcm>>,
+    activity: Arc<Notify>,
     users_wanted: Arc<AtomicBool>,
     screen_pcm_enabled: Option<Arc<Mutex<bool>>>,
     status: watch::Sender<Status>,
@@ -247,6 +258,7 @@ impl VoiceRuntime {
         let viewer = screen == Some(false);
         let users_wanted = Arc::new(AtomicBool::new(viewer));
         let screen_pcm_enabled = viewer.then(|| Arc::new(Mutex::new(false)));
+        let activity = Arc::new(Notify::new());
         let (status, _) = watch::channel(Status::Connecting);
         let camera = screen.map_or_else(
             || CallCamera::voice(info.hevc_receive),
@@ -276,6 +288,7 @@ impl VoiceRuntime {
                     speakers: speakers.clone(),
                     output: output_tx.clone(),
                     users: users_tx.clone(),
+                    activity: activity.clone(),
                     users_wanted: users_wanted.clone(),
                     screen_pcm_enabled: screen_pcm_enabled.clone(),
                     status: status.clone(),
@@ -301,6 +314,7 @@ impl VoiceRuntime {
             input_rx,
             output,
             users,
+            activity,
             users_wanted,
             screen_pcm_enabled,
             status,
@@ -380,6 +394,12 @@ impl VoiceRuntime {
     pub fn try_receive_pcm_per_user(&mut self) -> Option<Vec<ReceivedUserPcm>> {
         self.users_wanted.store(true, Ordering::Relaxed);
         self.users.try_recv().ok()
+    }
+    /// Woken on every playout tick that queues PCM. Clone it, register a
+    /// `notified()` future on it, then drain: a tick queued after registration
+    /// wakes the waiter even if the drain found nothing.
+    pub fn pcm_activity(&self) -> Arc<Notify> {
+        self.activity.clone()
     }
     /// Enable PCM delivery for a Go Live viewer and discard both queues on a change.
     pub fn set_screen_pcm_enabled(&mut self, enabled: bool) {
@@ -549,11 +569,36 @@ mod runtime_tests {
         assert!(split_tick(std::iter::empty()).is_empty());
     }
     #[tokio::test]
+    async fn queued_pcm_wakes_activity_waiters() {
+        let activity = Arc::new(Notify::new());
+        let (output_tx, _output) = async_mpsc::channel(1);
+        let (users_tx, mut users) = async_mpsc::channel(1);
+        let events = Events {
+            speakers: Default::default(),
+            output: output_tx,
+            users: users_tx,
+            activity: activity.clone(),
+            users_wanted: Arc::new(AtomicBool::new(true)),
+            screen_pcm_enabled: None,
+            status: watch::channel(Status::Connected).0,
+        };
+        let notified = activity.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        let samples = [1_i16, 2];
+        events.queue_pcm([(71, Some(42), samples.as_slice())].into_iter());
+        tokio::time::timeout(Duration::from_secs(1), notified)
+            .await
+            .expect("a queued tick should wake the waiter");
+        assert_eq!(users.try_recv().unwrap()[0].samples, vec![1, 2]);
+    }
+    #[tokio::test]
     async fn voice_socket_reassigns_and_releases_speakers() {
         let events = Events {
             speakers: Default::default(),
             output: async_mpsc::channel(1).0,
             users: async_mpsc::channel(1).0,
+            activity: Arc::new(Notify::new()),
             users_wanted: Arc::new(AtomicBool::new(true)),
             screen_pcm_enabled: None,
             status: watch::channel(Status::Connected).0,
@@ -594,6 +639,7 @@ mod runtime_tests {
             input_rx: Arc::new(Mutex::new(rx)),
             output,
             users,
+            activity: Arc::new(Notify::new()),
             users_wanted: Arc::new(AtomicBool::new(true)),
             screen_pcm_enabled: Some(Arc::new(Mutex::new(false))),
             status,
@@ -613,6 +659,7 @@ mod runtime_tests {
             speakers: runtime.speakers.clone(),
             output: output_tx,
             users: users_tx,
+            activity: runtime.activity.clone(),
             users_wanted: runtime.users_wanted.clone(),
             screen_pcm_enabled: runtime.screen_pcm_enabled.clone(),
             status: runtime.status.clone(),

@@ -82,9 +82,15 @@ protocol VoiceClientService: Sendable {
     func stopScreenSession(generation: UInt64, watching: Bool) async
     func receiveScreenFrames(generation: UInt64) async -> [VoiceRemoteVideoFrame]
     func receiveScreenPCM(generation: UInt64, watchSerial: UInt64) async -> [Int16]
+    /// Blocks until screen PCM is available or `timeoutMilliseconds` elapses. Empty on timeout
+    /// or when the call cannot deliver audio, matching `receiveScreenPCM`.
+    func receiveScreenPCM(generation: UInt64, watchSerial: UInt64, timeoutMilliseconds: UInt64) async -> [Int16]
     /// Encoded video frames received since the last call, one per remote speaker. Empty when the
     /// call cannot deliver video.
     func receiveVideoFrames(generation: UInt64) async -> [VoiceRemoteVideoFrame]
+    /// Blocks until video frames are available or `timeoutMilliseconds` elapses. Empty on
+    /// timeout or when the call cannot deliver video, matching `receiveVideoFrames`.
+    func receiveVideoFrames(generation: UInt64, timeoutMilliseconds: UInt64) async -> [VoiceRemoteVideoFrame]
     /// Sets what the next Go Live stream announces to Discord.
     func setScreenQuality(_ configuration: VideoEncoderConfiguration) async throws
     /// The Nitro type and, for a server call, its boost level. A guild of zero is a private call.
@@ -106,8 +112,26 @@ extension VoiceClientService {
     func stopScreenSession(generation: UInt64, watching: Bool) async {}
     func receiveScreenFrames(generation: UInt64) async -> [VoiceRemoteVideoFrame] { [] }
     func receiveScreenPCM(generation: UInt64, watchSerial: UInt64) async -> [Int16] { [] }
+    /// Services without a blocking receive wait out the timeout, then report whatever the
+    /// immediate path delivers, so callers never busy-loop on an empty result.
+    func receiveScreenPCM(generation: UInt64, watchSerial: UInt64, timeoutMilliseconds: UInt64) async -> [Int16] {
+        let samples = await receiveScreenPCM(generation: generation, watchSerial: watchSerial)
+        guard samples.isEmpty, timeoutMilliseconds > 0 else { return samples }
+        try? await Task.sleep(for: .milliseconds(timeoutMilliseconds))
+        guard !Task.isCancelled else { return samples }
+        return await receiveScreenPCM(generation: generation, watchSerial: watchSerial)
+    }
     /// Services without a video receiver deliver no frames.
     func receiveVideoFrames(generation: UInt64) async -> [VoiceRemoteVideoFrame] { [] }
+    /// Services without a blocking video receive wait out the timeout, then report whatever
+    /// the immediate path delivers, so callers never busy-loop on an empty result.
+    func receiveVideoFrames(generation: UInt64, timeoutMilliseconds: UInt64) async -> [VoiceRemoteVideoFrame] {
+        let frames = await receiveVideoFrames(generation: generation)
+        guard frames.isEmpty, timeoutMilliseconds > 0 else { return frames }
+        try? await Task.sleep(for: .milliseconds(timeoutMilliseconds))
+        guard !Task.isCancelled else { return frames }
+        return await receiveVideoFrames(generation: generation)
+    }
     func setScreenQuality(_ configuration: VideoEncoderConfiguration) async throws {}
     func voiceQualityEntitlement(guild: UInt64) async -> VoiceQualityEntitlement { VoiceQualityEntitlement() }
 }
@@ -187,8 +211,19 @@ extension CoreDiscordClient: VoiceClientService {
     func receiveScreenPCM(generation: UInt64, watchSerial: UInt64) async -> [Int16] {
         client.receiveVoiceScreenPcm(generation: generation, watchSerial: watchSerial)
     }
+    func receiveScreenPCM(generation: UInt64, watchSerial: UInt64, timeoutMilliseconds: UInt64) async -> [Int16] {
+        await client.receiveVoiceScreenPcmWait(generation: generation, watchSerial: watchSerial,
+                                               timeoutMs: timeoutMilliseconds)
+    }
     func receiveVideoFrames(generation: UInt64) async -> [VoiceRemoteVideoFrame] {
         client.receiveVoiceVideoFrames(generation: generation).map {
+            VoiceRemoteVideoFrame(generation: $0.generation, userId: $0.userId,
+                                  timestamp: $0.timestamp, codec: VideoCodec(wireName: $0.codec),
+                                  data: $0.data)
+        }
+    }
+    func receiveVideoFrames(generation: UInt64, timeoutMilliseconds: UInt64) async -> [VoiceRemoteVideoFrame] {
+        await client.receiveVoiceVideoFramesWait(generation: generation, timeoutMs: timeoutMilliseconds).map {
             VoiceRemoteVideoFrame(generation: $0.generation, userId: $0.userId,
                                   timestamp: $0.timestamp, codec: VideoCodec(wireName: $0.codec),
                                   data: $0.data)
