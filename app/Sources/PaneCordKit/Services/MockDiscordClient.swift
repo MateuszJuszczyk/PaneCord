@@ -86,6 +86,14 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     private var frecency: EmojiFrecency?
     /// Every ranking shape this session saved, in order, so a test can see what was written.
     public private(set) var savedEmojiFrecency: [EmojiFrecency] = []
+    /// Connection types whose authorization address was asked for, in order.
+    public private(set) var connectionAuthorizeRequests: [String] = []
+    /// Whether `connectionAuthorizeURL` should fail, so the model's error path is reachable.
+    public var failConnectionAuthorize = false
+    /// The Rich Presence IPC states the app asked for, in order; nil entries are stops.
+    public private(set) var richPresenceIPCRequests: [Bool] = []
+    /// Whether the IPC server should refuse to start.
+    public var failRichPresenceIPC = false
     /// The account's connected accounts, seeded so the settings pane has rows to show.
     private var connections: [AccountConnection] = [
         AccountConnection(id: "octocat", name: "octocat", kind: "github",
@@ -144,6 +152,13 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     public var failFolderSaves = false
     func mockSetFailVoiceSaves(_ value: Bool) { failVoiceSaves = value }
     func mockSetFailFolderSaves(_ value: Bool) { failFolderSaves = value }
+    // Reporting (MockDiscordClient+Reports.swift).
+    public var reportedMenus: [ReportTargetKind] = []
+    public var submittedReports: [ReportSubmission] = []
+    public var createdReasonReports: [(target: ReportTarget, reason: Int64)] = []
+    public var failReportMenu = false
+    public var failReportSubmit = false
+    public var failReportReasons = false
     func mockSetPrivacyRequests(filtered: Bool?, unfiltered: [Snowflake]) {
         privacyFilterRequests = filtered
         privacyUnfilteredGuilds = unfiltered
@@ -651,6 +666,30 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
             throw DiscordServiceError.unknownChannel
         }
         connections.removeAll { $0.kind == kind && $0.id == id }
+    }
+    public func connectionAuthorizeURL(kind: String) async throws -> URL {
+        try await delay()
+        guard !failConnectionAuthorize, AccountConnection.addableKinds.contains(kind) else {
+            throw DiscordServiceError.unknownChannel
+        }
+        connectionAuthorizeRequests.append(kind)
+        return URL(string: "https://discord.com/connections/\(kind)/authorize?fixture=1")!
+    }
+    func mockSetFailConnectionAuthorize(_ value: Bool) { failConnectionAuthorize = value }
+    /// Simulates finishing that provider's browser flow: the connection appears, as it
+    /// would after the `discord.com` callback page creates it server-side.
+    func mockSimulateConnectionAdded(kind: String) {
+        guard !connections.contains(where: { $0.kind == kind }) else { return }
+        connections.append(AccountConnection(id: "mock-\(kind)", name: "mock-\(kind)",
+                                             kind: kind, revoked: false, verified: true,
+                                             visibility: 0))
+    }
+    public func setRichPresenceIPC(enabled: Bool) async throws -> String? {
+        try await delay()
+        richPresenceIPCRequests.append(enabled)
+        guard enabled else { return nil }
+        guard !failRichPresenceIPC else { throw DiscordServiceError.sendFailed("no free IPC socket") }
+        return "/tmp/discord-ipc-0"
     }
     public func guildWidgetSettings(guild: Snowflake) async throws -> GuildWidgetSettings {
         try await delay()
@@ -1684,6 +1723,26 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
             throw DiscordServiceError.sendFailed("the member is not in a stage channel")
         }
         suppressedOverrides[channel.id, default: [:]][user] = suppressed
+        // As Discord does: unsuppressing another member invites them (their request
+        // timestamp is set), and suppressing them takes the timestamp away.
+        if suppressed {
+            speakRequests[channel.id]?[user] = nil
+        } else if speakRequests[channel.id]?[user] == nil {
+            speakRequests[channel.id, default: [:]][user] = Date()
+        }
+    }
+    public func setSelfVoiceSuppressed(guild: Snowflake, suppressed: Bool) async throws {
+        try await delay()
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        let me = world.me.id
+        let stages = (world.channels[guild] ?? []).filter { $0.kind == .stage }
+        guard let channel = stages.first(where: { occupancy($0.id).contains { $0.user == me } }) else {
+            throw DiscordServiceError.sendFailed("not in a stage channel")
+        }
+        suppressedOverrides[channel.id, default: [:]][me] = suppressed
+        // Unsuppressing yourself accepts an invite or takes the stage as a moderator:
+        // either way there is no outstanding request afterwards.
+        speakRequests[channel.id]?[me] = nil
     }
     /// The suppression the mock holds for one member, so a write is observable.
     func mockSuppressed(channel: Snowflake, user: Snowflake) -> Bool? {

@@ -1,11 +1,16 @@
 //! The account's connected accounts. See docs/account-connections.md.
 use crate::{Error, HttpClient};
 
-/// Discord's documented connection types. A type outside this set is rejected before the
-/// transport, because the delete route puts it in the path.
-pub const CONNECTION_TYPES: [&str; 14] = [
+/// Discord's documented connection types (Discord Userdoccers, Connected Accounts). A type
+/// outside this set is rejected before the transport, because the delete route puts it in
+/// the path. Services that can no longer be added (`instagram`, `skype`, `samsung`) stay
+/// listed so an existing connection of that type can still be removed.
+pub const CONNECTION_TYPES: [&str; 30] = [
+    "amazon-music",
     "battlenet",
     "bluesky",
+    "bungie",
+    "contacts",
     "crunchyroll",
     "domain",
     "ebay",
@@ -15,9 +20,50 @@ pub const CONNECTION_TYPES: [&str; 14] = [
     "instagram",
     "leagueoflegends",
     "mastodon",
+    "paypal",
+    "playstation",
+    "playstation-stg",
+    "reddit",
+    "roblox",
+    "riotgames",
+    "samsung",
+    "soundcloud",
+    "spotify",
+    "skype",
+    "steam",
+    "tiktok",
+    "twitch",
+    "twitter",
+    "xbox",
+    "youtube",
+];
+
+/// The providers the official desktop client offers through its browser authorization
+/// flow. `domain` is excluded because it has no OAuth flow (Discord verifies ownership
+/// through a DNS TXT record instead), and `ebay`/`crunchyroll`/`amazon-music`/`paypal`
+/// are not offered as addable connections by the desktop client. `playstation-stg` is a
+/// staging variant and is never offered.
+pub const ADDABLE_CONNECTION_TYPES: [&str; 20] = [
+    "battlenet",
+    "bluesky",
+    "bungie",
+    "epicgames",
+    "facebook",
+    "github",
+    "leagueoflegends",
+    "mastodon",
     "playstation",
     "reddit",
     "riotgames",
+    "roblox",
+    "soundcloud",
+    "spotify",
+    "steam",
+    "tiktok",
+    "twitch",
+    "twitter",
+    "xbox",
+    "youtube",
 ];
 
 /// One connected account. `kind` is Discord's `type`; `id` is the account id on that
@@ -113,6 +159,33 @@ impl HttpClient {
             })
             .ok_or(Error::InvalidResponse)?;
         Ok(token.to_string())
+    }
+
+    /// The browser authorization address for one new connection of this type.
+    ///
+    /// `GET /connections/{type}/authorize` answers `{url}`: the provider's own OAuth page,
+    /// whose redirect comes back to a `discord.com` callback page. That page finishes the
+    /// flow with the browser's Discord session (`POST /connections/{type}/callback`), so a
+    /// third-party client cannot receive the code itself. The caller opens the URL in the
+    /// default browser and refreshes the connection list afterwards; Discord also fires a
+    /// `USER_CONNECTIONS_UPDATE` gateway event when the connection is created.
+    pub async fn connection_authorize_url(&self, kind: &str) -> Result<String, Error> {
+        if !ADDABLE_CONNECTION_TYPES.contains(&kind) {
+            return Err(Error::InvalidName);
+        }
+        let body: serde_json::Value = self
+            .request("GET", format!("/connections/{kind}/authorize"), None)
+            .await?;
+        let url = body
+            .get("url")
+            .and_then(serde_json::Value::as_str)
+            .filter(|url| {
+                url.len() <= 2048
+                    && url.starts_with("https://")
+                    && !url.chars().any(|c| c.is_control() || c.is_whitespace())
+            })
+            .ok_or(Error::InvalidResponse)?;
+        Ok(url.to_string())
     }
 
     /// Removes one connected account. Discord answers 204 with no body.
@@ -289,5 +362,84 @@ mod tests {
                 .is_err()
         );
         assert!(f.requests.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn reads_an_authorize_url_for_an_addable_type() {
+        let (c, f) = client(vec![response(
+            200,
+            json!({"url": "https://github.com/login/oauth/authorize?state=x"}),
+            &[],
+        )]);
+        assert_eq!(
+            c.connection_authorize_url("github").await.unwrap(),
+            "https://github.com/login/oauth/authorize?state=x"
+        );
+        let requests = f.requests.lock().unwrap();
+        assert_eq!(
+            requests[0].1.url,
+            "https://discord.com/api/v9/connections/github/authorize"
+        );
+        assert_eq!(requests[0].1.method, "GET");
+    }
+
+    #[tokio::test]
+    async fn authorization_is_refused_for_a_non_addable_type_before_the_transport() {
+        let (c, f) = client(vec![]);
+        for kind in ["", "domain", "instagram", "notaservice", "steam/../x"] {
+            assert!(
+                matches!(
+                    c.connection_authorize_url(kind).await,
+                    Err(Error::InvalidName)
+                ),
+                "{kind}"
+            );
+        }
+        assert!(f.requests.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_malformed_authorize_body_is_an_invalid_response() {
+        for body in [
+            json!({}),
+            json!({"url": ""}),
+            json!({"url": 42}),
+            json!({"url": "http://github.com/login"}),
+            json!({"url": "https://github.com/a b"}),
+        ] {
+            let (c, _f) = client(vec![response(200, body, &[])]);
+            assert!(matches!(
+                c.connection_authorize_url("github").await,
+                Err(Error::InvalidResponse)
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn steam_and_spotify_connections_can_be_deleted() {
+        // These types were missing from the documented set, so removing one of the two
+        // seeded desktop connections used to be refused before the transport.
+        let (c, f) = client(vec![
+            response(204, json!(null), &[]),
+            response(204, json!(null), &[]),
+        ]);
+        c.delete_user_connection("steam", "7656119").await.unwrap();
+        c.delete_user_connection("spotify", "spotify-user")
+            .await
+            .unwrap();
+        let requests = f.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(
+            requests[0]
+                .1
+                .url
+                .ends_with("/users/@me/connections/steam/7656119")
+        );
+        assert!(
+            requests[1]
+                .1
+                .url
+                .ends_with("/users/@me/connections/spotify/spotify-user")
+        );
     }
 }

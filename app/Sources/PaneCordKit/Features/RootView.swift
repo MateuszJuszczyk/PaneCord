@@ -108,7 +108,7 @@ public struct RootView: View {
                     Button(LocalizedString.string("root.memberList"), systemImage: "person.2") {
                         model.toggleMemberList()
                     }
-                    .disabled(model.showingFriends)
+                    .disabled(model.showingFriends || model.showingPulse)
                     .help(LocalizedString.string("root.showMemberList"))
                     channelSearchToolbarItem
                 }
@@ -301,7 +301,7 @@ public struct RootView: View {
 
     /// The trailing panel shows while either the member list or search results are wanted.
     private var wantsPanel: Bool {
-        !model.showingFriends && (model.isMemberListVisible || model.search.isPanelVisible)
+        !model.showingFriends && !model.showingPulse && (model.isMemberListVisible || model.search.isPanelVisible)
     }
 
     private var searchSuggestions: [SearchSuggestion] {
@@ -332,6 +332,7 @@ public struct RootView: View {
     }
 
     private var title: String {
+        if model.showingPulse { return LocalizedString.string("pulse.title") }
         if model.showingFriends { return LocalizedString.string("friends.title") }
         if let channel = model.selectedChannel {
             switch channel.kind {

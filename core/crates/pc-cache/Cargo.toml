@@ -8,5 +8,6 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+pc-model = { path = "../pc-model" }
 rusqlite = "0.32"
 thiserror = "2"

@@ -1,4 +1,5 @@
 use pc_model::Message;
+use pc_model::locks::{LockRecover, RwLockRecover};
 use std::sync::Mutex;
 use tokio::sync::Notify;
 
@@ -174,6 +175,13 @@ pub struct ChangeBatch {
     pub seq: u64,
     pub changes: Vec<Change>,
 }
+/// Cap on undelivered ops for one channel. Past it the pending ops collapse to
+/// `WindowReplaced`, so a burst the consumer cannot keep up with costs one
+/// window re-read instead of unbounded memory.
+pub const MAX_PENDING_MESSAGE_OPS_PER_CHANNEL: usize = 512;
+/// Cap on undelivered one-shot voice effects and forum activities in one batch.
+const MAX_PENDING_PER_EVENT_CHANGES: usize = 64;
+
 #[derive(Default)]
 struct State {
     epoch: u32,
@@ -188,7 +196,7 @@ pub struct ChangeHub {
 }
 impl ChangeHub {
     pub fn push(&self, change: Change) {
-        let mut s = self.state.lock().unwrap();
+        let mut s = self.state.lock_recover();
         if s.closed {
             return;
         }
@@ -278,9 +286,27 @@ impl ChangeHub {
                 }
             }
             // A burst is drawn once, so two bursts are two changes and never merge.
-            Change::VoiceChannelEffect { .. } => s.pending.push(change),
+            Change::VoiceChannelEffect { .. } => {
+                if s.pending
+                    .iter()
+                    .filter(|c| matches!(c, Change::VoiceChannelEffect { .. }))
+                    .count()
+                    < MAX_PENDING_PER_EVENT_CHANGES
+                {
+                    s.pending.push(change);
+                }
+            }
             // Deliver post activity in dispatch order, including removals.
-            Change::ForumPostActivity { .. } => s.pending.push(change),
+            Change::ForumPostActivity { .. } => {
+                if s.pending
+                    .iter()
+                    .filter(|c| matches!(c, Change::ForumPostActivity { .. }))
+                    .count()
+                    < MAX_PENDING_PER_EVENT_CHANGES
+                {
+                    s.pending.push(change);
+                }
+            }
             Change::ChannelListInvalidated { .. }
             | Change::ChannelsChanged { .. }
             | Change::MembersChanged { .. }
@@ -328,7 +354,18 @@ impl ChangeHub {
                     .iter_mut()
                     .find(|c| matches!(c, Change::Messages { channel: id, .. } if *id == channel))
                 {
-                    old.extend(ops);
+                    if old.as_slice() == [MessageOp::WindowReplaced] {
+                        // Already collapsed: the coming re-read observes this op too.
+                    } else if old.len() + ops.len() > MAX_PENDING_MESSAGE_OPS_PER_CHANNEL {
+                        *old = vec![MessageOp::WindowReplaced];
+                    } else {
+                        old.extend(ops);
+                    }
+                } else if ops.len() > MAX_PENDING_MESSAGE_OPS_PER_CHANNEL {
+                    s.pending.push(Change::Messages {
+                        channel,
+                        ops: vec![MessageOp::WindowReplaced],
+                    });
                 } else {
                     s.pending.push(Change::Messages { channel, ops });
                 }
@@ -401,13 +438,13 @@ impl ChangeHub {
     }
     /// Discard undelivered pulses for a closed conversation.
     pub fn clear_typing(&self, channel: u64) {
-        self.state.lock().unwrap().pending.retain(
+        self.state.lock_recover().pending.retain(
             |change| !matches!(change, Change::Typing { channel: id, .. } | Change::TypingState { channel: id, .. } if *id == channel),
         );
     }
     /// Publish a new epoch and its snapshot under the same change-stream barrier.
     pub fn reset_epoch(&self, apply: impl FnOnce(u32, u64)) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock_recover();
         if state.closed {
             return;
         }
@@ -420,7 +457,7 @@ impl ChangeHub {
         self.notify.notify_one();
     }
     pub fn shutdown(&self) {
-        self.state.lock().unwrap().closed = true;
+        self.state.lock_recover().closed = true;
         self.notify.notify_waiters();
     }
     pub async fn next(&self) -> Option<ChangeBatch> {
@@ -429,7 +466,7 @@ impl ChangeHub {
             tokio::pin!(notified);
             notified.as_mut().enable();
             {
-                let mut s = self.state.lock().unwrap();
+                let mut s = self.state.lock_recover();
                 if !s.pending.is_empty() {
                     return Some(ChangeBatch {
                         epoch: s.epoch,
@@ -521,6 +558,19 @@ mod tests {
         assert!(h.next().await.is_none());
     }
     #[tokio::test]
+    async fn a_poisoned_state_lock_recovers_instead_of_cascading() {
+        let hub = std::sync::Arc::new(ChangeHub::default());
+        let poisoned = hub.clone();
+        let thread = std::thread::spawn(move || {
+            let _guard = poisoned.state.lock().unwrap();
+            panic!("poison the hub state");
+        });
+        assert!(thread.join().is_err());
+        hub.push(Change::GuildListInvalidated);
+        let batch = hub.next().await.unwrap();
+        assert_eq!(batch.changes, vec![Change::GuildListInvalidated]);
+    }
+    #[tokio::test]
     async fn wakes_waiter() {
         let h = std::sync::Arc::new(ChangeHub::default());
         let c = h.clone();
@@ -581,24 +631,24 @@ impl NavigationInner {
 pub struct NavigationStore(std::sync::RwLock<NavigationInner>);
 impl NavigationStore {
     pub fn snapshot(&self) -> NavigationSnapshot {
-        self.0.read().unwrap().snapshot.clone()
+        self.0.read_recover().snapshot.clone()
     }
     /// Current READY epoch without cloning the projection.
     pub fn epoch(&self) -> u32 {
-        self.0.read().unwrap().snapshot.epoch
+        self.0.read_recover().snapshot.epoch
     }
     /// Replaces the projection from a validated cache snapshot. No change is emitted.
     pub fn restore(&self, snapshot: NavigationSnapshot) {
-        self.0.write().unwrap().set(snapshot);
+        self.0.write_recover().set(snapshot);
     }
     pub fn user_id(&self) -> Option<u64> {
-        self.0.read().unwrap().snapshot.user_id
+        self.0.read_recover().snapshot.user_id
     }
     pub fn channel_name(&self, id: u64) -> Option<String> {
-        self.0.read().unwrap().names.get(&id).cloned()
+        self.0.read_recover().names.get(&id).cloned()
     }
     pub fn role(&self, id: u64) -> Option<RoleSummary> {
-        self.0.read().unwrap().snapshot.roles.get(&id).cloned()
+        self.0.read_recover().snapshot.roles.get(&id).cloned()
     }
     pub fn apply_ready(
         &self,
@@ -684,7 +734,7 @@ impl NavigationStore {
         hub.reset_epoch(|epoch, seq| {
             next.epoch = epoch;
             next.seq = seq;
-            self.0.write().unwrap().set(next.clone());
+            self.0.write_recover().set(next.clone());
         });
         Ok(next)
     }
@@ -908,5 +958,114 @@ mod typing_state_tests {
             batch.changes.last(),
             Some(Change::Notification { event }) if event.message == 63
         ));
+    }
+
+    fn remove(id: u64) -> MessageOp {
+        MessageOp::Remove { id }
+    }
+
+    #[tokio::test]
+    async fn message_ops_collapse_to_window_replaced_past_the_cap() {
+        let hub = ChangeHub::default();
+        // Exactly at the cap the ops survive untouched.
+        hub.push(Change::Messages {
+            channel: 1,
+            ops: (0..MAX_PENDING_MESSAGE_OPS_PER_CHANNEL as u64)
+                .map(remove)
+                .collect(),
+        });
+        hub.push(Change::Messages {
+            channel: 2,
+            ops: vec![remove(1)],
+        });
+        let batch = hub.next().await.unwrap();
+        assert!(
+            batch.changes.contains(&Change::Messages {
+                channel: 1,
+                ops: (0..MAX_PENDING_MESSAGE_OPS_PER_CHANNEL as u64)
+                    .map(remove)
+                    .collect(),
+            })
+        );
+        // One more op past the cap collapses the channel, and later ops stay dropped.
+        hub.push(Change::Messages {
+            channel: 1,
+            ops: (0..MAX_PENDING_MESSAGE_OPS_PER_CHANNEL as u64)
+                .map(remove)
+                .collect(),
+        });
+        hub.push(Change::Messages {
+            channel: 1,
+            ops: vec![remove(9_999)],
+        });
+        hub.push(Change::Messages {
+            channel: 1,
+            ops: (0..MAX_PENDING_MESSAGE_OPS_PER_CHANNEL as u64 + 1)
+                .map(remove)
+                .collect(),
+        });
+        assert_eq!(
+            hub.next().await.unwrap().changes,
+            vec![Change::Messages {
+                channel: 1,
+                ops: vec![MessageOp::WindowReplaced],
+            }]
+        );
+        // After delivery the channel accumulates normally again.
+        hub.push(Change::Messages {
+            channel: 1,
+            ops: vec![remove(5)],
+        });
+        assert_eq!(
+            hub.next().await.unwrap().changes,
+            vec![Change::Messages {
+                channel: 1,
+                ops: vec![remove(5)],
+            }]
+        );
+    }
+
+    #[tokio::test]
+    async fn voice_effects_and_forum_activity_are_bounded() {
+        let hub = ChangeHub::default();
+        for _ in 0..100 {
+            hub.push(Change::VoiceChannelEffect {
+                effect: VoiceChannelEffect {
+                    channel: 1,
+                    user: 2,
+                    emoji_id: None,
+                    emoji_name: Some("wave".into()),
+                    animation_type: 0,
+                    animation_id: 0,
+                    sound_id: None,
+                    sound_volume: None,
+                },
+            });
+            hub.push(Change::ForumPostActivity {
+                activity: ForumPostActivity {
+                    guild: 1,
+                    forum: 2,
+                    thread: 3,
+                    ..Default::default()
+                },
+            });
+        }
+        let batch = hub.next().await.unwrap();
+        assert_eq!(
+            batch
+                .changes
+                .iter()
+                .filter(|c| matches!(c, Change::VoiceChannelEffect { .. }))
+                .count(),
+            64
+        );
+        assert_eq!(
+            batch
+                .changes
+                .iter()
+                .filter(|c| matches!(c, Change::ForumPostActivity { .. }))
+                .count(),
+            64
+        );
     }
 }

@@ -9,6 +9,7 @@ default = []
 native = ["dep:reqwest", "dep:tokio-tungstenite", "dep:futures-util"]
 
 [dependencies]
+pc-model = { path = "../pc-model" }
 async-trait = "0.1"
 thiserror = "2"
 tokio = { version = "1", features = ["sync", "rt", "macros"] }

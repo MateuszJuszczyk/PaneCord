@@ -1,3 +1,4 @@
+use pc_model::locks::RwLockRecover;
 pub mod permissions;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -2576,7 +2577,7 @@ fn guild_members(s: &mut AccountSnapshot, guild: &str, v: &Value) {
 
 impl AccountState {
     pub fn select_member_list(&self, guild_id: &str, channel_id: &str) {
-        let mut state = self.inner.write().expect("account lock poisoned");
+        let mut state = self.inner.write_recover();
         if state
             .selected_member_list
             .as_ref()
@@ -2591,10 +2592,7 @@ impl AccountState {
         });
     }
     pub fn clear_member_list(&self) {
-        self.inner
-            .write()
-            .expect("account lock poisoned")
-            .selected_member_list = None;
+        self.inner.write_recover().selected_member_list = None;
     }
     pub fn apply_ready(&self, v: Value) -> Result<(), String> {
         self.apply_ready_ref(&v)
@@ -2728,7 +2726,7 @@ impl AccountState {
             own_sessions(&mut s, sessions);
         }
         sort(&mut s);
-        let mut current = self.inner.write().map_err(|e| e.to_string())?;
+        let mut current = self.inner.write_recover();
         s.selected_member_list = current.selected_member_list.take().map(|list| MemberList {
             guild_id: list.guild_id,
             channel_id: list.channel_id,
@@ -2743,7 +2741,7 @@ impl AccountState {
     /// Same as `apply_dispatch`, reading the payload in place so the gateway loop does not
     /// clone every dispatch before projecting it.
     pub fn apply_dispatch_ref(&self, name: &str, v: &Value) -> Result<(), String> {
-        let mut s = self.inner.write().map_err(|e| e.to_string())?;
+        let mut s = self.inner.write_recover();
         // Only events that add or reorder private channels pay for a re-sort.
         let mut resort = false;
         match name {
@@ -3005,7 +3003,7 @@ impl AccountState {
     }
     /// Clone relationships and their known user profiles, including presence, under one lock.
     pub fn relationships_snapshot(&self) -> AccountSnapshot {
-        let s = self.inner.read().expect("account lock poisoned");
+        let s = self.inner.read_recover();
         let mut result = AccountSnapshot {
             relationships: s.relationships.clone(),
             ..Default::default()
@@ -3025,7 +3023,7 @@ impl AccountState {
         recipient: Option<&str>,
         project: impl FnOnce(GuildNotificationContext<'_>) -> T,
     ) -> T {
-        let account = self.inner.read().expect("account lock poisoned");
+        let account = self.inner.read_recover();
         let settings = account.guild_notifications.get(guild);
         let available = account.guilds.get(guild).is_some_and(|g| !g.unavailable);
         let category = settings.filter(|_| available).and_then(|settings| {
@@ -3067,44 +3065,28 @@ impl AccountState {
     }
     /// Participants of one voice channel, ordered by user id.
     pub fn voice_states(&self, channel_id: &str) -> Vec<VoiceState> {
-        self.inner
-            .read()
-            .expect("account lock poisoned")
-            .voice_states(channel_id)
+        self.inner.read_recover().voice_states(channel_id)
     }
     pub fn channel_streams(&self, channel_id: &str) -> Vec<Stream> {
-        self.inner
-            .read()
-            .expect("account lock poisoned")
-            .channel_streams(channel_id)
+        self.inner.read_recover().channel_streams(channel_id)
     }
     pub fn calls(&self) -> Vec<Call> {
-        self.inner.read().expect("account lock poisoned").calls()
+        self.inner.read_recover().calls()
     }
     /// Who is in one thread, or nil when the gateway has not named its roster.
     pub fn thread_roster(&self, thread_id: &str) -> Option<ThreadRoster> {
         self.inner
-            .read()
-            .expect("account lock poisoned")
+            .read_recover()
             .thread_rosters
             .get(thread_id)
             .cloned()
     }
     /// One live stream by its key, or nil when this client never saw it start.
     pub fn stream(&self, stream_key: &str) -> Option<Stream> {
-        self.inner
-            .read()
-            .expect("account lock poisoned")
-            .streams
-            .get(stream_key)
-            .cloned()
+        self.inner.read_recover().streams.get(stream_key).cloned()
     }
     pub fn call(&self, channel_id: &str) -> Option<Call> {
-        self.inner
-            .read()
-            .expect("account lock poisoned")
-            .call(channel_id)
-            .cloned()
+        self.inner.read_recover().call(channel_id).cloned()
     }
     /// Narrow read; list_received records supplied arrays, not permission completeness.
     pub fn guild_channel_listing(&self, guild_id: &str) -> Option<(Vec<GuildChannel>, bool)> {
@@ -3126,7 +3108,7 @@ impl AccountState {
     }
     /// Read only this session's presence inputs when composing an outbound gateway command.
     pub fn presence_preferences(&self) -> (Option<String>, OwnPresence, bool) {
-        let s = self.inner.read().expect("account lock poisoned");
+        let s = self.inner.read_recover();
         (
             s.current_user_id.clone(),
             s.own_presence.clone(),
@@ -3138,14 +3120,14 @@ impl AccountState {
     }
     /// Clone only requested users; absent IDs are omitted.
     pub fn users(&self, ids: &[String]) -> Vec<User> {
-        let s = self.inner.read().expect("account lock poisoned");
+        let s = self.inner.read_recover();
         ids.iter()
             .filter_map(|id| s.users.get(id).cloned())
             .collect()
     }
     /// Clone ordered private channels and only their known recipients.
     pub fn private_channel_snapshot(&self) -> AccountSnapshot {
-        let s = self.inner.read().expect("account lock poisoned");
+        let s = self.inner.read_recover();
         let mut result = AccountSnapshot {
             private_channels: s.private_channels.clone(),
             ..Default::default()
@@ -3161,7 +3143,7 @@ impl AccountState {
     }
     /// Clone the selected sparse list and metadata for its known members only.
     pub fn member_list_snapshot(&self) -> AccountSnapshot {
-        let s = self.inner.read().expect("account lock poisoned");
+        let s = self.inner.read_recover();
         let mut result = AccountSnapshot {
             selected_member_list: s.selected_member_list.clone(),
             ..Default::default()
@@ -3190,7 +3172,7 @@ impl AccountState {
     }
     /// Resets progress before a new opcode-8 request. The nonce fences stale chunks.
     pub fn mark_member_sync_requested(&self, guild_id: &str, nonce: String) {
-        let mut s = self.inner.write().expect("account lock poisoned");
+        let mut s = self.inner.write_recover();
         s.member_syncs.insert(
             guild_id.to_owned(),
             MemberSync {
@@ -3201,8 +3183,7 @@ impl AccountState {
     }
     pub fn has_private_channel(&self, id: &str) -> bool {
         self.inner
-            .read()
-            .expect("account lock poisoned")
+            .read_recover()
             .private_channels
             .iter()
             .any(|c| c.id == id)
@@ -3218,7 +3199,7 @@ impl AccountState {
     }
     /// Applies successful consent to a pending DM already in the current projection.
     pub fn clear_message_request(&self, id: &str) -> bool {
-        let mut state = self.inner.write().expect("account lock poisoned");
+        let mut state = self.inner.write_recover();
         let Some(channel) = state.private_channels.iter_mut().find(|channel| {
             channel.id == id && channel.kind == Some(1) && channel.is_message_request
         }) else {
@@ -3228,16 +3209,16 @@ impl AccountState {
         true
     }
     pub fn snapshot(&self) -> AccountSnapshot {
-        self.inner.read().expect("account lock poisoned").clone()
+        self.inner.read_recover().clone()
     }
     /// Reads the projection under the read lock without cloning it. Keep `f` short:
     /// gateway writes wait for it.
     pub fn with_snapshot<R>(&self, f: impl FnOnce(&AccountSnapshot) -> R) -> R {
-        f(&self.inner.read().expect("account lock poisoned"))
+        f(&self.inner.read_recover())
     }
     /// Replaces the projection from a validated cache snapshot. No change is emitted.
     pub fn restore(&self, snapshot: AccountSnapshot) {
-        *self.inner.write().expect("account lock poisoned") = snapshot;
+        *self.inner.write_recover() = snapshot;
     }
 }
 
@@ -5731,7 +5712,7 @@ mod read_state_projection_tests {
     fn capacity_preserves_existing_updates_and_deletion_frees_a_slot() {
         let state = AccountState::default();
         {
-            let mut snapshot = state.inner.write().unwrap();
+            let mut snapshot = state.inner.write_recover();
             for id in 0..MAX_CHANNEL_READ_STATES {
                 update_read_state(&mut snapshot.read_states, id.to_string(), &json!({}), false);
             }
@@ -5771,7 +5752,7 @@ mod read_state_projection_tests {
             Some("9")
         );
         assert_eq!(
-            state.inner.read().unwrap().read_states.len(),
+            state.inner.read_recover().read_states.len(),
             MAX_CHANNEL_READ_STATES
         );
     }

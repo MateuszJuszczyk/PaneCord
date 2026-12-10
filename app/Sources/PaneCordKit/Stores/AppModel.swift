@@ -37,6 +37,14 @@ public final class AppModel {
         let visible = currentUser?.status != .offline
         Task { await spotifyPresence.configure(account: account, visible: visible) }
     }
+    /// (Re)starts the Rich Presence IPC server for the current account when its toggle
+    /// is on. Called with the other account-change hooks so a session that was not
+    /// connected yet when the account first appeared retries once it is.
+    private func richPresenceIPCTask() {
+        guard let richPresenceIPC else { return }
+        let account = currentUser?.id
+        Task { await richPresenceIPC.configure(account: account) }
+    }
     /// Channels in the current scope that are unread and have a message to acknowledge.
     /// A channel with no known latest message cannot be acknowledged, so it is left out.
     public var scopeReadTargets: [(channel: Snowflake, message: Snowflake)] {
@@ -117,6 +125,7 @@ public final class AppModel {
             CosmeticPreferences.shared.ownID = currentUser?.id
             if currentUser == nil { customPresence?.configure(account: nil) }
             spotifyPresenceTask()
+            richPresenceIPCTask()
         }
     }
     let gifFavorites: AccountGIFFavoriteStore
@@ -242,6 +251,8 @@ public final class AppModel {
     public private(set) var customPresence: CustomPresence?
     /// Linked/local Spotify playback published as a Listening to Spotify presence.
     public private(set) var spotifyPresence: SpotifyPresence?
+    /// The local Rich Presence IPC server games publish to, started for the account.
+    public private(set) var richPresenceIPC: RichPresenceIPC?
     /// Names and artwork looked up for profile board games.
     var gameInfoByID: [Snowflake: GameInfo] = [:]
     public private(set) var userSettings: UserSettings? {
@@ -249,6 +260,7 @@ public final class AppModel {
             localGames?.configure(account: currentUser?.id, allowed: userSettings?.showCurrentGame == true)
             if userSettings != nil { customPresence?.configure(account: currentUser?.id) }
             spotifyPresenceTask()
+            richPresenceIPCTask()
         }
     }
     /// Age-restricted channels the reader has opened past the interstitial this session.
@@ -404,9 +416,12 @@ public final class AppModel {
     /// The account's connected accounts, as last read from the service.
     public private(set) var connections: [AccountConnection] = []
     /// The last connection failure, cleared by the next success.
-    public private(set) var connectionError: String?
+    public var connectionError: String?
     /// Whether a connection read or removal is in flight.
-    public private(set) var isLoadingConnections = false
+    public var isLoadingConnections = false
+    /// The connection type whose browser authorization is open, until a refresh lists it.
+    /// The setter stays internal so the connections extension can drive it.
+    public var pendingConnectionKind: String?
     /// Invites per channel, as last read from the service.
     public private(set) var invitesByChannel: [Snowflake: [ChannelInvite]] = [:]
     /// Invites per guild, as last read from the service.
@@ -506,6 +521,8 @@ public final class AppModel {
     public let search: MessageSearchModel
     /// Mentions received while the session is open, newest first.
     public let inbox: MentionInboxStore
+    /// Local-only signals for the Pulse idle screen.
+    public let pulse: PulseStore
     public var typingUsers: [Snowflake: [User]] = [:]
     let voice: VoiceController
     public var micMuted: Bool { voice.muted }
@@ -611,6 +628,8 @@ public final class AppModel {
     func stopAutoRead() { visibleReadWindow = nil; visibleReadTarget = nil; autoReadLoadingSelection = false; autoRead.reset() }
 
     public private(set) var showingFriends = false
+    /// Whether the detail column shows the Pulse idle screen.
+    public private(set) var showingPulse = false
     public private(set) var friends: [RelationshipEntry] = [] {
         didSet {
             var map: [Snowflake: String] = [:]
@@ -819,19 +838,30 @@ public final class AppModel {
     }
     public func resetFriends() {
         friendsGeneration &+= 1; friendsRefreshTask?.cancel(); friendsRefreshTask = nil
-        friends = []; friendsLoading = false; showingFriends = false; friendActions = [:]; friendActionTokens = [:]; friendActionKinds = [:]; friendActionNotice = nil
+        friends = []; friendsLoading = false; showingFriends = false; showingPulse = false; friendActions = [:]; friendActionTokens = [:]; friendActionKinds = [:]; friendActionNotice = nil
     }
     public func selectFriends() async {
         navigationIntent = UUID(); selectionGeneration += 1
         let ticket = selectionGeneration
         scope = .home
         search.close()
-        showingFriends = true; selectedChannelID = nil; memberPresentation = nil
+        showingPulse = false; showingFriends = true; selectedChannelID = nil; memberPresentation = nil
         await service.selectMembers(guild: nil, channel: nil)
         guard ticket == selectionGeneration, showingFriends else { return }
         await service.activate(channel: nil)
         guard ticket == selectionGeneration, showingFriends else { return }
         await refreshFriends()
+    }
+    /// Shows the Pulse idle screen in the detail column, the way Friends does.
+    public func selectPulse() async {
+        navigationIntent = UUID(); selectionGeneration += 1
+        let ticket = selectionGeneration
+        scope = .home
+        search.close()
+        showingFriends = false; showingPulse = true; selectedChannelID = nil; memberPresentation = nil
+        await service.selectMembers(guild: nil, channel: nil)
+        guard ticket == selectionGeneration, showingPulse else { return }
+        await service.activate(channel: nil)
     }
 
     // MARK: Message requests
@@ -973,10 +1003,19 @@ public final class AppModel {
         }
     }
 
-    public init(service: any DiscordClientService = MockDiscordClient(), persistsAppearance: Bool = true, persistsDrafts: Bool = true, typingLifetime: Duration = .seconds(9), localStateDefaults: UserDefaults? = nil) {
+    public convenience init(service: any DiscordClientService = MockDiscordClient(), persistsAppearance: Bool = true, persistsDrafts: Bool = true, typingLifetime: Duration = .seconds(9), localStateDefaults: UserDefaults? = nil) {
+        self.init(service: service, persistsAppearance: persistsAppearance, persistsDrafts: persistsDrafts,
+                  typingLifetime: typingLifetime, localStateDefaults: localStateDefaults, sharedVoice: nil)
+    }
+
+    /// The designated initializer behind the public one, with an optional shared voice
+    /// controller for a second main window (see `WindowModelRegistry`).
+    init(service: any DiscordClientService = MockDiscordClient(), persistsAppearance: Bool = true, persistsDrafts: Bool = true, typingLifetime: Duration = .seconds(9), localStateDefaults: UserDefaults? = nil, sharedVoice: VoiceController? = nil) {
         self.service = service
         self.gifFavorites = AccountGIFFavoriteStore(service: service as? any AccountGIFFavoritesService)
-        self.voice = VoiceController(service: service as? any VoiceClientService)
+        // A second main window for the same account shares the primary window's voice
+        // controller, so both windows show one call instead of joining it twice.
+        self.voice = sharedVoice ?? VoiceController(service: service as? any VoiceClientService)
         self.typingState = TypingStateStore(lifetime: typingLifetime)
         self.search = MessageSearchModel(service: service)
         self.customPresence = CustomPresence(defaults: persistsAppearance ? .standard : nil) { account, activity in
@@ -986,12 +1025,16 @@ public final class AppModel {
             connections: { try await service.userConnections() },
             accessToken: { try await service.spotifyAccessToken(connectionID: $0) },
             publish: { account, track in try await service.setSpotifyActivity(account: account, track: track) })
+        self.richPresenceIPC = RichPresenceIPC(defaults: persistsAppearance ? .standard : nil) { enabled in
+            try await service.setRichPresenceIPC(enabled: enabled)
+        }
         // `persistsAppearance` is the flag that says this model owns persistent local
         // state; tests set it to false so they never touch the real defaults.
         // `localStateDefaults` overrides where drafts and the inbox persist (tests pass a
         // suite so account switching can be exercised without the real defaults).
         self.localStateDefaults = localStateDefaults ?? (persistsDrafts ? UserDefaults.standard : nil)
         self.inbox = MentionInboxStore(defaults: localStateDefaults ?? (persistsAppearance ? .standard : nil))
+        self.pulse = PulseStore(defaults: localStateDefaults ?? (persistsAppearance ? .standard : nil))
         self.channelList = ChannelListPreferences(defaults: persistsAppearance ? .standard : nil)
         self.persistsAppearance = persistsAppearance
         self.persistsDrafts = persistsDrafts
@@ -2998,16 +3041,62 @@ public final class AppModel {
         await setRequestToSpeak(channel, guild: guild, user: nil, timestamp: nil)
     }
 
-    /// Grants the microphone to one member: clears their request timestamp and moves
-    /// them out of the audience. Clearing the request alone leaves them suppressed, so
-    /// both writes are needed for the member to actually be heard.
+    /// Invites one member to speak. Unsuppressing another member is the invite itself:
+    /// Discord sets their request timestamp, and they become a speaker only when they
+    /// accept it (see `acceptSpeakInvite`). Clearing the timestamp here as well would
+    /// skip that acceptance and put them on stage unasked.
     public func inviteToSpeak(_ channel: Snowflake, guild: Snowflake, user: Snowflake) async {
         guard user != 0 else {
             stageError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
             return
         }
-        await setRequestToSpeak(channel, guild: guild, user: user, timestamp: nil)
+        _ = channel
         await setSuppressed(guild: guild, user: user, suppressed: false)
+    }
+
+    /// Accepts an invitation to speak: clearing the signed-in member's own request
+    /// timestamp is what turns an invited (unsuppressed, timestamp set) member into a
+    /// speaker.
+    public func acceptSpeakInvite(_ channel: Snowflake, guild: Snowflake) async {
+        await setRequestToSpeak(channel, guild: guild, user: nil, timestamp: nil)
+    }
+
+    /// Declines an invitation to speak by suppressing yourself, which also clears the
+    /// request timestamp Discord set for the invite.
+    public func declineSpeakInvite(_ channel: Snowflake, guild: Snowflake) async {
+        _ = channel
+        await setSelfSuppressed(guild: guild, suppressed: true)
+    }
+
+    /// Dismisses one member's raised hand. Suppressing them removes the timestamp
+    /// Discord keeps for the request, so this is the moderator's "no" for a hand.
+    public func dismissSpeakRequest(guild: Snowflake, user: Snowflake) async {
+        await moveToAudience(guild: guild, user: user)
+    }
+
+    /// Takes the stage as a speaker yourself, for members who may grant the microphone
+    /// (`MUTE_MEMBERS`) and do not need an invitation.
+    public func becomeSpeaker(guild: Snowflake) async {
+        await setSelfSuppressed(guild: guild, suppressed: false)
+    }
+
+    /// Moves yourself back into the audience.
+    public func leaveStageAsSpeaker(guild: Snowflake) async {
+        await setSelfSuppressed(guild: guild, suppressed: true)
+    }
+
+    private func setSelfSuppressed(guild: Snowflake, suppressed: Bool) async {
+        guard guild != 0 else {
+            stageError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        do {
+            try await service.setSelfVoiceSuppressed(guild: guild, suppressed: suppressed)
+            stageError = nil
+            voice.refreshParticipants()
+        } catch {
+            stageError = ServiceErrorMessage.text(error)
+        }
     }
 
     /// Moves one speaker back into the audience, which mutes them for everyone.
@@ -3023,6 +3112,7 @@ public final class AppModel {
         do {
             try await service.setVoiceSuppressed(guild: guild, user: user, suppressed: suppressed)
             stageError = nil
+            voice.refreshParticipants()
         } catch {
             stageError = ServiceErrorMessage.text(error)
         }
@@ -3704,6 +3794,7 @@ public final class AppModel {
         selectionGeneration += 1
         let generation = selectionGeneration
         showingFriends = false
+        showingPulse = false
         // The old channel stays on screen until the destination is known, then scope and
         // channel switch together: ChatView never drops to its empty state (and tears
         // down the message table and composer) on the way to a guild with channels.
@@ -3780,6 +3871,7 @@ public final class AppModel {
     private func selectChannel(_ id: Snowflake, loadHistory: Bool = true) async {
         flushDrafts()
         showingFriends = false
+        showingPulse = false
         deepLinkError = nil
         if selectedChannelID != id { interactionNotice = nil; modalForm = nil }
         if case .guild(let guild) = scope, visibilityByGuild[guild]?[id] == .denied { return }
@@ -3795,6 +3887,7 @@ public final class AppModel {
         selectedChannelID = id
         channelHistory.record(id)
         inbox.markRead(channel: id)
+        pulse.recordOpen(channel: id)
         await service.activate(channel: id)
         guard selectionGeneration == generation else { return }
         typingSelectionReady = true
@@ -4107,7 +4200,7 @@ public final class AppModel {
     public func send(_ text: String) async {
         guard let timeline = selectedTimeline, let me = currentUser else { return }
         guard let channel = selectedChannelID, slowmodeRemaining(for: channel) == 0 else { return }
-        await timeline.send(text, author: me)
+        if await timeline.send(text, author: me) { recordPulseOutgoing(channel: channel) }
     }
 
     /// Per-channel slowmode cooldown deadline, recorded after a successful send.
@@ -4192,6 +4285,7 @@ public final class AppModel {
     /// another. Called when `currentUser` changes.
     func activateAccountLocalState(_ account: Snowflake?) {
         inbox.activate(account: account)
+        pulse.activate(account: account)
         activateDrafts(account: account)
     }
 
@@ -5456,6 +5550,7 @@ public final class AppModel {
     /// Records inbox entries independently of server settings and the local desktop switches.
     public func handleNotification(_ event: IncomingNotification) {
         inbox.record(event)
+        recordPulse(event)
         var stamped = event
         stamped.account = currentUser?.id
         NotificationDelivery.live.deliver(

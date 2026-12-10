@@ -10,16 +10,19 @@ struct ProfileCardLoaders {
     var friendNickname: String?
     /// Opens the badge directory.
     var viewBadges: (() -> Void)?
+    /// Opens the report sheet for this user; nil for the signed-in account itself.
+    var report: (() -> Void)?
 
     init(frame: @escaping (Snowflake) async -> ProfileFrame?,
          games: @escaping ([Snowflake]) async -> [Snowflake: GameInfo],
          editServerProfile: (() -> Void)? = nil, friendNickname: String? = nil,
-         viewBadges: (() -> Void)? = nil) {
+         viewBadges: (() -> Void)? = nil, report: (() -> Void)? = nil) {
         self.frame = frame
         self.games = games
         self.editServerProfile = editServerProfile
         self.friendNickname = friendNickname
         self.viewBadges = viewBadges
+        self.report = report
     }
 
     @MainActor init(_ model: AppModel, user: Snowflake) {
@@ -27,10 +30,18 @@ struct ProfileCardLoaders {
         if user == model.currentUser?.id, case .guild(let guild) = model.scope {
             edit = { [weak model] in model?.menuRequest = .editServerProfile(guild) }
         }
+        var report: (() -> Void)?
+        if user != model.currentUser?.id {
+            let preview = model.knownUser(user)?.displayName
+            report = { [weak model] in
+                model?.menuRequest = .report(.user(user), preview: preview)
+            }
+        }
         self.init(frame: { [weak model] sku in await model?.loadProfileFrame(sku) },
                   games: { [weak model] ids in await model?.loadGames(ids) ?? [:] },
                   editServerProfile: edit, friendNickname: model.friendNickname(for: user),
-                  viewBadges: { [weak model] in model?.menuRequest = .badgeDirectory(user) })
+                  viewBadges: { [weak model] in model?.menuRequest = .badgeDirectory(user) },
+                  report: report)
     }
 }
 

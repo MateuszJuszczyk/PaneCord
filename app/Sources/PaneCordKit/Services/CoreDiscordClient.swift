@@ -362,6 +362,20 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
     public func deleteUserConnection(kind: String, id: String) async throws {
         try await client.deleteUserConnection(kind: kind, id: id)
     }
+    public func connectionAuthorizeURL(kind: String) async throws -> URL {
+        let raw = try await client.connectionAuthorizeUrl(kind: kind)
+        guard let url = URL(string: raw), url.scheme == "https" else {
+            throw DiscordServiceError.sendFailed("Invalid connection authorization address")
+        }
+        return url
+    }
+    public func setRichPresenceIPC(enabled: Bool) async throws -> String? {
+        if enabled {
+            return try client.startRpcIpc()
+        }
+        try client.stopRpcIpc()
+        return nil
+    }
     nonisolated static func connection(_ value: ConnectionView) -> AccountConnection {
         AccountConnection(id: value.id, name: value.name, kind: value.kind,
                           revoked: value.revoked, verified: value.verified,
@@ -1395,6 +1409,10 @@ extension CoreDiscordClient {
     public func setVoiceSuppressed(guild: Snowflake, user: Snowflake, suppressed: Bool) async throws {
         guard guild != 0, user != 0 else { throw DiscordServiceError.unknownChannel }
         try await client.setVoiceSuppressed(guild: guild, user: user, suppressed: suppressed)
+    }
+    public func setSelfVoiceSuppressed(guild: Snowflake, suppressed: Bool) async throws {
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        try await client.setSelfVoiceSuppressed(guild: guild, suppressed: suppressed)
     }
     /// The core reports the privacy level as a raw number, so a level this build does not
     /// know reads as guild-only.

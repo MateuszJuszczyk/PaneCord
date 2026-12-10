@@ -280,6 +280,7 @@ struct DirectMessageList: View {
         VStack(spacing: 0) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
+                    PulseSidebarRow()
                     Button { Task { await model.selectFriends() } } label: {
                         Label(LocalizedString.string("sidebar.dm.friends"), systemImage: "person.2")
                             .frame(maxWidth: .infinity, alignment: .leading)

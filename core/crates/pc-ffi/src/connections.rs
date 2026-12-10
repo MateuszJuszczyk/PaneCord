@@ -60,6 +60,21 @@ impl PaneClient {
         .map_err(|_| CoreError::Cancelled)?
     }
 
+    /// The browser authorization address for a new connection of this type. The provider
+    /// flow finishes on a `discord.com` callback page in the browser; the caller opens
+    /// this URL there and refreshes the connection list when the user returns.
+    pub async fn connection_authorize_url(&self, kind: String) -> Result<String, CoreError> {
+        let rest = self.rest_client()?;
+        let hub = self.hub.clone();
+        rt().spawn(async move {
+            rest.connection_authorize_url(&kind)
+                .await
+                .map_err(|e| rest_error(e, &hub))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+
     /// Removes one connected account. Discord answers 204 with no body.
     pub async fn delete_user_connection(&self, kind: String, id: String) -> Result<(), CoreError> {
         let rest = self.rest_client()?;

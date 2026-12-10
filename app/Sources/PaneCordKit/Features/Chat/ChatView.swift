@@ -19,7 +19,9 @@ struct ChatView: View {
 
     var body: some View {
         Group {
-            if model.showingFriends {
+            if model.showingPulse {
+                PulseView()
+            } else if model.showingFriends {
                 FriendsView()
             } else if let gated = model.selectedChannel, model.needsAgeConfirmation(gated) {
                 AgeRestrictedChannelView(channel: gated) { model.acknowledgeAgeRestriction(gated.id) }
@@ -254,6 +256,14 @@ struct ChatView: View {
                         guard model.selectedChannelID == channelID, message.channelID == channelID, message.delivery == .sent else { return }
                         Task { await model.crosspostMessage(message) }
                     }
+                    actions.report = { [weak model] message in
+                        guard let model, model.selectedChannelID == channelID, message.channelID == channelID,
+                              message.delivery == .sent, message.author.id != model.currentUser?.id else { return }
+                        let guild: Snowflake? = if case .guild(let id) = model.scope { id } else { nil }
+                        let preview = message.content.isEmpty ? message.author.displayName : message.content
+                        model.menuRequest = .report(.message(channel: channelID, message: message.id, guild: guild),
+                                                     preview: preview)
+                    }
                     actions.gifFavorites = model.gifFavorites
                     actions.loadProfile = { id in await model.loadProfile(user: id) }
                     actions.openLink = { [weak model] link in Task { await model?.open(link: link) } }
@@ -360,6 +370,14 @@ struct ChatView: View {
                     actions.publish = { message in
                         guard model.selectedChannelID == channelID, message.channelID == channelID, message.delivery == .sent else { return }
                         Task { await model.crosspostMessage(message) }
+                    }
+                    actions.report = { [weak model] message in
+                        guard let model, model.selectedChannelID == channelID, message.channelID == channelID,
+                              message.delivery == .sent, message.author.id != model.currentUser?.id else { return }
+                        let guild: Snowflake? = if case .guild(let id) = model.scope { id } else { nil }
+                        let preview = message.content.isEmpty ? message.author.displayName : message.content
+                        model.menuRequest = .report(.message(channel: channelID, message: message.id, guild: guild),
+                                                     preview: preview)
                     }
                     actions.loadProfile = { id in await model.loadProfile(user: id) }
                     actions.openLink = { [weak model] link in Task { await model?.open(link: link) } }
@@ -1151,6 +1169,7 @@ struct Composer: View {
                 guard draft == typed, attachmentDraft.attachments.map(\.id) == fileIDs else { return }
                 input.reset(); draft = ""; attachmentDraft.clear()
             })
+            if success { model.recordPulseOutgoing(channel: channelID) }
             if pickerToken == owner { isEnqueuing = false }
             if success {
                 replyState.complete(generation: token, channelID: channelID)

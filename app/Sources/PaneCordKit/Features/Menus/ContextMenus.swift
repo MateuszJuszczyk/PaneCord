@@ -107,6 +107,9 @@ struct UserMenuItems: View {
             }
             Divider()
             relationshipItems
+            Button(text("menu.user.report"), systemImage: "flag") {
+                model.menuRequest = .report(.user(user.id), preview: user.displayName)
+            }
         }
         if let guild, let member {
             ModerationMenuItems(model: model, member: member, guild: guild)

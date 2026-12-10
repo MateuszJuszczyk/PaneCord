@@ -1,5 +1,6 @@
 //! Gateway session ownership, heartbeat supervision and bounded dispatch delivery.
 use pc_model::GatewayPayload;
+use pc_model::locks::LockRecover;
 use pc_transport::{GatewaySender, GatewaySocket, TransportError, WsConnector, WsFrame};
 use serde_json::{Value, json};
 use std::{
@@ -632,7 +633,7 @@ async fn connection(
             0 => {
                 let seq = payload.s.ok_or(Error::Protocol)?;
                 resume.seq = Some(seq);
-                state.lock().unwrap().seq = Some(seq);
+                state.lock_recover().seq = Some(seq);
                 if payload.t.as_deref() == Some("READY") {
                     resume.url = payload
                         .d
@@ -677,7 +678,7 @@ async fn connection(
                 return Err(Error::InvalidSession);
             }
             11 => {
-                state.lock().unwrap().awaiting_ack = false;
+                state.lock_recover().awaiting_ack = false;
                 probe_deadline = None;
                 subscription.probe.send_replace(None);
             }
@@ -767,7 +768,7 @@ async fn requested_heartbeat(
     sender: &GatewaySender,
     state: &Mutex<HeartbeatState>,
 ) -> Result<(), Error> {
-    let seq = state.lock().unwrap().seq;
+    let seq = state.lock_recover().seq;
     send(sender, json!({"op":1,"d":seq})).await
 }
 
@@ -780,7 +781,7 @@ async fn heartbeat(
     tokio::time::sleep(jitter).await;
     loop {
         let seq = {
-            let mut s = state.lock().unwrap();
+            let mut s = state.lock_recover();
             if s.awaiting_ack {
                 return Err(Error::Heartbeat);
             }
@@ -980,7 +981,7 @@ mod tests {
                 .map_err(|_| TransportError::Cancelled)
         }
         fn close(&self, code: u16, _: &str) {
-            self.closes.lock().unwrap().push(code);
+            self.closes.lock_recover().push(code);
         }
     }
     struct Connector(Arc<Fake>);
@@ -1332,7 +1333,7 @@ mod tests {
         ));
         assert_eq!(started.elapsed(), Duration::from_secs(5));
         drop(socket);
-        assert_eq!(conn.closes.lock().unwrap().len(), 1);
+        assert_eq!(conn.closes.lock_recover().len(), 1);
     }
 
     #[tokio::test(start_paused = true)]
@@ -1560,7 +1561,7 @@ mod tests {
         .await
         .unwrap();
         assert!(matches!(task.await.unwrap(), Err(Error::AuthInvalid)));
-        assert!(conn.closes.lock().unwrap().iter().all(|code| *code == 4000));
+        assert!(conn.closes.lock_recover().iter().all(|code| *code == 4000));
         drop(stop);
     }
 
@@ -2008,7 +2009,7 @@ mod tests {
                 .unwrap(),
             json!({"op":1,"d":7})
         );
-        assert!(state.lock().unwrap().awaiting_ack);
+        assert!(state.lock_recover().awaiting_ack);
         assert!(matches!(task.await.unwrap(), Err(Error::Heartbeat)));
     }
 
@@ -2026,7 +2027,7 @@ mod tests {
             tokio::spawn(async move { heartbeat(sender, state2, Duration::from_secs(1)).await });
         assert_eq!(sent.recv().await.unwrap(), json!({"op":1,"d":7}));
         {
-            let mut state = state.lock().unwrap();
+            let mut state = state.lock_recover();
             state.seq = Some(8);
             state.awaiting_ack = false;
         }
@@ -2055,7 +2056,7 @@ mod tests {
             .unwrap()
             .unwrap()
             .unwrap();
-        assert_eq!(*conn.closes.lock().unwrap(), vec![4000]);
+        assert_eq!(*conn.closes.lock_recover(), vec![4000]);
     }
     #[tokio::test(start_paused = true)]
     async fn lifecycle_probe_ack_timeout_resume_and_shutdown() {
@@ -2112,7 +2113,7 @@ mod tests {
         while sent.recv().await.unwrap()["op"] != 1 {}
         stop.send(true).unwrap();
         task.await.unwrap().unwrap();
-        assert!(!conn.closes.lock().unwrap().is_empty());
+        assert!(!conn.closes.lock_recover().is_empty());
     }
 
     #[test]
