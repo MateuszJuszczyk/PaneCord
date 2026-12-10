@@ -53,7 +53,7 @@ struct BadgeDirectoryView: View {
     }
 
     private func load() async {
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { state = .loading }
+        withAnimation(reduceMotion ? nil : .paneStandard) { state = .loading }
         let next: LoadState
         do {
             next = .loaded(Self.directory(try await model.badgeCatalog(user), isOwn: isOwn))
@@ -61,7 +61,7 @@ struct BadgeDirectoryView: View {
             next = .failed(ServiceErrorMessage.text(error))
         }
         guard !Task.isCancelled else { return }
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { state = next }
+        withAnimation(reduceMotion ? nil : .paneStandard) { state = next }
     }
 
     /// Earned badges first, in catalog order, then what is still to earn. Someone else's

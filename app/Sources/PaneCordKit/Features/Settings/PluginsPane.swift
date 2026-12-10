@@ -37,7 +37,7 @@ struct PluginsPane: View {
         }
         .formStyle(.grouped)
         // Rows appear and disappear when the folder is reloaded; a short fade keeps the list calm.
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: host.entries.map(\.id))
+        .animation(reduceMotion ? nil : .paneStandard, value: host.entries.map(\.id))
     }
 }
 
@@ -87,8 +87,8 @@ private struct PluginRow: View {
             }
         }
         .padding(.vertical, 4)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: entry.error)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: showsSettings)
+        .animation(reduceMotion ? nil : .paneStandard, value: entry.error)
+        .animation(reduceMotion ? nil : .paneStandard, value: showsSettings)
     }
 
     private var enabled: Binding<Bool> {

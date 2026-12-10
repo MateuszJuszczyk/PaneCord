@@ -54,7 +54,7 @@ private struct ProxySection: View {
                     .font(.caption).foregroundStyle(.red)
             }
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: settings.mode)
+        .animation(reduceMotion ? nil : .paneStandard, value: settings.mode)
         .onAppear {
             settings = store.load()
             saved = settings
@@ -114,7 +114,7 @@ private struct StorageSection: View {
             Text(bytes.map(Self.format) ?? "—")
                 .monospacedDigit()
                 .contentTransition(.numericText())
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: bytes)
+                .animation(reduceMotion ? nil : .paneStandard, value: bytes)
         }
     }
 

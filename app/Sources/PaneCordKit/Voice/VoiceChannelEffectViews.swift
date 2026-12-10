@@ -50,6 +50,7 @@ struct VoiceEffectBurst: View {
     let effect: VoiceChannelEffect
     let sender: String
     @State private var progress: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Text(effect.display)
@@ -59,7 +60,13 @@ struct VoiceEffectBurst: View {
             .offset(y: -progress * 28)
             .allowsHitTesting(false)
             .onAppear {
-                withAnimation(.easeOut(duration: 1.4)) { progress = 1 }
+                // With Reduce Motion the burst simply appears and fades with the
+                // overlay's own removal, instead of flying and scaling.
+                if reduceMotion {
+                    progress = 1
+                } else {
+                    withAnimation(.easeOut(duration: 1.4)) { progress = 1 }
+                }
             }
             .accessibilityElement()
             .accessibilityLabel(LocalizedString.string("voice.effect.sentBy", sender, effect.display))

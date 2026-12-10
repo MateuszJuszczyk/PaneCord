@@ -72,8 +72,8 @@ struct RegisteredGamesPane: View {
             }
         }
         .formStyle(.grouped)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: registry.games.map(\.path))
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: running)
+        .animation(reduceMotion ? nil : .paneStandard, value: registry.games.map(\.path))
+        .animation(reduceMotion ? nil : .paneStandard, value: running)
         .fileImporter(isPresented: $isImporting, allowedContentTypes: [.application]) { result in
             guard case .success(let url) = result else { return }
             add(path: url.standardizedFileURL.path,

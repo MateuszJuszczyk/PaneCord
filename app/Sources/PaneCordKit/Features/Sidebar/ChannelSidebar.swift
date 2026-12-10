@@ -68,7 +68,7 @@ struct ChannelList: View {
                         ChannelEndDropZone(guild: guildID, category: section.category?.id)
                     }
                 }
-                .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: layoutSignature)
+                .animation(reduceMotion ? nil : .paneStandard, value: layoutSignature)
                 // Another server is another list: switching must not animate the rows across.
                 .id(guildID)
                 .padding(.horizontal, 8)
@@ -102,7 +102,7 @@ private struct CategoryHeader: View {
 
     var body: some View {
         Button {
-            withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { model.toggleCategory(category.id) }
+            withAnimation(reduceMotion ? nil : .paneStandard) { model.toggleCategory(category.id) }
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: "chevron.down")
@@ -260,7 +260,7 @@ private struct ChannelRow: View {
             }
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovering)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: channel.liveStreams.isEmpty)
+        .animation(reduceMotion ? nil : .paneStandard, value: channel.liveStreams.isEmpty)
         .paneMotion(value: channel.mentionCount, duration: 0.15)
     }
 }
@@ -299,7 +299,7 @@ struct DirectMessageList: View {
                         MessageRequestSection(expanded: $requestsExpanded)
                     }
                 }
-                .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: model.channelList.favourites)
+                .animation(reduceMotion ? nil : .paneStandard, value: model.channelList.favourites)
                 .padding(.horizontal, 8)
             }
         }
@@ -436,7 +436,7 @@ private struct MessageRequestSection: View {
     var body: some View {
         Group {
             Button {
-                withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { expanded.toggle() }
+                withAnimation(reduceMotion ? nil : .paneStandard) { expanded.toggle() }
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "chevron.down")

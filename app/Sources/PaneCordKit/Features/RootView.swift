@@ -48,7 +48,7 @@ public struct RootView: View {
                 VStack(spacing: 0) {
                     UpdateBanner()
                     connectionBanners
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: connectionStatus)
+                        .animation(reduceMotion ? nil : .paneStandard, value: connectionStatus)
                         .paneMotion(value: model.loadError, duration: 0.2)
                         .paneMotion(value: model.deepLinkError, duration: 0.2)
                     ChatView()
@@ -290,7 +290,7 @@ public struct RootView: View {
         model.search.close()
     }
 
-    private var searchAnimation: Animation? { reduceMotion ? nil : .smooth(duration: 0.22) }
+    private var searchAnimation: Animation? { reduceMotion ? nil : .paneStandard }
 
     /// True until bootstrap has an account to show (or has failed with a banner to show).
     private var showsBootstrapSurface: Bool { model.currentUser == nil && model.loadError == nil }
@@ -406,7 +406,7 @@ private struct DetailPanelContainer<Content: View>: View {
     @State private var liveWidth: Double?
 
     private var activeWidth: Double { liveWidth ?? savedWidth }
-    private var panelSlide: Animation? { reduceMotion ? nil : .smooth(duration: 0.28) }
+    private var panelSlide: Animation? { reduceMotion ? nil : .paneEmphasized }
 
     var body: some View {
         content()
@@ -423,7 +423,7 @@ private struct DetailPanelContainer<Content: View>: View {
                             MemberListView().transition(.opacity)
                         }
                     }
-                    .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: model.search.isPanelVisible)
+                    .animation(reduceMotion ? nil : .paneStandard, value: model.search.isPanelVisible)
                     .frame(width: activeWidth)
                     .frame(maxHeight: .infinity)
                     .surface(.panel)

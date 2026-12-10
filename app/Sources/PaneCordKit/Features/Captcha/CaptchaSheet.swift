@@ -164,8 +164,8 @@ struct CaptchaSheet: View {
             }
             .frame(width: 460, height: 560)
             .background(.quaternary.opacity(0.4), in: .rect(cornerRadius: 12))
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: ready)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: problem)
+            .animation(reduceMotion ? nil : .paneStandard, value: ready)
+            .animation(reduceMotion ? nil : .paneStandard, value: problem)
             HStack {
                 Text(LocalizedString.string("captcha.officialClientNote"))
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

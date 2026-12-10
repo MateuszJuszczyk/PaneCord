@@ -35,7 +35,7 @@ public struct DownloadsView: View {
             }
             .padding(10)
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: center.downloads.map(\.id))
+        .animation(reduceMotion ? nil : .paneStandard, value: center.downloads.map(\.id))
         .frame(minWidth: 360, minHeight: 260)
     }
 }

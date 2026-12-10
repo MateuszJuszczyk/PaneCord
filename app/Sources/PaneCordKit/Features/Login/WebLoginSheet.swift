@@ -158,7 +158,7 @@ struct WebLoginSheet: View {
             .frame(width: 520, height: 600)
             .clipShape(.rect(cornerRadius: 10))
             .background(.quaternary.opacity(0.4), in: .rect(cornerRadius: 10))
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: loaded)
+            .animation(reduceMotion ? nil : .paneStandard, value: loaded)
             HStack {
                 Text(LocalizedString.string("webLogin.privacy"))
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

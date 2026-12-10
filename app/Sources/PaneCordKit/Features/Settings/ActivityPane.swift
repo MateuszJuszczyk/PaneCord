@@ -102,10 +102,10 @@ struct ActivityPane: View {
             }
         }
         .formStyle(.grouped)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: activity.kind)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: activity.timer)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: presence.isEnabled)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: presence.error)
+        .animation(reduceMotion ? nil : .paneStandard, value: activity.kind)
+        .animation(reduceMotion ? nil : .paneStandard, value: activity.timer)
+        .animation(reduceMotion ? nil : .paneStandard, value: presence.isEnabled)
+        .animation(reduceMotion ? nil : .paneStandard, value: presence.error)
     }
 
     /// Linked/local Spotify playback as a Listening to Spotify presence.
@@ -136,8 +136,8 @@ struct ActivityPane: View {
                     Text(error).font(.caption).foregroundStyle(.red)
                 }
             }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: spotify.currentTrack?.trackID)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: spotify.error)
+            .animation(reduceMotion ? nil : .paneStandard, value: spotify.currentTrack?.trackID)
+            .animation(reduceMotion ? nil : .paneStandard, value: spotify.error)
         }
     }
 

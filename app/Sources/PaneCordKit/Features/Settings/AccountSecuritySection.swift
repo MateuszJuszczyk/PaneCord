@@ -68,7 +68,7 @@ struct AccountSecuritySection: View {
                         Button(LocalizedString.string("security.enable2FA")) { open(.enableTOTP, security) }
                     }
                 }
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: status?.mfaEnabled)
+                .animation(reduceMotion ? nil : .paneStandard, value: status?.mfaEnabled)
             }
             LabeledContent(LocalizedString.string("security.removal")) {
                 HStack {
@@ -150,8 +150,8 @@ struct SecuritySheet: View {
         }
         .padding(20)
         .frame(width: 420)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: showsCodes)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: security.error)
+        .animation(reduceMotion ? nil : .paneStandard, value: showsCodes)
+        .animation(reduceMotion ? nil : .paneStandard, value: security.error)
     }
 
     @ViewBuilder private var fields: some View {

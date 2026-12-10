@@ -165,7 +165,7 @@ public struct SignInAccountsBar: View {
             }
         }
         .padding(.bottom, 16)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: accounts)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: session.isAddingAccount)
+        .animation(reduceMotion ? nil : .paneStandard, value: accounts)
+        .animation(reduceMotion ? nil : .paneStandard, value: session.isAddingAccount)
     }
 }

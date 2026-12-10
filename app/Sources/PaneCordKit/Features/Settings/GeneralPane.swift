@@ -43,7 +43,7 @@ private struct UpdatesSection: View {
             } label: {
                 Text(status).contentTransition(.opacity)
             }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: checker.state)
+            .animation(reduceMotion ? nil : .paneStandard, value: checker.state)
             Text(LocalizedString.string("updates.privacy"))
                 .font(.caption).foregroundStyle(.secondary)
         }
