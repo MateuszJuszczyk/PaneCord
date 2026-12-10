@@ -2569,7 +2569,8 @@
 "updates.later" = "Später";
 "updates.download" = "Laden";
 "updates.upToDate" = "Alles aktuell. Dies ist PaneCord %@.";
-"updates.noReleases" = "Es wurden noch keine Versionen veröffentlicht.";
+"updates.noReleases" = "Es wurde keine öffentliche Version gefunden. Private Builds können nicht nach Updates suchen.";
+"updates.unavailable" = "Dieser Build sucht nicht nach Updates. Frag bei der Person nach, die ihn dir gegeben hat.";
 "updates.failed" = "Die Suche nach Updates ist fehlgeschlagen. Versuche es später erneut.";
 
 /* Network proxy */

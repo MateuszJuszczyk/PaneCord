@@ -2751,7 +2751,8 @@
 "updates.later" = "Sonra";
 "updates.download" = "İndir";
 "updates.upToDate" = "Güncelsin. Bu PaneCord %@.";
-"updates.noReleases" = "Henüz sürüm yayımlanmadı.";
+"updates.noReleases" = "Herkese açık bir sürüm bulunamadı. Özel derlemeler güncellemeleri denetleyemez.";
+"updates.unavailable" = "Bu derleme güncellemeleri denetlemez. Yeni sürümler için sana gönderen kişiye sor.";
 "updates.failed" = "Güncellemeler denetlenemedi. Sonra tekrar dene.";
 "settings.tab.advanced" = "Gelişmiş";
 "proxy.section" = "Ağ";

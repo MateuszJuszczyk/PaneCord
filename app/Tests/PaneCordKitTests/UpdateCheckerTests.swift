@@ -95,3 +95,47 @@ private func scratchDefaults() -> UserDefaults {
     #expect(checker.banner?.version == "v2.0.0")
     #expect(!checker.isPresented)
 }
+
+/// A build made after v0.1.0 carries that tag's version, so it is up to date with it. A `-dev`
+/// suffix would sort before the tag and offer v0.1.0 to a newer build, which is why
+/// scripts/resolve-version.sh never adds one.
+@MainActor @Test func aBuildAfterTheLatestTagIsUpToDateOnlyWithoutADevSuffix() async {
+    let feed = FakeFeed([(release("v0.1.0"), 200), (release("v0.1.0"), 200)])
+    let clean = UpdateChecker(currentVersion: "0.1.0", defaults: scratchDefaults(), fetch: { try await feed.fetch($0) })
+    await clean.check()
+    #expect(clean.state == .upToDate)
+    let suffixed = UpdateChecker(currentVersion: "0.1.0-dev", defaults: scratchDefaults(), fetch: { try await feed.fetch($0) })
+    await suffixed.check()
+    if case .available = suffixed.state {} else { Issue.record("a -dev build sorts before its tag") }
+}
+
+@MainActor @Test func updatesAreEnabledUnlessTheBundleTurnsThemOff() {
+    let checker = UpdateChecker(currentVersion: "1.0.0", defaults: scratchDefaults())
+    #expect(checker.updatesEnabled, "an unbundled or future public build needs no key")
+    #expect(checker.state == .idle)
+}
+
+@MainActor @Test func aBuildWithUpdatesOffNeverAsksGitHub() async {
+    let feed = FakeFeed([(release("v2.0.0"), 200)])
+    let defaults = scratchDefaults()
+    defaults.set(true, forKey: UpdateChecker.automaticKey)
+    let checker = UpdateChecker(currentVersion: "1.0.0", updatesEnabled: false, defaults: defaults,
+                                fetch: { try await feed.fetch($0) })
+    #expect(checker.state == .unavailable)
+    await checker.checkIfDue()
+    #expect(feed.requests.isEmpty, "no launch-time request")
+    await checker.checkNow()
+    #expect(checker.isPresented, "the menu command still answers")
+    #expect(checker.state == .unavailable)
+    await checker.check()
+    #expect(feed.requests.isEmpty)
+    #expect(checker.banner == nil)
+}
+
+@Test func updateMessagesDoNotClaimNothingWasPublished() {
+    let unavailable = LocalizedString.string("updates.unavailable")
+    #expect(unavailable != "updates.unavailable" && !unavailable.isEmpty)
+    // GitHub answers 404 for a private repository too, so the 404 message must not say
+    // that nothing has been published.
+    #expect(!LocalizedString.string("updates.noReleases").contains("published yet"))
+}

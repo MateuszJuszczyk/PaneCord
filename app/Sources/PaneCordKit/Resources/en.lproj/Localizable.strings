@@ -2569,7 +2569,8 @@
 "updates.later" = "Later";
 "updates.download" = "Download";
 "updates.upToDate" = "You're up to date. This is PaneCord %@.";
-"updates.noReleases" = "No releases have been published yet.";
+"updates.noReleases" = "No public release was found. Private builds can't check for updates.";
+"updates.unavailable" = "This build doesn't check for updates. Ask whoever shared it for newer versions.";
 "updates.failed" = "Couldn't check for updates. Try again later.";
 
 /* Network proxy */

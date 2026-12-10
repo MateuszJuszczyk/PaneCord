@@ -53,13 +53,21 @@ public final class UpdateChecker {
         case idle
         case checking
         case upToDate
-        /// The repository has published nothing yet.
+        /// GitHub answered 404: no release is publicly visible. Either nothing is published or
+        /// the repository is private, which GitHub reports the same way to an unauthenticated
+        /// request, so this must not claim that nothing has been published.
         case noReleases
+        /// This build was packaged with update checks off (`PaneCordUpdatesEnabled` = false),
+        /// as private builds are. Nothing is ever requested.
+        case unavailable
         case available(AppRelease)
         case failed
     }
 
     public static let automaticKey = "PaneCordCheckForUpdates"
+    /// Info.plist key written by `scripts/bundle-app.sh`. Absent means enabled, so an
+    /// unbundled run and any future public build need no change.
+    public static let enabledInfoKey = "PaneCordUpdatesEnabled"
     private static let lastCheckKey = "PaneCordLastUpdateCheck"
     private static let dismissedKey = "PaneCordDismissedUpdate"
     static let endpoint = URL(string: "https://api.github.com/repos/MateuszJuszczyk/PaneCord/releases/latest")!
@@ -77,16 +85,21 @@ public final class UpdateChecker {
     }
 
     public let currentVersion: String?
+    /// False for builds packaged without update checks. The app never asks GitHub then.
+    public let updatesEnabled: Bool
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let fetch: @Sendable (URLRequest) async throws -> (Data, Int)
     @ObservationIgnored private let now: @Sendable () -> Date
     private var dismissedVersion: String?
 
     public init(currentVersion: String? = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+                updatesEnabled: Bool = Bundle.main.object(forInfoDictionaryKey: UpdateChecker.enabledInfoKey) as? Bool ?? true,
                 defaults: UserDefaults = .standard,
                 now: @escaping @Sendable () -> Date = { Date() },
                 fetch: @escaping @Sendable (URLRequest) async throws -> (Data, Int) = UpdateChecker.load) {
         self.currentVersion = currentVersion
+        self.updatesEnabled = updatesEnabled
+        self.state = updatesEnabled ? .idle : .unavailable
         self.defaults = defaults
         self.now = now
         self.fetch = fetch
@@ -98,7 +111,7 @@ public final class UpdateChecker {
 
     /// A launch-time check: only when enabled, and at most once a day.
     public func checkIfDue() async {
-        guard checksAutomatically, currentVersion != nil else { return }
+        guard updatesEnabled, checksAutomatically, currentVersion != nil else { return }
         let last = defaults.double(forKey: Self.lastCheckKey)
         guard now().timeIntervalSince1970 - last >= Self.interval else { return }
         await check()
@@ -118,6 +131,7 @@ public final class UpdateChecker {
 
     /// Checks without presenting anything, for a screen that shows the state itself.
     public func check() async {
+        guard updatesEnabled else { state = .unavailable; return }
         guard state != .checking else { return }
         state = .checking
         var request = URLRequest(url: Self.endpoint)

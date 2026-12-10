@@ -33,6 +33,9 @@ step "core: cargo clippy"
 step "core: cargo test"
 (cd "$root/core" && with_timeout 900 cargo test --all-features)
 
+step "scripts: version resolution"
+"$root/scripts/test-resolve-version.sh"
+
 step "swift toolchain"
 "$swiftw" --version
 step "build-core.sh"

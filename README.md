@@ -44,6 +44,10 @@ open build/release/PaneCord.app
 
 `scripts/bundle-app.sh [debug|release] [output-dir]` (defaults: `release` and `build`) builds the static Opus library and Rust core (`scripts/build-core.sh`), regenerates the UniFFI Swift bindings, compiles the app with `scripts/swiftw`, packages `PaneCord.app`, and applies a local ad-hoc code signature. To sign with an existing local certificate instead of ad-hoc signing, set `PANECORD_CODESIGN_IDENTITY`.
 
+The bundle version comes from `PANECORD_VERSION` (for example `PANECORD_VERSION=0.2.0 ./scripts/bundle-app.sh`; a leading `v` is dropped) or, when unset, from the git tag on `HEAD` or the latest tag before it (`0.0.0` if the repository has no tags). It never gets a `-dev` suffix: the update check sorts that before the tagged release and would offer the release you already have. `scripts/test-resolve-version.sh` tests the resolution.
+
+`PANECORD_UPDATES_ENABLED` (`true` or `false`) sets `PaneCordUpdatesEnabled` in `Info.plist`. It defaults to `false` while the repository is private, because GitHub answers the app's unauthenticated release lookup with 404 and no token is ever embedded. Such builds make no update requests and say so under **Check for Updates…**. Once releases are public, build with `PANECORD_UPDATES_ENABLED=true`; the app reads the key at runtime and treats a missing key as enabled.
+
 ### Step-by-step build
 
 ```sh

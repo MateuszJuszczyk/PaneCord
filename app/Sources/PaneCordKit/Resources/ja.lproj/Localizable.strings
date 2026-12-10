@@ -2751,7 +2751,8 @@
 "updates.later" = "後で";
 "updates.download" = "ダウンロード";
 "updates.upToDate" = "最新バージョンです。これはPaneCord %@です。";
-"updates.noReleases" = "まだリリースは公開されていません。";
+"updates.noReleases" = "公開されているリリースが見つかりませんでした。非公開ビルドでは更新を確認できません。";
+"updates.unavailable" = "このビルドは更新を確認しません。新しいバージョンは共有してくれた人に問い合わせてください。";
 "updates.failed" = "アップデートを確認できませんでした。後でもう一度お試しください。";
 "settings.tab.advanced" = "詳細";
 "proxy.section" = "ネットワーク";
