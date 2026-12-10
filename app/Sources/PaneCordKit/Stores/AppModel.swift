@@ -1095,17 +1095,15 @@ public final class AppModel {
         }
         accountRefreshGeneration += 1
         let generation = accountRefreshGeneration
-        // Intersect the changed ids first: only those users are refetched, so a
-        // presence tick for one author never rescans every timeline and member list.
-        let changed: Set<Snowflake>
-        if all {
-            var candidates = Set(knownUserIndex.keys)
-            candidates.formUnion(liveAuthors.keys)
-            if let id = currentUser?.id { candidates.insert(id) }
-            changed = candidates
-        } else {
-            changed = ids
-        }
+        // Intersect the changed ids first: only users the account can actually see
+        // (the index, live authors, DM recipients, the signed-in user) are refetched,
+        // so a presence tick for one author never rescans every timeline and member
+        // list, and ids nobody can see cost no read at all.
+        var candidates = Set(knownUserIndex.keys)
+        candidates.formUnion(liveAuthors.keys)
+        candidates.formUnion(privateChannels.flatMap { $0.recipients.map(\.id) })
+        if let id = currentUser?.id { candidates.insert(id) }
+        let changed = all ? candidates : ids.intersection(candidates)
         let users = changed.isEmpty ? [] : await service.knownUsers(ids: Array(changed))
         guard generation == accountRefreshGeneration else { return }
         let byID = Dictionary(users.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })

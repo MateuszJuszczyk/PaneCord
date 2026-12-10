@@ -182,14 +182,14 @@ final class JavaScriptPlugin: PaneCordPlugin {
         }
     }
 
-    /// The memory watchdog: a hook that grows the process footprint past the budget
-    /// disables the plugin with the reason shown, and its engine is replaced.
-    private func checkMemoryGrowth(before: UInt64) {
-        let after = ProcessFootprint.currentBytes()
-        guard ProcessFootprint.exceedsBudget(before: before, after: after, budget: Self.memoryBudget) else { return }
-        if let old = engine {
-            engine = nil
-            abandon(old)
+    /// The memory watchdog: a hook that grew the process footprint past the budget
+    /// while it ran disables the plugin with the reason shown, and its engine is
+    /// abandoned and replaced on next enable.
+    private func checkMemoryWatchdog(_ engine: JavaScriptEngine) {
+        guard engine.consumeMemoryExceeded() else { return }
+        if self.engine === engine {
+            self.engine = nil
+            abandon(engine)
         }
         host?.reportFailure(pluginID: manifest.id,
                             message: LocalizedString.string("plugins.error.memoryLimit"),
@@ -215,6 +215,7 @@ final class JavaScriptPlugin: PaneCordPlugin {
         let id = manifest.id
         do {
             engine = try JavaScriptEngine(source: source, sourceURL: sourceURL, timeLimit: Self.hookTimeLimit,
+                                          memoryBudget: Self.memoryBudget,
                                           onSet: { [weak host] key, value in
                 Task { @MainActor in host?.setSetting(pluginID: id, key: key, value: value) }
             }, onLog: { [weak host] line in
@@ -304,11 +305,10 @@ final class JavaScriptPlugin: PaneCordPlugin {
               let arguments = JavaScriptEngine.encode([message.content, ["channelId": String(message.channelID)]]) else { return false }
         displayInFlight.insert(key)
         Task { @MainActor [weak self] in
-            let before = ProcessFootprint.currentBytes()
             let result = await Task.detached(priority: .userInitiated) {
                 engine.invokeBlocking("renderContent", argumentsJSON: arguments, timeLimit: Self.displayTimeLimit)
             }.value
-            self?.checkMemoryGrowth(before: before)
+            self?.checkMemoryWatchdog(engine)
             self?.landDisplayTransform(key: key, result: result)
         }
         return false
@@ -334,9 +334,8 @@ final class JavaScriptPlugin: PaneCordPlugin {
 
     private func run(_ hook: String, _ arguments: [Any]) async -> Reply? {
         guard let engine, let json = JavaScriptEngine.encode(arguments) else { return nil }
-        let before = ProcessFootprint.currentBytes()
         let result = await Task.detached { engine.invokeBlocking(hook, argumentsJSON: json, timeLimit: Self.hookTimeLimit) }.value
-        checkMemoryGrowth(before: before)
+        checkMemoryWatchdog(engine)
         switch result {
         case .success(let output):
             report(success: true)
@@ -396,6 +395,16 @@ final class JavaScriptEngine: @unchecked Sendable {
     /// call fails at once. The plugin replaces a wedged engine with a fresh VM on its
     /// next enable and abandons this one (see docs/plugins.md for the residual risk).
     private var wedged = false
+    /// Set inside the call, around the dispatcher invocation only, when the process
+    /// footprint grew past `memoryBudget` while the script ran. Measuring on the
+    /// engine queue keeps other threads' allocation out of the window.
+    private var memoryExceeded = false
+    private let memoryBudget: UInt64
+
+    /// Reads and clears the watchdog flag. The plugin disables itself when set.
+    func consumeMemoryExceeded() -> Bool {
+        lock.withLock { let value = memoryExceeded; memoryExceeded = false; return value }
+    }
 
     var isWedged: Bool { lock.withLock { wedged } }
     private let timeLimit: TimeInterval
@@ -407,10 +416,11 @@ final class JavaScriptEngine: @unchecked Sendable {
         set { lock.withLock { settingsStorage = newValue } }
     }
 
-    init(source: String, sourceURL: URL, timeLimit: TimeInterval,
+    init(source: String, sourceURL: URL, timeLimit: TimeInterval, memoryBudget: UInt64 = 64 * 1024 * 1024,
          onSet: @escaping @Sendable (String, PluginValue) -> Void,
          onLog: @escaping @Sendable (String) -> Void) throws {
         self.timeLimit = timeLimit
+        self.memoryBudget = memoryBudget
         self.queue = DispatchQueue(label: "app.panecord.plugin.\(sourceURL.deletingLastPathComponent().lastPathComponent)")
         self.virtualMachine = JSVirtualMachine()
         // Wait with a deadline, so a top-level loop cannot hang the caller even when the
@@ -502,7 +512,11 @@ final class JavaScriptEngine: @unchecked Sendable {
         queue.async { [self] in
             Self.applyTimeLimit(context, seconds: timeLimit)
             let started = Date()
+            let footprintBefore = ProcessFootprint.currentBytes()
             let value = dispatcher?.call(withArguments: [name, argumentsJSON])
+            if ProcessFootprint.exceedsBudget(before: footprintBefore, after: ProcessFootprint.currentBytes(), budget: memoryBudget) {
+                lock.withLock { memoryExceeded = true }
+            }
             if let exception = pendingException {
                 pendingException = nil
                 if Date().timeIntervalSince(started) >= timeLimit {
