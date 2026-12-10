@@ -22,6 +22,7 @@ private actor FixFixture: DiscordClientService {
     var heldReads: [CheckedContinuation<Void, Never>] = []
     var cached: [Snowflake: [Message]] = [:]
     var live: [Snowflake: [Message]] = [:]
+    var around: [Snowflake: [Message]] = [:]
 
     func deny(_ id: Snowflake) { denied.insert(id) }
     func drop(guild: Snowflake) { missingGuilds.insert(guild) }
@@ -34,6 +35,7 @@ private actor FixFixture: DiscordClientService {
     func hold(_ id: Snowflake?, returnsEmpty: Bool = true) { held = id; heldReturnsEmpty = returnsEmpty }
     func setCached(_ id: Snowflake, _ rows: [Message]) { cached[id] = rows }
     func setLive(_ id: Snowflake, _ rows: [Message]) { live[id] = rows }
+    func setAround(_ target: Snowflake, _ rows: [Message]) { around[target] = rows }
     func releaseHeld() { heldReads.forEach { $0.resume() }; heldReads = [] }
     var heldCount: Int { heldReads.count }
 
@@ -74,6 +76,9 @@ private actor FixFixture: DiscordClientService {
             if heldReturnsEmpty { return [] }
         }
         return live[channel] ?? []
+    }
+    func messagesAround(channel: Snowflake, message: Snowflake, limit: Int) async throws -> [Message] {
+        around[message] ?? []
     }
     func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message { throw DiscordServiceError.unknownChannel }
 }
@@ -351,5 +356,28 @@ private func row(_ id: Snowflake, channel: Snowflake) -> Message {
         await reopening.value
         #expect(reopened.isLoaded)
         #expect(reopened.messages.map(\.id) == [201, 202])
+    }
+
+    /// S12: a timeline parked in an older jump/context window is never cached as the latest page.
+    @Test func contextJumpWindowIsNeverCachedAsRecentPage() async {
+        let service = FixFixture()
+        let model = AppModel(service: service, persistsAppearance: false)
+        await model.bootstrap()
+        await service.setLive(12, [row(200, channel: 12), row(201, channel: 12)])
+        await service.setAround(50, [row(49, channel: 12), row(50, channel: 12)])
+        await model.select(channel: 12)
+        await model.timeline(for: 12).jump(to: 50)
+        #expect(model.timeline(for: 12).contextTarget == 50)
+        await model.select(scope: .guild(2))
+        model.trimForBackground()
+        #expect(model.timelines[12] == nil)
+        // Reopening channel 12 must not seed the old jump window [49, 50].
+        await service.hold(12, returnsEmpty: false)
+        let reopening = Task { await model.select(scope: .guild(1), preferredChannel: 12, intent: model.beginNavigationIntent()) }
+        await settle { await service.heldCount == 1 }
+        #expect(model.timeline(for: 12).messages.isEmpty)
+        await service.releaseHeld()
+        await reopening.value
+        #expect(model.timeline(for: 12).messages.map(\.id) == [200, 201])
     }
 }

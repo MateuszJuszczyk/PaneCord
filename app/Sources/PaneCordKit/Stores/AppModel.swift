@@ -1083,6 +1083,12 @@ public final class AppModel {
     private static let recentPageMessageLimit = 50
 
     private func rememberRecentPage(for id: Snowflake, from timeline: ChannelTimeline) {
+        // Never snapshot an older jump/context window as the channel's latest page.
+        guard timeline.contextTarget == nil else {
+            recentPages.removeValue(forKey: id)
+            recentPageOrder.removeAll { $0 == id }
+            return
+        }
         let sent = timeline.messages.filter { $0.delivery == .sent }
         if sent.isEmpty {
             if timeline.isLoaded {
