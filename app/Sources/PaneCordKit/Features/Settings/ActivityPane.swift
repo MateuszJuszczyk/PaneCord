@@ -115,6 +115,10 @@ struct ActivityPane: View {
                 Toggle(LocalizedString.string("activity.spotify.showAsStatus"),
                        isOn: Binding(get: { spotify.enabled },
                                      set: { value in Task { await spotify.setEnabled(value) } }))
+                if !spotify.enabled, !spotify.hasStoredChoice, !spotify.hasLinkedConnection {
+                    Text(LocalizedString.string("activity.spotify.localDefaultOff"))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 if let track = spotify.currentTrack {
                     Text(LocalizedString.string("activity.spotify.nowPlaying", track.title,
                                                 track.artists.joined(separator: ", ")))
