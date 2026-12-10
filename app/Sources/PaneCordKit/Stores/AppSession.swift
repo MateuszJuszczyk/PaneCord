@@ -670,6 +670,12 @@ public final class AppSession {
                     mentionsMe: event.mentionsMe, isDM: event.isDm, desktopEligible: event.desktopEligible))
             case .messages(let channel, let ops):
                 guard channel == model.selectedChannelID else { continue }
+                // The core collapsed a burst it could not hand over op by op: re-read
+                // the newest window instead of applying a partial list.
+                if ops.contains(where: { if case .windowReplaced = $0 { true } else { false } }) {
+                    model.selectedTimeline?.resync()
+                    continue
+                }
                 var spoken: [Message] = []
                 model.selectedTimeline?.apply(ops.compactMap { op in
                     switch op {

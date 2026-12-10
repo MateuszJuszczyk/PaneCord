@@ -268,6 +268,31 @@ private final class AlwaysFailingWs: WsTransport, @unchecked Sendable {
     #expect(timeline.revision == revision + 1)
 }
 
+@MainActor @Test func collapsedMessageBatchRereadsTheWindowInsteadOfApplyingPartialOps() async throws {
+    let session = AppSession(credentials: MemoryCredentials())
+    let service = MockDiscordClient()
+    let guild = try #require(try await service.guilds().first?.allGuilds.first?.id)
+    let channel = try #require(try await service.channels(guild: guild).first { $0.kind == .text })
+    let model = AppModel(service: service, persistsAppearance: false)
+    await model.select(channel: channel.id)
+    let timeline = try #require(model.selectedTimeline)
+    let served = timeline.messages.map(\.id)
+    #expect(!served.isEmpty)
+    let message = MessageView(pollJson: nil, id: 424_242, channelId: channel.id, guildId: nil, interactionApplicationId: nil,
+        author: MessageAuthor(id: 1, username: "fixture", displayName: "Fixture", avatarUrl: nil, bot: false, nameStyle: nil, nameplate: nil),
+        content: "partial", timestampMs: 1000, editedMs: nil, nonce: nil,
+        kind: 0, flags: 0, systemText: nil, hideContent: false, mentionsEveryone: false, mentionsMe: false,
+        attachments: [], embeds: [], reactions: [], stickers: [], reply: nil, forward: nil,
+        pinned: false, tts: false,
+        mentions: [], customEmoji: [], components: [])
+    session.consume(ChangeBatch(epoch: 1, seq: 1, changes: [.messages(channel: channel.id, ops: [.upsert(message: message), .windowReplaced])]), model: model)
+    // The partial op is not applied; the window is re-read from the service instead.
+    #expect(!timeline.messages.contains { $0.id == 424_242 })
+    let deadline = Date().addingTimeInterval(5)
+    while timeline.messages.map(\.id) != served && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(timeline.messages.map(\.id) == served)
+}
+
 /// Only the favorites subtree is replaced, just like settings-proto/2. All calls stay in process.
 private actor GIFFavoritesTransport: HttpTransport {
     private(set) var methods: [String] = []
