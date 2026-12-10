@@ -1109,11 +1109,9 @@ impl PaneClient {
             if remaining.is_zero() {
                 return Vec::new();
             }
-            tokio::time::sleep(remaining.min(std::time::Duration::from_millis(5))).await;
-            if remaining.is_zero() {
-                return Vec::new();
-            }
-            tokio::time::sleep(remaining.min(std::time::Duration::from_millis(5))).await;
+            // One redrain per 60 Hz frame keeps latency under a frame without
+            // waking the runtime more often than frames can arrive.
+            tokio::time::sleep(remaining.min(std::time::Duration::from_millis(16))).await;
         }
     }
 }
