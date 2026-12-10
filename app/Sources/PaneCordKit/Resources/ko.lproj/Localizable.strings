@@ -89,7 +89,7 @@
 "settings.themes.browse" = "커뮤니티 테마 둘러보기…";
 "settings.themes.restore" = "기본 테마 복원";
 "settings.themes.automaticAccent" = "자동";
-"settings.themes.scope" = "Serein의 간결한 팔레트는 표면 색과 컨트롤의 자동 색조를 바꿉니다. 이미지, 그라데이션, 글자 색, 레이아웃 설정은 지원하지 않습니다.";
+"settings.themes.scope" = "커뮤니티의 간결한 팔레트는 표면 색과 컨트롤의 자동 색조를 바꿉니다. 이미지, 그라데이션, 글자 색, 레이아웃 설정은 지원하지 않습니다.";
 "settings.themes.loading" = "테마 카탈로그 불러오는 중…";
 "settings.themes.empty" = "카탈로그에 지원되는 팔레트가 없습니다.";
 "settings.themes.catalogError" = "테마 카탈로그를 불러올 수 없습니다.";

@@ -89,7 +89,7 @@
 "settings.themes.browse" = "瀏覽社群主題...";
 "settings.themes.restore" = "恢復內建主題";
 "settings.themes.automaticAccent" = "自動";
-"settings.themes.scope" = "緊湊的 Serein 調色板可改變表面顏色和自動控制色調。不支援圖稿、漸層、文字顏色和版面設定。";
+"settings.themes.scope" = "緊湊的社群調色板可改變表面顏色和自動控制色調。不支援圖稿、漸層、文字顏色和版面設定。";
 "settings.themes.loading" = "正在載入主題目錄...";
 "settings.themes.empty" = "目錄中沒有相容的調色板。";
 "settings.themes.catalogError" = "無法載入主題目錄。";

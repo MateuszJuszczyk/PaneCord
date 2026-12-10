@@ -89,7 +89,7 @@
 "settings.themes.browse" = "Duyệt qua các chủ đề cộng đồng…";
 "settings.themes.restore" = "Khôi phục chủ đề tích hợp";
 "settings.themes.automaticAccent" = "tự động";
-"settings.themes.scope" = "Bảng màu Serein nhỏ gọn thay đổi màu sắc bề mặt và tông màu điều khiển tự động. Tác phẩm nghệ thuật, độ dốc, màu văn bản và cài đặt bố cục không được hỗ trợ.";
+"settings.themes.scope" = "Bảng màu cộng đồng nhỏ gọn thay đổi màu sắc bề mặt và tông màu điều khiển tự động. Tác phẩm nghệ thuật, độ dốc, màu văn bản và cài đặt bố cục không được hỗ trợ.";
 "settings.themes.loading" = "Đang tải danh mục chủ đề…";
 "settings.themes.empty" = "Không có bảng màu tương thích trong danh mục.";
 "settings.themes.catalogError" = "Không thể tải danh mục chủ đề.";

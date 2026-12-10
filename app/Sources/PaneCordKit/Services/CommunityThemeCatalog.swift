@@ -5,6 +5,8 @@ enum CommunityThemeCatalog {
     private static let origin = "https://raw.githubusercontent.com/ViceVerse-cz/Serein"
     private static let catalogURL = URL(string: origin + "/main/extensions/catalog.json")!
     private static let apiVersion = 1
+    /// File extension of a theme package in the catalog.
+    static let packageExtension = "serein-extension"
     private static let catalogLimit = 128 * 1024
     // The gallery is for palette packages. Upstream's wallpaper bundles are several MiB.
     private static let packageLimit = 256 * 1024
@@ -35,8 +37,8 @@ enum CommunityThemeCatalog {
                   isLowercaseHex(sha256, length: 64), isLowercaseHex(sourceCommit, length: 40) else { return false }
 
             let filename = releaseURL.lastPathComponent
-            return releaseURL.pathExtension == "serein-extension"
-                && isSlug(String(filename.dropLast(".serein-extension".count)))
+            return releaseURL.pathExtension == CommunityThemeCatalog.packageExtension
+                && isSlug(String(filename.dropLast(CommunityThemeCatalog.packageExtension.count + 1)))
                 && releaseURL.absoluteString == "\(CommunityThemeCatalog.origin)/\(sourceCommit)/extensions/themes/\(filename)"
         }
     }

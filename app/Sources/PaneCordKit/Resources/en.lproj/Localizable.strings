@@ -89,7 +89,7 @@
 "settings.themes.browse" = "Browse Community Themes…";
 "settings.themes.restore" = "Restore Built-in Theme";
 "settings.themes.automaticAccent" = "Automatic";
-"settings.themes.scope" = "Compact Serein palettes change surface colors and the automatic control tint. Artwork, gradients, text colors and layout settings are unsupported.";
+"settings.themes.scope" = "Compact community palettes change surface colors and the automatic control tint. Artwork, gradients, text colors and layout settings are unsupported.";
 "settings.themes.loading" = "Loading theme catalog…";
 "settings.themes.empty" = "There are no compatible palettes in the catalog.";
 "settings.themes.catalogError" = "The theme catalog could not be loaded.";

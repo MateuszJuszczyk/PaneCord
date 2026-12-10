@@ -89,7 +89,7 @@
 "settings.themes.browse" = "Topluluk temalarına göz at…";
 "settings.themes.restore" = "Yerleşik temayı geri yükle";
 "settings.themes.automaticAccent" = "Otomatik";
-"settings.themes.scope" = "Serein’in derli toplu paletleri yüzey renklerini ve otomatik denetim tonunu değiştirir. Görseller, gradyanlar, metin renkleri ve düzen ayarları desteklenmez.";
+"settings.themes.scope" = "Topluluğun derli toplu paletleri yüzey renklerini ve otomatik denetim tonunu değiştirir. Görseller, gradyanlar, metin renkleri ve düzen ayarları desteklenmez.";
 "settings.themes.loading" = "Tema kataloğu yükleniyor…";
 "settings.themes.empty" = "Katalogda desteklenen palet yok.";
 "settings.themes.catalogError" = "Tema kataloğu yüklenemedi.";

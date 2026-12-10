@@ -89,7 +89,7 @@
 "settings.themes.browse" = "Procházet témata komunity…";
 "settings.themes.restore" = "Obnovit vestavěný motiv";
 "settings.themes.automaticAccent" = "Automaticky";
-"settings.themes.scope" = "Kompaktní palety Serein mění barvy povrchu a automatický kontrolní odstín. Kresba, přechody, barvy textu a nastavení rozvržení nejsou podporovány.";
+"settings.themes.scope" = "Kompaktní komunitní palety mění barvy povrchu a automatický kontrolní odstín. Kresba, přechody, barvy textu a nastavení rozvržení nejsou podporovány.";
 "settings.themes.loading" = "Načítání katalogu motivů…";
 "settings.themes.empty" = "V katalogu nejsou žádné kompatibilní palety.";
 "settings.themes.catalogError" = "Katalog motivů nelze načíst.";

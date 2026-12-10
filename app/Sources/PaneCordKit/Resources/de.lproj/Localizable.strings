@@ -89,7 +89,7 @@
 "settings.themes.browse" = "Community-Designs durchsuchen …";
 "settings.themes.restore" = "Integriertes Design wiederherstellen";
 "settings.themes.automaticAccent" = "Automatisch";
-"settings.themes.scope" = "Kompakte Serein-Farbpaletten ändern die Flächenfarben und die automatische Akzentfarbe der Steuerelemente. Bilder, Farbverläufe, Textfarben und Layouteinstellungen werden nicht unterstützt.";
+"settings.themes.scope" = "Kompakte Community-Farbpaletten ändern die Flächenfarben und die automatische Akzentfarbe der Steuerelemente. Bilder, Farbverläufe, Textfarben und Layouteinstellungen werden nicht unterstützt.";
 "settings.themes.loading" = "Designkatalog wird geladen …";
 "settings.themes.empty" = "Der Katalog enthält keine kompatiblen Farbpaletten.";
 "settings.themes.catalogError" = "Der Designkatalog konnte nicht geladen werden.";

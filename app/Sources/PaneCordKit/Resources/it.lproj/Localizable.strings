@@ -89,7 +89,7 @@
 "settings.themes.browse" = "Sfoglia i temi della community...";
 "settings.themes.restore" = "Ripristina il tema integrato";
 "settings.themes.automaticAccent" = "Automatico";
-"settings.themes.scope" = "Le tavolozze Compact Serein cambiano i colori della superficie e la tinta di controllo automatico. Grafica, sfumature, colori del testo e impostazioni di layout non sono supportati.";
+"settings.themes.scope" = "Le tavolozze compatte della community cambiano i colori della superficie e la tinta di controllo automatico. Grafica, sfumature, colori del testo e impostazioni di layout non sono supportati.";
 "settings.themes.loading" = "Caricamento catalogo temi...";
 "settings.themes.empty" = "Non ci sono tavolozze compatibili nel catalogo.";
 "settings.themes.catalogError" = "Impossibile caricare il catalogo dei temi.";

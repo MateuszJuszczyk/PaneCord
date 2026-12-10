@@ -89,7 +89,7 @@
 "settings.themes.browse" = "Parcourir les thèmes de la communauté…";
 "settings.themes.restore" = "Rétablir le thème intégré";
 "settings.themes.automaticAccent" = "Automatique";
-"settings.themes.scope" = "Les palettes compactes de Serein modifient les couleurs des surfaces et la teinte automatique des contrôles. Les images, les dégradés, les couleurs de texte et les réglages de disposition ne sont pas pris en charge.";
+"settings.themes.scope" = "Les palettes compactes de la communauté modifient les couleurs des surfaces et la teinte automatique des contrôles. Les images, les dégradés, les couleurs de texte et les réglages de disposition ne sont pas pris en charge.";
 "settings.themes.loading" = "Chargement du catalogue de thèmes…";
 "settings.themes.empty" = "Aucune palette compatible dans le catalogue.";
 "settings.themes.catalogError" = "Impossible de charger le catalogue de thèmes.";

@@ -89,7 +89,7 @@
 "settings.themes.browse" = "コミュニティテーマを見る…";
 "settings.themes.restore" = "内蔵テーマに戻す";
 "settings.themes.automaticAccent" = "自動";
-"settings.themes.scope" = "Sereinのコンパクトなパレットは、面の色とコントロールの自動色を変更します。画像、グラデーション、文字色、レイアウト設定には対応していません。";
+"settings.themes.scope" = "コミュニティのコンパクトなパレットは、面の色とコントロールの自動色を変更します。画像、グラデーション、文字色、レイアウト設定には対応していません。";
 "settings.themes.loading" = "テーマカタログを読み込み中…";
 "settings.themes.empty" = "カタログに対応するパレットがありません。";
 "settings.themes.catalogError" = "テーマカタログを読み込めませんでした。";

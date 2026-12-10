@@ -89,7 +89,7 @@
 "settings.themes.browse" = "Przeglądaj motywy społeczności…";
 "settings.themes.restore" = "Przywróć motyw wbudowany";
 "settings.themes.automaticAccent" = "Automatyczny";
-"settings.themes.scope" = "Palety z Serein zmieniają kolory tła i automatyczny kolor akcentu kontrolek. PaneCord nie obsługuje grafik, gradientów, kolorów tekstu ani ustawień układu.";
+"settings.themes.scope" = "Palety społeczności zmieniają kolory tła i automatyczny kolor akcentu kontrolek. PaneCord nie obsługuje grafik, gradientów, kolorów tekstu ani ustawień układu.";
 "settings.themes.loading" = "Wczytywanie katalogu motywów…";
 "settings.themes.empty" = "W katalogu nie ma zgodnych palet kolorów.";
 "settings.themes.catalogError" = "Nie udało się wczytać katalogu motywów.";
