@@ -14,7 +14,10 @@ final class RunningGames {
     private let registry: RegisteredGames
     private var registryObserver: (any NSObjectProtocol)?
 
-    private var scanGeneration = 0
+    /// Bumped by every scan, workspace launch/terminate and `stop()`; a scan finishing
+    /// under an older value is dropped so it cannot overwrite a newer event.
+    private(set) var scanGeneration: UInt64 = 0
+    private var scanInFlight = false
 
     init(defaults: UserDefaults = .standard, catalogFile: URL? = MacGameCatalog.defaultFile,
          loadCatalog: (() async throws -> [String: String])? = nil,
@@ -25,11 +28,14 @@ final class RunningGames {
         let center = workspace.notificationCenter
         observers = [
             center.addObserver(of: workspace, for: .didLaunchApplication) { [weak self] event in
+                self?.workspaceChanged()
                 self?.record(event.application)
                 self?.selectGame()
             },
             center.addObserver(of: workspace, for: .didTerminateApplication) { [weak self] event in
-                guard let self, games.removeValue(forKey: event.application.processIdentifier) != nil else { return }
+                guard let self else { return }
+                workspaceChanged()
+                guard games.removeValue(forKey: event.application.processIdentifier) != nil else { return }
                 selectGame()
             }
         ]
@@ -61,7 +67,8 @@ final class RunningGames {
     /// Lists running apps on the main actor (cheap) and inspects their bundles and the
     /// catalog off it; the newest scan wins.
     private func rescan() {
-        scanGeneration += 1
+        scanGeneration &+= 1
+        scanInFlight = true
         let generation = scanGeneration
         var registered: [pid_t: String] = [:]
         var pending: [(pid: pid_t, url: URL, executable: URL?)] = []
@@ -79,6 +86,7 @@ final class RunningGames {
                 return result
             }.value
             guard let self, generation == scanGeneration else { return }
+            scanInFlight = false
             games = registered.merging(found) { registered, _ in registered }
             selectGame()
         }
@@ -134,7 +142,16 @@ final class RunningGames {
         changed(name)
     }
 
+    /// A launch or terminate supersedes a scan still running; that scan's snapshot predates
+    /// the event, so a fresh one replaces it.
+    func workspaceChanged() {
+        scanGeneration &+= 1
+        if scanInFlight { rescan() }
+    }
+
     func stop() {
+        scanGeneration &+= 1
+        scanInFlight = false
         loading?.cancel()
         loading = nil
         if let registryObserver { NotificationCenter.default.removeObserver(registryObserver) }

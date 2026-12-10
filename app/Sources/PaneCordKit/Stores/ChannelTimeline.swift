@@ -55,6 +55,12 @@ public final class ChannelTimeline {
     public private(set) var lastChange: TimelineChange = .reload
     /// Increments on every mutation, so views can cheaply detect changes.
     public private(set) var revision = 0
+    @ObservationIgnored private var lastTailAppend: (previous: Int, current: Int)?
+    /// The revision the newest change appended onto when it was a pure tail append (no row
+    /// before it changed); nil after any other change.
+    public var tailAppendBase: Int? {
+        lastTailAppend.flatMap { $0.current == revision ? $0.previous : nil }
+    }
     public private(set) var lastError: String?
 
     @ObservationIgnored private let service: any DiscordClientService
@@ -796,35 +802,33 @@ public final class ChannelTimeline {
     /// that fit under the cap. Appends rows in O(|operations|) and produces exactly what the
     /// general reducer followed by a full rebuild would. Returns false when it does not apply.
     private func appendLiveTail(_ operations: [Mutation]) -> Bool {
-        guard let indexMap = idIndex, !isLoadingContext, contextTarget == nil,
+        guard idIndex != nil, !isLoadingContext, contextTarget == nil,
               deletedDuringSnapshots.isEmpty, messageItemIndex.count == messages.count,
               messages.count + operations.count <= messageLimit else { return false }
         var lastID = messages.last?.id
         for operation in operations {
             guard case .upsert(let message) = operation, message.nonce == nil,
-                  message.delivery == .sent, indexMap[message.id] == nil else { return false }
+                  message.delivery == .sent, idIndex?[message.id] == nil else { return false }
             if let lastID, message.id <= lastID { return false }
             lastID = message.id
         }
         let trace = PerformanceTrace.begin(.timelineCommit)
         defer { PerformanceTrace.end(.timelineCommit, trace) }
-        var nextMessages = messages
-        var nextItems = items
-        var nextIndex = indexMap
-        nextMessages.reserveCapacity(messages.count + operations.count)
+        // Mutate in place: a second reference to any of these buffers would turn each
+        // append into a full copy (copy-on-write). No reserveCapacity either: an exact
+        // reservation per append defeats the array's geometric growth.
         for operation in operations {
             guard case .upsert(let message) = operation else { continue }
-            Timeline.append(message, after: nextMessages.last, to: &nextItems, calendar: calendar)
-            nextIndex[message.id] = nextMessages.count
-            messageItemIndex.append(nextItems.count - 1)
-            nextMessages.append(message)
+            Timeline.append(message, after: messages.last, to: &items, calendar: calendar)
+            idIndex?[message.id] = messages.count
+            messageItemIndex.append(items.count - 1)
+            messages.append(message)
         }
-        messages = nextMessages
-        items = nextItems
-        idIndex = nextIndex
         sentCount += operations.count
         lastChange = .append(fromMe: false)
+        let previous = revision
         revision += 1
+        lastTailAppend = (previous, revision)
         retentionDidChange?()
         return true
     }

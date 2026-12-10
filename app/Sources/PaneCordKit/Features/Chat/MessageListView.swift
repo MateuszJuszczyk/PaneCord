@@ -9,6 +9,8 @@ struct MessageListView: NSViewRepresentable {
     var items: [TimelineItem]
     var revision: Int
     var change: TimelineChange
+    /// `ChannelTimeline.tailAppendBase`: the revision this change appended onto, if any.
+    var appendBase: Int? = nil
     var context: RowContext
     var topInset: CGFloat
     var bottomInset: CGFloat
@@ -40,7 +42,7 @@ struct MessageListView: NSViewRepresentable {
         controller.actions.hover = { [weak controller] message, inside in controller?.rowHover(message, inside: inside) }
         controller.actions.spoilers.didRevealMessage = { [weak controller] identity in controller?.spoilerDidReveal(identity) }
         controller.selectOptions = selectOptions
-        controller.update(channelID: channelID, items: items, revision: revision, change: change, rowContext: self.context, topInset: topInset, bottomInset: bottomInset, lastReadID: lastReadID, hasUnread: hasUnread)
+        controller.update(channelID: channelID, items: items, revision: revision, change: change, appendBase: appendBase, rowContext: self.context, topInset: topInset, bottomInset: bottomInset, lastReadID: lastReadID, hasUnread: hasUnread)
         controller.focusMessage(focus)
         controller.queueVisibilityReport()
     }
@@ -249,7 +251,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
 
     // MARK: Updates
 
-    func update(channelID newChannel: Snowflake, items newItems: [TimelineItem], revision newRevision: Int, change: TimelineChange, rowContext newContext: RowContext, topInset newTop: CGFloat, bottomInset newInset: CGFloat, lastReadID: Snowflake? = nil, hasUnread: Bool = false) {
+    func update(channelID newChannel: Snowflake, items newItems: [TimelineItem], revision newRevision: Int, change: TimelineChange, appendBase: Int? = nil, rowContext newContext: RowContext, topInset newTop: CGFloat, bottomInset newInset: CGFloat, lastReadID: Snowflake? = nil, hasUnread: Bool = false) {
         let trace = PerformanceTrace.begin(.tableUpdate)
         defer { PerformanceTrace.end(.tableUpdate, trace) }
         let contextChanged = rowContext.map { !$0.sharesRows(with: newContext) } ?? true
@@ -332,8 +334,15 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         let wasAtBottom = pinnedToBottom
         var anchor = captureAnchor()
         let wasEmpty = items.isEmpty
+        // A tail append straight onto the revision on screen leaves every old row alone
+        // (grouping only looks back), so no scan of the old rows is needed. Skipped
+        // revisions, a moved divider or a context/layout change take the full diff.
+        let directAppend = appendBase == revision && !dividerChanged && !contextChanged && !layoutChanged
+            && newItems.count > items.count && rowVersions.count == items.count
         revision = newRevision
-        let plan = change == .reload ? nil : MessageListPlan.make(old: items, new: newItems, assumeUniqueOld: rowVersions.count == items.count)
+        let plan = change == .reload ? nil
+            : directAppend ? MessageListPlan.tailAppend(oldCount: items.count, newCount: newItems.count)
+            : MessageListPlan.make(old: items, new: newItems, assumeUniqueOld: rowVersions.count == items.count)
         if let captured = anchor, (plan == nil || !plan!.removals.isEmpty),
            !newItems.contains(where: { $0.id == captured.itemID }),
            let oldIndex = items.firstIndex(where: { $0.id == captured.itemID }) {
@@ -1083,7 +1092,10 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         let textWidth = RowHeightFastPath.textWidth(width, density: density)
         let type = Typography.shared.style
         guard textWidth >= 240, let font = RowHeightFastPath.font(type),
-              !groupStart || RowHeightFastPath.plainHeader(message, context: context),
+              !groupStart || (RowHeightFastPath.plainHeader(message, context: context)
+                  && RowHeightFastPath.headerFits(name: context.displayNames[message.author.id] ?? message.author.displayName,
+                                                  timestamp: MessageAnnouncement.timestamp(message.timestamp),
+                                                  type: type, width: textWidth)),
               let text = RowHeightFastPath.plainText(message, actions: actions) else { return nil }
         let padding = RowHeightFastPath.padding(density, groupStart: groupStart)
         let key = ChromeKey(layout: context.layoutKey, type: type, groupStart: groupStart)
@@ -1241,6 +1253,23 @@ enum RowHeightFastPath {
         guard !author.isBot, author.guildTag == nil, author.shownNameStyle == nil else { return false }
         let name = context.displayNames[author.id] ?? author.displayName
         return name.count <= 32 && name.unicodeScalars.allSatisfy { $0.value < 0x250 }
+    }
+
+    /// True when the header's name and timestamp fit on one line at `width`, as the row
+    /// lays them out (semibold 14.5 name, 8pt gap, 11.5 timestamp). A few points of slack
+    /// cover rounding between Core Text and SwiftUI.
+    static func headerFits(name: String, timestamp: String, type: TypographyStyle, width: CGFloat) -> Bool {
+        let size = 14.5 * type.scale
+        let nameFont: NSFont = type.textFont
+            .flatMap { NSFont(name: $0, size: size) }
+            .map { NSFontManager.shared.convert($0, toHaveTrait: .boldFontMask) }
+            ?? .systemFont(ofSize: size, weight: .semibold)
+        func lineWidth(_ text: String, _ font: NSFont) -> CGFloat {
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font]))
+            return CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+        }
+        let reserve = 8 + lineWidth(timestamp, .systemFont(ofSize: 11.5)) + 4
+        return ceil(lineWidth(name, nameFont)) + reserve <= width
     }
 
     static func font(_ type: TypographyStyle) -> NSFont? {

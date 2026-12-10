@@ -164,6 +164,9 @@ public final class AppModel {
     public private(set) var voiceChannelEffects: [Snowflake: VoiceChannelEffect] = [:]
     /// Why the last emoji burst could not be sent, or nil.
     public private(set) var voiceEffectError: String?
+    /// Retained guild lists whose visibility predates the last same-account READY; each is
+    /// reloaded before a channel in it is selected or opened.
+    @ObservationIgnored var staleGuildProjections: Set<Snowflake> = []
     public internal(set) var channelsByGuild: [Snowflake: [Channel]] = [:] {
         didSet { selectOptionsCache.removeAll() }
     }
@@ -3596,6 +3599,11 @@ public final class AppModel {
             projectedIDs = [:]
             visibilityByGuild = [:]
             manageableByGuild = [:]
+            staleGuildProjections = []
+        } else {
+            // Kept on screen, but their visibility predates READY: reloaded before reuse.
+            let active: Snowflake? = if case .guild(let id) = scope { id } else { nil }
+            staleGuildProjections = Set(channelsByGuild.keys).subtracting(active.map { [$0] } ?? [])
         }
         pinnedMessageIDs = [:]
         pinError = nil
@@ -3718,11 +3726,10 @@ public final class AppModel {
             timelines.removeValue(forKey: id)
         }
         timelineRecency.removeAll { timelines[$0] == nil }
-        if let selected = selectedChannelID.flatMap({ timelines[$0] }) {
-            // A live first read already in flight is the reconciliation; restarting it
-            // would only fetch the same page twice.
-            if !(reconcilingSameAccount && selected.isLoadingInitial) { selected.resync() }
-        }
+        // Always resync, even over a first read already in flight: READY resets the
+        // core's message-cache epoch, so a read started before it can come back empty and
+        // wipe the cached rows. `resync` drops that read and keeps the rows on screen.
+        selectedChannelID.flatMap { timelines[$0] }?.resync()
     }
 
     private func refreshChannelsAfterReset(scope resetScope: SidebarScope) async {
@@ -3740,6 +3747,7 @@ public final class AppModel {
         let listing = await service.projectedChannels(guild: guild)
         guard channelReadGeneration == read, guildReadGenerations[guild] == guildRead else { return }
         visibilityByGuild[guild] = policy
+        staleGuildProjections.remove(guild)
         manageableByGuild[guild] = await service.manageableChannels(guild: guild)
         channelsByGuild[guild] = unfilteredChannelsByGuild[guild].map { service.visibleChannels($0, policy: policy) }
         for (id, thread) in threads where thread.guildID == guild && policy[id] == .denied { threads.removeValue(forKey: id) }
@@ -3793,12 +3801,13 @@ public final class AppModel {
         searchNavigationGeneration += 1
         selectionGeneration += 1
         let generation = selectionGeneration
-        showingFriends = false
-        showingPulse = false
         // The old channel stays on screen until the destination is known, then scope and
         // channel switch together: ChatView never drops to its empty state (and tears
         // down the message table and composer) on the way to a guild with channels.
-        if case .guild(let id) = newScope, channelsByGuild[id] == nil {
+        // A guild whose list predates READY, or a jump straight to a channel, reads fresh
+        // visibility first so a deleted or denied channel never opens from a stale list.
+        if case .guild(let id) = newScope,
+           channelsByGuild[id] == nil || staleGuildProjections.contains(id) || preferredChannel != nil {
             do {
                 let read = channelReadGeneration
                 let guildRead = guildReadGenerations[id]
@@ -3808,7 +3817,9 @@ public final class AppModel {
                 let channels: [Channel]
                 if let local, local.guildExists, local.received, local.usable {
                     channels = local.channels
-
+                } else if let known = unfilteredChannelsByGuild[id] {
+                    // Revalidating a list already held: the fresh policy is what matters.
+                    channels = known
                 } else { channels = try await service.channels(guild: id) }
                 guard channelReadGeneration == read, guildReadGenerations[id] == guildRead else { return }
                 guard selectionGeneration == generation, navigationIntent == intent else { return }
@@ -3819,6 +3830,7 @@ public final class AppModel {
                 visibilityByGuild[id] = policy
                 unfilteredChannelsByGuild[id] = channels
                 channelsByGuild[id] = service.visibleChannels(channels, policy: policy)
+                staleGuildProjections.remove(id)
                 loadError = nil
             } catch {
                 guard selectionGeneration == generation, navigationIntent == intent else { return }
@@ -3833,6 +3845,7 @@ public final class AppModel {
         let destination: Snowflake?
         if let preferredChannel,
            case .guild(let id) = newScope,
+           visibilityByGuild[id]?[preferredChannel] != .denied,
            channelsByGuild[id]?.contains(where: { $0.id == preferredChannel }) == true {
             destination = preferredChannel
         } else if let remembered = lastChannelByScope[newScope],
@@ -3849,6 +3862,8 @@ public final class AppModel {
                 destination = (sections.flatMap(\.channels).first { $0.name == name } ?? sections.flatMap(\.channels).first { $0.kind.isMessageable && $0.kind != .voice })?.id
             }
         }
+        showingFriends = false
+        showingPulse = false
         scope = newScope
         guard let destination else {
             // Nothing to open: only now does the old channel and its subscriptions go.
@@ -4069,6 +4084,13 @@ public final class AppModel {
         if privateChannels.contains(where: { $0.id == id }) {
             scope = .home
         } else if let gid = guild(owningChannel: id) {
+            if staleGuildProjections.contains(gid) {
+                // Its list predates READY: reload it before opening anything from it.
+                await refreshProjectedChannels(guild: gid)
+                guard selectionGeneration == generation else { return }
+                guard visibilityByGuild[gid]?[id] != .denied,
+                      channelsByGuild[gid]?.contains(where: { $0.id == id }) == true || threads[id]?.guildID == gid else { return }
+            }
             // Scope and channel change together in `selectChannel`, which also loads members.
             scope = .guild(gid)
         } else { return }
@@ -4082,16 +4104,21 @@ public final class AppModel {
         switch link {
         case .channel(let guild, let channel, let message):
             guard self.guild(guild) != nil else { deepLinkError = Self.unavailableLink; return }
+            var openedByScope = false
             if scope != .guild(guild) || channelsByGuild[guild] == nil {
                 // Go straight to the linked channel instead of opening #general first.
-                await select(scope: .guild(guild), preferredChannel: channel, intent: beginNavigationIntent())
+                let intent = beginNavigationIntent()
+                await select(scope: .guild(guild), preferredChannel: channel, intent: intent)
+                // Already on the target under this same intent: a second select would fetch
+                // history again and could override a newer click.
+                openedByScope = navigationIntent == intent && selectedChannelID == channel
             }
             guard scope == .guild(guild), channelsByGuild[guild] != nil else { deepLinkError = Self.unavailableLink; return }
             guard channelsByGuild[guild]?.contains(where: { $0.id == channel }) == true || threads[channel]?.guildID == guild else {
                 await openUnloadedThread(channel, guild: guild, message: message)
                 return
             }
-            await select(channel: channel)
+            if !openedByScope { await select(channel: channel) }
             guard selectedChannelID == channel else { deepLinkError = Self.unavailableLink; return }
             if let message { await timeline(for: channel).jump(to: message) }
         case .directMessageChannel(let channel, let message):

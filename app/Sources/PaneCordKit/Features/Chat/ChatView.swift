@@ -34,7 +34,7 @@ struct ChatView: View {
                 // out as one stack instead of pushing the timeline down in a jump.
                 let topInsetSignature = "\(model.selectedPrivateChannel.map { $0.id == channelID && (model.voice.channel == $0.id || model.voice.failedChannel == $0.id || model.dmCall(channel: $0.id) != nil) } ?? false)|\(model.selectedChannel?.kind == .stage)|\(timeline.contextTarget ?? 0)|\(timeline.isLoadingContext)|\(timeline.isHistoryCapped)|\(timeline.lastError ?? "")|\(model.isMessageRequest(channelID))"
                 ZStack(alignment: .bottom) {
-                    MessageListView(channelID: channelID, items: timeline.items, revision: timeline.revision, change: timeline.lastChange,
+                    MessageListView(channelID: channelID, items: timeline.items, revision: timeline.revision, change: timeline.lastChange, appendBase: timeline.tailAppendBase,
                                     context: rowContext, topInset: 0, bottomInset: composerInset, actions: actions, focus: timeline.focus,
                                     lastReadID: model.lastReadID(for: channelID),
                                     hasUnread: model.selectedChannel?.hasUnread ?? model.selectedPrivateChannel?.hasUnread ?? false,

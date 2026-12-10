@@ -1555,7 +1555,23 @@ fn presences(s: &mut AccountSnapshot, v: &Value) {
         }
     }
 }
+/// Whether a member bypasses `MAX_GUILD_MEMBERS`: the signed-in account, or a row of the
+/// bounded visible member list for that guild.
+fn member_exempt(s: &AccountSnapshot, guild: &str, id: &str) -> bool {
+    s.current_user_id.as_deref() == Some(id)
+        || s.selected_member_list.as_ref().is_some_and(|list| {
+            list.guild_id == guild
+                && list
+                    .items
+                    .values()
+                    .any(|item| matches!(item, MemberListItem::Member(m) if m == id))
+        })
+}
 fn member(s: &mut AccountSnapshot, guild: &str, v: &Value) -> Option<String> {
+    member_with(s, guild, v, false)
+}
+/// `listed`: the row comes from the visible member list itself, so the cap does not apply.
+fn member_with(s: &mut AccountSnapshot, guild: &str, v: &Value, listed: bool) -> Option<String> {
     let id = v
         .get("user")
         .and_then(|u| field(u, "id"))
@@ -1563,8 +1579,9 @@ fn member(s: &mut AccountSnapshot, guild: &str, v: &Value) -> Option<String> {
     if let Some(u) = v.get("user") {
         user(s, u);
     }
+    let exempt = listed || member_exempt(s, guild, &id);
     let members = s.members.entry(guild.to_owned()).or_default();
-    if !members.contains_key(&id) && members.len() >= MAX_GUILD_MEMBERS {
+    if !exempt && !members.contains_key(&id) && members.len() >= MAX_GUILD_MEMBERS {
         // The user stays known; only the member projection is capped.
         if let Some(p) = v.get("presence") {
             presence(s, p);
@@ -1591,7 +1608,7 @@ fn member(s: &mut AccountSnapshot, guild: &str, v: &Value) -> Option<String> {
 }
 fn list_item(s: &mut AccountSnapshot, guild: &str, v: &Value) -> Option<MemberListItem> {
     if let Some(m) = v.get("member") {
-        return member(s, guild, m).map(MemberListItem::Member);
+        return member_with(s, guild, m, true).map(MemberListItem::Member);
     }
     let g = v.get("group")?;
     Some(MemberListItem::Group {
@@ -1626,7 +1643,11 @@ fn member_chunk(s: &mut AccountSnapshot, v: &Value) {
             let exists = id
                 .as_ref()
                 .is_some_and(|id| s.members.get(&guild).is_some_and(|g| g.contains_key(id)));
-            if !exists && s.members.get(&guild).map_or(0, |g| g.len()) >= MAX_GUILD_MEMBERS {
+            let exempt = id.as_deref().is_some_and(|id| member_exempt(s, &guild, id));
+            if !exists
+                && !exempt
+                && s.members.get(&guild).map_or(0, |g| g.len()) >= MAX_GUILD_MEMBERS
+            {
                 truncated = true;
                 continue;
             }
@@ -6969,6 +6990,54 @@ mod perf_tests {
             assert_eq!(s.members["g"].len(), MAX_GUILD_MEMBERS);
             assert!(!s.members["g"].contains_key("new"));
             assert!(s.users.contains_key("new"));
+        });
+    }
+
+    #[test]
+    fn member_cap_keeps_current_user_and_visible_list_rows() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"user":{"id":"1"},"guilds":[{"id":"g"}]}))
+            .unwrap();
+        {
+            let mut s = state.inner.write().unwrap();
+            let members = s.members.entry("g".into()).or_default();
+            members.clear();
+            for i in 0..MAX_GUILD_MEMBERS {
+                members.insert(format!("m{i}"), Member::default());
+            }
+        }
+        state.select_member_list("g", "c");
+        state
+            .apply_dispatch(
+                "GUILD_MEMBER_LIST_UPDATE",
+                json!({"guild_id":"g","id":"everyone","ops":[{"op":"SYNC","range":[0,0],
+                    "items":[{"member":{"user":{"id":"listed"},"nick":"L"}}]}]}),
+            )
+            .unwrap();
+        state
+            .apply_dispatch(
+                "GUILD_MEMBER_ADD",
+                json!({"guild_id":"g","user":{"id":"1"},"nick":"Me"}),
+            )
+            .unwrap();
+        state
+            .apply_dispatch(
+                "GUILD_MEMBER_UPDATE",
+                json!({"guild_id":"g","user":{"id":"listed"},"nick":"L2"}),
+            )
+            .unwrap();
+        state
+            .apply_dispatch(
+                "GUILD_MEMBER_ADD",
+                json!({"guild_id":"g","user":{"id":"other"}}),
+            )
+            .unwrap();
+        state.with_snapshot(|s| {
+            let g = &s.members["g"];
+            assert_eq!(g["listed"].nick.as_deref(), Some("L2"));
+            assert_eq!(g["1"].nick.as_deref(), Some("Me"));
+            assert!(!g.contains_key("other"));
         });
     }
 }

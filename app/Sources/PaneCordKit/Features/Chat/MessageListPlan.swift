@@ -52,6 +52,12 @@ struct MessageListPlan: Equatable {
         return Self(removals: removals, insertions: insertions, reloads: reloads)
     }
 
+    /// A tail append the timeline reported directly: rows `oldCount..<newCount` are new and
+    /// every older row is unchanged, so nothing before them is scanned.
+    static func tailAppend(oldCount: Int, newCount: Int) -> Self {
+        Self(removals: IndexSet(), insertions: IndexSet(integersIn: oldCount..<max(oldCount, newCount)), reloads: IndexSet())
+    }
+
     /// Live tail append: `new` keeps every old row in place and adds rows after them. Same
     /// result as the general diff, without hashing every row into a dictionary. Row equality
     /// on unchanged rows is cheap because their storage is shared with `old`.

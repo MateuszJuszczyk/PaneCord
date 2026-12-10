@@ -564,9 +564,9 @@ private struct MessageRow: View {
             }
             .popover(item: $inlineEmoji) { EmojiDetailsCard(emoji: $0, animates: context.display.animatesEmoji) }
             .accessibilityElement(children: .contain)
-            // Synthesized only for VoiceOver: it walks the whole message, which every
-            // scrolled-in row would otherwise pay for.
-            .accessibilityLabel(NSWorkspace.shared.isVoiceOverEnabled ? announcement : "")
+            // Every accessibility client (Voice Control, Switch Control, tests) needs it,
+            // not only VoiceOver; the announcement caches keep repeated reads cheap.
+            .accessibilityLabel(announcement)
             .accessibilityAddTraits(.isButton)
             .accessibilityHint(LocalizedString.string("chat.row.openMenu"))
             .accessibilityActions { accessibilityRowActions }

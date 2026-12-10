@@ -483,6 +483,7 @@ public final class AppSession {
         if id == activeAccountID { signOut(); return }
         accounts.remove(id)
         Self.deleteSelection(for: id)
+        mediaPipeline.purgeNamespace(Self.mediaNamespace(account: id))
         NotificationService.shared.removeDelivered(forAccount: id)
         refreshRoster()
     }

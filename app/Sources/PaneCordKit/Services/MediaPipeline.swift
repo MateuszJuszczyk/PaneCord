@@ -178,6 +178,8 @@ final class MediaPipeline: @unchecked Sendable {
     private var batcher = RefreshBatcher()
     private var disk: (any MediaDiskStore)?
     private var persistentNamespace = false
+    /// The validated namespace the running account's disk cache lives under, if any.
+    private var activeNamespace: String?
     private let diskFactory: @Sendable (URL) -> any MediaDiskStore
     private let diskQueue = DispatchQueue(label: "app.panecord.media-disk", qos: .utility)
     private let diskOperation: (@Sendable (String) -> Void)?
@@ -215,6 +217,7 @@ final class MediaPipeline: @unchecked Sendable {
             active = true
             let folder = namespace.flatMap(Self.safeNamespace).map { "account-\($0)" } ?? generation.uuidString
             persistentNamespace = namespace.flatMap(Self.safeNamespace) != nil
+            activeNamespace = namespace.flatMap(Self.safeNamespace)
             disk = diskRoot.map { diskFactory($0.appendingPathComponent(folder)) }
         }
     }
@@ -268,6 +271,22 @@ final class MediaPipeline: @unchecked Sendable {
         }
         disk = nil
         persistentNamespace = false
+        activeNamespace = nil
+    }
+
+    /// Queues deletion of a forgotten account's persistent disk cache. Refuses an invalid
+    /// name and the running account's own namespace. Returns whether deletion was queued.
+    @discardableResult func purgeNamespace(_ namespace: String) -> Bool {
+        guard let safe = Self.safeNamespace(namespace), let diskRoot else { return false }
+        return lock.withLock {
+            guard safe != activeNamespace else { return false }
+            let store = diskFactory(diskRoot.appendingPathComponent("account-\(safe)"))
+            diskQueue.async { [diskOperation] in
+                diskOperation?("purge")
+                store.purge()
+            }
+            return true
+        }
     }
 
     /// Wired by the session to `PaneClient.refreshAttachmentUrls`.
