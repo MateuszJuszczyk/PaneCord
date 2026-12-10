@@ -192,7 +192,7 @@ impl ScreenSessions {
         };
         runtime
             .send_camera(data)
-            .map_err(|_| invalid("Screen frame could not be sent"))
+            .map_err(|error| invalid(&format!("Screen frame could not be sent: {error}")))
     }
 
     pub(super) fn drain(&mut self) -> Vec<pc_voice::runtime::ReceivedCameraFrame> {

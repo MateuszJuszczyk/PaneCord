@@ -15,13 +15,13 @@ use std::{
 };
 
 /// Largest encoded frame accepted, in bytes.
-pub const MAX_FRAME_SIZE: usize = 256 * 1024;
+pub const MAX_FRAME_SIZE: usize = 512 * 1024;
 /// Largest RTP payload written for one packet, in bytes.
 pub const MAX_FRAGMENT_SIZE: usize = 1_200;
 /// Smallest usable payload ceiling: one indicator, one fragment header, one byte.
 pub const MIN_FRAGMENT_SIZE: usize = 3;
 /// Largest number of packets one frame may become.
-pub const MAX_PACKETS: usize = 216;
+pub const MAX_PACKETS: usize = 432;
 /// 90 kHz video clock at 30 frames per second.
 pub const DEFAULT_TIMESTAMP_STEP: u32 = 3_000;
 /// Largest number of fragments one frame may be reassembled from.
