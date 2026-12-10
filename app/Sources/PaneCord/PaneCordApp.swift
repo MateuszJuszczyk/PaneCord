@@ -114,7 +114,7 @@ struct PaneCordApp: App {
                     set: { _ in activeModel?.toggleMemberList() }
                 ))
                 .keyboardShortcut(menuShortcuts[.memberList])
-                .disabled(activeModel == nil || activeModel?.showingFriends == true)
+                .disabled(activeModel == nil || activeModel?.showingFriends == true || activeModel?.showingPulse == true)
             }
             CommandMenu(LocalizedString.string("app.menu.voice")) {
                 Button(NavigationCommand.toggleMute.title) { activeModel?.toggleMute() }

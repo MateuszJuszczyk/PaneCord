@@ -19,7 +19,9 @@ struct ChatView: View {
 
     var body: some View {
         Group {
-            if model.showingFriends {
+            if model.showingPulse {
+                PulseView()
+            } else if model.showingFriends {
                 FriendsView()
             } else if let gated = model.selectedChannel, model.needsAgeConfirmation(gated) {
                 AgeRestrictedChannelView(channel: gated) { model.acknowledgeAgeRestriction(gated.id) }
@@ -1164,6 +1166,7 @@ struct Composer: View {
                 guard draft == typed, attachmentDraft.attachments.map(\.id) == fileIDs else { return }
                 input.reset(); draft = ""; attachmentDraft.clear()
             })
+            if success { model.recordPulseOutgoing(channel: channelID) }
             if pickerToken == owner { isEnqueuing = false }
             if success {
                 replyState.complete(generation: token, channelID: channelID)

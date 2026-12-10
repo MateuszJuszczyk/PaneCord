@@ -455,6 +455,8 @@ public final class AppModel {
     public let search: MessageSearchModel
     /// Mentions received while the session is open, newest first.
     public let inbox: MentionInboxStore
+    /// Local-only signals for the Pulse idle screen.
+    public let pulse: PulseStore
     public var typingUsers: [Snowflake: [User]] = [:]
     let voice: VoiceController
     public var micMuted: Bool { voice.muted }
@@ -560,6 +562,8 @@ public final class AppModel {
     func stopAutoRead() { visibleReadWindow = nil; visibleReadTarget = nil; autoReadLoadingSelection = false; autoRead.reset() }
 
     public private(set) var showingFriends = false
+    /// Whether the detail column shows the Pulse idle screen.
+    public private(set) var showingPulse = false
     public private(set) var friends: [RelationshipEntry] = []
     public private(set) var friendsLoading = false
     @ObservationIgnored private(set) var friendsRefreshTask: Task<Void, Never>?
@@ -758,19 +762,30 @@ public final class AppModel {
     }
     public func resetFriends() {
         friendsGeneration &+= 1; friendsRefreshTask?.cancel(); friendsRefreshTask = nil
-        friends = []; friendsLoading = false; showingFriends = false; friendActions = [:]; friendActionTokens = [:]; friendActionKinds = [:]; friendActionNotice = nil
+        friends = []; friendsLoading = false; showingFriends = false; showingPulse = false; friendActions = [:]; friendActionTokens = [:]; friendActionKinds = [:]; friendActionNotice = nil
     }
     public func selectFriends() async {
         navigationIntent = UUID(); selectionGeneration += 1
         let ticket = selectionGeneration
         scope = .home
         search.close()
-        showingFriends = true; selectedChannelID = nil; memberPresentation = nil
+        showingPulse = false; showingFriends = true; selectedChannelID = nil; memberPresentation = nil
         await service.selectMembers(guild: nil, channel: nil)
         guard ticket == selectionGeneration, showingFriends else { return }
         await service.activate(channel: nil)
         guard ticket == selectionGeneration, showingFriends else { return }
         await refreshFriends()
+    }
+    /// Shows the Pulse idle screen in the detail column, the way Friends does.
+    public func selectPulse() async {
+        navigationIntent = UUID(); selectionGeneration += 1
+        let ticket = selectionGeneration
+        scope = .home
+        search.close()
+        showingFriends = false; showingPulse = true; selectedChannelID = nil; memberPresentation = nil
+        await service.selectMembers(guild: nil, channel: nil)
+        guard ticket == selectionGeneration, showingPulse else { return }
+        await service.activate(channel: nil)
     }
 
     // MARK: Message requests
@@ -943,6 +958,7 @@ public final class AppModel {
         // suite so account switching can be exercised without the real defaults).
         self.localStateDefaults = localStateDefaults ?? (persistsDrafts ? UserDefaults.standard : nil)
         self.inbox = MentionInboxStore(defaults: localStateDefaults ?? (persistsAppearance ? .standard : nil))
+        self.pulse = PulseStore(defaults: localStateDefaults ?? (persistsAppearance ? .standard : nil))
         self.channelList = ChannelListPreferences(defaults: persistsAppearance ? .standard : nil)
         self.persistsAppearance = persistsAppearance
         self.persistsDrafts = persistsDrafts
@@ -3633,6 +3649,7 @@ public final class AppModel {
         selectionGeneration += 1
         let generation = selectionGeneration
         showingFriends = false
+        showingPulse = false
         scope = newScope
         selectedChannelID = nil
         memberPresentation = nil
@@ -3708,6 +3725,7 @@ public final class AppModel {
     private func selectChannel(_ id: Snowflake, loadHistory: Bool = true) async {
         flushDrafts()
         showingFriends = false
+        showingPulse = false
         deepLinkError = nil
         if selectedChannelID != id { interactionNotice = nil; modalForm = nil }
         if case .guild(let guild) = scope, visibilityByGuild[guild]?[id] == .denied { return }
@@ -3723,6 +3741,7 @@ public final class AppModel {
         selectedChannelID = id
         channelHistory.record(id)
         inbox.markRead(channel: id)
+        pulse.recordOpen(channel: id)
         await service.activate(channel: id)
         guard selectionGeneration == generation else { return }
         typingSelectionReady = true
@@ -4038,7 +4057,7 @@ public final class AppModel {
     public func send(_ text: String) async {
         guard let timeline = selectedTimeline, let me = currentUser else { return }
         guard let channel = selectedChannelID, slowmodeRemaining(for: channel) == 0 else { return }
-        await timeline.send(text, author: me)
+        if await timeline.send(text, author: me) { recordPulseOutgoing(channel: channel) }
     }
 
     /// Per-channel slowmode cooldown deadline, recorded after a successful send.
@@ -4123,6 +4142,7 @@ public final class AppModel {
     /// another. Called when `currentUser` changes.
     func activateAccountLocalState(_ account: Snowflake?) {
         inbox.activate(account: account)
+        pulse.activate(account: account)
         activateDrafts(account: account)
     }
 
@@ -5387,6 +5407,7 @@ public final class AppModel {
     /// Records inbox entries independently of server settings and the local desktop switches.
     public func handleNotification(_ event: IncomingNotification) {
         inbox.record(event)
+        recordPulse(event)
         var stamped = event
         stamped.account = currentUser?.id
         NotificationDelivery.live.deliver(
