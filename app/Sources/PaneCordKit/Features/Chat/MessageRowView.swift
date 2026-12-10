@@ -642,9 +642,10 @@ private struct MessageRow: View {
     }
 
     private var header: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        MessageHeaderLine {
             authorName
                 .modifier(AuthorMenu(user: message.author, menu: actions?.userMenu))
+        } marks: {
             if message.author.isBot {
                 Text(LocalizedString.string("chat.row.botBadge"))
                     .font(.system(size: 9.5, weight: .bold))
@@ -653,6 +654,7 @@ private struct MessageRow: View {
                     .background(RoundedRectangle(cornerRadius: 4).fill(context.accent == .monochrome ? Color.primary.opacity(0.16) : context.accent.color))
             }
             if let tag = message.author.guildTag { GuildTagChip(tag: tag, interactive: !isMeasuring, source: actions?.tagSource) }
+        } timestamp: {
             Text(timestampLabel)
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
@@ -663,6 +665,34 @@ private struct MessageRow: View {
 
     private var timestampLabel: String {
         MessageAnnouncement.timestamp(message.timestamp)
+    }
+}
+
+extension VerticalAlignment {
+    /// The author name's baseline, set by the name alone so a header's marks cannot move it.
+    private enum AuthorNameBaseline: AlignmentID {
+        static func defaultValue(in d: ViewDimensions) -> CGFloat { d[.firstTextBaseline] }
+    }
+    static let authorNameBaseline = VerticalAlignment(AuthorNameBaseline.self)
+}
+
+/// A message header's first line: the author's name, its marks (bot badge, server tag)
+/// centred on the name's line as Discord draws them, then the timestamp on the name's
+/// baseline. Marks are not baseline-aligned: a badge image has no text baseline of its own,
+/// so a baseline stack hung the server tag below the name.
+struct MessageHeaderLine<Name: View, Marks: View, Timestamp: View>: View {
+    @ViewBuilder var name: Name
+    @ViewBuilder var marks: Marks
+    @ViewBuilder var timestamp: Timestamp
+
+    var body: some View {
+        HStack(alignment: .authorNameBaseline, spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
+                name.alignmentGuide(.authorNameBaseline) { $0[.firstTextBaseline] }
+                marks
+            }
+            timestamp
+        }
     }
 }
 
