@@ -2277,7 +2277,7 @@
 "activity.spotify.on" = "在%@";
 "activity.spotify.open" = "在 Spotify 中打开";
 "activity.spotify.progress" = "轨道位置";
-"activity.spotify.section" = "Spotify";
+"activity.spotify.section" = "Spotify 播放";
 "activity.spotify.showAsStatus" = "将 Spotify 显示为你的状态";
 "activity.spotify.note" = "显示你的关联 Spotify 账户或这台 Mac 上的 Spotify 应用中正在播放的内容。仅读取播放，绝不控制。";
 "activity.spotify.nowPlaying" = "正在播放：%@ — %@";

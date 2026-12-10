@@ -2277,7 +2277,7 @@
 "activity.spotify.on" = "%@ günü";
 "activity.spotify.open" = "Spotify’da aç";
 "activity.spotify.progress" = "Parça konumu";
-"activity.spotify.section" = "Spotify";
+"activity.spotify.section" = "Spotify oynatma";
 "activity.spotify.showAsStatus" = "Spotify'u durumunuz olarak göster";
 "activity.spotify.note" = "Bağlı Spotify hesabınızda veya bu Mac'teki Spotify uygulamasında çalanları gösterir. Oynatma yalnızca okunur, asla denetlenmez.";
 "activity.spotify.nowPlaying" = "Şimdi çalıyor: %@ — %@";

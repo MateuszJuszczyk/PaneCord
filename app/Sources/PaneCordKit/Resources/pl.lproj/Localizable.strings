@@ -2700,7 +2700,7 @@
 "activity.spotify.on" = "album: %@";
 "activity.spotify.open" = "Otwórz w Spotify";
 "activity.spotify.progress" = "Pozycja utworu";
-"activity.spotify.section" = "Spotify";
+"activity.spotify.section" = "Odtwarzanie Spotify";
 "activity.spotify.showAsStatus" = "Pokazuj Spotify jako swój status";
 "activity.spotify.note" = "Pokazuje, co odtwarza połączone konto Spotify albo aplikacja Spotify na tym Macu. Odtwarzanie jest tylko odczytywane, nigdy sterowane.";
 "activity.spotify.nowPlaying" = "Teraz odtwarzane: %@ — %@";

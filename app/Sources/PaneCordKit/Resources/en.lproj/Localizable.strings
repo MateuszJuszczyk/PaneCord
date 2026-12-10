@@ -2703,7 +2703,7 @@
 "activity.spotify.on" = "on %@";
 "activity.spotify.open" = "Open in Spotify";
 "activity.spotify.progress" = "Track position";
-"activity.spotify.section" = "Spotify";
+"activity.spotify.section" = "Spotify playback";
 "activity.spotify.showAsStatus" = "Show Spotify as your status";
 "activity.spotify.note" = "Shows what plays on your linked Spotify account, or in the Spotify app on this Mac. Playback is only read, never controlled.";
 "activity.spotify.nowPlaying" = "Now playing: %@ — %@";

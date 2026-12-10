@@ -2277,7 +2277,7 @@
 "activity.spotify.on" = "trên %@";
 "activity.spotify.open" = "Mở trong Spotify";
 "activity.spotify.progress" = "Theo dõi vị trí";
-"activity.spotify.section" = "Spotify";
+"activity.spotify.section" = "Phát Spotify";
 "activity.spotify.showAsStatus" = "Hiển thị Spotify làm trạng thái của bạn";
 "activity.spotify.note" = "Hiển thị những gì đang phát trên tài khoản Spotify đã liên kết hoặc ứng dụng Spotify trên máy Mac này. Việc phát chỉ được đọc, không bao giờ điều khiển.";
 "activity.spotify.nowPlaying" = "Đang phát: %@ — %@";

@@ -2277,7 +2277,7 @@
 "activity.spotify.on" = "%@";
 "activity.spotify.open" = "Spotifyで開く";
 "activity.spotify.progress" = "曲の再生位置";
-"activity.spotify.section" = "Spotify";
+"activity.spotify.section" = "Spotify の再生";
 "activity.spotify.showAsStatus" = "Spotify をステータスとして表示";
 "activity.spotify.note" = "リンクされた Spotify アカウント、またはこの Mac の Spotify アプリで再生中の曲を表示します。再生は読み取りのみで、操作はしません。";
 "activity.spotify.nowPlaying" = "再生中: %@ — %@";

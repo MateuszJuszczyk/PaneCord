@@ -2277,7 +2277,7 @@
 "activity.spotify.on" = "em %@";
 "activity.spotify.open" = "Abrir no Spotify";
 "activity.spotify.progress" = "Posição da faixa";
-"activity.spotify.section" = "Spotify";
+"activity.spotify.section" = "Reprodução do Spotify";
 "activity.spotify.showAsStatus" = "Mostrar o Spotify como seu status";
 "activity.spotify.note" = "Mostra o que toca na sua conta Spotify vinculada ou no app Spotify neste Mac. A reprodução é apenas lida, nunca controlada.";
 "activity.spotify.nowPlaying" = "Tocando agora: %@ — %@";

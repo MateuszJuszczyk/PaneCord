@@ -2277,7 +2277,7 @@
 "activity.spotify.on" = "na %@";
 "activity.spotify.open" = "Otevřete ve Spotify";
 "activity.spotify.progress" = "Pozice stopy";
-"activity.spotify.section" = "Spotify";
+"activity.spotify.section" = "Přehrávání Spotify";
 "activity.spotify.showAsStatus" = "Zobrazit Spotify jako váš stav";
 "activity.spotify.note" = "Zobrazuje, co hraje na propojeném účtu Spotify nebo v aplikaci Spotify na tomto Macu. Přehrávání se pouze čte, nikdy se neovládá.";
 "activity.spotify.nowPlaying" = "Právě hraje: %@ — %@";
