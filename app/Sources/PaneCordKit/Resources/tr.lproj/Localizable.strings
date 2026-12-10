@@ -2804,3 +2804,14 @@
 "diagnostics.copy" = "Tanılamayı Kopyala";
 "diagnostics.copied" = "Kopyalandı";
 "diagnostics.detail" = "Hata raporu için sürüm, macOS ve bağlantı durumu. Token veya hesap ayrıntısı yok.";
+"profile.noteTooLong" = "Bir not en fazla 256 karakter olabilir.";
+"friends.action.wait" = "Başka bir işleme başlamadan önce devam eden işlemin bitmesini bekleyin.";
+"notification.attachmentSent" = "Bir ek gönderildi";
+"messages.request.noLongerRequest" = "Bu konuşma artık bir mesaj isteği değil.";
+"messages.request.stillPending" = "İstek hâlâ bekliyor. Yeniden denemeden önce listeyi kontrol edin.";
+"voice.error.microphoneRequired" = "Mikrofon erişimi gerekli. Sistem Ayarları'nda izin verin.";
+"activity.spotify.localDefaultOff" = "Bu Mac'teki Spotify uygulamasından paylaşım varsayılan olarak kapalıdır. Yerel oynatmayı göstermek için açın.";
+"plugins.error.manifestTooLarge" = "manifest.json 256 KB'den büyük.";
+"plugins.error.memoryLimit" = "Komut çok fazla bellek kullandı ve durduruldu.";
+"plugins.error.tooManyReenables" = "Çok kez kapatıldı. Yeniden etkinleştirmeyi denemek için PaneCord'u yeniden başlatın.";
+"security.error.randomSource" = "Rastgele kaynak kullanılabilir değil, bu nedenle yeni bir iki faktörlü gizli anahtar oluşturulamıyor.";

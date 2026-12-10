@@ -2804,3 +2804,14 @@
 "diagnostics.copy" = "复制诊断信息";
 "diagnostics.copied" = "已复制";
 "diagnostics.detail" = "用于报告错误的版本、macOS 和连接状态。不含令牌或帐户详情。";
+"profile.noteTooLong" = "备注最多可有 256 个字符。";
+"friends.action.wait" = "请等待正在进行的操作完成后再开始其他操作。";
+"notification.attachmentSent" = "发送了附件";
+"messages.request.noLongerRequest" = "此对话不再是消息请求。";
+"messages.request.stillPending" = "该请求仍在等待中。请先查看列表再重试。";
+"voice.error.microphoneRequired" = "需要麦克风访问权限。请在系统设置中允许。";
+"activity.spotify.localDefaultOff" = "此 Mac 上 Spotify 应用的共享默认关闭。打开即可显示本地播放。";
+"plugins.error.manifestTooLarge" = "manifest.json 大于 256 KB。";
+"plugins.error.memoryLimit" = "脚本使用内存过多，已停止。";
+"plugins.error.tooManyReenables" = "已关闭次数过多。重新启动 PaneCord 后再尝试启用。";
+"security.error.randomSource" = "随机源不可用，无法创建新的双重验证密钥。";

@@ -2834,3 +2834,14 @@
 "a11y.voice.muted" = "stumm";
 "a11y.voice.deafened" = "taub";
 "a11y.voice.mutedForYou" = "für dich stummgeschaltet";
+"profile.noteTooLong" = "Eine Notiz darf höchstens 256 Zeichen lang sein.";
+"friends.action.wait" = "Warte, bis eine laufende Aktion fertig ist, bevor du eine weitere startest.";
+"notification.attachmentSent" = "Ein Anhang wurde gesendet";
+"messages.request.noLongerRequest" = "Dieses Gespräch ist keine Nachrichtenanfrage mehr.";
+"messages.request.stillPending" = "Die Anfrage ist noch ausstehend. Prüfe die Liste, bevor du es erneut versuchst.";
+"voice.error.microphoneRequired" = "Mikrofonzugriff ist erforderlich. Erlaube ihn in den Systemeinstellungen.";
+"activity.spotify.localDefaultOff" = "Die Freigabe aus der Spotify-App auf diesem Mac ist standardmäßig aus. Schalte sie ein, um lokale Wiedergabe zu zeigen.";
+"plugins.error.manifestTooLarge" = "manifest.json ist größer als 256 KB.";
+"plugins.error.memoryLimit" = "Das Skript hat zu viel Speicher verwendet und wurde angehalten.";
+"plugins.error.tooManyReenables" = "Zu oft ausgeschaltet. Starte PaneCord neu, um es erneut zu aktivieren.";
+"security.error.randomSource" = "Keine Zufallsquelle verfügbar, daher kann kein neuer Zwei-Faktor-Schlüssel erstellt werden.";

@@ -2804,3 +2804,14 @@
 "diagnostics.copy" = "Copia diagnostica";
 "diagnostics.copied" = "Copiato";
 "diagnostics.detail" = "Versione, macOS e stato della connessione per una segnalazione. Nessun token o dettaglio dell’account.";
+"profile.noteTooLong" = "Una nota può contenere al massimo 256 caratteri.";
+"friends.action.wait" = "Attendi che un'azione in corso finisca prima di iniziarne un'altra.";
+"notification.attachmentSent" = "Allegato inviato";
+"messages.request.noLongerRequest" = "Questa conversazione non è più una richiesta di messaggio.";
+"messages.request.stillPending" = "La richiesta è ancora in sospeso. Controlla l'elenco prima di riprovare.";
+"voice.error.microphoneRequired" = "È necessario l'accesso al microfono. Consentilo nelle Impostazioni di sistema.";
+"activity.spotify.localDefaultOff" = "La condivisione dall'app Spotify su questo Mac è disattivata per impostazione predefinita. Attivala per mostrare la riproduzione locale.";
+"plugins.error.manifestTooLarge" = "manifest.json supera i 256 KB.";
+"plugins.error.memoryLimit" = "Lo script ha usato troppa memoria ed è stato interrotto.";
+"plugins.error.tooManyReenables" = "Disattivato troppe volte. Riavvia PaneCord per provare ad attivarlo di nuovo.";
+"security.error.randomSource" = "Nessuna sorgente casuale disponibile, quindi non è possibile creare un nuovo segreto a due fattori.";

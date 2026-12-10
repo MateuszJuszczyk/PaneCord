@@ -2804,3 +2804,14 @@
 "diagnostics.copy" = "Sao chép chẩn đoán";
 "diagnostics.copied" = "Đã sao chép";
 "diagnostics.detail" = "Phiên bản, macOS và trạng thái kết nối để báo lỗi. Không có token hay chi tiết tài khoản.";
+"profile.noteTooLong" = "Ghi chú có thể có tối đa 256 ký tự.";
+"friends.action.wait" = "Hãy đợi tác vụ đang diễn ra hoàn tất trước khi bắt đầu tác vụ khác.";
+"notification.attachmentSent" = "Đã gửi một tệp đính kèm";
+"messages.request.noLongerRequest" = "Cuộc trò chuyện này không còn là yêu cầu nhắn tin nữa.";
+"messages.request.stillPending" = "Yêu cầu vẫn đang chờ. Hãy kiểm tra danh sách trước khi thử lại.";
+"voice.error.microphoneRequired" = "Cần quyền truy cập micro. Hãy cho phép trong Cài đặt hệ thống.";
+"activity.spotify.localDefaultOff" = "Chia sẻ từ ứng dụng Spotify trên máy Mac này được tắt theo mặc định. Hãy bật để hiển thị phát lại cục bộ.";
+"plugins.error.manifestTooLarge" = "manifest.json lớn hơn 256 KB.";
+"plugins.error.memoryLimit" = "Tập lệnh đã dùng quá nhiều bộ nhớ và bị dừng.";
+"plugins.error.tooManyReenables" = "Đã tắt quá nhiều lần. Hãy khởi động lại PaneCord để thử bật lại.";
+"security.error.randomSource" = "Không có nguồn ngẫu nhiên, nên không thể tạo bí mật xác thực hai lớp mới.";

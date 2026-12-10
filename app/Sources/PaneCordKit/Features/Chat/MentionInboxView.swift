@@ -75,7 +75,7 @@ struct MentionInboxView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                    Text(entry.preview.isEmpty ? "Sent an attachment" : entry.preview)
+                    Text(entry.preview.isEmpty ? LocalizedString.string("notification.attachmentSent") : entry.preview)
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)

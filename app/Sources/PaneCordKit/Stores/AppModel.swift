@@ -574,7 +574,7 @@ public final class AppModel {
     public func setUserNote(_ user: Snowflake, note: String) async -> Bool {
         let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count <= 256 else {
-            noteError = "A note can be at most 256 characters."
+            noteError = LocalizedString.string("profile.noteTooLong")
             return false
         }
         do {
@@ -602,7 +602,7 @@ public final class AppModel {
     private func reserveFriendAction(_ user: Snowflake) -> Bool {
         if friendActions[user] == nil && friendActions.count >= 256 {
             if let old = friendActions.keys.sorted().first(where: { friendActions[$0] != .pending && friendActions[$0] != .waiting }) { clearFriendAction(old) }
-            else { friendActionNotice = "Wait for an ongoing action to finish before starting another."; return false }
+            else { friendActionNotice = LocalizedString.string("friends.action.wait"); return false }
         }
         friendActionNotice = nil
         return true
@@ -832,7 +832,7 @@ public final class AppModel {
         var previews: [Snowflake: String] = [:]
         for request in requests {
             guard let message = try? await service.messages(channel: request.id, before: nil, limit: 1).last else { continue }
-            previews[request.id] = message.content.isEmpty ? "Sent an attachment" : MentionInboxStore.preview(message.content)
+            previews[request.id] = message.content.isEmpty ? LocalizedString.string("notification.attachmentSent") : MentionInboxStore.preview(message.content)
         }
         guard generation == resetGeneration else { return }
         requestPreviews = previews
@@ -842,7 +842,7 @@ public final class AppModel {
     @discardableResult
     public func acceptMessageRequest(_ channel: Snowflake) async -> Bool {
         guard isMessageRequest(channel) else {
-            requestError = "This conversation is no longer a message request."
+            requestError = LocalizedString.string("messages.request.noLongerRequest")
             return false
         }
         let epoch = resetGeneration
@@ -867,7 +867,7 @@ public final class AppModel {
     public func blockMessageRequest(_ channel: Snowflake) async -> Bool {
         guard let request = privateChannels.first(where: { $0.id == channel }),
               let recipient = request.recipients.first, request.recipients.count == 1 else {
-            requestError = "This conversation is no longer a message request."
+            requestError = LocalizedString.string("messages.request.noLongerRequest")
             return false
         }
         return await blockMessageRequest(request, user: recipient.id)
@@ -875,7 +875,7 @@ public final class AppModel {
 
     private func blockMessageRequest(_ request: PrivateChannel, user: Snowflake) async -> Bool {
         guard MessageRequest.isRequest(request, relationship: relationshipsByUser[user]) else {
-            requestError = "This conversation is no longer a message request."
+            requestError = LocalizedString.string("messages.request.noLongerRequest")
             return false
         }
         let epoch = resetGeneration
@@ -885,7 +885,7 @@ public final class AppModel {
             await refreshRelationships()
             guard resetGeneration == epoch else { return false }
             guard !isMessageRequest(request.id) else {
-                requestError = "The request is still pending. Check the list before retrying."
+                requestError = LocalizedString.string("messages.request.stillPending")
                 return false
             }
             requestError = nil
@@ -1054,6 +1054,7 @@ public final class AppModel {
         projectedRail = shape
         if guildNodes != presentation.guilds {
             guildNodes = presentation.guilds
+            PluginHost.shared.media.retainGuilds(Set(allGuilds.map(\.id)))
             if let folderLayout { draw(rail: folderLayout) }
         }
         if privateChannels != presentation.privateChannels { privateChannels = presentation.privateChannels }
