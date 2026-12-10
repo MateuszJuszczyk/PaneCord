@@ -2277,6 +2277,11 @@
 "activity.spotify.on" = "在%@";
 "activity.spotify.open" = "在 Spotify 中開啟";
 "activity.spotify.progress" = "軌道位置";
+"activity.spotify.section" = "Spotify 播放";
+"activity.spotify.showAsStatus" = "將 Spotify 顯示為你的狀態";
+"activity.spotify.note" = "顯示你連結的 Spotify 帳戶或這台 Mac 上的 Spotify 應用程式中正在播放的內容。僅讀取播放，絕不控制。";
+"activity.spotify.nowPlaying" = "正在播放：%@ — %@";
+"activity.spotify.hiddenWhileInvisible" = "當你的狀態為隱身時，Spotify 將保持隱藏。";
 
 /* Custom Rich Presence */
 "settings.tab.activity" = "活動";

@@ -29,6 +29,14 @@ public final class AppModel {
         guard scope == .guild(activity.guildID), selectedChannelID == activity.forumID else { return }
         activeForum?.receiveActivity(activity)
     }
+
+    /// Reconfigures Spotify sharing for the current account and chosen status.
+    private func spotifyPresenceTask() {
+        guard let spotifyPresence else { return }
+        let account = currentUser?.id
+        let visible = currentUser?.status != .offline
+        Task { await spotifyPresence.configure(account: account, visible: visible) }
+    }
     /// Channels in the current scope that are unread and have a message to acknowledge.
     /// A channel with no known latest message cannot be acknowledged, so it is left out.
     public var scopeReadTargets: [(channel: Snowflake, message: Snowflake)] {
@@ -108,6 +116,7 @@ public final class AppModel {
             }
             CosmeticPreferences.shared.ownID = currentUser?.id
             if currentUser == nil { customPresence?.configure(account: nil) }
+            spotifyPresenceTask()
         }
     }
     let gifFavorites: AccountGIFFavoriteStore
@@ -165,12 +174,15 @@ public final class AppModel {
     var localGames: LocalGameActivity?
     /// The user's own Rich Presence.
     public private(set) var customPresence: CustomPresence?
+    /// Linked/local Spotify playback published as a Listening to Spotify presence.
+    public private(set) var spotifyPresence: SpotifyPresence?
     /// Names and artwork looked up for profile board games.
     var gameInfoByID: [Snowflake: GameInfo] = [:]
     public private(set) var userSettings: UserSettings? {
         didSet {
             localGames?.configure(account: currentUser?.id, allowed: userSettings?.showCurrentGame == true)
             if userSettings != nil { customPresence?.configure(account: currentUser?.id) }
+            spotifyPresenceTask()
         }
     }
     /// Age-restricted channels the reader has opened past the interstitial this session.
@@ -888,6 +900,10 @@ public final class AppModel {
         self.customPresence = CustomPresence(defaults: persistsAppearance ? .standard : nil) { account, activity in
             try await service.setCustomActivity(account: account, activity: activity)
         }
+        self.spotifyPresence = SpotifyPresence(defaults: persistsAppearance ? .standard : nil,
+            connections: { try await service.userConnections() },
+            accessToken: { try await service.spotifyAccessToken(connectionID: $0) },
+            publish: { account, track in try await service.setSpotifyActivity(account: account, track: track) })
         // `persistsAppearance` is the flag that says this model owns persistent local
         // state; tests set it to false so they never touch the real defaults.
         // `localStateDefaults` overrides where drafts and the inbox persist (tests pass a

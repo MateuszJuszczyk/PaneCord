@@ -46,6 +46,20 @@ impl PaneClient {
         .map_err(|_| CoreError::Cancelled)?
     }
 
+    /// The session-only Spotify bearer for a linked Spotify connection, used by the app's
+    /// own playback polling. It is returned to the caller only and never stored.
+    pub async fn spotify_access_token(&self, connection_id: String) -> Result<String, CoreError> {
+        let rest = self.rest_client()?;
+        let hub = self.hub.clone();
+        rt().spawn(async move {
+            rest.spotify_access_token(&connection_id)
+                .await
+                .map_err(|e| rest_error(e, &hub))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+
     /// Removes one connected account. Discord answers 204 with no body.
     pub async fn delete_user_connection(&self, kind: String, id: String) -> Result<(), CoreError> {
         let rest = self.rest_client()?;
@@ -161,6 +175,55 @@ mod tests {
             "https://discord.com/api/v9/users/@me/connections/github/abc-1"
         );
         assert_eq!(requests[1].method, "DELETE");
+    }
+
+    struct TokenHttp {
+        requests: Mutex<Vec<HttpRequest>>,
+    }
+
+    #[async_trait::async_trait]
+    impl HttpTransport for TokenHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: serde_json::to_vec(&serde_json::json!({
+                    "access_token": "synthetic-spotify-token"
+                }))
+                .unwrap(),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_spotify_token_is_read_from_the_connection_route() {
+        let http = Arc::new(TokenHttp {
+            requests: Mutex::new(vec![]),
+        });
+        let client = client_with_http(http.clone(), Arc::new(Ws));
+        assert_eq!(
+            client
+                .spotify_access_token("synthetic_123".into())
+                .await
+                .unwrap(),
+            "synthetic-spotify-token"
+        );
+        {
+            let requests = http.requests.lock().unwrap();
+            assert_eq!(
+                requests[0].url,
+                "https://discord.com/api/v9/users/@me/connections/spotify/synthetic_123/access-token"
+            );
+            assert_eq!(requests[0].method, "GET");
+        }
+        assert!(
+            client
+                .spotify_access_token("../other".into())
+                .await
+                .is_err()
+        );
+        assert_eq!(http.requests.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]

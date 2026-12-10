@@ -2277,6 +2277,11 @@
 "activity.spotify.on" = "%@";
 "activity.spotify.open" = "Spotify에서 열기";
 "activity.spotify.progress" = "트랙 위치";
+"activity.spotify.section" = "Spotify 재생";
+"activity.spotify.showAsStatus" = "Spotify를 내 상태로 표시";
+"activity.spotify.note" = "연결된 Spotify 계정이나 이 Mac의 Spotify 앱에서 재생 중인 곡을 표시합니다. 재생은 읽기만 하며 제어하지 않습니다.";
+"activity.spotify.nowPlaying" = "지금 재생 중: %@ — %@";
+"activity.spotify.hiddenWhileInvisible" = "상태가 비공개일 때는 Spotify가 숨겨집니다.";
 
 /* Custom Rich Presence */
 "settings.tab.activity" = "활동";

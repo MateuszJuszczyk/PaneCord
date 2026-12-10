@@ -10,6 +10,12 @@ public protocol ProfileExtrasService: Sendable {
     func setFriendNickname(user: Snowflake, nickname: String?) async throws
     /// Shows the user's own Rich Presence, or stops with nil.
     func setCustomActivity(account: Snowflake, activity: CustomActivity?) async throws
+    /// The session-only Spotify bearer for one linked Spotify connection. The token is
+    /// handed to the caller for playback polling and is never persisted by the core.
+    func spotifyAccessToken(connectionID: String) async throws -> String
+    /// Publishes one decoded Spotify track beside the game/custom activity, or stops
+    /// sharing it with nil.
+    func setSpotifyActivity(account: Snowflake, track: SpotifyTrack?) async throws
 }
 
 extension ProfileExtrasService {
@@ -20,6 +26,12 @@ extension ProfileExtrasService {
     }
     public func setFriendNickname(user: Snowflake, nickname: String?) async throws { throw MessageSearchError.notImplemented }
     public func setCustomActivity(account: Snowflake, activity: CustomActivity?) async throws {
+        throw MessageSearchError.notImplemented
+    }
+    public func spotifyAccessToken(connectionID: String) async throws -> String {
+        throw MessageSearchError.notImplemented
+    }
+    public func setSpotifyActivity(account: Snowflake, track: SpotifyTrack?) async throws {
         throw MessageSearchError.notImplemented
     }
 }
@@ -57,6 +69,14 @@ extension CoreDiscordClient {
         try await client.setCustomActivity(account: account, activity: activity?.wire)
     }
 
+    public func spotifyAccessToken(connectionID: String) async throws -> String {
+        try await client.spotifyAccessToken(connectionId: connectionID)
+    }
+
+    public nonisolated func setSpotifyActivity(account: Snowflake, track: SpotifyTrack?) async throws {
+        try client.setSpotifyActivity(account: account, activity: track?.wire)
+    }
+
     nonisolated static func serverProfile(_ value: ServerProfileView) -> ServerProfile {
         ServerProfile(nick: value.nick ?? "", bio: value.bio, pronouns: value.pronouns,
                       avatarURL: value.avatarUrl.flatMap(URL.init(string:)),
@@ -73,6 +93,14 @@ extension CoreDiscordClient {
         return ProfileBoard(kind: kind, games: value.games.map {
             ProfileBoard.Entry(gameID: $0.gameId, comment: $0.comment, tags: $0.tags)
         })
+    }
+}
+
+extension SpotifyTrack {
+    var wire: SpotifyActivityView {
+        SpotifyActivityView(trackId: trackID, title: title, artists: artists, album: album,
+                            albumImageId: albumImageID, albumId: albumID, artistIds: artistIDs,
+                            contextUri: contextURI, startMs: startMs, endMs: endMs)
     }
 }
 
