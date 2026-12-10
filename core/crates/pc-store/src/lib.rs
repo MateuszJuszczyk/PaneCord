@@ -611,29 +611,44 @@ pub struct ChannelSummary {
     pub kind: u8,
 }
 #[derive(Default)]
-pub struct NavigationStore(std::sync::RwLock<NavigationSnapshot>);
+struct NavigationInner {
+    snapshot: NavigationSnapshot,
+    /// Channel ID → non-empty name, so mention lookups are O(1).
+    names: std::collections::HashMap<u64, String>,
+}
+impl NavigationInner {
+    fn set(&mut self, snapshot: NavigationSnapshot) {
+        self.names = snapshot
+            .channels
+            .iter()
+            .filter(|c| !c.name.is_empty())
+            .map(|c| (c.id, c.name.clone()))
+            .collect();
+        self.snapshot = snapshot;
+    }
+}
+#[derive(Default)]
+pub struct NavigationStore(std::sync::RwLock<NavigationInner>);
 impl NavigationStore {
     pub fn snapshot(&self) -> NavigationSnapshot {
-        self.0.read_recover().clone()
+        self.0.read_recover().snapshot.clone()
+    }
+    /// Current READY epoch without cloning the projection.
+    pub fn epoch(&self) -> u32 {
+        self.0.read_recover().snapshot.epoch
     }
     /// Replaces the projection from a validated cache snapshot. No change is emitted.
     pub fn restore(&self, snapshot: NavigationSnapshot) {
-        *self.0.write_recover() = snapshot;
+        self.0.write_recover().set(snapshot);
     }
     pub fn user_id(&self) -> Option<u64> {
-        self.0.read_recover().user_id
+        self.0.read_recover().snapshot.user_id
     }
     pub fn channel_name(&self, id: u64) -> Option<String> {
-        let snapshot = self.0.read_recover();
-        snapshot
-            .channels
-            .iter()
-            .find(|c| c.id == id)
-            .map(|c| c.name.clone())
-            .filter(|n| !n.is_empty())
+        self.0.read_recover().names.get(&id).cloned()
     }
     pub fn role(&self, id: u64) -> Option<RoleSummary> {
-        self.0.read_recover().roles.get(&id).cloned()
+        self.0.read_recover().snapshot.roles.get(&id).cloned()
     }
     pub fn apply_ready(
         &self,
@@ -719,7 +734,7 @@ impl NavigationStore {
         hub.reset_epoch(|epoch, seq| {
             next.epoch = epoch;
             next.seq = seq;
-            *self.0.write_recover() = next.clone();
+            self.0.write_recover().set(next.clone());
         });
         Ok(next)
     }
@@ -845,6 +860,23 @@ mod navigation_tests {
         assert_eq!(second.epoch, 2);
         assert_eq!(second.user_id, Some(5));
         assert!(second.channels.is_empty());
+        assert_eq!(store.epoch(), 2);
+    }
+
+    #[test]
+    fn channel_name_index_follows_ready_and_restore() {
+        let store = NavigationStore::default();
+        let hub = ChangeHub::default();
+        store.apply_ready(json!({"user":{"id":"1"},"guilds":[{"id":"2","channels":[{"id":"3","type":0,"name":"general"},{"id":"4","type":0}]}]}), &hub).unwrap();
+        assert_eq!(store.channel_name(3).as_deref(), Some("general"));
+        assert_eq!(store.channel_name(4), None);
+        assert_eq!(store.epoch(), 1);
+        store.restore(NavigationSnapshot {
+            epoch: 9,
+            ..Default::default()
+        });
+        assert_eq!(store.channel_name(3), None);
+        assert_eq!(store.epoch(), 9);
     }
 }
 

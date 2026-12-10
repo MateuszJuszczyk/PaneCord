@@ -35,14 +35,17 @@ struct ChannelList: View {
     var guildID: Snowflake
 
     /// Changes when a channel moves, so rows glide to their new slot instead of jumping.
-    private var layoutSignature: [Snowflake] {
-        model.channelList.favourites + model.sidebarSections(guild: guildID).flatMap { section in
+    private func layoutSignature(_ sections: [(category: Channel?, channels: [Channel])]) -> [Snowflake] {
+        model.channelList.favourites + sections.flatMap { section in
             [section.category?.id ?? 0] + section.channels.flatMap { [$0.id, $0.parentID ?? 0] }
         }
     }
 
     var body: some View {
         let metrics = DensityMetrics(model.appearance.density)
+        // Built once per body pass; the animation signature derives from the same result.
+        let sections = model.sidebarSections(guild: guildID)
+        let selectedID = model.selectedChannelID
         VStack(spacing: 0) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 1) {
@@ -51,16 +54,16 @@ struct ChannelList: View {
                     if !favourites.isEmpty {
                         SidebarHeading(title: LocalizedString.string("sidebar.favourites"))
                         ForEach(favourites) { channel in
-                            ChannelRow(channel: channel, height: metrics.sidebarRow, reorderable: false)
+                            ChannelRow(channel: channel, isSelected: channel.id == selectedID, height: metrics.sidebarRow, reorderable: false)
                         }
                     }
-                    ForEach(model.sidebarSections(guild: guildID), id: \.category?.id) { section in
+                    ForEach(sections, id: \.category?.id) { section in
                         if let category = section.category {
                             CategoryHeader(category: category, collapsed: model.collapsedCategories.contains(category.id))
                         }
                         let collapsed = section.category.map { model.collapsedCategories.contains($0.id) } ?? false
-                        ForEach(section.channels.filter { !favouriteIDs.contains($0.id) && (!collapsed || $0.id == model.selectedChannelID || $0.hasUnread) }) { channel in
-                            ChannelRow(channel: channel, height: metrics.sidebarRow)
+                        ForEach(section.channels.filter { !favouriteIDs.contains($0.id) && (!collapsed || $0.id == selectedID || $0.hasUnread) }) { channel in
+                            ChannelRow(channel: channel, isSelected: channel.id == selectedID, height: metrics.sidebarRow)
                             if let status = channel.voiceStatus {
                                 VoiceStatusLine(status: status)
                             }
@@ -68,7 +71,7 @@ struct ChannelList: View {
                         ChannelEndDropZone(guild: guildID, category: section.category?.id)
                     }
                 }
-                .animation(reduceMotion ? nil : .paneStandard, value: layoutSignature)
+                .animation(reduceMotion ? nil : .paneStandard, value: layoutSignature(sections))
                 // Another server is another list: switching must not animate the rows across.
                 .id(guildID)
                 .padding(.horizontal, 8)
@@ -182,6 +185,8 @@ enum ChannelAnnouncement {
 private struct ChannelRow: View {
     @Environment(AppModel.self) private var model
     var channel: Channel
+    /// Passed in so a selection change redraws only the two affected rows.
+    var isSelected: Bool
     var height: CGFloat
     @State private var hovering = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -189,7 +194,7 @@ private struct ChannelRow: View {
     var reorderable = true
 
     var body: some View {
-        let selected = model.selectedChannelID == channel.id
+        let selected = isSelected
         let muted = model.notificationChoice(guild: channel.guildID, channel: channel.id).isMuted()
         let unread = channel.hasUnread && !muted
         let emphasized = selected || unread
@@ -272,21 +277,43 @@ struct DirectMessageList: View {
     @State private var composing = false
 
     var body: some View {
+        let metrics = DensityMetrics(model.appearance.density)
         VStack(spacing: 0) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
-                    PulseSidebarRow()
+                    PulseSidebarRow(height: metrics.sidebarRow)
                     Button { Task { await model.selectFriends() } } label: {
-                        Label(LocalizedString.string("sidebar.dm.friends"), systemImage: "person.2")
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .modifier(SidebarRowChrome(selected: model.showingFriends, height: LayoutMetrics.sidebarRow))
+                        HStack(spacing: 8) {
+                            Image(systemName: "person.2")
+                                .font(.body.weight(.medium))
+                                .frame(width: 18)
+                                .foregroundStyle(model.showingFriends ? .primary : .secondary)
+                            Text(LocalizedString.string("sidebar.dm.friends"))
+                                .font(Typography.shared.style.label(.body.weight(model.showingFriends ? .semibold : .regular),
+                                                                    size: 13, weight: model.showingFriends ? .semibold : .regular))
+                                .foregroundStyle(model.showingFriends ? .primary : .secondary)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .modifier(SidebarRowChrome(selected: model.showingFriends, height: metrics.sidebarRow))
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(model.showingFriends ? .isSelected : [])
                     Button { composing = true } label: {
-                        Label(LocalizedString.string("sidebar.title.newMessage"), systemImage: "square.and.pencil")
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .modifier(SidebarRowChrome(selected: false, height: LayoutMetrics.sidebarRow))
+                        HStack(spacing: 8) {
+                            Image(systemName: "square.and.pencil")
+                                .font(.body.weight(.medium))
+                                .frame(width: 18)
+                                .foregroundStyle(.secondary)
+                            Text(LocalizedString.string("sidebar.title.newMessage"))
+                                .font(Typography.shared.style.label(.body, size: 13, weight: .regular))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .modifier(SidebarRowChrome(selected: false, height: metrics.sidebarRow))
                     }
                     .buttonStyle(.plain)
                     let conversations = model.favouriteAndOtherConversations
@@ -294,6 +321,12 @@ struct DirectMessageList: View {
                         SidebarHeading(title: LocalizedString.string("sidebar.favourites"))
                         ForEach(conversations.favourites) { row($0) }
                         SidebarHeading(title: LocalizedString.string("sidebar.dm.heading"))
+                    } else if !conversations.others.isEmpty {
+                        Rectangle()
+                            .fill(.primary.opacity(0.08))
+                            .frame(height: 1)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 6)
                     }
                     ForEach(conversations.others) { row($0) }
                     if !model.messageRequests.isEmpty {
@@ -301,8 +334,11 @@ struct DirectMessageList: View {
                     }
                 }
                 .animation(reduceMotion ? nil : .paneStandard, value: model.channelList.favourites)
+                .padding(.top, 4)
                 .padding(.horizontal, 8)
+                .padding(.bottom, 8)
             }
+            .scrollEdgeEffectStyle(.soft, for: .vertical)
         }
         .sheet(isPresented: $composing) { NewGroupDMView() }
     }

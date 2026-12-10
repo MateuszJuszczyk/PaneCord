@@ -50,8 +50,8 @@ public enum Timeline {
             if let current = day, time >= current.start, time < current.end {
                 sameDay = previous != nil
             } else {
-                let start = calendar.startOfDay(for: time)
                 let interval = calendar.dateInterval(of: .day, for: time)
+                let start = interval?.start ?? calendar.startOfDay(for: time)
                 day = (start, interval?.end ?? start.addingTimeInterval(86_400))
                 items.append(.day(start))
             }
@@ -59,6 +59,22 @@ public enum Timeline {
             previous = message
         }
         return items
+    }
+
+    /// Appends `message` to `items` built by `build`, exactly as `build` would have placed it
+    /// after `previous` (the last message already in `items`). For live tail appends, so a
+    /// new message costs O(1) rather than a rebuild of the whole timeline.
+    static func append(_ message: Message, after previous: Message?, to items: inout [TimelineItem],
+                       calendar: Calendar = .current) {
+        var sameDay = false
+        if let previous, let interval = calendar.dateInterval(of: .day, for: previous.timestamp),
+           message.timestamp >= interval.start, message.timestamp < interval.end {
+            sameDay = true
+        } else {
+            let interval = calendar.dateInterval(of: .day, for: message.timestamp)
+            items.append(.day(interval?.start ?? calendar.startOfDay(for: message.timestamp)))
+        }
+        items.append(.message(message, groupStart: !(sameDay && groups(previous, message))))
     }
 
     /// `continues` without the calendar check, for callers that already know both

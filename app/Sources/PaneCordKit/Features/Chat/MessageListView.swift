@@ -9,6 +9,8 @@ struct MessageListView: NSViewRepresentable {
     var items: [TimelineItem]
     var revision: Int
     var change: TimelineChange
+    /// `ChannelTimeline.tailAppendBase`: the revision this change appended onto, if any.
+    var appendBase: Int? = nil
     var context: RowContext
     var topInset: CGFloat
     var bottomInset: CGFloat
@@ -26,15 +28,21 @@ struct MessageListView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSScrollView { context.coordinator.scrollView }
 
+    /// The controller goes away with the view (a guild switch rebuilds it), so its channel's
+    /// heights go to the shared store first.
+    static func dismantleNSView(_ view: NSScrollView, coordinator: MessageListController) {
+        coordinator.persistHeights()
+    }
+
     func updateNSView(_ view: NSScrollView, context: Context) {
         let controller = context.coordinator
         controller.onNearTop = onNearTop
         controller.onVisibleNewest = onVisibleNewest
         controller.actions = actions
         controller.actions.hover = { [weak controller] message, inside in controller?.rowHover(message, inside: inside) }
-        controller.actions.spoilers.didReveal = { [weak controller] in controller?.spoilerDidReveal() }
+        controller.actions.spoilers.didRevealMessage = { [weak controller] identity in controller?.spoilerDidReveal(identity) }
         controller.selectOptions = selectOptions
-        controller.update(channelID: channelID, items: items, revision: revision, change: change, rowContext: self.context, topInset: topInset, bottomInset: bottomInset, lastReadID: lastReadID, hasUnread: hasUnread)
+        controller.update(channelID: channelID, items: items, revision: revision, change: change, appendBase: appendBase, rowContext: self.context, topInset: topInset, bottomInset: bottomInset, lastReadID: lastReadID, hasUnread: hasUnread)
         controller.focusMessage(focus)
         controller.queueVisibilityReport()
     }
@@ -155,6 +163,9 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     private var settleResizeTask: Task<Void, Never>?
     private let sizer = NSHostingController(rootView: MeasuringRowHost())
     private var sizerClearScheduled = false
+    private struct ChromeKey: Hashable { let layout: RowLayoutKey; let type: TypographyStyle; let groupStart: Bool }
+    /// Height a plain-text row adds around its paragraph, measured once per layout.
+    private var fastChrome: [ChromeKey: (chrome: CGFloat, step: CGFloat, natural: CGFloat)] = [:]
     private static let cellID = NSUserInterfaceItemIdentifier("MessageCell")
 
     override init() {
@@ -240,7 +251,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
 
     // MARK: Updates
 
-    func update(channelID newChannel: Snowflake, items newItems: [TimelineItem], revision newRevision: Int, change: TimelineChange, rowContext newContext: RowContext, topInset newTop: CGFloat, bottomInset newInset: CGFloat, lastReadID: Snowflake? = nil, hasUnread: Bool = false) {
+    func update(channelID newChannel: Snowflake, items newItems: [TimelineItem], revision newRevision: Int, change: TimelineChange, appendBase: Int? = nil, rowContext newContext: RowContext, topInset newTop: CGFloat, bottomInset newInset: CGFloat, lastReadID: Snowflake? = nil, hasUnread: Bool = false) {
         let trace = PerformanceTrace.begin(.tableUpdate)
         defer { PerformanceTrace.end(.tableUpdate, trace) }
         let contextChanged = rowContext.map { !$0.sharesRows(with: newContext) } ?? true
@@ -303,16 +314,11 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
                 applyInsets()
                 if atBottom { scrollToBottom(animated: false) } else { restore(anchor) }
             } else if contextChanged {
-                let atBottom = pinnedToBottom
-                let anchor = captureAnchor()
-                dividerIndex = divider
-                heights.removeAll()
-                staleHeights.removeAll()
-                reloadVisibleCells()
-                tableView.noteHeightOfRows(withIndexesChanged: IndexSet(items.indices))
+                // Accent, colours, developer mode or the account changed: nothing that sets a
+                // row's height, so every cached height stays and only the drawn rows redraw.
+                if dividerChanged { setDivider(divider) }
+                reloadLoadedCells()
                 refreshFocusRing()
-                applyInsets()
-                if atBottom { scrollToBottom(animated: false) } else { restore(anchor) }
             } else if dividerChanged || !people.isEmpty || !landings.isEmpty {
                 let atBottom = pinnedToBottom
                 let anchor = captureAnchor()
@@ -328,8 +334,15 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         let wasAtBottom = pinnedToBottom
         var anchor = captureAnchor()
         let wasEmpty = items.isEmpty
+        // A tail append straight onto the revision on screen leaves every old row alone
+        // (grouping only looks back), so no scan of the old rows is needed. Skipped
+        // revisions, a moved divider or a context/layout change take the full diff.
+        let directAppend = appendBase == revision && !dividerChanged && !contextChanged && !layoutChanged
+            && newItems.count > items.count && rowVersions.count == items.count
         revision = newRevision
-        let plan = change == .reload ? nil : MessageListPlan.make(old: items, new: newItems, assumeUniqueOld: rowVersions.count == items.count)
+        let plan = change == .reload ? nil
+            : directAppend ? MessageListPlan.tailAppend(oldCount: items.count, newCount: newItems.count)
+            : MessageListPlan.make(old: items, new: newItems, assumeUniqueOld: rowVersions.count == items.count)
         if let captured = anchor, (plan == nil || !plan!.removals.isEmpty),
            !newItems.contains(where: { $0.id == captured.itemID }),
            let oldIndex = items.firstIndex(where: { $0.id == captured.itemID }) {
@@ -357,7 +370,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
                 heights.removeValue(forKey: id)
                 staleHeights.removeValue(forKey: id)
             }
-            if contextChanged {
+            if layoutChanged {
                 heights.removeAll(keepingCapacity: true)
                 staleHeights.removeAll(keepingCapacity: true)
             }
@@ -368,7 +381,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
                 nextVersions[item.id] = (rowVersions[item.id] ?? 0) + (previous[item.id] == item ? 0 : 1)
             }
             rowVersions = nextVersions
-            if contextChanged {
+            if layoutChanged {
                 heights.removeAll(keepingCapacity: true)
                 staleHeights.removeAll(keepingCapacity: true)
             } else {
@@ -399,7 +412,8 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
                 }
                 tableView.endUpdates()
             }
-            let reloads = contextChanged ? IndexSet(items.indices) : plan.reloads
+            let reloads = layoutChanged ? IndexSet(items.indices) : plan.reloads
+            if contextChanged && !layoutChanged { reloadLoadedCells() }
             if !reloads.isEmpty {
                 let operation = PerformanceTrace.begin(.rowReload)
                 tableView.reloadData(forRowIndexes: reloads, columnIndexes: IndexSet(integer: 0))
@@ -437,9 +451,24 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         var context: RowContext
         var rows: [TimelineItem.ID: (hash: Int, divider: Bool, height: CGFloat)]
     }
-    private var savedHeights: [Snowflake: SavedHeights] = [:]
-    private var savedOrder: [Snowflake] = []
-    private static let savedChannelLimit = 8
+    /// Shared across controllers, so a list rebuilt on a guild switch still finds the
+    /// heights of channels shown before it. Bounded LRU by channel.
+    private static var savedHeights: [Snowflake: SavedHeights] = [:]
+    private static var savedOrder: [Snowflake] = []
+    static let savedChannelLimit = 24
+
+    /// Drops every saved channel height, for logout and memory pressure.
+    static func clearSavedHeights() {
+        savedHeights.removeAll()
+        savedOrder.removeAll()
+    }
+
+    static var savedHeightChannelCount: Int { savedHeights.count }
+
+    /// Saves the current channel's measured heights to the shared store.
+    func persistHeights() {
+        if let channelID { saveHeights(channel: channelID) }
+    }
 
     private func saveHeights(channel: Snowflake) {
         guard let rowContext, !heights.isEmpty else { return }
@@ -452,17 +481,19 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             if case .message(let message, _) = item, revealed.contains(message.id) { continue }
             rows[item.id] = (item.hashValue, entry.key.divider, entry.height)
         }
-        savedHeights[channel] = SavedHeights(width: measuredWidth, context: rowContext, rows: rows)
-        savedOrder.removeAll { $0 == channel }
-        savedOrder.append(channel)
-        while savedOrder.count > Self.savedChannelLimit { savedHeights.removeValue(forKey: savedOrder.removeFirst()) }
+        Self.savedHeights[channel] = SavedHeights(width: measuredWidth, context: rowContext, rows: rows)
+        Self.savedOrder.removeAll { $0 == channel }
+        Self.savedOrder.append(channel)
+        while Self.savedOrder.count > Self.savedChannelLimit { Self.savedHeights.removeValue(forKey: Self.savedOrder.removeFirst()) }
     }
 
     /// Reuses a saved height only for a row whose content, divider, width, layout and
     /// author naming are unchanged since it was measured.
     private func restoreHeights(channel: Snowflake, context: RowContext) {
-        guard let saved = savedHeights[channel], saved.width == measuredWidth,
-              saved.context.layoutKey == context.layoutKey else { return }
+        guard let saved = Self.savedHeights[channel], saved.context.layoutKey == context.layoutKey else { return }
+        // A fresh controller has not measured yet: adopt the width its first pass will use.
+        if measuredWidth == 0 { measuredWidth = clip.bounds.width > 10 ? clip.bounds.width : 700 }
+        guard saved.width == measuredWidth else { return }
         let people = context.peopleChanged(from: saved.context)
         for (index, item) in items.enumerated() {
             guard let row = saved.rows[item.id], row.divider == (index == dividerIndex), row.hash == item.hashValue else { continue }
@@ -531,6 +562,14 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         } else {
             MessageRowView(item: items[row], context: context, actions: actions, selectOptions: selectOptions)
         }
+    }
+
+    /// Redraws every row the table currently holds a cell for, without re-measuring any.
+    private func reloadLoadedCells() {
+        guard !items.isEmpty else { return }
+        let trace = PerformanceTrace.begin(.visibleReload)
+        defer { PerformanceTrace.end(.visibleReload, trace) }
+        tableView.reloadData(forRowIndexes: IndexSet(items.indices), columnIndexes: IndexSet(integer: 0))
     }
 
     private func reloadVisibleCells() {
@@ -797,10 +836,17 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         hoverHost.rootView = AnyView(EmptyView())
     }
 
+    /// Last row the hovered message was found on, so a scroll re-checks one row instead of
+    /// scanning the timeline.
+    private var hoveredRowHint: Int?
+
     private func hoveredRow(_ id: Snowflake) -> (Int, Message)? {
+        if let hint = hoveredRowHint, hint < items.count,
+           case .message(let message, _) = items[hint], message.id == id { return (hint, message) }
         for (row, item) in items.enumerated() {
-            if case .message(let message, _) = item, message.id == id { return (row, message) }
+            if case .message(let message, _) = item, message.id == id { hoveredRowHint = row; return (row, message) }
         }
+        hoveredRowHint = nil
         return nil
     }
 
@@ -937,25 +983,47 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         // Defer AppKit layout out of the SwiftUI button action/update transaction.
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            let atBottom = self.pinnedToBottom
-            let anchor = self.captureAnchor()
-            self.heights.removeAll(keepingCapacity: true)
-            self.staleHeights.removeAll(keepingCapacity: true)
-            self.tableView.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<self.items.count))
-            self.applyInsets()
-            if atBottom { self.scrollToBottom(animated: false) } else { self.restore(anchor) }
+            self.remeasure(rows: IndexSet(integersIn: 0..<self.items.count), clearAll: true)
         }
+    }
+
+    /// A revealed spoiler changes only its own message's height, so only that row re-measures.
+    func spoilerDidReveal(_ identity: MessagePresentationIdentity) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let rows = IndexSet(self.items.indices.filter {
+                guard case .message(let message, _) = self.items[$0] else { return false }
+                return message.id == identity.messageID && message.channelID == identity.channelID
+            })
+            guard !rows.isEmpty else { return }
+            self.remeasure(rows: rows, clearAll: false)
+        }
+    }
+
+    /// Rows whose height `spoilerDidReveal` dropped last, for tests.
+    private(set) var lastRemeasuredRows = IndexSet()
+
+    private func remeasure(rows: IndexSet, clearAll: Bool) {
+        let atBottom = pinnedToBottom
+        let anchor = captureAnchor()
+        if clearAll {
+            heights.removeAll(keepingCapacity: true)
+            staleHeights.removeAll(keepingCapacity: true)
+        } else {
+            for row in rows {
+                heights.removeValue(forKey: items[row].id)
+                staleHeights.removeValue(forKey: items[row].id)
+            }
+        }
+        lastRemeasuredRows = rows
+        tableView.noteHeightOfRows(withIndexesChanged: rows)
+        applyInsets()
+        if atBottom { scrollToBottom(animated: false) } else { restore(anchor) }
     }
 
     // MARK: Data source & delegate
 
     func numberOfRows(in tableView: NSTableView) -> Int { items.count }
-
-    private static func rowHasMedia(_ item: TimelineItem) -> Bool {
-        guard case .message(let message, _) = item else { return false }
-        return !message.attachments.isEmpty || !message.embeds.isEmpty || !message.stickers.isEmpty
-            || message.forward != nil || !message.customEmoji.isEmpty
-    }
 
     private func scheduleSizerReset() {
         guard !sizerClearScheduled else { return }
@@ -990,18 +1058,17 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             }
             return cachedDay.height
         }
-        sizer.rootView = MeasuringRowHost(item: item, context: rowContext, actions: actions,
-                                          selectOptions: selectOptions, hasDivider: isDivider)
         let trace = PerformanceTrace.begin(.heightCalculation)
         defer { PerformanceTrace.end(.heightCalculation, trace) }
-        let height = max(ceil(sizer.sizeThatFits(in: NSSize(width: width, height: .greatestFiniteMagnitude)).height), 1)
-        // Media-bearing rows must never stay retained in the measuring host; plain rows
-        // reuse the live host across back-to-back height calls and clear once after the pass.
-        if Self.rowHasMedia(item) {
-            sizer.rootView = MeasuringRowHost()
+        let height: CGFloat
+        if !isDivider, let fast = fastHeight(item, context: rowContext, width: width) {
+            height = fast
         } else {
-            scheduleSizerReset()
+            height = sizerHeight(item, context: rowContext, width: width, divider: isDivider)
         }
+        // The measuring host is reused across back-to-back height calls and cleared once
+        // after the layout pass, so a media row is not retained past the burst either.
+        scheduleSizerReset()
         if case .day = item, !isDivider {
             daySeparatorHeight = (width, rowContext.layoutKey, height)
         }
@@ -1010,6 +1077,58 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             staleHeights.removeValue(forKey: key.id)
         }
         return height
+    }
+
+    private func sizerHeight(_ item: TimelineItem, context: RowContext, width: CGFloat, divider: Bool) -> CGFloat {
+        sizer.rootView = MeasuringRowHost(item: item, context: context, actions: actions,
+                                          selectOptions: selectOptions, hasDivider: divider)
+        return max(ceil(sizer.sizeThatFits(in: NSSize(width: width, height: .greatestFiniteMagnitude)).height), 1)
+    }
+
+    /// Core Text height of a plain-text row, or nil when the row needs the SwiftUI sizer.
+    func fastHeight(_ item: TimelineItem, context: RowContext, width: CGFloat) -> CGFloat? {
+        guard case .message(let message, let groupStart) = item else { return nil }
+        let density = context.density
+        let textWidth = RowHeightFastPath.textWidth(width, density: density)
+        let type = Typography.shared.style
+        guard textWidth >= 240, let font = RowHeightFastPath.font(type),
+              !groupStart || (RowHeightFastPath.plainHeader(message, context: context)
+                  && RowHeightFastPath.headerFits(name: context.displayNames[message.author.id] ?? message.author.displayName,
+                                                  timestamp: MessageAnnouncement.timestamp(message.timestamp),
+                                                  type: type, width: textWidth)),
+              let text = RowHeightFastPath.plainText(message, actions: actions) else { return nil }
+        let padding = RowHeightFastPath.padding(density, groupStart: groupStart)
+        let key = ChromeKey(layout: context.layoutKey, type: type, groupStart: groupStart)
+        let calibration: (chrome: CGFloat, step: CGFloat, natural: CGFloat)
+        if let cached = fastChrome[key] {
+            calibration = cached
+        } else {
+            // One-line and four-line references give SwiftUI's per-line step; four lines
+            // always outgrow the avatar, so the rest is header + spacing.
+            var reference = message
+            reference.content = "Ag"
+            let one = sizerHeight(.message(reference, groupStart: groupStart), context: context, width: width, divider: false)
+            reference.content = "Ag\nAg\nAg\nAg"
+            let four = sizerHeight(.message(reference, groupStart: groupStart), context: context, width: width, divider: false)
+            scheduleSizerReset()
+            let step = (four - one) / 3
+            let natural = RowHeightFastPath.lineHeights("Ag", font: font, width: textWidth).first ?? 0
+            calibration = (four - padding - 4 * step, step, natural)
+            fastChrome[key] = calibration
+        }
+        let natural = calibration.natural
+        let lines = RowHeightFastPath.lineHeights(text, font: font, width: textWidth)
+        guard !lines.isEmpty else { return nil }
+        // Each line costs SwiftUI's step, plus however much a fallback face is taller.
+        let body = lines.reduce(0) { $0 + calibration.step + max(0, $1 - natural) } + 1
+        let chrome = calibration.chrome
+        let gutter = groupStart ? DensityMetrics(density).avatar : 1
+        return max(ceil(padding + max(gutter, chrome + body)), 1)
+    }
+
+    /// The SwiftUI sizer's height for a row, for calibration tests.
+    func swiftUIHeight(_ item: TimelineItem, context: RowContext, width: CGFloat) -> CGFloat {
+        sizerHeight(item, context: context, width: width, divider: false)
     }
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
@@ -1099,4 +1218,91 @@ final class HostingCell: NSTableCellView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+}
+
+/// Deterministic height for the common plain-text row, measured with Core Text instead of a
+/// SwiftUI layout pass. Rows that could draw anything besides one plain paragraph return nil
+/// and go through the hosting sizer. The row's chrome (padding, header, spacing) is taken from
+/// one sizer measurement per layout, so only the paragraph height is computed here.
+@MainActor
+enum RowHeightFastPath {
+    /// The paragraph a row draws when it is eligible, or nil.
+    static func plainText(_ message: Message, actions: RowActions?) -> String? {
+        guard !PluginHost.shared.hasActivePlugins,
+              message.systemText == nil, message.delivery == .sent, message.reply == nil,
+              message.forward == nil, message.attachments.isEmpty, message.embeds.isEmpty,
+              message.stickers.isEmpty, message.reactions.isEmpty, message.components.isEmpty,
+              message.poll == nil, message.editedAt == nil, !message.tts, !message.hideContent,
+              !message.usesComponentsV2, message.pendingUploadNames.isEmpty, message.customEmoji.isEmpty,
+              !message.content.isEmpty, !message.content.contains("||"),
+              MessageContentRenderer.isPlainInlineText(message.content),
+              !message.content.localizedCaseInsensitiveContains("discord"),
+              MessageContentRenderer.jumbo(message.content, emoji: []) == nil,
+              actions?.threadCard?(message) == nil
+        else { return nil }
+        let blocks = MessageContentRenderer.blocks(message.content, mentions: MessageContentRenderer.mentionTable(message),
+                                                   emoji: message.customEmoji, accent: .monochrome)
+        guard blocks.count == 1, case .paragraph(let text) = blocks[0], text.parts.count == 1,
+              text.emoji.isEmpty, !text.segments.contains(where: \.concealed) else { return nil }
+        return String(text.parts[0].characters)
+    }
+
+    /// True when the header is one plain line: no badge, tag or name style, Latin-only name.
+    static func plainHeader(_ message: Message, context: RowContext) -> Bool {
+        let author = message.author
+        guard !author.isBot, author.guildTag == nil, author.shownNameStyle == nil else { return false }
+        let name = context.displayNames[author.id] ?? author.displayName
+        return name.count <= 32 && name.unicodeScalars.allSatisfy { $0.value < 0x250 }
+    }
+
+    /// True when the header's name and timestamp fit on one line at `width`, as the row
+    /// lays them out (semibold 14.5 name, 8pt gap, 11.5 timestamp). A few points of slack
+    /// cover rounding between Core Text and SwiftUI.
+    static func headerFits(name: String, timestamp: String, type: TypographyStyle, width: CGFloat) -> Bool {
+        let size = 14.5 * type.scale
+        let nameFont: NSFont = type.textFont
+            .flatMap { NSFont(name: $0, size: size) }
+            .map { NSFontManager.shared.convert($0, toHaveTrait: .boldFontMask) }
+            ?? .systemFont(ofSize: size, weight: .semibold)
+        func lineWidth(_ text: String, _ font: NSFont) -> CGFloat {
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font]))
+            return CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+        }
+        let reserve = 8 + lineWidth(timestamp, .systemFont(ofSize: 11.5)) + 4
+        return ceil(lineWidth(name, nameFont)) + reserve <= width
+    }
+
+    static func font(_ type: TypographyStyle) -> NSFont? {
+        let size = MessageContentRenderer.bodySize * type.scale
+        guard let name = type.textFont else { return .systemFont(ofSize: size) }
+        return NSFont(name: name, size: size)
+    }
+
+    /// Width of the body column for a table width.
+    static func textWidth(_ width: CGFloat, density: Density) -> CGFloat {
+        width - LayoutMetrics.columnInset - 24 - DensityMetrics(density).avatar - 12
+    }
+
+    /// Core Text lines of `text` at `width`: each line's natural height (ascent + descent +
+    /// leading, so fallback CJK and emoji faces count).
+    static func lineHeights(_ text: String, font: NSFont, width: CGFloat) -> [CGFloat] {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byWordWrapping
+        let string = NSAttributedString(string: text, attributes: [.font: font, .paragraphStyle: style])
+        let setter = CTFramesetterCreateWithAttributedString(string)
+        let path = CGPath(rect: CGRect(x: 0, y: 0, width: width, height: 1_000_000), transform: nil)
+        let frame = CTFramesetterCreateFrame(setter, CFRange(location: 0, length: 0), path, nil)
+        guard let lines = CTFrameGetLines(frame) as? [CTLine] else { return [] }
+        return lines.map { line in
+            var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
+            CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
+            return ascent + descent + leading
+        }
+    }
+
+    /// Fixed vertical padding around the row stack.
+    static func padding(_ density: Density, groupStart: Bool) -> CGFloat {
+        let m = DensityMetrics(density)
+        return groupStart ? m.groupSpacing + m.rowVertical : m.rowVertical * 2
+    }
 }

@@ -166,6 +166,25 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
             }
         }
     }
+    /// Every guild's switcher-relevant channels in one FFI call.
+    public func quickSwitcherChannels() async -> [Channel]? {
+        client.quickSwitcherChannels().compactMap { value -> Channel? in
+            guard value.visibility != .denied, let raw = value.kind, let name = value.name, !name.isEmpty else { return nil }
+            let kind: ChannelKind
+            switch raw {
+            case 0, 10, 11, 12: kind = .text
+            case 5: kind = .announcement
+            case 15, 16: kind = .forum
+            case 2: kind = .voice
+            case 13: kind = .stage
+            default: return nil
+            }
+            var channel = Channel(id: value.channelId, guildID: value.guildId, name: name, kind: kind, parentID: value.parentId,
+                                  position: value.position.map { Int(clamping: $0) } ?? Int.max, topic: value.topic)
+            channel.threadKind = ThreadChannelKind(rawValue: UInt32(clamping: raw))
+            return channel
+        }
+    }
     public func projectedChannels(guild: Snowflake) async -> ChannelNavigationListing? {
         guard let listing = client.projectedGuildChannels(guild: guild) else {
             return ChannelNavigationListing(guildExists: false, received: false, channels: [], knownIDs: [], usable: false)
@@ -335,7 +354,7 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
         try await client.setUserNote(userId: user, note: note)
     }
     public func userNotes() async -> [Snowflake: String] {
-        Dictionary(client.accountProjection().notes.map { ($0.userId, $0.note) }, uniquingKeysWith: { _, new in new })
+        Dictionary(client.projectedUserNotes().map { ($0.userId, $0.note) }, uniquingKeysWith: { _, new in new })
     }
     public func userConnections() async throws -> [AccountConnection] {
         try await client.userConnections().map(Self.connection)
@@ -553,7 +572,8 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
     }
     public func members(guild: Snowflake) async throws -> [Member] {
         let snapshot = client.guildMembers(guildId: guild)
-        return snapshot.knownMembers.compactMap { Self.member($0, roles: snapshot.roles ?? []) }
+        let table = Self.roleTable(snapshot.roles ?? [])
+        return snapshot.knownMembers.compactMap { Self.member($0, roleTable: table) }
     }
     /// The core projects the guild role list from READY, which carries the hoist,
     /// mentionable and managed flags alongside the name, colour and position.
@@ -573,30 +593,43 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
     }
     public func memberPresentation(guild: Snowflake, channel: Snowflake) async throws -> MemberPresentation {
         let snapshot = client.guildMembers(guildId: guild)
-        let roles = snapshot.roles ?? []
+        let roles = Self.roleTable(snapshot.roles ?? [])
         if !snapshot.partial {
-            let members = snapshot.knownMembers.compactMap { Self.member($0, roles: roles) }
+            let members = snapshot.knownMembers.compactMap { Self.member($0, roleTable: roles) }
             return MemberPresentation(members: members, isLoading: false, isPartial: false)
         }
         guard let list = client.memberList(), list.guildId == guild, list.channelId == channel else {
-            let cached = snapshot.knownMembers.compactMap { Self.member($0, roles: roles) }
+            let cached = snapshot.knownMembers.compactMap { Self.member($0, roleTable: roles) }
             return MemberPresentation(members: cached, isLoading: false, isPartial: true)
         }
         var seen: Set<Snowflake> = []
         let members = list.slots.compactMap { slot -> Member? in
             guard case .member(let value) = slot.item, seen.insert(value.userId).inserted else { return nil }
-            return Self.member(value, roles: roles)
+            return Self.member(value, roleTable: roles)
         }
         return MemberPresentation(members: members, isLoading: list.loading, isPartial: list.partial)
     }
+    /// A guild's roles projected once, keyed by id with their list order, so mapping a
+    /// member list is O(members × own roles) instead of O(members × guild roles).
+    typealias RoleTable = [UInt64: (order: Int, role: Role)]
+    nonisolated static func roleTable(_ roles: [MemberRole]) -> RoleTable {
+        var table: RoleTable = [:]
+        table.reserveCapacity(roles.count)
+        for (order, value) in roles.enumerated() where table[value.id] == nil {
+            table[value.id] = (order, Role(id: value.id, name: value.name ?? "Role", color: value.color.flatMap { UInt32(exactly: $0) }.flatMap { $0 == 0 ? nil : $0 }, position: Int(clamping: value.position ?? 0), isHoisted: value.hoist ?? false, isMentionable: value.mentionable ?? false, isManaged: value.managed ?? false))
+        }
+        return table
+    }
     nonisolated static func member(_ value: MemberView, roles: [MemberRole]) -> Member? {
+        member(value, roleTable: roleTable(roles))
+    }
+    nonisolated static func member(_ value: MemberView, roleTable: RoleTable) -> Member? {
         guard let accountUser = value.user else { return nil }
         var user = Self.user(accountUser)
         if let avatar = value.guildAvatarUrl.flatMap(URL.init(string:)) { user.avatarURL = avatar }
-        let ids = Set(value.roleIds)
-        let projectedRoles = roles.filter { ids.contains($0.id) }.map {
-            Role(id: $0.id, name: $0.name ?? "Role", color: $0.color.flatMap { UInt32(exactly: $0) }.flatMap { $0 == 0 ? nil : $0 }, position: Int(clamping: $0.position ?? 0), isHoisted: $0.hoist ?? false, isMentionable: $0.mentionable ?? false, isManaged: $0.managed ?? false)
-        }
+        var seen: Set<UInt64> = []
+        let projectedRoles = value.roleIds.compactMap { id in seen.insert(id).inserted ? roleTable[id] : nil }
+            .sorted { $0.order < $1.order }.map(\.role)
         return Member(user: user, nickname: value.nick, roles: projectedRoles,
                       timeoutUntil: value.timeoutUntil.flatMap(Self.isoDate),
                       isServerMuted: value.mute ?? false, isServerDeafened: value.deaf ?? false)
@@ -604,12 +637,20 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
 
     /// Discord sends ISO 8601 with fractional seconds; accept both forms.
     nonisolated static func isoDate(_ value: String) -> Date? {
+        if let date = fractionalISO.date(from: value) { return date }
+        return plainISO.date(from: value)
+    }
+    // ISO8601DateFormatter is thread-safe; building one per member was measurable on big lists.
+    nonisolated(unsafe) private static let fractionalISO: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = formatter.date(from: value) { return date }
+        return formatter
+    }()
+    nonisolated(unsafe) private static let plainISO: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime]
-        return formatter.date(from: value)
-    }
+        return formatter
+    }()
     public func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message {
         try await sendMessage(channel: channel, draft: draft, progress: nil)
     }

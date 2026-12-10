@@ -22,17 +22,23 @@ enum GIFSearchPreviewLoader {
     }
 
     /// Decoded first frames, so reopening the picker does not download every GIF again.
+    /// Bounded by decoded bytes and emptied under memory pressure.
     nonisolated(unsafe) private static let cache: NSCache<NSURL, CGImage> = {
         let cache = NSCache<NSURL, CGImage>()
         cache.countLimit = 300
+        cache.totalCostLimit = 12 * 1024 * 1024
         return cache
     }()
 
-    static func cached(_ url: URL) -> CGImage? { cache.object(forKey: url as NSURL) }
+    nonisolated(unsafe) private static let memoryPressure: DispatchSourceMemoryPressure = {
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .global(qos: .utility))
+        source.setEventHandler { clear() }
+        source.resume()
+        return source
+    }()
 
-    @concurrent static func load(_ url: URL) async -> CGImage? {
-        guard allowed(url) else { return nil }
-        if let hit = cached(url) { return hit }
+    /// One shared configuration, so every preview reuses the same pooled session.
+    private static let configuration: URLSessionConfiguration = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
@@ -40,11 +46,27 @@ enum GIFSearchPreviewLoader {
         configuration.urlCache = nil
         configuration.timeoutIntervalForRequest = 10
         configuration.timeoutIntervalForResource = 15
+        return configuration
+    }()
+
+    static func cached(_ url: URL) -> CGImage? { cache.object(forKey: url as NSURL) }
+
+    /// Drops every decoded preview, for logout or backgrounding.
+    static func clear() { cache.removeAllObjects() }
+
+    static func store(_ frame: CGImage, for url: URL) {
+        _ = memoryPressure
+        cache.setObject(frame, forKey: url as NSURL, cost: frame.width * frame.height * 4)
+    }
+
+    @concurrent static func load(_ url: URL) async -> CGImage? {
+        guard allowed(url) else { return nil }
+        if let hit = cached(url) { return hit }
         guard case .data(let data) = await BoundedMediaDownload.fetch(url, limit: 2 << 20,
                                                                       configuration: configuration, allowsURL: allowed),
               !Task.isCancelled else { return nil }
         guard let frame = MediaPipeline.decode(data, maxPixel: 192, animated: false)?.first else { return nil }
-        cache.setObject(frame, forKey: url as NSURL)
+        store(frame, for: url)
         return frame
     }
 }

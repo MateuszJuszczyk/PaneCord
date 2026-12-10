@@ -8,11 +8,16 @@ struct LocalGameActivityTests {
         let suite = "LocalGameTests.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
+        let file = FileManager.default.temporaryDirectory.appending(path: "\(suite)/mac-game-catalog.json")
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
         let now = Date()
         let catalog = MacGameCatalog(rules: ["_retail_/wow.app": "World of Warcraft",
             "launcher.app/contents/macos/client": "Special Client", "launcher.app": "Generic Game"], fetched: now)
-        catalog.save(in: defaults)
-        let saved = try #require(MacGameCatalog.cached(in: defaults))
+        // A catalog an older build left in UserDefaults moves to the file and the key goes.
+        defaults.set(try JSONEncoder().encode(catalog), forKey: MacGameCatalog.key)
+        MacGameCatalog.migrateLegacy(from: defaults, to: file)
+        #expect(defaults.data(forKey: MacGameCatalog.key) == nil)
+        let saved = try #require(MacGameCatalog.cached(at: file))
         #expect(saved.fresh(at: now))
         #expect(!saved.fresh(at: now.addingTimeInterval(7 * 86400)))
         let root = URL(fileURLWithPath: "/Applications")

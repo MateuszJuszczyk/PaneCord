@@ -26,7 +26,7 @@ enum ProfileThemeCode {
 /// Shows profile theme colours other plugin users hid in their bio. Off by default.
 @MainActor
 final class FakeProfileThemesPlugin: PaneCordPlugin {
-    static let id = "fakeProfileThemes"
+    nonisolated static let id = "fakeProfileThemes"
     private var runtime: PluginRuntime?
 
     let manifest = PluginManifest(

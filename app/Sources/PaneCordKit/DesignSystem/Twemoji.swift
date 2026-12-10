@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import SwiftUI
 
 /// Discord draws Unicode emoji with Twemoji rather than the system font. The artwork ships in
@@ -20,11 +21,33 @@ enum Twemoji {
         return Pack(index: index, data: data, base: 4 + length)
     }()
 
+    /// Decoded artwork by emoji string and pixel bucket, bounded by bytes.
     nonisolated(unsafe) private static let cache: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
         cache.countLimit = 512
+        cache.totalCostLimit = 4 * 1024 * 1024
         return cache
     }()
+
+    nonisolated(unsafe) private static let memoryPressure: DispatchSourceMemoryPressure = {
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .global(qos: .utility))
+        source.setEventHandler { clearCache() }
+        source.resume()
+        return source
+    }()
+
+    /// Parses the pack index off the main thread, so the first emoji does not wait for it.
+    static func prewarm() async {
+        await Task.detached(priority: .utility) {
+            _ = pack
+            _ = memoryPressure
+        }.value
+    }
+
+    static func clearCache() { cache.removeAllObjects() }
+
+    /// Small emoji decode at 44 px (22 pt on Retina); larger ones at the artwork's native 72.
+    static func pixelBucket(for points: CGFloat) -> Int { points * 2 <= 44 ? 44 : 72 }
 
     /// Twemoji's file name: lowercase hex code points joined by "-", dropping the emoji
     /// presentation selector (FE0F) unless the sequence is joined with ZWJ.
@@ -34,15 +57,24 @@ enum Twemoji {
         return scalars.filter { joined || $0.value != 0xFE0F }.map { String($0.value, radix: 16) }.joined(separator: "-")
     }
 
-    static func image(for emoji: String) -> NSImage? {
+    static func image(for emoji: String, pixels: Int = 44) -> NSImage? {
+        let cacheKey = "\(emoji)|\(pixels)" as NSString
+        if let cached = cache.object(forKey: cacheKey) { return cached }
+        _ = memoryPressure
         guard let pack else { return nil }
         let raw = emoji.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: "-")
         for key in [key(for: emoji), raw] {
-            if let cached = cache.object(forKey: key as NSString) { return cached }
             guard let entry = pack.index[key], entry.count == 2 else { continue }
             let start = pack.base + entry[0], end = start + entry[1]
-            guard end <= pack.data.count, let image = NSImage(data: pack.data.subdata(in: start..<end)) else { continue }
-            cache.setObject(image, forKey: key as NSString)
+            guard start >= pack.base, end <= pack.data.count,
+                  let source = CGImageSourceCreateWithData(pack.data.subdata(in: start..<end) as CFData, nil),
+                  let frame = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                      kCGImageSourceCreateThumbnailFromImageAlways: true,
+                      kCGImageSourceThumbnailMaxPixelSize: pixels,
+                      kCGImageSourceShouldCacheImmediately: true,
+                  ] as CFDictionary) else { continue }
+            let image = NSImage(cgImage: frame, size: NSSize(width: CGFloat(frame.width) / 2, height: CGFloat(frame.height) / 2))
+            cache.setObject(image, forKey: cacheKey, cost: frame.bytesPerRow * frame.height)
             return image
         }
         return nil
@@ -56,7 +88,7 @@ struct EmojiGlyph: View {
     var size: CGFloat
 
     var body: some View {
-        if let image = Twemoji.image(for: emoji) {
+        if let image = Twemoji.image(for: emoji, pixels: Twemoji.pixelBucket(for: size)) {
             Image(nsImage: image)
                 .resizable()
                 .interpolation(.high)

@@ -180,12 +180,23 @@ struct PulseHoverButton: View {
 /// The Pulse entry above Friends in the DM sidebar.
 struct PulseSidebarRow: View {
     @Environment(AppModel.self) private var model
+    var height: CGFloat? = nil
 
     var body: some View {
+        let rowHeight = height ?? DensityMetrics(model.appearance.density).sidebarRow
         let waiting = model.pulse.waiting(model.pulseWaitingCandidates).count
+        let selected = model.showingPulse
         Button { Task { await model.selectPulse() } } label: {
-            HStack(spacing: 0) {
-                Label(LocalizedString.string("pulse.title"), systemImage: "waveform.path.ecg")
+            HStack(spacing: 8) {
+                Image(systemName: "waveform.path.ecg")
+                    .font(.body.weight(.medium))
+                    .frame(width: 18)
+                    .foregroundStyle(selected ? .primary : .secondary)
+                Text(LocalizedString.string("pulse.title"))
+                    .font(Typography.shared.style.label(.body.weight(selected ? .semibold : .regular),
+                                                        size: 13, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? .primary : .secondary)
+                    .lineLimit(1)
                 Spacer(minLength: 4)
                 if waiting > 0 {
                     Text(waiting, format: .number)
@@ -195,10 +206,10 @@ struct PulseSidebarRow: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .modifier(SidebarRowChrome(selected: model.showingPulse, height: LayoutMetrics.sidebarRow))
+            .modifier(SidebarRowChrome(selected: selected, height: rowHeight))
         }
         .buttonStyle(.plain)
-        .accessibilityAddTraits(model.showingPulse ? .isSelected : [])
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

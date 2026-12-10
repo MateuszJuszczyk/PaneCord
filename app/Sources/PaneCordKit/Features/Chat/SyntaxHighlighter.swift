@@ -289,15 +289,43 @@ enum SyntaxHighlighter {
     // MARK: Rendering
 
     private final class Box { let value: AttributedString; init(_ v: AttributedString) { value = v } }
-    nonisolated(unsafe) private static let cache: NSCache<NSString, Box> = {
-        let cache = NSCache<NSString, Box>()
+
+    /// A compact key: the language plus a hash and length of the code, so a lookup never
+    /// copies a 20 KB block into an `NSString`. The code itself is kept for the equality
+    /// check only, which shares the caller's storage rather than copying it.
+    private final class CacheKey: NSObject {
+        let language: String
+        let code: String
+        let hashValueCache: Int
+        init(language: String, code: String) {
+            self.language = language
+            self.code = code
+            var hasher = Hasher()
+            hasher.combine(language)
+            hasher.combine(code.utf8.count)
+            hasher.combine(code)
+            hashValueCache = hasher.finalize()
+        }
+        override var hash: Int { hashValueCache }
+        override func isEqual(_ object: Any?) -> Bool {
+            guard let other = object as? CacheKey else { return false }
+            return hashValueCache == other.hashValueCache && language == other.language && code == other.code
+        }
+    }
+
+    nonisolated(unsafe) private static let cache: NSCache<CacheKey, Box> = {
+        let cache = NSCache<CacheKey, Box>()
         cache.countLimit = 160
+        cache.totalCostLimit = 6 * 1024 * 1024
         return cache
     }()
 
+    /// Drops every highlighted block, for logout and memory pressure.
+    static func clearCache() { cache.removeAllObjects() }
+
     /// Theme-aware attributed text for a fenced block. Unknown languages come back unstyled.
     static func attributed(_ code: String, language: String) -> AttributedString {
-        let key = "\(language.lowercased())\u{0}\(code)" as NSString
+        let key = CacheKey(language: language.lowercased(), code: code)
         if let hit = cache.object(forKey: key) { return hit.value }
         var result = AttributedString()
         for span in spans(code, language: language) {
@@ -305,22 +333,32 @@ enum SyntaxHighlighter {
             if let color = color(for: span.kind) { piece.foregroundColor = color }
             result.append(piece)
         }
-        cache.setObject(Box(result), forKey: key)
+        cache.setObject(Box(result), forKey: key, cost: code.utf8.count * 2)
         return result
     }
 
     static func color(for kind: Kind) -> Color? {
         switch kind {
         case .plain: nil
-        case .keyword: dynamic(light: (0.61, 0.14, 0.58), dark: (0.99, 0.37, 0.64))
-        case .string: dynamic(light: (0.77, 0.10, 0.09), dark: (0.99, 0.42, 0.36))
-        case .comment: dynamic(light: (0.36, 0.42, 0.47), dark: (0.50, 0.55, 0.60))
-        case .number: dynamic(light: (0.11, 0.00, 0.81), dark: (0.82, 0.75, 0.41))
-        case .type: dynamic(light: (0.04, 0.31, 0.47), dark: (0.36, 0.85, 1.0))
-        case .meta: dynamic(light: (0.39, 0.22, 0.13), dark: (0.99, 0.56, 0.25))
-        case .added: dynamic(light: (0.12, 0.48, 0.12), dark: (0.50, 0.82, 0.50))
-        case .removed: dynamic(light: (0.77, 0.10, 0.09), dark: (0.99, 0.42, 0.36))
+        case .keyword: Palette.keyword
+        case .string, .removed: Palette.string
+        case .comment: Palette.comment
+        case .number: Palette.number
+        case .type: Palette.type
+        case .meta: Palette.meta
+        case .added: Palette.added
         }
+    }
+
+    /// Built once: each is a dynamic color that resolves per appearance at draw time.
+    private enum Palette {
+        static let keyword = dynamic(light: (0.61, 0.14, 0.58), dark: (0.99, 0.37, 0.64))
+        static let string = dynamic(light: (0.77, 0.10, 0.09), dark: (0.99, 0.42, 0.36))
+        static let comment = dynamic(light: (0.36, 0.42, 0.47), dark: (0.50, 0.55, 0.60))
+        static let number = dynamic(light: (0.11, 0.00, 0.81), dark: (0.82, 0.75, 0.41))
+        static let type = dynamic(light: (0.04, 0.31, 0.47), dark: (0.36, 0.85, 1.0))
+        static let meta = dynamic(light: (0.39, 0.22, 0.13), dark: (0.99, 0.56, 0.25))
+        static let added = dynamic(light: (0.12, 0.48, 0.12), dark: (0.50, 0.82, 0.50))
     }
 
     private static func dynamic(light: (CGFloat, CGFloat, CGFloat), dark: (CGFloat, CGFloat, CGFloat)) -> Color {

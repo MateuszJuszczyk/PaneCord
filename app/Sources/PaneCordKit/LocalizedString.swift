@@ -79,20 +79,42 @@ public enum LocalizedString {
 
     private static let resolvedCatalog = catalog()
 
-    /// The language the interface was switched to, or nil to follow the system. Read from the
-    /// defaults on every resolve rather than held in a static, so a service that builds an
-    /// error message off the main actor cannot race the picker and no test can leak a switch
-    /// into another test running beside it.
+    /// The language the interface was switched to, or nil to follow the system.
     ///
     /// Nothing stored means English: this app is written in English, so a Polish or German
     /// system does not silently translate it. Following the system is an explicit choice.
+    ///
+    /// Resolved from the standard defaults once and then held under `lock`, because every
+    /// rendered string goes through here. `LocalizationStore.setLanguage` and any write to
+    /// the standard defaults (observed through `UserDefaults.didChangeNotification`) drop
+    /// the cached value, so a switch is picked up on the next resolve.
     static var override: String? {
-        guard let stored = UserDefaults.standard.string(forKey: languageDefaultsKey) else {
-            return defaultLanguage
-        }
+        installDefaultsObserver
+        if let cached = lock.withLock({ cachedOverride }) { return cached.value }
+        let value = resolveOverride(UserDefaults.standard.string(forKey: languageDefaultsKey))
+        lock.withLock { cachedOverride = CachedOverride(value: value) }
+        return value
+    }
+
+    static func resolveOverride(_ stored: String?) -> String? {
+        guard let stored else { return defaultLanguage }
         if stored == followSystem { return nil }
         return supportedLanguages.contains(where: { $0.code == stored }) ? stored : defaultLanguage
     }
+
+    private struct CachedOverride { let value: String? }
+    nonisolated(unsafe) private static var cachedOverride: CachedOverride?
+
+    /// Drops the cached interface language so the next resolve rereads the defaults.
+    public static func invalidateLanguageCache() {
+        lock.withLock { cachedOverride = nil }
+    }
+
+    private static let installDefaultsObserver: Void = {
+        _ = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: nil, queue: nil
+        ) { _ in LocalizedString.invalidateLanguageCache() }
+    }()
 
     /// Cached catalog tables by language key, always read and written under `lock`.
     nonisolated(unsafe) private static var tables: [String?: [String: String]] = [:]

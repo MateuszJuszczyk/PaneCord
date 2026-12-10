@@ -11,8 +11,14 @@ final class SpoilerRevealState {
     }
     private(set) var revealed: Set<Key> = []
     var didReveal: (() -> Void)?
+    /// Called with the message whose spoiler was revealed, so a list re-measures one row.
+    var didRevealMessage: ((MessagePresentationIdentity) -> Void)?
+    /// Shared by rows drawn without list actions (previews, tests), so no row allocates one.
+    @MainActor static let fallback = SpoilerRevealState()
     func reveal(_ key: Key) {
-        if revealed.insert(key).inserted { didReveal?() }
+        guard revealed.insert(key).inserted else { return }
+        didReveal?()
+        didRevealMessage?(key.message)
     }
     func retain(messages: Set<MessagePresentationIdentity>) {
         revealed = revealed.filter { messages.contains($0.message) }
@@ -317,8 +323,10 @@ enum MessageContentRenderer {
         // A relative timestamp is worded against the current time, so a cached parse would
         // keep the first rendering's wording forever. Such a body is re-parsed on each tick.
         // Depth-capped inner parses are not cached: their result depends on the depth.
+        // A live body is never stored, so the lookup needs no timestamp scan first; only a
+        // miss pays for it.
+        if spoilerDepth == 0, let hit = cached(key) { return hit }
         let live = hasRelativeTimestamp(raw)
-        if !live, spoilerDepth == 0, let hit = cached(key) { return hit }
         let spans = SpoilerParser.spans(raw)
         if spoilerDepth < maxSpoilerDepth,
            spans.contains(where: { $0.concealed && ($0.text.contains("\n") || $0.text.contains("```")) }) {
@@ -348,6 +356,13 @@ enum MessageContentRenderer {
         }
         if !live, spoilerDepth == 0 { store(key, result) }
         return result
+    }
+
+    /// Drops every cached parse, for logout and memory pressure.
+    static func clearCache() {
+        lock.lock(); defer { lock.unlock() }
+        cache = [:]
+        previousCache = [:]
     }
 
     private static func store(_ key: CacheKey, _ blocks: [MessageBlock]) {
@@ -768,7 +783,8 @@ final class EmojiStore {
     @ObservationIgnored private let loader: (MediaRequest, CGFloat) async -> Loaded?
 
     var cachedCount: Int { images.count }
-    var cachedCost: Int { images.values.reduce(0) { $0 + $1.value.cost } }
+    /// Kept in step with `images`, so eviction never re-sums the whole cache.
+    @ObservationIgnored private(set) var cachedCost = 0
     var pendingCount: Int { tasks.count }
 
     init(countLimit: Int = 256, costLimit: Int = 8 << 20, pendingLimit: Int = 32,
@@ -801,6 +817,7 @@ final class EmojiStore {
         tasks.values.forEach { $0.task.cancel() }
         tasks.removeAll()
         images.removeAll()
+        cachedCost = 0
         placeholders.removeAll()
         owner = session()
     }
@@ -812,7 +829,7 @@ final class EmojiStore {
         // Local fixture media intentionally works without a validated account.
         let mock = url.scheme == MediaPipeline.mockScheme
         guard mock || isCurrent(generation) else { clear(); return placeholder(points) }
-        let key = "\(url.absoluteString)|\(points)"
+        let key = Self.cacheKey(url, points: points)
         clock &+= 1
         if var entry = images[key] {
             entry.access = clock
@@ -846,15 +863,36 @@ final class EmojiStore {
         return placeholder(points)
     }
 
+    /// Keyed like the media pipeline: a re-signed URL is the same emoji.
+    static func cacheKey(_ url: URL, points: CGFloat) -> String {
+        "\(MediaPipeline.cacheIdentity(url))|\(points)"
+    }
+
+    /// Drops every loaded emoji image and pending load, for logout and memory pressure.
+    func clearCache() { clear() }
+
+    /// Halves the cache, oldest first, for an app going to the background.
+    func trim() {
+        let keep = images.count / 2
+        let ordered = images.sorted { $0.value.access > $1.value.access }
+        for (key, _) in ordered.dropFirst(keep) { remove(key) }
+        placeholders.removeAll()
+    }
+
+    private func remove(_ key: String) {
+        if let old = images.removeValue(forKey: key) { cachedCost -= old.value.cost }
+    }
+
     private func insert(_ value: Loaded, key: String) {
         guard countLimit > 0, value.cost >= 0, value.cost <= costLimit else { return }
-        images.removeValue(forKey: key)
+        remove(key)
         while images.count >= countLimit || cachedCost > costLimit - value.cost {
             guard let oldest = images.min(by: { $0.value.access < $1.value.access })?.key else { break }
-            images.removeValue(forKey: oldest)
+            remove(oldest)
         }
         clock &+= 1
         images[key] = Entry(value: value, access: clock)
+        cachedCost += value.cost
     }
 
     private func placeholder(_ points: CGFloat) -> NSImage {
@@ -896,7 +934,9 @@ struct RichTextView: View {
     var body: some View {
         let text = text.presentation(revealed: revealed)
         let store = EmojiStore.shared
-        _ = store.revision
+        // Only rows that draw custom emoji depend on the store; reading its revision in every
+        // row would redraw the whole list each time any emoji finished loading.
+        if !text.emoji.isEmpty { _ = store.revision }
         let type = Typography.shared.style
         let emojiSize = (size * 1.45 * type.scale).rounded()
         var result = Text(text.parts[0])
@@ -1010,5 +1050,47 @@ struct CodeBlock: View {
         .background(RoundedRectangle(cornerRadius: Typography.shared.style.cornerRadius(10), style: .continuous)
             .fill(.primary.opacity(0.05)))
         .hairline(cornerRadius: Typography.shared.style.cornerRadius(10))
+    }
+}
+
+/// One place for the chat's render caches, so lifecycle code (logout, app hide, memory
+/// pressure) can drop them without knowing each one.
+@MainActor
+enum ChatRenderCaches {
+    /// Everything account-specific or rebuildable: for logout.
+    static func clearAll() {
+        MessageContentRenderer.clearCache()
+        MessageAnnouncement.clearCaches()
+        SyntaxHighlighter.clearCache()
+        EmojiStore.shared.clearCache()
+        RowTimeFormat.clear()
+        MessageListController.clearSavedHeights()
+        SpoilerRevealState.fallback.retain(messages: [])
+    }
+
+    /// For app hide and memory pressure: the parse, highlight, announcement and height
+    /// caches go; the emoji images are halved rather than dropped so return paints fast.
+    static func trimForBackground() {
+        MessageContentRenderer.clearCache()
+        MessageAnnouncement.clearCaches()
+        SyntaxHighlighter.clearCache()
+        EmojiStore.shared.trim()
+        RowTimeFormat.clear()
+        MessageListController.clearSavedHeights()
+    }
+
+    private static var pressureSource: DispatchSourceMemoryPressure?
+
+    /// Trims on a warning and clears on a critical memory-pressure event. Idempotent.
+    static func installMemoryPressureHandler() {
+        guard pressureSource == nil else { return }
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        source.setEventHandler {
+            MainActor.assumeIsolated {
+                if source.data.contains(.critical) { clearAll() } else { trimForBackground() }
+            }
+        }
+        source.resume()
+        pressureSource = source
     }
 }

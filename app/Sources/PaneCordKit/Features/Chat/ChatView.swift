@@ -34,7 +34,7 @@ struct ChatView: View {
                 // out as one stack instead of pushing the timeline down in a jump.
                 let topInsetSignature = "\(model.selectedPrivateChannel.map { $0.id == channelID && (model.voice.channel == $0.id || model.voice.failedChannel == $0.id || model.dmCall(channel: $0.id) != nil) } ?? false)|\(model.selectedChannel?.kind == .stage)|\(timeline.contextTarget ?? 0)|\(timeline.isLoadingContext)|\(timeline.isHistoryCapped)|\(timeline.lastError ?? "")|\(model.isMessageRequest(channelID))"
                 ZStack(alignment: .bottom) {
-                    MessageListView(channelID: channelID, items: timeline.items, revision: timeline.revision, change: timeline.lastChange,
+                    MessageListView(channelID: channelID, items: timeline.items, revision: timeline.revision, change: timeline.lastChange, appendBase: timeline.tailAppendBase,
                                     context: rowContext, topInset: 0, bottomInset: composerInset, actions: actions, focus: timeline.focus,
                                     lastReadID: model.lastReadID(for: channelID),
                                     hasUnread: model.selectedChannel?.hasUnread ?? model.selectedPrivateChannel?.hasUnread ?? false,
@@ -224,7 +224,7 @@ struct ChatView: View {
                     actions.reactionUsers = { [weak timeline] message, reaction, after in
                         await timeline?.reactionUsers(message: message.id, reaction: reaction, after: after) ?? []
                     }
-                    actions.retry = { nonce in Task { await timeline.retry(nonce: nonce) } }
+                    actions.retry = { [weak timeline] nonce in Task { await timeline?.retry(nonce: nonce) } }
                     actions.reply = { message in replyState.select(message, channelID: channelID) }
                     actions.edit = { message in
                         guard model.selectedChannelID == channelID, message.author.id == model.currentUser?.id else { return }
@@ -339,7 +339,7 @@ struct ChatView: View {
                     actions.reactionUsers = { [weak timeline] message, reaction, after in
                         await timeline?.reactionUsers(message: message.id, reaction: reaction, after: after) ?? []
                     }
-                    actions.retry = { nonce in Task { await timeline.retry(nonce: nonce) } }
+                    actions.retry = { [weak timeline] nonce in Task { await timeline?.retry(nonce: nonce) } }
                     actions.reply = { message in replyState.select(message, channelID: channelID) }
                     actions.edit = { message in
                         guard model.selectedChannelID == channelID, message.author.id == model.currentUser?.id else { return }
@@ -455,12 +455,15 @@ struct ChatView: View {
     }
 
     private var rowContext: RowContext {
-        let members = model.currentMembers
         var colors: [Snowflake: UInt32] = [:]
         var names: [Snowflake: String] = [:]
-        for member in members {
-            if let color = member.colorRole?.color { colors[member.id] = color }
-            if let nick = member.nickname { names[member.id] = nick }
+        if case .guild(let guild) = model.scope {
+            (colors, names) = model.memberRenderMaps(guild: guild)
+        } else {
+            for member in model.currentMembers {
+                if let color = member.colorRole?.color { colors[member.id] = color }
+                if let nick = member.nickname { names[member.id] = nick }
+            }
         }
         var display = MessageDisplayPreferences(model.userSettings)
         display.pluginRevision = PluginHost.shared.displayRevision

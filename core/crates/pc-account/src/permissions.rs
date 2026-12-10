@@ -225,7 +225,14 @@ enum GuildPermissionBase<'a> {
 impl AccountState {
     /// Read all known channel decisions for the current user under one account lock.
     pub fn guild_channel_visibilities(&self, guild: &str) -> Option<Vec<(String, Visibility)>> {
-        let s = self.inner.read().ok()?;
+        self.inner.read().ok()?.guild_channel_visibilities(guild)
+    }
+}
+
+impl AccountSnapshot {
+    /// All known channel decisions for the current user in one guild.
+    pub fn guild_channel_visibilities(&self, guild: &str) -> Option<Vec<(String, Visibility)>> {
+        let s = self;
         let g = s.guilds.get(guild)?;
         let user = s.current_user_id.as_deref();
         let base = if g.unavailable {
@@ -259,7 +266,9 @@ impl AccountState {
         }
         Some(out)
     }
+}
 
+impl AccountState {
     /// Channels where the current user holds `MANAGE_MESSAGES`, under one account lock.
     /// Channels with an incomplete projection are omitted rather than assumed granted.
     pub fn guild_manageable_channels(&self, guild: &str) -> Option<Vec<String>> {

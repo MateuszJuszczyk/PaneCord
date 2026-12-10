@@ -135,8 +135,11 @@ final class EmojiPickerModel {
 
     /// Plugin hooks tell a server's own emoji from borrowed ones by where they were loaded.
     private static func recordOrigins(guild: Snowflake, _ contents: EmojiPickerContents) {
-        PluginHost.shared.media.record(guild: guild, emojis: contents.emojis)
-        PluginHost.shared.media.record(guild: guild, stickers: contents.stickers)
+        // Only hooks read the index; with no plugin enabled nothing would ever use it.
+        if PluginHost.shared.hasActivePlugins {
+            PluginHost.shared.media.record(guild: guild, emojis: contents.emojis)
+            PluginHost.shared.media.record(guild: guild, stickers: contents.stickers)
+        }
     }
 
     private func store(guild: Snowflake, contents: EmojiPickerContents, revision: Int) {
@@ -167,7 +170,7 @@ final class StickerPackModel {
             do {
                 let loaded = try await service.stickerPacks()
                 guard let self, !Task.isCancelled else { return }
-                PluginHost.shared.media.record(guild: nil, stickers: loaded.flatMap(\.stickers))
+                if PluginHost.shared.hasActivePlugins { PluginHost.shared.media.record(guild: nil, stickers: loaded.flatMap(\.stickers)) }
                 self.packs = loaded
                 self.isLoading = false
             } catch {

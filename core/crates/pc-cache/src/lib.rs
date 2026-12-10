@@ -4,7 +4,7 @@
 //! It never stores credentials. Snapshots are opaque JSON strings produced by the
 //! bridge; messages are individual `pc_model::Message` payloads.
 use pc_model::locks::LockRecover;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -21,7 +21,7 @@ pub const SCHEMA_VERSION: i64 = 1;
 pub const MAX_SNAPSHOT_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 pub const MAX_MESSAGES_PER_CHANNEL: usize = 1_500;
-pub const MAX_CHANNELS: usize = 16;
+pub const MAX_CHANNELS: usize = 64;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -37,6 +37,9 @@ pub enum Error {
 
 pub struct CacheStore {
     conn: Mutex<Connection>,
+    /// Read-only WAL reader, so history and snapshot reads never wait behind a large write
+    /// on `conn`. `None` when it could not be opened; reads then use `conn`.
+    reader: Option<Mutex<Connection>>,
     path: PathBuf,
 }
 
@@ -57,10 +60,28 @@ impl CacheStore {
         conn.pragma_update(None, "cache_size", -2000)?;
         migrate(&mut conn)?;
         tighten_database_files(&path);
+        let reader = Connection::open_with_flags(
+            &path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .and_then(|reader| {
+            reader.pragma_update(None, "cache_size", -2000)?;
+            Ok(reader)
+        })
+        .ok()
+        .map(Mutex::new);
         Ok(Self {
             conn: Mutex::new(conn),
+            reader,
             path,
         })
+    }
+
+    /// Runs a read on the dedicated reader, falling back to the writer connection.
+    fn read<R>(&self, f: impl FnOnce(&Connection) -> Option<R>) -> Option<R> {
+        let lock = self.reader.as_ref().unwrap_or(&self.conn);
+        let conn = lock.lock_recover();
+        f(&conn)
     }
 
     pub fn path(&self) -> &Path {
@@ -75,15 +96,16 @@ impl CacheStore {
     }
 
     pub fn get_snapshot(&self, key: &str) -> Option<String> {
-        let conn = self.conn.lock_recover();
-        conn.query_row(
-            "SELECT value FROM snapshots WHERE key = ?1",
-            params![key],
-            |row| row.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten()
+        self.read(|conn| {
+            conn.query_row(
+                "SELECT value FROM snapshots WHERE key = ?1",
+                params![key],
+                |row| row.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+        })
     }
 
     pub fn put_snapshot(&self, key: &str, value: &str) -> Result<(), Error> {
@@ -100,15 +122,16 @@ impl CacheStore {
     }
 
     pub fn account_hash(&self) -> Option<String> {
-        let conn = self.conn.lock_recover();
-        conn.query_row(
-            "SELECT value FROM meta WHERE key = 'account_hash'",
-            [],
-            |row| row.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten()
+        self.read(|conn| {
+            conn.query_row(
+                "SELECT value FROM meta WHERE key = 'account_hash'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+        })
     }
 
     pub fn set_account_hash(&self, hash: &str) -> Result<(), Error> {
@@ -194,22 +217,24 @@ impl CacheStore {
         if limit == 0 {
             return Vec::new();
         }
-        let conn = self.conn.lock_recover();
         let limit = limit.min(MAX_MESSAGES_PER_CHANNEL) as i64;
-        let Ok(mut statement) = conn.prepare(
-            "SELECT message_id, payload FROM (
-                 SELECT message_id, payload FROM messages WHERE channel_id = ?1
-                 ORDER BY message_id DESC LIMIT ?2
-             ) ORDER BY message_id ASC",
-        ) else {
-            return Vec::new();
-        };
-        statement
-            .query_map(params![channel, limit], |row| {
-                Ok((row.get::<_, u64>(0)?, row.get::<_, String>(1)?))
-            })
-            .map(|rows| rows.filter_map(Result::ok).collect())
-            .unwrap_or_default()
+        self.read(|conn| {
+            let mut statement = conn
+                .prepare_cached(
+                    "SELECT message_id, payload FROM (
+                         SELECT message_id, payload FROM messages WHERE channel_id = ?1
+                         ORDER BY message_id DESC LIMIT ?2
+                     ) ORDER BY message_id ASC",
+                )
+                .ok()?;
+            statement
+                .query_map(params![channel, limit], |row| {
+                    Ok((row.get::<_, u64>(0)?, row.get::<_, String>(1)?))
+                })
+                .map(|rows| rows.filter_map(Result::ok).collect())
+                .ok()
+        })
+        .unwrap_or_default()
     }
 
     /// Drops cached history and snapshots, keeps which account they belong to, and gives
@@ -309,7 +334,11 @@ fn prune_channels(conn: &Connection) -> Result<(), Error> {
 
 fn migrate(conn: &mut Connection) -> Result<(), Error> {
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    if version != SCHEMA_VERSION {
+    if version == SCHEMA_VERSION {
+        // Warm launch: the schema is current, so opening writes nothing.
+        return Ok(());
+    }
+    {
         // The cache is disposable. Recreate an unknown or older schema instead of
         // risking a partial migration over user data.
         let mut statement = conn.prepare(
@@ -367,6 +396,39 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&path);
         path
+    }
+
+    #[test]
+    fn current_schema_opens_without_writing() {
+        let dir = temp_dir();
+        drop(CacheStore::open(dir.to_str().unwrap()).unwrap());
+        let path = dir.join("panecord-cache-v1.sqlite3");
+        let watcher = Connection::open(&path).unwrap();
+        let seen: i64 = watcher
+            .query_row("PRAGMA data_version", [], |r| r.get(0))
+            .unwrap();
+        let cache = CacheStore::open(dir.to_str().unwrap()).unwrap();
+        // data_version changes for a connection only when another connection commits.
+        let after: i64 = watcher
+            .query_row("PRAGMA data_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(seen, after);
+        assert_eq!(cache.schema_version(), SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn reads_do_not_wait_for_the_writer() {
+        let dir = temp_dir();
+        let cache = CacheStore::open(dir.to_str().unwrap()).unwrap();
+        assert!(cache.reader.is_some());
+        cache.upsert_message(1, 10, "{}").unwrap();
+        cache.put_snapshot("navigation", "{\"a\":1}").unwrap();
+        let _writer = cache.conn.lock().unwrap();
+        assert_eq!(cache.messages(1, 10), vec![(10, "{}".to_owned())]);
+        assert_eq!(
+            cache.get_snapshot("navigation").as_deref(),
+            Some("{\"a\":1}")
+        );
     }
 
     #[test]

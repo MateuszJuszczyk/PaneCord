@@ -198,6 +198,10 @@ public struct RootView: View {
             MembershipScreeningPrompt(guild: target.id)
         }
         .tint(model.appearance.accent.tint(palette: palette, scheme: scheme))
+        .task(priority: .utility) {
+            // User plugins scan and parse off the main actor once the window is up.
+            await PluginHost.shared.loadUserPluginsIfNeeded()
+        }
         .task {
             await model.bootstrap()
             // Screenshot hook: `-PaneCordDebugSearch "query"` runs a message search after launch.
@@ -387,7 +391,11 @@ private struct IncomingCallOverlay: View {
             if let id, model.ringsAloud(id) { DiscordSound.incomingCall.loop() }
         }
         .onDisappear { DiscordSound.incomingCall.stop() }
-        .task { await DiscordSound.prefetch() }
+        .task {
+            // Audio prefetch must not compete with first paint.
+            try? await Task.sleep(for: .seconds(1.5))
+            await DiscordSound.prefetch()
+        }
     }
 }
 

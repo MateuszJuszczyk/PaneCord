@@ -48,6 +48,13 @@ struct MemberListView: View {
         return false
     }
 
+    private struct MembersKey: Equatable {
+        let revision: Int
+        let scope: SidebarScope
+        let channel: Snowflake?
+        let dmRecipients: [Snowflake]
+    }
+
     var body: some View {
         let members = results ?? model.currentMembers
         let sections = cachedSections.isEmpty && !members.isEmpty ? Self.sections(members) : cachedSections
@@ -172,7 +179,12 @@ struct MemberListView: View {
         .paneMotion(value: selecting, duration: 0.18)
         .scrollEdgeEffectStyle(.soft, for: .vertical)
         .onAppear { cachedSections = Self.sections(members) }
-        .onChange(of: members) { _, updated in cachedSections = Self.sections(updated) }
+        // A cheap key instead of comparing the whole member array on every body pass.
+        .onChange(of: MembersKey(revision: model.membersRevision, scope: model.scope, channel: model.selectedChannelID,
+                                 dmRecipients: model.selectedPrivateChannel?.recipients.map(\.id) ?? [])) { _, _ in
+            cachedSections = Self.sections(results ?? model.currentMembers)
+        }
+        .onChange(of: results) { _, updated in cachedSections = Self.sections(updated ?? model.currentMembers) }
         .onChange(of: query) { _, value in scheduleSearch(value) }
         .onDisappear { searchTask?.cancel() }
         .sheet(item: $bulkAction) { action in bulkSheet(action) }

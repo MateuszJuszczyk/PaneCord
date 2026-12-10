@@ -99,6 +99,9 @@ public protocol DiscordClientService: NavigationAdminService, ProfileExtrasServi
     /// Channels where the current user may delete other members' messages.
     func manageableChannels(guild: Snowflake) async -> Set<Snowflake>
     func projectedChannels(guild: Snowflake) async -> ChannelNavigationListing?
+    /// Every guild's messageable channels and threads in one read for the quick switcher,
+    /// with denied channels left out. Nil when the service has no such bulk read.
+    func quickSwitcherChannels() async -> [Channel]?
     func channels(guild: Snowflake) async throws -> [Channel]
     func privateChannels() async throws -> [PrivateChannel]
     /// Live direct-message calls. A private call has no guild, so its roster arrives only
@@ -652,6 +655,7 @@ public extension DiscordClientService {
         channels.filter { policy[$0.id] != .denied }
     }
     func projectedChannels(guild: Snowflake) async -> ChannelNavigationListing? { nil }
+    func quickSwitcherChannels() async -> [Channel]? { nil }
     func navigationChannels(guild: Snowflake) async throws -> [Channel] {
         let policy = await channelVisibilities(guild: guild)
         if let local = await projectedChannels(guild: guild), local.guildExists, local.received, local.usable { return visibleChannels(local.channels, policy: policy) }
