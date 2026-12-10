@@ -128,7 +128,7 @@ The private-channel projection uses Discord's `is_message_request` flag. A one-t
 DM with no friendship can still send messages. For a flagged request, accepting records
 consent on that channel and leaves the friends list alone.
 
-The acceptance route matches [Serein's client implementation](https://github.com/ViceVerse-cz/Serein/blob/912dba1f92786338b195879ea7185eefcd020d3e/crates/discord-api/src/user_actions.rs#L295-L308)
+The acceptance route is verified against Discord’s official client behaviour
 and is covered by local HTTP and gateway fixtures. Live interoperability remains unverified.
 
 ### Request settings

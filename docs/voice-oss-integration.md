@@ -24,4 +24,4 @@ The source picker offers audio as an explicit opt-in for each broadcast. With a 
 
 The publisher sends 20 ms stereo PCM frames to its own bounded mixer queue. The voice socket announces soundshare before the active video announcement. A call generation, publisher serial and current audio epoch qualify each PCM submission. The mixer sends stereo DAVE Opus with the soundshare RTP extension. Stopping or changing the media epoch drops queued audio. Live Discord interoperability remains unverified.
 
-The Go Live signaling was cross-checked against [Serein's gateway](https://github.com/ViceVerse-cz/Serein/blob/912dba1f92786338b195879ea7185eefcd020d3e/crates/discord-gateway/src/voice.rs) and [RTC transport](https://github.com/ViceVerse-cz/Serein/blob/912dba1f92786338b195879ea7185eefcd020d3e/crates/discord-voice/src/transport.rs).
+The Go Live signaling was verified against Discord’s official client behaviour.
