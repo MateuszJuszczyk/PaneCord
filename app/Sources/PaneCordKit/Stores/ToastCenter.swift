@@ -84,7 +84,7 @@ public struct ToastStack: View {
         }
         .padding(.bottom, 16)
         .frame(maxWidth: .infinity, alignment: .center)
-        .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.3, bounce: 0), value: center.visible.map(\.id))
+        .animation(reduceMotion ? nil : .paneEmphasized, value: center.visible.map(\.id))
         .allowsHitTesting(!center.visible.isEmpty)
     }
 }

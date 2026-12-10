@@ -1000,11 +1000,16 @@ public struct IncomingNotification: Hashable, Sendable {
     public var mentionsMe: Bool
     public var desktopEligible: Bool
     public var isDM: Bool
+    /// The account this notification belongs to, stamped when it is delivered so an
+    /// action can never be applied as a different account after a switch.
+    public var account: Snowflake?
     public init(channel: Snowflake, message: Snowflake, guild: Snowflake?, authorID: Snowflake,
-                authorName: String, content: String, mentionsMe: Bool, isDM: Bool, desktopEligible: Bool = true) {
+                authorName: String, content: String, mentionsMe: Bool, isDM: Bool, desktopEligible: Bool = true,
+                account: Snowflake? = nil) {
         self.channel = channel; self.message = message; self.guild = guild; self.authorID = authorID
         self.authorName = authorName; self.content = content; self.mentionsMe = mentionsMe; self.isDM = isDM
         self.desktopEligible = desktopEligible
+        self.account = account
     }
 }
 

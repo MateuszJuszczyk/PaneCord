@@ -2834,3 +2834,14 @@
 "a11y.voice.muted" = "muted";
 "a11y.voice.deafened" = "deafened";
 "a11y.voice.mutedForYou" = "muted for you";
+"profile.noteTooLong" = "A note can be at most 256 characters.";
+"friends.action.wait" = "Wait for an ongoing action to finish before starting another.";
+"notification.attachmentSent" = "Sent an attachment";
+"messages.request.noLongerRequest" = "This conversation is no longer a message request.";
+"messages.request.stillPending" = "The request is still pending. Check the list before retrying.";
+"voice.error.microphoneRequired" = "Microphone access is required. Allow it in System Settings.";
+"activity.spotify.localDefaultOff" = "Sharing from the Spotify app on this Mac is off by default. Turn this on to show local playback.";
+"plugins.error.manifestTooLarge" = "manifest.json is larger than 256 KB.";
+"plugins.error.memoryLimit" = "The script used too much memory and was stopped.";
+"plugins.error.tooManyReenables" = "Turned off too many times. Relaunch PaneCord to try enabling it again.";
+"security.error.randomSource" = "No random source is available, so a new two-factor secret cannot be created.";

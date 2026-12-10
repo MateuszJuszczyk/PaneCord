@@ -50,7 +50,7 @@ private struct LiveStreamPreviewCard: View {
             ZStack {
                 Rectangle().fill(.quaternary)
                 if let url {
-                    AsyncImage(url: url, transaction: Transaction(animation: reduceMotion ? nil : .easeOut(duration: 0.2))) { phase in
+                    AsyncImage(url: url, transaction: Transaction(animation: reduceMotion ? nil : .paneStandard)) { phase in
                         if let image = phase.image {
                             image.resizable().aspectRatio(contentMode: .fill).transition(.opacity)
                         } else if phase.error != nil {

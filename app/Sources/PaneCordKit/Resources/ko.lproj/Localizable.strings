@@ -2804,3 +2804,14 @@
 "diagnostics.copy" = "진단 복사";
 "diagnostics.copied" = "복사됨";
 "diagnostics.detail" = "버그 보고용 버전, macOS, 연결 상태. 토큰이나 계정 정보는 없습니다.";
+"profile.noteTooLong" = "메모는 최대 256자까지 가능합니다.";
+"friends.action.wait" = "진행 중인 작업이 끝날 때까지 기다린 후 다른 작업을 시작하세요.";
+"notification.attachmentSent" = "첨부파일을 보냈습니다";
+"messages.request.noLongerRequest" = "이 대화는 더 이상 메시지 요청이 아닙니다.";
+"messages.request.stillPending" = "요청이 아직 보류 중입니다. 다시 시도하기 전에 목록을 확인하세요.";
+"voice.error.microphoneRequired" = "마이크 접근 권한이 필요합니다. 시스템 설정에서 허용하세요.";
+"activity.spotify.localDefaultOff" = "이 Mac의 Spotify 앱에서 공유하는 기능은 기본적으로 꺼져 있습니다. 로컬 재생을 표시하려면 켜세요.";
+"plugins.error.manifestTooLarge" = "manifest.json이(가) 256KB를 초과합니다.";
+"plugins.error.memoryLimit" = "스크립트가 메모리를 너무 많이 사용해 중단되었습니다.";
+"plugins.error.tooManyReenables" = "비활성화된 횟수가 너무 많습니다. 다시 활성화하려면 PaneCord를 다시 시작하세요.";
+"security.error.randomSource" = "무작위 소스를 사용할 수 없어 새로운 2단계 인증 시크릿을 만들 수 없습니다.";

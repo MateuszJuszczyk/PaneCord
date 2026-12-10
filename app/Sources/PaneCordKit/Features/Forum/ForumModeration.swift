@@ -56,7 +56,7 @@ extension ForumModel {
     /// from jumping. Reduce Motion turns it off.
     private func withListAnimation(_ change: () -> Void) {
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { change() }
-        else { withAnimation(.snappy(duration: 0.2), change) }
+        else { withAnimation(.paneStandard, change) }
     }
 }
 

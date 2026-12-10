@@ -482,7 +482,7 @@ extension VideoDecoder: VideoFrameDecoding {}
             await pendingLeave?.value
             guard ticket == id, !Task.isCancelled else { return }
             guard await permission(), ticket == id, !Task.isCancelled else {
-                if ticket == id { self.fail("Microphone access is required. Allow it in System Settings.") }
+                if ticket == id { self.fail(LocalizedString.string("voice.error.microphoneRequired")) }
                 return
             }
             do {

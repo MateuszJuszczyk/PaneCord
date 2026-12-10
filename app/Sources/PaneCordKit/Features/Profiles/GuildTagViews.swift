@@ -82,7 +82,7 @@ struct GuildTagPopout: View {
             profile = model.guildProfile(tag.guildID)
             let loaded = await model.loadGuildProfile(tag.guildID)
             guard !Task.isCancelled else { return }
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+            withAnimation(reduceMotion ? nil : .paneStandard) {
                 profile = loaded
                 loading = false
             }

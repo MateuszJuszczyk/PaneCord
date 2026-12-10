@@ -19,7 +19,7 @@ final class RailTooltipModel {
     @ObservationIgnored private var hiddenAt: ContinuousClock.Instant?
 
     private var glide: Animation? { reduceMotion ? nil : .spring(duration: 0.26, bounce: 0.12) }
-    private var appear: Animation { reduceMotion ? .easeOut(duration: 0.12) : .spring(duration: 0.22, bounce: 0.18) }
+    private var appear: Animation? { reduceMotion ? nil : .paneStandard }
 
     func enter(id: String, text: String, anchor: CGRect) {
         hoveredID = id
@@ -54,7 +54,7 @@ final class RailTooltipModel {
         pending = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(90))
             guard let self, !Task.isCancelled, self.hoveredID == nil else { return }
-            withAnimation(.easeOut(duration: 0.12)) { self.isVisible = false }
+            withAnimation(self.reduceMotion ? nil : .paneQuick) { self.isVisible = false }
             self.hiddenAt = .now
         }
     }

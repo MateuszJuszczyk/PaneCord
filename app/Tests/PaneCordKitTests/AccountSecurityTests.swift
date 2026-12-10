@@ -3,13 +3,13 @@ import PaneCordCore
 import Testing
 @testable import PaneCordKit
 
-@Test func totpSecretsAreBase32AndGroupedForTyping() {
+@Test func totpSecretsAreBase32AndGroupedForTyping() throws {
     // RFC 4648 vectors, without padding.
     #expect(TOTPSetup.base32(Array("foobar".utf8)) == "MZXW6YTBOI")
     #expect(TOTPSetup.base32(Array("fooba".utf8)) == "MZXW6YTB")
-    let setup = TOTPSetup.new()
+    let setup = try TOTPSetup.new()
     #expect(setup.secret.count == 16)
-    #expect(TOTPSetup.new().secret != setup.secret)
+    #expect(try TOTPSetup.new().secret != setup.secret)
     #expect(TOTPSetup(secret: "ABCDEFGHIJ").grouped == "ABCD EFGH IJ")
     #expect(TOTPSetup(secret: "ABCD").uri(account: "a b") == "otpauth://totp/Discord:a%20b?secret=ABCD&issuer=Discord")
 }

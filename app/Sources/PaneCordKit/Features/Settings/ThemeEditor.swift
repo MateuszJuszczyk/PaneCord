@@ -158,7 +158,7 @@ struct ThemeEditorSheet: View {
                 .formStyle(.grouped)
                 .frame(width: 330)
                 ThemePreview(draft: draft, dark: dark)
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: dark)
+                    .animation(reduceMotion ? nil : .paneStandard, value: dark)
             }
             HStack {
                 Spacer()

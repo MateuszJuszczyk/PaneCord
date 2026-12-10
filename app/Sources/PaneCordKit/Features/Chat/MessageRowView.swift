@@ -812,6 +812,7 @@ private struct JumboCustomEmoji: View {
             .help(emoji.pluginNote.map { ":\(emoji.name): — \($0)" } ?? ":\(emoji.name):")
             .accessibilityLabel(emoji.name)
             .accessibilityAddTraits(.isButton)
+            .accessibilityAction { showing = true }
             .contentShape(Rectangle())
             .onTapGesture { showing = true }
             .popover(isPresented: $showing) { EmojiDetailsCard(emoji: emoji, animates: animates) }

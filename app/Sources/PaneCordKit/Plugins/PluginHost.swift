@@ -10,19 +10,59 @@ import os
 final class PluginMediaIndex {
     private(set) var emoji: [Snowflake: KnownEmoji] = [:]
     private(set) var stickers: [Snowflake: KnownSticker] = [:]
+    /// Least-recently-used order per kind, oldest first. The index is fed by every
+    /// guild list the picker loads, so without a cap it grows for the life of the app.
+    private var emojiOrder: [Snowflake] = []
+    private var stickerOrder: [Snowflake] = []
+    static let cap = 5_000
 
     func record(guild: Snowflake, emojis: [CustomEmoji]) {
-        for item in emojis { emoji[item.id] = KnownEmoji(emoji: item, guildID: guild) }
+        for item in emojis {
+            emoji[item.id] = KnownEmoji(emoji: item, guildID: guild)
+            touch(item.id, order: &emojiOrder)
+        }
+        evict(&emojiOrder, from: &emoji)
     }
 
     /// A nil guild records standard pack stickers.
     func record(guild: Snowflake?, stickers list: [Sticker]) {
-        for item in list { stickers[item.id] = KnownSticker(sticker: item, guildID: guild) }
+        for item in list {
+            stickers[item.id] = KnownSticker(sticker: item, guildID: guild)
+            touch(item.id, order: &stickerOrder)
+        }
+        evict(&stickerOrder, from: &stickers)
+    }
+
+    private func touch(_ id: Snowflake, order: inout [Snowflake]) {
+        if let index = order.firstIndex(of: id) { order.remove(at: index) }
+        order.append(id)
+    }
+
+    private func evict<Value>(_ order: inout [Snowflake], from dict: inout [Snowflake: Value]) {
+        while dict.count > Self.cap, let oldest = order.first {
+            order.removeFirst()
+            dict.removeValue(forKey: oldest)
+        }
+    }
+
+    /// Drops every entry from guilds the account has left. Standard pack stickers
+    /// (nil guild) belong to no guild and are kept.
+    func retainGuilds(_ guilds: Set<Snowflake>) {
+        emoji = emoji.filter { guilds.contains($0.value.guildID) }
+        stickers = stickers.filter { entry in
+            guard let guild = entry.value.guildID else { return true }
+            return guilds.contains(guild)
+        }
+        emojiOrder.removeAll { emoji[$0] == nil }
+        stickerOrder.removeAll { stickers[$0] == nil }
     }
 
     var snapshot: PluginKnownMedia { PluginKnownMedia(emoji: emoji, stickers: stickers) }
 
-    func clear() { emoji = [:]; stickers = [:] }
+    func clear() {
+        emoji = [:]; stickers = [:]
+        emojiOrder = []; stickerOrder = []
+    }
 }
 
 /// Loads, runs and persists plugins. Every hook call goes through here, so a plugin that
@@ -63,6 +103,11 @@ public final class PluginHost {
     @ObservationIgnored private let builtIns: @MainActor () -> [any PaneCordPlugin]
     @ObservationIgnored public let pluginsDirectory: URL?
     @ObservationIgnored private let logger = Logger(subsystem: "app.panecord", category: "plugins")
+    @ObservationIgnored private var logWindows: [String: (start: Date, count: Int)] = [:]
+    @ObservationIgnored private var droppedLogCount = 0
+    /// Plugin log lines dropped by the rate limit, for tests and diagnostics.
+    var pluginLogDroppedCount: Int { droppedLogCount }
+    @ObservationIgnored private var enableCycles: [String: Int] = [:]
     /// Shows a confirmation and reports whether to go ahead and whether "Don't ask again"
     /// was ticked. Tests replace it.
     @ObservationIgnored var confirm: @MainActor (PluginConfirmation) async -> (accepted: Bool, suppress: Bool) = PluginAlerts.confirm
@@ -70,6 +115,13 @@ public final class PluginHost {
     @ObservationIgnored var notify: @MainActor (_ title: String, _ message: String) -> Void = PluginAlerts.notify
     /// Consecutive failures after which a plugin is switched off.
     static let failureLimit = 3
+    /// Plugin log lines allowed per plugin per minute. A chatty script must not flood
+    /// the unified log (and its message text is private besides the plugin id).
+    static let logRateLimit = 60
+    static let logWindowSeconds: TimeInterval = 60
+    /// Automatic disables (failures or the watchdog) after which re-enabling a plugin
+    /// is refused until the app relaunches. Switching a plugin off by hand never counts.
+    static let maxEnableCycles = 5
 
     init(defaults: UserDefaults = .standard,
          directory: URL? = PluginHost.defaultDirectory,
@@ -135,8 +187,13 @@ public final class PluginHost {
         guard let directory = pluginsDirectory,
               let items = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey],
                                                                          options: [.skipsHiddenFiles]) else { return [] }
-        return items.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
-            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        return items.filter { url in
+            guard let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]) else { return false }
+            // A symlinked folder would let a plugin run code from outside the plugins
+            // directory, so it is skipped outright.
+            return values.isDirectory == true && values.isSymbolicLink != true
+        }
+        .sorted { $0.lastPathComponent < $1.lastPathComponent }
     }
 
     /// Creates the plugins folder when missing and returns it.
@@ -182,6 +239,12 @@ public final class PluginHost {
     /// Switches a plugin without any warning. Use `requestEnable` for user actions.
     public func setEnabled(_ id: String, _ enabled: Bool) {
         guard plugins[id] != nil, enabledIDs.contains(id) != enabled else { return }
+        if enabled {
+            guard (enableCycles[id] ?? 0) < Self.maxEnableCycles else {
+                setError(id, LocalizedString.string("plugins.error.tooManyReenables"))
+                return
+            }
+        }
         store.setEnabled(id, enabled)
         if enabled {
             enabledIDs.insert(id)
@@ -235,7 +298,18 @@ public final class PluginHost {
     }
 
     func log(pluginID: String, _ message: String) {
-        logger.info("[\(pluginID, privacy: .public)] \(message, privacy: .public)")
+        let now = Date()
+        var window = logWindows[pluginID] ?? (now, 0)
+        if now.timeIntervalSince(window.start) >= Self.logWindowSeconds { window = (now, 0) }
+        window.count += 1
+        logWindows[pluginID] = window
+        guard window.count <= Self.logRateLimit else {
+            droppedLogCount += 1
+            return
+        }
+        // The plugin id is public; what the script logged is its business, so the
+        // message itself is private in the unified log.
+        logger.info("[\(pluginID, privacy: .public)] \(message, privacy: .private)")
     }
 
     // MARK: Failures
@@ -243,11 +317,12 @@ public final class PluginHost {
     /// Records a failed hook call. A plugin that hangs is switched off at once; one that
     /// throws is switched off after `failureLimit` failures in a row.
     func reportFailure(pluginID: String, message: String, fatal: Bool = false) {
-        logger.error("[\(pluginID, privacy: .public)] \(message, privacy: .public)")
+        logger.error("[\(pluginID, privacy: .public)] \(message, privacy: .private)")
         let count = (failures[pluginID] ?? 0) + 1
         failures[pluginID] = count
         setError(pluginID, message)
         if fatal || count >= Self.failureLimit {
+            if enabledIDs.contains(pluginID) { enableCycles[pluginID, default: 0] += 1 }
             setEnabled(pluginID, false)
             setError(pluginID, LocalizedString.string("plugins.error.disabledAfterFailures", message))
         }
