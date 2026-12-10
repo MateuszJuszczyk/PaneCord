@@ -23,12 +23,28 @@ public enum NotificationAction {
     private static let guildKey = "guild"
     private static let channelKey = "channel"
     private static let messageKey = "message"
+    private static let accountKey = "account"
 
-    /// Guild, channel and message ids only: no body, no author, no token.
-    public static func userInfo(guild: Snowflake?, channel: Snowflake, message: Snowflake) -> [String: String] {
+    /// Guild, channel, message and owning-account ids only: no body, no author, no token.
+    /// The account stamp is what keeps a click or reply from acting as the wrong account
+    /// after a switch.
+    public static func userInfo(guild: Snowflake?, channel: Snowflake, message: Snowflake, account: Snowflake? = nil) -> [String: String] {
         var info = [channelKey: String(channel), messageKey: String(message)]
         if let guild { info[guildKey] = String(guild) }
+        if let account { info[accountKey] = String(account) }
         return info
+    }
+
+    /// The request identifier for one event. The account prefix keeps two accounts'
+    /// notifications for the same message from replacing each other, and lets delivered
+    /// notifications be removed per account on switch and sign-out.
+    public static func requestIdentifier(account: Snowflake?, channel: Snowflake, message: Snowflake) -> String {
+        "\(account ?? 0)-\(channel)-\(message)"
+    }
+
+    /// The account a payload was stamped with, or nil for a legacy unstamped payload.
+    public static func account(userInfo: [AnyHashable: Any]) -> Snowflake? {
+        id(userInfo[accountKey])
     }
 
     /// The intent one response asks for. A payload without a channel and message id,
@@ -62,7 +78,7 @@ public enum NotificationAction {
 public final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
     public static let shared = NotificationService()
     /// Called on the main actor for every response that asks for something.
-    public var onAction: ((NotificationIntent) -> Void)?
+    public var onAction: ((NotificationIntent, Snowflake?) -> Void)?
     private var requestedAuthorization = false
 
     private override init() {
@@ -122,15 +138,29 @@ public final class NotificationService: NSObject, UNUserNotificationCenterDelega
         UNUserNotificationCenter.current().add(Self.request(for: event))
     }
 
+    /// Removes every delivered notification stamped for one account, so a departing
+    /// account's banners never act on the account that takes its place.
+    public func removeDelivered(forAccount account: Snowflake) {
+        guard hasBundle else { return }
+        let center = UNUserNotificationCenter.current()
+        center.getDeliveredNotifications { delivered in
+            let ids = delivered.filter { notification in
+                NotificationAction.account(userInfo: notification.request.content.userInfo) == account
+                    || notification.request.identifier.hasPrefix("\(account)-")
+            }.map(\.request.identifier)
+            if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
+        }
+    }
+
     static func request(for event: IncomingNotification) -> UNNotificationRequest {
         let content = UNMutableNotificationContent()
         content.title = event.authorName
-        content.body = event.content.isEmpty ? "Sent an attachment" : SpoilerParser.preview(event.content, mayBeTruncated: true)
+        content.body = event.content.isEmpty ? LocalizedString.string("notification.attachmentSent") : SpoilerParser.preview(event.content, mayBeTruncated: true)
         // NotificationDelivery plays the configured sound when the gate allows it.
         content.threadIdentifier = String(event.channel)
         content.categoryIdentifier = NotificationAction.category
-        content.userInfo = NotificationAction.userInfo(guild: event.guild, channel: event.channel, message: event.message)
-        return UNNotificationRequest(identifier: "\(event.channel)-\(event.message)",
+        content.userInfo = NotificationAction.userInfo(guild: event.guild, channel: event.channel, message: event.message, account: event.account)
+        return UNNotificationRequest(identifier: NotificationAction.requestIdentifier(account: event.account, channel: event.channel, message: event.message),
                                      content: content, trigger: nil)
     }
 
@@ -145,14 +175,16 @@ public final class NotificationService: NSObject, UNUserNotificationCenterDelega
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
+        let userInfo = response.notification.request.content.userInfo
         let intent = NotificationAction.intent(
-            userInfo: response.notification.request.content.userInfo,
+            userInfo: userInfo,
             action: response.actionIdentifier,
             replyText: (response as? UNTextInputNotificationResponse)?.userText
         )
         guard intent != .ignore else { return }
+        let account = NotificationAction.account(userInfo: userInfo)
         await MainActor.run {
-            Self.shared.onAction?(intent)
+            Self.shared.onAction?(intent, account)
         }
     }
 }

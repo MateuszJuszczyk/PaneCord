@@ -135,8 +135,8 @@ public struct RootView: View {
             if isSearchExpanded || search.isPanelVisible { collapseSearch() }
         }
         .task {
-            NotificationService.shared.onAction = { intent in
-                Task { @MainActor in await model.performNotificationAction(intent) }
+            NotificationService.shared.onAction = { intent, account in
+                Task { @MainActor in await model.performNotificationAction(intent, account: account) }
             }
         }
         .onDisappear { NotificationService.shared.onAction = nil }

@@ -25,10 +25,12 @@ struct AccountRefresh: Equatable, Sendable {
     var all: Bool
     var privateChanged: Bool
     var broad: Bool
+    var callsChanged = false
 
     func merged(with other: AccountRefresh) -> AccountRefresh {
         AccountRefresh(ids: ids.union(other.ids), all: all || other.all,
-                       privateChanged: privateChanged || other.privateChanged, broad: broad || other.broad)
+                       privateChanged: privateChanged || other.privateChanged, broad: broad || other.broad,
+                       callsChanged: callsChanged || other.callsChanged)
     }
 }
 
@@ -81,6 +83,7 @@ public final class AppSession {
     @ObservationIgnored private var changesTask: Task<Void, Never>?
     @ObservationIgnored private var projectionTask: Task<Void, Never>?
     @ObservationIgnored private var pendingAccountRefresh: AccountRefresh?
+    @ObservationIgnored private var pendingNotification: (intent: NotificationIntent, account: Snowflake)?
     @ObservationIgnored private var changeEpoch: UInt32?
     @ObservationIgnored private var attempt = UUID()
     @ObservationIgnored private var restored = false
@@ -98,7 +101,7 @@ public final class AppSession {
         self.credentials = credentials
         self.clientFactory = clientFactory
         self.lifecycle = SessionLifecycle()
-        self.lastSelection = Self.loadSelection()
+        self.lastSelection = Self.loadLegacySelection()
         // A session with injected credentials (tests, demos) never touches the real Keychain roster.
         self.accounts = accounts ?? (credentials is SessionKeychain ? .system : .inMemory())
         self.toasts = toasts
@@ -162,6 +165,9 @@ public final class AppSession {
     }
 
     private func signIn(existingClient: PaneClient?) {
+        // Adding an account starts on no channel: the previous account's selection
+        // is keyed to that account and must not leak into the new one.
+        lastSelection = nil
         isRestoring = false
         signInMethod = .qr
         mfaPrompt = nil
@@ -297,6 +303,10 @@ public final class AppSession {
         model = nil
         connectionStatus = nil
         forgetSelection()
+        if let departing {
+            Self.deleteSelection(for: departing)
+            NotificationService.shared.removeDelivered(forAccount: departing)
+        }
         if let departing { accounts.remove(departing) }
         activeAccountID = nil
         refreshRoster()
@@ -422,6 +432,9 @@ public final class AppSession {
         switchingTo = account
         isAddingAccount = false
         forgetSelection()
+        if let departing = activeAccountID {
+            NotificationService.shared.removeDelivered(forAccount: departing)
+        }
         try? credentials.save(token)
         let generation = resetAttempt()
         activeAccountID = nil
@@ -460,6 +473,8 @@ public final class AppSession {
     public func removeAccount(_ id: Snowflake) {
         if id == activeAccountID { signOut(); return }
         accounts.remove(id)
+        Self.deleteSelection(for: id)
+        NotificationService.shared.removeDelivered(forAccount: id)
         refreshRoster()
     }
 
@@ -486,6 +501,8 @@ public final class AppSession {
         model?.stopAutoRead()
         model?.clearTyping()
         model?.discardUploadPayloads()
+        model?.flushDrafts()
+        pendingNotification = nil
         model = nil
         changeEpoch = nil
         attempt = UUID()
@@ -599,6 +616,7 @@ public final class AppSession {
         var userIDs: Set<Snowflake> = []
         var allUsers = false
         var privateChanged = false
+        var callsChanged = false
         var broad = reset
         var readIDs: Set<Snowflake> = []
         var allReadStates = reset
@@ -622,7 +640,7 @@ public final class AppSession {
             case .privateChannelsChanged:
                 privateChanged = true
             case .callsChanged:
-                Task { await model.refreshDMCalls() }
+                callsChanged = true
             case .voiceChannelEffect(let effect):
                 model.receiveVoiceChannelEffect(CoreDiscordClient.voiceChannelEffect(effect))
             case .channelsChanged(let guild):
@@ -687,8 +705,36 @@ public final class AppSession {
             Task { await model.refreshReadStates(ids: readIDs, all: allReadStates) }
         }
         if broad || allUsers || !userIDs.isEmpty { model.scheduleFriendsRefresh() }
-        if broad || allUsers || privateChanged || !userIDs.isEmpty {
-            scheduleAccountRefresh(AccountRefresh(ids: userIDs, all: allUsers, privateChanged: privateChanged, broad: broad), model: model)
+        if broad || allUsers || privateChanged || callsChanged || !userIDs.isEmpty {
+            scheduleAccountRefresh(AccountRefresh(ids: userIDs, all: allUsers, privateChanged: privateChanged, broad: broad, callsChanged: callsChanged), model: model)
+        }
+    }
+
+    /// Routes a notification action stamped for another account. The action is never
+    /// applied as the active account: switch to the stamped account when it is still
+    /// in the roster, otherwise ignore the intent entirely.
+    func routeNotification(intent: NotificationIntent, account: Snowflake) async {
+        guard let model else { return }
+        if model.currentUser?.id == account {
+            await model.performNotificationAction(intent)
+            return
+        }
+        guard accounts.account(account) != nil else { return }
+        pendingNotification = (intent, account)
+        switchAccount(to: account)
+    }
+
+    /// Waits for the switched-to account's model to name that account, then applies
+    /// the pending intent. A switch that never lands drops the intent.
+    private func performPendingNotification(_ pending: (intent: NotificationIntent, account: Snowflake), model: AppModel) async {
+        let deadline = Date().addingTimeInterval(30)
+        while Date() < deadline {
+            if model.currentUser?.id == pending.account {
+                await model.performNotificationAction(pending.intent)
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(200))
+            guard self.model === model else { return }
         }
     }
 
@@ -700,7 +746,7 @@ public final class AppSession {
         projectionTask = Task { [weak self] in
             while let self, !Task.isCancelled, let next = self.pendingAccountRefresh {
                 self.pendingAccountRefresh = nil
-                await model.refreshAccountChanges(ids: next.ids, all: next.all, privateChanged: next.privateChanged, broad: next.broad)
+                await model.refreshAccountChanges(ids: next.ids, all: next.all, privateChanged: next.privateChanged, broad: next.broad, callsChanged: next.callsChanged)
             }
             if !Task.isCancelled { self?.projectionTask = nil }
         }
@@ -708,27 +754,61 @@ public final class AppSession {
 
     private static var persistenceWarning: String { LocalizedString.string("session.persistenceWarning") }
 
-    private static let selectionKey = "PaneCordLastChannelV1"
+    private static let legacySelectionKey = "PaneCordLastChannelV1"
 
-    private static func loadSelection() -> ChannelSelection? {
-        guard let stored = UserDefaults.standard.dictionary(forKey: selectionKey) as? [String: String],
-              let guild = stored["guild"].flatMap({ Snowflake($0) }),
+    /// The persisted key for one account's last channel, keyed like drafts are.
+    static func selectionKey(for account: Snowflake) -> String { "\(legacySelectionKey).\(account)" }
+
+    private static func decodeSelection(_ stored: [String: String]) -> ChannelSelection? {
+        guard let guild = stored["guild"].flatMap({ Snowflake($0) }),
               let channel = stored["channel"].flatMap({ Snowflake($0) }),
               guild != 0, channel != 0 else { return nil }
         return ChannelSelection(guild: guild, channel: channel)
     }
 
-    /// Records the channel the window is on. Only the two ids are stored.
+    /// The pre-account global selection, read once at launch as a migration source.
+    static func loadLegacySelection(defaults: UserDefaults = .standard) -> ChannelSelection? {
+        guard let stored = defaults.dictionary(forKey: legacySelectionKey) as? [String: String] else { return nil }
+        return decodeSelection(stored)
+    }
+
+    /// One account's last channel. A missing per-account entry migrates the legacy
+    /// global entry to that account (once, deleting the legacy key), so the first
+    /// account after the upgrade keeps its place without sharing it with the next.
+    static func loadSelection(for account: Snowflake, defaults: UserDefaults = .standard) -> ChannelSelection? {
+        let key = selectionKey(for: account)
+        if let stored = defaults.dictionary(forKey: key) as? [String: String],
+           let selection = decodeSelection(stored) {
+            return selection
+        }
+        guard let legacy = loadLegacySelection(defaults: defaults) else { return nil }
+        defaults.set(["guild": String(legacy.guild), "channel": String(legacy.channel)], forKey: key)
+        defaults.removeObject(forKey: legacySelectionKey)
+        return legacy
+    }
+
+    static func storeSelection(_ selection: ChannelSelection, for account: Snowflake, defaults: UserDefaults = .standard) {
+        defaults.set(["guild": String(selection.guild), "channel": String(selection.channel)],
+                     forKey: selectionKey(for: account))
+    }
+
+    static func deleteSelection(for account: Snowflake, defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: selectionKey(for: account))
+    }
+
+    /// Records the channel the window is on, under the active account only. Only the
+    /// two ids are stored, and nothing is stored before an account is active.
     private func remember(_ selection: ChannelSelection) {
         guard selection != lastSelection else { return }
         lastSelection = selection
-        UserDefaults.standard.set(["guild": String(selection.guild), "channel": String(selection.channel)],
-                                  forKey: Self.selectionKey)
+        guard let account = activeAccountID else { return }
+        Self.storeSelection(selection, for: account)
     }
 
+    /// Clears only the in-memory selection. The stored per-account entry survives a
+    /// switch, so returning to an account reopens where it left off.
     private func forgetSelection() {
         lastSelection = nil
-        UserDefaults.standard.removeObject(forKey: Self.selectionKey)
     }
 
     private func fail(_ message: String) {
@@ -757,7 +837,17 @@ public final class AppSession {
             try core.setDetectedGame(account: account, name: name)
         }
         model.isMemberListVisible = false
+        if let accountID = core.navigationSnapshot().userId, accountID != 0 {
+            lastSelection = Self.loadSelection(for: accountID)
+        }
         model.restoredSelection = lastSelection
+        model.notificationAccountRouter = { [weak self] account, intent in
+            await self?.routeNotification(intent: intent, account: account)
+        }
+        if let pending = pendingNotification {
+            pendingNotification = nil
+            Task { await self.performPendingNotification(pending, model: model) }
+        }
         model.selectionDidChange = { [weak self] selection in self?.remember(selection) }
         self.model = model
         registerActiveAccount(core: core)
