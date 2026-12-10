@@ -103,14 +103,16 @@ public final class AppSession {
         self.clientFactory = clientFactory
         self.lifecycle = SessionLifecycle()
         self.lastSelection = Self.loadLegacySelection()
-        // A session with injected credentials (tests, demos) never touches the real Keychain roster.
-        self.accounts = accounts ?? (credentials is SessionKeychain ? .system : .inMemory())
+        // A session with injected credentials (including a fake Keychain backend) never touches
+        // the real Keychain roster or system proxy.
+        let usesSystemKeychain = (credentials as? SessionKeychain)?.usesSystemKeychain == true
+        self.accounts = accounts ?? (usesSystemKeychain ? .system : .inMemory())
         self.toasts = toasts
         self.savedAccounts = self.accounts.accounts
         // The proxy must be in place before the first connection; injected sessions stay direct.
         // A proxy with a password is activated off the main actor in `restore()`, before
         // the first client is made, so the Keychain read never blocks launch.
-        if credentials is SessionKeychain { proxyNeedsKeychain = ProxySettingsStore.system.activateWithoutKeychain() }
+        if usesSystemKeychain { proxyNeedsKeychain = ProxySettingsStore.system.activateWithoutKeychain() }
     }
     @ObservationIgnored private var proxyNeedsKeychain = false
 

@@ -32,6 +32,7 @@ public final class SessionKeychain: SessionCredentialStore, @unchecked Sendable 
     static let aclSchema = Data("acl-v2".utf8)
     public convenience init() { self.init(backend: SystemKeychainBackend()) }
     init(backend: any SessionKeychainBackend) { self.backend = backend }
+    var usesSystemKeychain: Bool { backend is SystemKeychainBackend }
     public var requiresLoginAfterRestart: Bool { lock.withLock { persistenceFailed } }
     private var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
