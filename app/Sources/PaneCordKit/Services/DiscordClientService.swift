@@ -32,6 +32,11 @@ public protocol DiscordClientService: NavigationAdminService, ProfileExtrasServi
     func userConnections() async throws -> [AccountConnection]
     /// Removes one connected account.
     func deleteUserConnection(kind: String, id: String) async throws
+    /// The browser authorization address for a new connection of this type
+    /// (`GET /connections/{type}/authorize`). Opening it in the default browser runs the
+    /// provider's OAuth flow, which finishes on a `discord.com` callback page; the caller
+    /// refreshes the connection list when the user comes back.
+    func connectionAuthorizeURL(kind: String) async throws -> URL
     /// The guild's widget settings. Requires `MANAGE_GUILD`.
     func guildWidgetSettings(guild: Snowflake) async throws -> GuildWidgetSettings
     /// Enables or disables the widget and picks its invite channel.

@@ -221,10 +221,35 @@ struct MyAccountPane: View {
                 if model.connectionError != nil && !model.connections.isEmpty {
                     Text(model.connectionError ?? "").font(.caption).foregroundStyle(.secondary)
                 }
-                Button(LocalizedString.string("settings.account.connectionsRefresh")) {
-                    Task { await model.loadConnections() }
+                HStack(spacing: 8) {
+                    Menu {
+                        if model.addableConnectionKinds.isEmpty {
+                            Text(LocalizedString.string("settings.account.connectionAddAllConnected"))
+                        } else {
+                            ForEach(model.addableConnectionKinds, id: \.self) { kind in
+                                Button {
+                                    Task { await addConnection(kind) }
+                                } label: {
+                                    Label(AccountConnection(id: "", name: "", kind: kind).serviceName,
+                                          systemImage: AccountConnection(id: "", name: "", kind: kind).symbolName)
+                                }
+                                .disabled(model.isLoadingConnections)
+                            }
+                        }
+                    } label: {
+                        Label(LocalizedString.string("settings.account.connectionAdd"), systemImage: "plus")
+                    }
+                    .disabled(model.isLoadingConnections || model.addableConnectionKinds.isEmpty)
+                    Button(LocalizedString.string("settings.account.connectionsRefresh")) {
+                        Task { await model.loadConnections() }
+                    }
+                    .disabled(model.isLoadingConnections)
                 }
-                .disabled(model.isLoadingConnections)
+                if model.pendingConnectionKind != nil {
+                    Text(LocalizedString.string("settings.account.connectionBrowserNote"))
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             Section(LocalizedString.string("settings.account.badgesSection")) {
                 if let badges = model.editableBadges, !badges.isEmpty {
@@ -275,6 +300,13 @@ struct MyAccountPane: View {
         .task(id: model.currentUser?.id) { load() }
         .task(id: model.userSettings) { loadPreferences() }
         .task { await model.loadConnections() }
+        // The provider flow finishes in the browser on a discord.com callback page, so
+        // the connection appears server-side while the user is away. Returning to
+        // PaneCord refreshes the list (and clears the pending note once it shows).
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            guard model.pendingConnectionKind != nil else { return }
+            Task { await model.refreshConnectionsAfterAuthorization() }
+        }
         .task(id: model.currentUser?.id) { await model.loadBadgeSettings() }
     }
 
@@ -359,6 +391,14 @@ struct MyAccountPane: View {
             .padding(.horizontal, 5)
             .padding(.vertical, 1)
             .background(Capsule().fill(.quaternary))
+    }
+
+    /// Opens one provider's authorization page in the default browser. The flow cannot
+    /// call back into this app (its redirect is a discord.com page), so completing it
+    /// there creates the connection server-side; the list refreshes on return.
+    private func addConnection(_ kind: String) async {
+        guard let url = await model.beginConnectionAuthorization(kind: kind) else { return }
+        NSWorkspace.shared.open(url)
     }
 
     /// The avatar preview follows the typed names until they are saved.

@@ -350,9 +350,12 @@ public final class AppModel {
     /// The account's connected accounts, as last read from the service.
     public private(set) var connections: [AccountConnection] = []
     /// The last connection failure, cleared by the next success.
-    public private(set) var connectionError: String?
+    public var connectionError: String?
     /// Whether a connection read or removal is in flight.
-    public private(set) var isLoadingConnections = false
+    public var isLoadingConnections = false
+    /// The connection type whose browser authorization is open, until a refresh lists it.
+    /// The setter stays internal so the connections extension can drive it.
+    public var pendingConnectionKind: String?
     /// Invites per channel, as last read from the service.
     public private(set) var invitesByChannel: [Snowflake: [ChannelInvite]] = [:]
     /// Invites per guild, as last read from the service.
