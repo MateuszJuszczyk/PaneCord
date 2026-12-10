@@ -8,6 +8,7 @@ public enum JavaScriptPluginError: LocalizedError, Equatable {
     case invalidManifest(String)
     case missingScript
     case scriptTooLarge
+    case manifestTooLarge
     case reservedID(String)
     case scriptFailed(String)
     case timedOut
@@ -18,6 +19,7 @@ public enum JavaScriptPluginError: LocalizedError, Equatable {
         case .invalidManifest(let detail): LocalizedString.string("plugins.error.invalidManifest", detail)
         case .missingScript: LocalizedString.string("plugins.error.missingScript")
         case .scriptTooLarge: LocalizedString.string("plugins.error.scriptTooLarge")
+        case .manifestTooLarge: LocalizedString.string("plugins.error.manifestTooLarge")
         case .reservedID(let id): LocalizedString.string("plugins.error.reservedID", id)
         case .scriptFailed(let detail): LocalizedString.string("plugins.error.scriptFailed", detail)
         case .timedOut: LocalizedString.string("plugins.error.timedOut")
@@ -106,6 +108,18 @@ final class JavaScriptPlugin: PaneCordPlugin {
     nonisolated static let hookTimeLimit: TimeInterval = 0.5
     nonisolated static let displayTimeLimit: TimeInterval = 0.1
     static let scriptSizeLimit = 1_000_000
+    /// `manifest.json` larger than this is refused before it is parsed.
+    static let manifestSizeLimit = 256 * 1024
+    /// Footprint growth allowed during one hook call before the watchdog disables
+    /// the plugin. Display hooks get the same budget: they run per message drawn.
+    static let memoryBudget: UInt64 = 64 * 1024 * 1024
+    /// Wedged engines kept referenced so their threads finish against a live VM.
+    /// Older ones are dropped past this count; their queue blocks still retain them
+    /// until they unwind.
+    static let maxAbandonedEngines = 5
+    private var abandonedEngines: [JavaScriptEngine] = []
+    /// Wedged engines abandoned so far (teardown can only abandon a spinning thread).
+    var abandonedEngineCount: Int { abandonedEngines.count }
 
     private init(manifest: PluginManifest, commands: [PluginCommand], folder: URL, source: String, sourceURL: URL, host: PluginHost) {
         self.manifest = manifest; self.commands = commands; self.folder = folder
@@ -116,8 +130,12 @@ final class JavaScriptPlugin: PaneCordPlugin {
     /// Evaluating `main.js` (and creating its engine) happens in `ensureEngine()`, which
     /// only enabling the plugin reaches.
     static func load(folder: URL, host: PluginHost) throws -> JavaScriptPlugin {
+        if (try? folder.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true {
+            throw JavaScriptPluginError.missingManifest
+        }
         let manifestURL = folder.appendingPathComponent("manifest.json")
         guard let data = try? Data(contentsOf: manifestURL) else { throw JavaScriptPluginError.missingManifest }
+        guard data.count <= manifestSizeLimit else { throw JavaScriptPluginError.manifestTooLarge }
         let decoded: ScriptManifest
         do { decoded = try JSONDecoder().decode(ScriptManifest.self, from: data) }
         catch { throw JavaScriptPluginError.invalidManifest(String(describing: error)) }
@@ -146,7 +164,37 @@ final class JavaScriptPlugin: PaneCordPlugin {
         pushSettings()
     }
 
-    func stop() { clearDisplayCache() }
+    func stop() {
+        clearDisplayCache()
+        // Tear the engine down instead of leaving a wedged VM (and its spinning
+        // queue thread) attached to a disabled plugin. A wedged thread cannot be
+        // killed, so it is tracked as abandoned and never reused.
+        if let old = engine {
+            engine = nil
+            if old.isWedged { abandon(old) }
+        }
+    }
+
+    private func abandon(_ engine: JavaScriptEngine) {
+        abandonedEngines.append(engine)
+        if abandonedEngines.count > Self.maxAbandonedEngines {
+            abandonedEngines.removeFirst(abandonedEngines.count - Self.maxAbandonedEngines)
+        }
+    }
+
+    /// The memory watchdog: a hook that grows the process footprint past the budget
+    /// disables the plugin with the reason shown, and its engine is replaced.
+    private func checkMemoryGrowth(before: UInt64) {
+        let after = ProcessFootprint.currentBytes()
+        guard ProcessFootprint.exceedsBudget(before: before, after: after, budget: Self.memoryBudget) else { return }
+        if let old = engine {
+            engine = nil
+            abandon(old)
+        }
+        host?.reportFailure(pluginID: manifest.id,
+                            message: LocalizedString.string("plugins.error.memoryLimit"),
+                            fatal: true)
+    }
 
     func settingsDidChange() {
         clearDisplayCache()
@@ -160,7 +208,10 @@ final class JavaScriptPlugin: PaneCordPlugin {
     @discardableResult
     private func ensureEngine() -> Bool {
         if let engine, !engine.isWedged { return true }
-        engine = nil
+        if let old = engine {
+            engine = nil
+            abandon(old)
+        }
         let id = manifest.id
         do {
             engine = try JavaScriptEngine(source: source, sourceURL: sourceURL, timeLimit: Self.hookTimeLimit,
@@ -253,9 +304,11 @@ final class JavaScriptPlugin: PaneCordPlugin {
               let arguments = JavaScriptEngine.encode([message.content, ["channelId": String(message.channelID)]]) else { return false }
         displayInFlight.insert(key)
         Task { @MainActor [weak self] in
+            let before = ProcessFootprint.currentBytes()
             let result = await Task.detached(priority: .userInitiated) {
                 engine.invokeBlocking("renderContent", argumentsJSON: arguments, timeLimit: Self.displayTimeLimit)
             }.value
+            self?.checkMemoryGrowth(before: before)
             self?.landDisplayTransform(key: key, result: result)
         }
         return false
@@ -281,7 +334,9 @@ final class JavaScriptPlugin: PaneCordPlugin {
 
     private func run(_ hook: String, _ arguments: [Any]) async -> Reply? {
         guard let engine, let json = JavaScriptEngine.encode(arguments) else { return nil }
+        let before = ProcessFootprint.currentBytes()
         let result = await Task.detached { engine.invokeBlocking(hook, argumentsJSON: json, timeLimit: Self.hookTimeLimit) }.value
+        checkMemoryGrowth(before: before)
         switch result {
         case .success(let output):
             report(success: true)
@@ -305,6 +360,26 @@ final class JavaScriptPlugin: PaneCordPlugin {
                                                confirmTitle: confirm.confirmLabel ?? LocalizedString.string("plugins.alert.continue")))
         }
         return .proceed
+    }
+}
+
+/// The process resident footprint, for the plugin memory watchdog. JavaScriptCore
+/// exposes no public heap-size API, so growth of the whole process while one hook
+/// runs is the signal: a script allocating unboundedly shows up here within a call.
+enum ProcessFootprint {
+    static func currentBytes() -> UInt64 {
+        var info = mach_task_basic_info()
+        var count = mach_msg_type_number_t(MemoryLayout<mach_task_basic_info>.size / MemoryLayout<natural_t>.size)
+        let result = withUnsafeMutableBytes(of: &info) {
+            task_info(mach_task_self_, task_flavor_t(MACH_TASK_BASIC_INFO),
+                      $0.baseAddress!.assumingMemoryBound(to: integer_t.self), &count)
+        }
+        return result == KERN_SUCCESS ? UInt64(info.resident_size) : 0
+    }
+
+    /// True when the footprint grew by more than the budget between two readings.
+    static func exceedsBudget(before: UInt64, after: UInt64, budget: UInt64) -> Bool {
+        after > before && after - before > budget
     }
 }
 
