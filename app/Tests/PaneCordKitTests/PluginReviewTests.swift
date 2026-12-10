@@ -1,4 +1,5 @@
 import Foundation
+import JavaScriptCore
 import Testing
 @testable import PaneCordKit
 
@@ -47,6 +48,17 @@ struct PluginReviewTests {
         #expect(host.pluginLogDroppedCount == 10)
     }
 
+    @Test func scriptHeapIsReadPerVirtualMachine() throws {
+        let context = try #require(JSContext())
+        let before = try #require(ProcessFootprint.scriptHeapBytes(context))
+        context.evaluateScript("globalThis.keep = []; for (let i = 0; i < 300000; i++) keep.push({ i, s: 'x' + i });")
+        let after = try #require(ProcessFootprint.scriptHeapBytes(context))
+        #expect(after > before + 1_000_000)
+        // Another VM does not see this one's heap.
+        let other = try #require(JSContext())
+        #expect(try #require(ProcessFootprint.scriptHeapBytes(other)) < after)
+    }
+
     @Test func memoryWatchdogBudgetComparesFootprintGrowth() {
         let budget = JavaScriptPlugin.memoryBudget
         #expect(ProcessFootprint.exceedsBudget(before: 100, after: 100 + budget + 1, budget: budget))
@@ -55,13 +67,19 @@ struct PluginReviewTests {
         #expect(ProcessFootprint.currentBytes() > 0)
     }
 
-    @Test func reEnableCyclesAreCapped() {
+    @Test func reEnableAfterAutomaticDisablesIsCapped() {
         let plugin = RecordingPlugin(id: "cyclical")
         let host = PluginHost(defaults: makeDefaults(), directory: nil, builtIns: { [plugin] })
+        // Switching by hand never counts.
+        for _ in 0..<(PluginHost.maxEnableCycles + 2) {
+            host.setEnabled("cyclical", true)
+            host.setEnabled("cyclical", false)
+        }
         for _ in 0..<PluginHost.maxEnableCycles {
             host.setEnabled("cyclical", true)
             #expect(host.isEnabled("cyclical"))
-            host.setEnabled("cyclical", false)
+            host.reportFailure(pluginID: "cyclical", message: "boom", fatal: true)
+            #expect(!host.isEnabled("cyclical"))
         }
         host.setEnabled("cyclical", true)
         #expect(!host.isEnabled("cyclical"))

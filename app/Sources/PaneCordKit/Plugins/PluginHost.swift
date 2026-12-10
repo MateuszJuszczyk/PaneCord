@@ -119,8 +119,8 @@ public final class PluginHost {
     /// the unified log (and its message text is private besides the plugin id).
     static let logRateLimit = 60
     static let logWindowSeconds: TimeInterval = 60
-    /// Enable cycles after which a plugin that keeps being switched off (by failures,
-    /// the watchdog, or the user) is refused until the app relaunches.
+    /// Automatic disables (failures or the watchdog) after which re-enabling a plugin
+    /// is refused until the app relaunches. Switching a plugin off by hand never counts.
     static let maxEnableCycles = 5
 
     init(defaults: UserDefaults = .standard,
@@ -240,12 +240,10 @@ public final class PluginHost {
     public func setEnabled(_ id: String, _ enabled: Bool) {
         guard plugins[id] != nil, enabledIDs.contains(id) != enabled else { return }
         if enabled {
-            let cycles = (enableCycles[id] ?? 0) + 1
-            guard cycles <= Self.maxEnableCycles else {
+            guard (enableCycles[id] ?? 0) < Self.maxEnableCycles else {
                 setError(id, LocalizedString.string("plugins.error.tooManyReenables"))
                 return
             }
-            enableCycles[id] = cycles
         }
         store.setEnabled(id, enabled)
         if enabled {
@@ -324,6 +322,7 @@ public final class PluginHost {
         failures[pluginID] = count
         setError(pluginID, message)
         if fatal || count >= Self.failureLimit {
+            if enabledIDs.contains(pluginID) { enableCycles[pluginID, default: 0] += 1 }
             setEnabled(pluginID, false)
             setError(pluginID, LocalizedString.string("plugins.error.disabledAfterFailures", message))
         }

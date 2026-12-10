@@ -110,9 +110,9 @@ final class JavaScriptPlugin: PaneCordPlugin {
     static let scriptSizeLimit = 1_000_000
     /// `manifest.json` larger than this is refused before it is parsed.
     static let manifestSizeLimit = 256 * 1024
-    /// Footprint growth allowed during one hook call before the watchdog disables
-    /// the plugin. Display hooks get the same budget: they run per message drawn.
-    static let memoryBudget: UInt64 = 64 * 1024 * 1024
+    /// Heap size of a plugin's own VM past which the watchdog disables the plugin
+    /// after a hook call. Display hooks get the same budget: they run per message drawn.
+    static let memoryBudget: UInt64 = 128 * 1024 * 1024
     /// Wedged engines kept referenced so their threads finish against a live VM.
     /// Older ones are dropped past this count; their queue blocks still retain them
     /// until they unwind.
@@ -362,10 +362,28 @@ final class JavaScriptPlugin: PaneCordPlugin {
     }
 }
 
-/// The process resident footprint, for the plugin memory watchdog. JavaScriptCore
-/// exposes no public heap-size API, so growth of the whole process while one hook
-/// runs is the signal: a script allocating unboundedly shows up here within a call.
+/// Memory readings for the plugin watchdog. The primary signal is the heap of the
+/// plugin's own virtual machine, read through JavaScriptCore's memory statistics
+/// entry point (each plugin owns one VM, so other threads and plugins never count).
+/// When that entry point is missing, process growth during the call is the fallback,
+/// with a larger allowance because other threads also allocate in that window.
 enum ProcessFootprint {
+    private typealias MemoryStatistics = @convention(c) (JSContextRef) -> JSObjectRef?
+    private static let memoryStatistics: MemoryStatistics? = {
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "JSGetMemoryUsageStatistics") else { return nil }
+        return unsafeBitCast(symbol, to: MemoryStatistics.self)
+    }()
+
+    /// The heap size of the context's virtual machine, or nil when it can't be read.
+    static func scriptHeapBytes(_ context: JSContext) -> UInt64? {
+        guard let memoryStatistics, let object = memoryStatistics(context.jsGlobalContextRef) else { return nil }
+        let size = JSValue(jsValueRef: object, in: context).forProperty("heapSize").toDouble()
+        return size.isFinite && size >= 0 ? UInt64(size) : nil
+    }
+
+    /// Process growth allowed during one call when only the fallback is available.
+    static let fallbackGrowthFactor: UInt64 = 4
+
     static func currentBytes() -> UInt64 {
         var info = mach_task_basic_info()
         var count = mach_msg_type_number_t(MemoryLayout<mach_task_basic_info>.size / MemoryLayout<natural_t>.size)
@@ -395,9 +413,8 @@ final class JavaScriptEngine: @unchecked Sendable {
     /// call fails at once. The plugin replaces a wedged engine with a fresh VM on its
     /// next enable and abandons this one (see docs/plugins.md for the residual risk).
     private var wedged = false
-    /// Set inside the call, around the dispatcher invocation only, when the process
-    /// footprint grew past `memoryBudget` while the script ran. Measuring on the
-    /// engine queue keeps other threads' allocation out of the window.
+    /// Set inside the call when the VM's heap is past `memoryBudget` afterwards (or,
+    /// without heap statistics, when the process grew past the fallback allowance).
     private var memoryExceeded = false
     private let memoryBudget: UInt64
 
@@ -416,7 +433,7 @@ final class JavaScriptEngine: @unchecked Sendable {
         set { lock.withLock { settingsStorage = newValue } }
     }
 
-    init(source: String, sourceURL: URL, timeLimit: TimeInterval, memoryBudget: UInt64 = 64 * 1024 * 1024,
+    init(source: String, sourceURL: URL, timeLimit: TimeInterval, memoryBudget: UInt64 = 128 * 1024 * 1024,
          onSet: @escaping @Sendable (String, PluginValue) -> Void,
          onLog: @escaping @Sendable (String) -> Void) throws {
         self.timeLimit = timeLimit
@@ -514,9 +531,14 @@ final class JavaScriptEngine: @unchecked Sendable {
             let started = Date()
             let footprintBefore = ProcessFootprint.currentBytes()
             let value = dispatcher?.call(withArguments: [name, argumentsJSON])
-            if ProcessFootprint.exceedsBudget(before: footprintBefore, after: ProcessFootprint.currentBytes(), budget: memoryBudget) {
-                lock.withLock { memoryExceeded = true }
+            let exceeded: Bool
+            if let heap = ProcessFootprint.scriptHeapBytes(context) {
+                exceeded = heap > memoryBudget
+            } else {
+                exceeded = ProcessFootprint.exceedsBudget(before: footprintBefore, after: ProcessFootprint.currentBytes(),
+                                                          budget: memoryBudget * ProcessFootprint.fallbackGrowthFactor)
             }
+            if exceeded { lock.withLock { memoryExceeded = true } }
             if let exception = pendingException {
                 pendingException = nil
                 if Date().timeIntervalSince(started) >= timeLimit {
