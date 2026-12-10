@@ -3786,10 +3786,11 @@ public final class AppModel {
         let selection = selectionGeneration
         let policy = await service.channelVisibilities(guild: guild)
         let listing = await service.projectedChannels(guild: guild)
+        let manageable = await service.manageableChannels(guild: guild)
         guard channelReadGeneration == read, guildReadGenerations[guild] == guildRead else { return }
         visibilityByGuild[guild] = policy
         staleGuildProjections.remove(guild)
-        manageableByGuild[guild] = await service.manageableChannels(guild: guild)
+        manageableByGuild[guild] = manageable
         channelsByGuild[guild] = unfilteredChannelsByGuild[guild].map { service.visibleChannels($0, policy: policy) }
         for (id, thread) in threads where thread.guildID == guild && policy[id] == .denied { threads.removeValue(forKey: id) }
         guard let listing else {

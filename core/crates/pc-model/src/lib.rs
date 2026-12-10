@@ -955,7 +955,7 @@ pub struct SelectOption {
     pub default: bool,
 }
 /// Poll data carried by a message. Missing results are distinct from null and zero.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct PollMedia {
     #[serde(default)]
     pub text: Option<String>,
@@ -965,25 +965,35 @@ pub struct PollMedia {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PollAnswer {
     pub answer_id: u64,
+    #[serde(default)]
     pub poll_media: PollMedia,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PollAnswerCount {
     pub id: u64,
     pub count: u64,
+    #[serde(default)]
     pub me_voted: bool,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PollResults {
+    #[serde(default)]
     pub is_finalized: bool,
+    #[serde(default, deserialize_with = "lenient::vec")]
     pub answer_counts: Vec<PollAnswerCount>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Poll {
+    #[serde(default)]
     pub question: PollMedia,
+    #[serde(default, deserialize_with = "lenient::vec")]
     pub answers: Vec<PollAnswer>,
+    #[serde(default)]
     pub expiry: Option<String>,
+    #[serde(default)]
     pub allow_multiselect: bool,
+    /// Discord's only layout so far is `DEFAULT` (1).
+    #[serde(default = "default_poll_layout")]
     pub layout_type: u64,
     #[serde(
         default,
@@ -991,6 +1001,9 @@ pub struct Poll {
         skip_serializing_if = "Option::is_none"
     )]
     pub results: Option<Option<PollResults>>,
+}
+fn default_poll_layout() -> u64 {
+    1
 }
 impl Poll {
     pub fn merge_snapshot(&mut self, mut incoming: Self) {
@@ -1496,6 +1509,18 @@ mod tests {
             GatewayEvent::from_dispatch("NEW_EVENT", serde_json::Value::Null).unwrap(),
             GatewayEvent::Unknown { .. }
         ));
+    }
+    #[test]
+    fn sparse_poll_does_not_drop_message() {
+        let m: Message = serde_json::from_str(r#"{"id":"1","channel_id":"2","author":{"id":"3","username":"a"},"content":"","timestamp":"2024-01-01T00:00:00Z","poll":{"question":{"text":"Lunch?"},"answers":[{"answer_id":1},{"answer_id":2,"poll_media":{"text":"Pizza"}}],"expiry":null,"results":{"answer_counts":[{"id":2,"count":3}]}}}"#).unwrap();
+        let poll = m.poll.unwrap();
+        assert!(!poll.allow_multiselect);
+        assert_eq!(poll.layout_type, 1);
+        assert_eq!(poll.answers.len(), 2);
+        assert_eq!(poll.answers[1].poll_media.text.as_deref(), Some("Pizza"));
+        let results = poll.results.unwrap().unwrap();
+        assert!(!results.is_finalized);
+        assert!(!results.answer_counts[0].me_voted);
     }
     #[test]
     fn realistic_message() {

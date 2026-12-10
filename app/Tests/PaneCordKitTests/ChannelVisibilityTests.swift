@@ -37,6 +37,27 @@ private actor VisibilityService: DiscordClientService {
         return policy
     }
     func projectedChannels(guild: Snowflake) async -> ChannelNavigationListing? { listing }
+    private var holdManageable = false
+    private var manageableReply: CheckedContinuation<Set<Snowflake>, Never>?
+    private var manageableStarted: CheckedContinuation<Void, Never>?
+    func pauseManageable() { holdManageable = true }
+    func waitForManageableRead() async {
+        if manageableReply != nil { return }
+        await withCheckedContinuation { manageableStarted = $0 }
+    }
+    func finishManageable() {
+        manageableReply?.resume(returning: [])
+        manageableReply = nil
+    }
+    func manageableChannels(guild: Snowflake) async -> Set<Snowflake> {
+        guard holdManageable else { return [] }
+        holdManageable = false
+        return await withCheckedContinuation {
+            manageableReply = $0
+            manageableStarted?.resume()
+            manageableStarted = nil
+        }
+    }
     func channels(guild: Snowflake) async throws -> [Channel] { calls += 1; return [Self.one, Self.two] }
     func currentUser() async throws -> User { User(id: 1, username: "fixture", displayName: "Fixture", avatarHue: 0) }
     func guilds() async throws -> [GuildNode] { [.guild(Guild(id: 100, name: "Synthetic", iconHue: 0))] }
@@ -127,4 +148,21 @@ private actor VisibilityService: DiscordClientService {
     #expect(model.selectedChannelID == 102)
     await model.refreshProjectedChannels(guild: 100)
     #expect(model.selectedChannelID == nil)
+}
+
+@Test @MainActor func lateChannelRefreshCannotRestoreRemovedChannel() async {
+    let service = VisibilityService()
+    let model = AppModel(service: service, persistsAppearance: false)
+    await model.bootstrap()
+    await model.refreshProjectedChannels(guild: 100)
+    #expect(model.channelsByGuild[100]?.map(\.id) == [101, 102])
+    await service.pauseManageable()
+    let oldRead = Task { await model.refreshProjectedChannels(guild: 100) }
+    await service.waitForManageableRead()
+    await service.setListing(ChannelNavigationListing(received: true, channels: [VisibilityService.one], knownIDs: [101]))
+    await model.refreshProjectedChannels(guild: 100)
+    #expect(model.channelsByGuild[100]?.map(\.id) == [101])
+    await service.finishManageable()
+    await oldRead.value
+    #expect(model.channelsByGuild[100]?.map(\.id) == [101])
 }

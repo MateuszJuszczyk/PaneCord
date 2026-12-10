@@ -47,6 +47,15 @@ private actor RetentionService: DiscordClientService {
         #expect(timeline.messages.count == 254)
     }
 
+    @Test func duplicateIDsInShownRowsDoNotTrapLoads() async {
+        let timeline = ChannelTimeline(channelID: 1, service: RetentionService(), pageSize: 5)
+        timeline.seedCachedMessages([retainedMessage(9_990), retainedMessage(9_990)])
+        await timeline.loadInitial()
+        #expect(timeline.isLoaded)
+        await timeline.refreshLatest()
+        #expect(timeline.messages.contains { $0.id == 10_000 })
+    }
+
     @Test func liveBatchBoundsSentRowsAndPreservesDeliveryRows() {
         let timeline = ChannelTimeline(channelID: 1, service: RetentionService())
         timeline.apply((1...2_000).map { .upsert(retainedMessage(UInt64($0))) } + [
