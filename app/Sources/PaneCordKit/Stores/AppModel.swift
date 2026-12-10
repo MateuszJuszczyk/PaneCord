@@ -906,10 +906,19 @@ public final class AppModel {
         }
     }
 
-    public init(service: any DiscordClientService = MockDiscordClient(), persistsAppearance: Bool = true, persistsDrafts: Bool = true, typingLifetime: Duration = .seconds(9), localStateDefaults: UserDefaults? = nil) {
+    public convenience init(service: any DiscordClientService = MockDiscordClient(), persistsAppearance: Bool = true, persistsDrafts: Bool = true, typingLifetime: Duration = .seconds(9), localStateDefaults: UserDefaults? = nil) {
+        self.init(service: service, persistsAppearance: persistsAppearance, persistsDrafts: persistsDrafts,
+                  typingLifetime: typingLifetime, localStateDefaults: localStateDefaults, sharedVoice: nil)
+    }
+
+    /// The designated initializer behind the public one, with an optional shared voice
+    /// controller for a second main window (see `WindowModelRegistry`).
+    init(service: any DiscordClientService = MockDiscordClient(), persistsAppearance: Bool = true, persistsDrafts: Bool = true, typingLifetime: Duration = .seconds(9), localStateDefaults: UserDefaults? = nil, sharedVoice: VoiceController? = nil) {
         self.service = service
         self.gifFavorites = AccountGIFFavoriteStore(service: service as? any AccountGIFFavoritesService)
-        self.voice = VoiceController(service: service as? any VoiceClientService)
+        // A second main window for the same account shares the primary window's voice
+        // controller, so both windows show one call instead of joining it twice.
+        self.voice = sharedVoice ?? VoiceController(service: service as? any VoiceClientService)
         self.typingState = TypingStateStore(lifetime: typingLifetime)
         self.search = MessageSearchModel(service: service)
         self.customPresence = CustomPresence(defaults: persistsAppearance ? .standard : nil) { account, activity in

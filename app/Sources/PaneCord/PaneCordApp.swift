@@ -65,63 +65,17 @@ struct PaneCordApp: App {
     var body: some Scene {
         let menuShortcuts = shortcuts.menuShortcuts
         WindowGroup("PaneCord", id: MenuBarItem.mainWindow) {
-            Group {
-                if let model = activeModel {
-                    RootView(connectionStatus: session.connectionStatus ?? session.sessionWarning,
-                             onReconnect: mockModel == nil ? { session.reconnectNow() } : nil)
-                        .environment(model)
-                        .onAppear { model.applyAppearanceMode() }
-                        .transition(.opacity)
-                } else if let target = session.switchingTo {
-                    AccountSwitchingView(account: target, status: session.status).transition(.opacity)
-                } else if session.isRestoring {
-                    SessionRestoringView(status: session.status).transition(.opacity)
-                } else if session.signInMethod == .password {
-                    PasswordSignInView(
-                        prompt: session.mfaPrompt,
-                        status: session.status,
-                        error: session.error,
-                        isBusy: session.isBusy,
-                        smsRequested: session.smsRequested,
-                        onSubmit: { form in Task { await session.submitSignIn(form) } },
-                        onSubmitCode: { form in Task { await session.submitMfaCode(form) } },
-                        onRequestSms: { Task { await session.requestSmsCode() } },
-                        onUseQr: { session.signIn() },
-                        problem: session.signInProblem,
-                        onWebLogin: { session.presentWebLogin() }
-                    )
-                    .safeAreaInset(edge: .bottom) { SignInAccountsBar(session: session) }
-                    .transition(.opacity)
-                } else {
-                    LoginView(qrCode: session.qrCode, status: session.status, error: session.error, isBusy: session.isBusy,
-                              approvalUsername: session.approvalUsername, onRetry: {
-                        if session.approvalUsername != nil {
-                            session.signIn()
-                        } else {
-                            session.retry()
-                        }
-                    }, onUsePassword: {
-                        session.usePasswordSignIn()
-                    }, onWebLogin: { session.presentWebLogin() })
-                    .safeAreaInset(edge: .bottom) { SignInAccountsBar(session: session) }
-                    .transition(.opacity)
-                }
-            }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: SessionSurface(model: activeModel != nil, switching: session.switchingTo?.id, restoring: session.isRestoring, password: session.signInMethod == .password))
-            .environment(\.accountSession, mockModel == nil ? session : nil)
-            .captchaSheet()
-            .webLoginSheet(session)
-            .updateSheet()
-            .task { if mockModel == nil { session.restore() } }
-            .onOpenURL { url in
-                guard let link = DeepLink.parse(url) else { return }
-                Task { await activeModel?.open(link: link) }
-            }
-            .id(localization.language)
+            MainWindowRoot(session: session, mockModel: mockModel, language: localization.language)
         }
         .defaultSize(width: 1320, height: 820)
         .windowToolbarStyle(.unified)
         .commands {
+            CommandGroup(after: .newItem) {
+                Button(LocalizedString.string("app.menu.newWindow")) {
+                    openWindow(id: MenuBarItem.mainWindow)
+                }
+                .keyboardShortcut("n", modifiers: .command)
+            }
             CommandGroup(after: .appInfo) {
                 Button(LocalizedString.string("updates.menu")) {
                     // The result is a sheet on the main window, which may be closed.
@@ -222,6 +176,90 @@ struct PaneCordApp: App {
                 .environment(\.accountSession, mockModel == nil ? session : nil)
                 .id(localization.language)
         }
+    }
+}
+
+/// One main window's content. The first window shows the session's own model; a later
+/// window (File → New Window) shows a secondary model over the same signed-in service,
+/// so the two windows keep independent selections for the one account. A second
+/// *account* in a second window would need a per-window session (its own gateway
+/// connection and core client), which the architecture does not have yet.
+private struct MainWindowRoot: View {
+    let session: AppSession
+    let mockModel: AppModel?
+    let language: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var windowID = UUID()
+    @State private var windowModel: AppModel?
+
+    private var primaryModel: AppModel? { mockModel ?? session.model }
+
+    var body: some View {
+        Group {
+            if primaryModel != nil {
+                if let windowModel {
+                    RootView(connectionStatus: session.connectionStatus ?? session.sessionWarning,
+                             onReconnect: mockModel == nil ? { session.reconnectNow() } : nil)
+                        .environment(windowModel)
+                        .onAppear { windowModel.applyAppearanceMode() }
+                        .transition(.opacity)
+                }
+            } else if let target = session.switchingTo {
+                AccountSwitchingView(account: target, status: session.status).transition(.opacity)
+            } else if session.isRestoring {
+                SessionRestoringView(status: session.status).transition(.opacity)
+            } else if session.signInMethod == .password {
+                PasswordSignInView(
+                    prompt: session.mfaPrompt,
+                    status: session.status,
+                    error: session.error,
+                    isBusy: session.isBusy,
+                    smsRequested: session.smsRequested,
+                    onSubmit: { form in Task { await session.submitSignIn(form) } },
+                    onSubmitCode: { form in Task { await session.submitMfaCode(form) } },
+                    onRequestSms: { Task { await session.requestSmsCode() } },
+                    onUseQr: { session.signIn() },
+                    problem: session.signInProblem,
+                    onWebLogin: { session.presentWebLogin() }
+                )
+                .safeAreaInset(edge: .bottom) { SignInAccountsBar(session: session) }
+                .transition(.opacity)
+            } else {
+                LoginView(qrCode: session.qrCode, status: session.status, error: session.error, isBusy: session.isBusy,
+                          approvalUsername: session.approvalUsername, onRetry: {
+                    if session.approvalUsername != nil {
+                        session.signIn()
+                    } else {
+                        session.retry()
+                    }
+                }, onUsePassword: {
+                    session.usePasswordSignIn()
+                }, onWebLogin: { session.presentWebLogin() })
+                .safeAreaInset(edge: .bottom) { SignInAccountsBar(session: session) }
+                .transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: SessionSurface(model: primaryModel != nil, switching: session.switchingTo?.id, restoring: session.isRestoring, password: session.signInMethod == .password))
+        .environment(\.accountSession, mockModel == nil ? session : nil)
+        .captchaSheet()
+        .webLoginSheet(session)
+        .updateSheet()
+        .task { if mockModel == nil { session.restore() } }
+        .task(id: primaryModel.map(ObjectIdentifier.init)) { resolveModel() }
+        .onOpenURL { url in
+            guard let link = DeepLink.parse(url) else { return }
+            Task { await windowModel?.open(link: link) }
+        }
+        .onDisappear { WindowModelRegistry.shared.release(windowID) }
+        .id(language)
+    }
+
+    private func resolveModel() {
+        guard let primaryModel else {
+            windowModel = nil
+            return
+        }
+        windowModel = WindowModelRegistry.shared.model(for: windowID, primary: primaryModel)
     }
 }
 
