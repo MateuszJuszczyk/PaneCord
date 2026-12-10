@@ -1,4 +1,5 @@
 //! One bounded REST worker refreshes authoritative poll results after vote invalidation.
+use pc_model::locks::LockRecover;
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -19,15 +20,15 @@ impl PollRefresher {
         let task = crate::rt().spawn(async move {
             while let Some((channel, message, incarnation)) = input.recv().await {
                 let ticket = {
-                    let open = open.lock().unwrap();
+                    let open = open.lock_recover();
                     if open.get(&channel) != Some(&incarnation) {
                         continue;
                     }
-                    cache.lock().unwrap().begin_snapshot(channel)
+                    cache.lock_recover().begin_snapshot(channel)
                 };
                 match rest.messages_around(channel, message, 1).await {
                     Ok(page) => {
-                        let open = open.lock().unwrap();
+                        let open = open.lock_recover();
                         if open.get(&channel) != Some(&incarnation) {
                             continue;
                         }
@@ -35,7 +36,7 @@ impl PollRefresher {
                             .into_iter()
                             .filter(|m| m.channel_id.0 == channel && m.id.0 == message)
                             .collect();
-                        let merged = cache.lock().unwrap().merge_snapshot(ticket, page, true);
+                        let merged = cache.lock_recover().merge_snapshot(ticket, page, true);
                         if !merged.is_empty() {
                             changes.push(pc_store::Change::Messages {
                                 channel,
@@ -104,7 +105,7 @@ mod tests {
                 "test".into(),
             ));
             let cache = Arc::new(Mutex::new(pc_store::MessageCache::default()));
-            cache.lock().unwrap().insert(message(4));
+            cache.lock_recover().insert(message(4));
             let open = Arc::new(Mutex::new(HashMap::from([(1, 7)])));
             let hub = Arc::new(pc_store::ChangeHub::default());
             let worker = PollRefresher::new(rest, cache.clone(), open.clone(), hub.clone());
@@ -124,8 +125,7 @@ mod tests {
         }
         fn cached_results(&self) -> Option<Option<pc_model::PollResults>> {
             self.cache
-                .lock()
-                .unwrap()
+                .lock_recover()
                 .get(1, 10)
                 .unwrap()
                 .poll
@@ -201,7 +201,7 @@ mod tests {
             json!({"channel_id":"1","message_id":"10","user_id":"5","answer_id":7}),
         )
         .unwrap();
-        f.cache.lock().unwrap().apply(vote, Some(5));
+        f.cache.lock_recover().apply(vote, Some(5));
         reply.send(response(4)).unwrap();
         let updated = upsert(next_change(&f.hub).await);
         assert_eq!(updated.poll.unwrap().results, Some(None));
@@ -214,11 +214,11 @@ mod tests {
         f.worker.request(1, 10, 7);
         let (_, reply) = f.next_request().await;
         {
-            let mut open = f.open.lock().unwrap();
+            let mut open = f.open.lock_recover();
             open.remove(&1);
-            f.cache.lock().unwrap().forget_channel(1);
+            f.cache.lock_recover().forget_channel(1);
             open.insert(1, 8);
-            f.cache.lock().unwrap().insert(message(22));
+            f.cache.lock_recover().insert(message(22));
         }
         reply.send(response(4)).unwrap();
         f.worker.request(1, 10, 8);

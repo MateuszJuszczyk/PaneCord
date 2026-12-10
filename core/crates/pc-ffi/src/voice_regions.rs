@@ -1,4 +1,5 @@
 use crate::*;
+use pc_model::locks::LockRecover;
 
 /// One voice region. `id` is the token Discord puts in `rtc_region`; `name` is the label the
 /// client shows.
@@ -72,8 +73,8 @@ impl PaneClient {
             .await
             .map_err(|_| CoreError::Cancelled)??;
         let guild = updated.guild_id.map(|id| id.0);
-        let _barrier = self.projection_barrier.lock().unwrap();
-        let lifecycle = self.lifecycle.lock().unwrap();
+        let _barrier = self.projection_barrier.lock_recover();
+        let lifecycle = self.lifecycle.lock_recover();
         if lifecycle.closed || self.navigation.snapshot().epoch != epoch {
             return Err(CoreError::Cancelled);
         }
@@ -116,7 +117,7 @@ mod tests {
             http,
             ws,
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -142,7 +143,7 @@ mod tests {
                     {"id": "rotating", "name": "Rotating", "deprecated": true}
                 ])
             };
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status: 200,
                 headers: vec![],
@@ -179,7 +180,7 @@ mod tests {
             ]
         );
         assert_eq!(client.guild_voice_regions(5).await.unwrap().len(), 2);
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(requests[0].url, "https://discord.com/api/v9/voice/regions");
         assert_eq!(
             requests[1].url,
@@ -198,7 +199,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(channel.id, 5);
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(requests[0].method, "PATCH");
         assert_eq!(requests[0].url, "https://discord.com/api/v9/channels/5");
     }
@@ -215,6 +216,6 @@ mod tests {
                 .await
                 .is_err()
         );
-        assert!(http.requests.lock().unwrap().is_empty());
+        assert!(http.requests.lock_recover().is_empty());
     }
 }

@@ -3,6 +3,7 @@
 //! The cache is deliberately small and best-effort: callers may ignore write errors.
 //! It never stores credentials. Snapshots are opaque JSON strings produced by the
 //! bridge; messages are individual `pc_model::Message` payloads.
+use pc_model::locks::LockRecover;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{
     path::{Path, PathBuf},
@@ -61,18 +62,14 @@ impl CacheStore {
     }
 
     pub fn schema_version(&self) -> i64 {
-        self.conn
-            .lock()
+        let conn = self.conn.lock_recover();
+        conn.query_row("PRAGMA user_version", [], |row| row.get(0))
             .ok()
-            .and_then(|conn| {
-                conn.query_row("PRAGMA user_version", [], |row| row.get(0))
-                    .ok()
-            })
             .unwrap_or(0)
     }
 
     pub fn get_snapshot(&self, key: &str) -> Option<String> {
-        let conn = self.conn.lock().ok()?;
+        let conn = self.conn.lock_recover();
         conn.query_row(
             "SELECT value FROM snapshots WHERE key = ?1",
             params![key],
@@ -87,7 +84,7 @@ impl CacheStore {
         if value.len() > MAX_SNAPSHOT_BYTES {
             return Err(Error::SnapshotTooLarge);
         }
-        let conn = self.conn.lock().map_err(|_| Error::SnapshotTooLarge)?;
+        let conn = self.conn.lock_recover();
         conn.execute(
             "INSERT INTO snapshots(key, value, updated_at) VALUES(?1, ?2, ?3)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
@@ -97,7 +94,7 @@ impl CacheStore {
     }
 
     pub fn account_hash(&self) -> Option<String> {
-        let conn = self.conn.lock().ok()?;
+        let conn = self.conn.lock_recover();
         conn.query_row(
             "SELECT value FROM meta WHERE key = 'account_hash'",
             [],
@@ -109,7 +106,7 @@ impl CacheStore {
     }
 
     pub fn set_account_hash(&self, hash: &str) -> Result<(), Error> {
-        let conn = self.conn.lock().map_err(|_| Error::SnapshotTooLarge)?;
+        let conn = self.conn.lock_recover();
         conn.execute(
             "INSERT INTO meta(key, value) VALUES('account_hash', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -145,7 +142,7 @@ impl CacheStore {
         upserts: &[(u64, &str)],
         removes: &[u64],
     ) -> Result<(), Error> {
-        let mut conn = self.conn.lock().map_err(|_| Error::SnapshotTooLarge)?;
+        let mut conn = self.conn.lock_recover();
         let tx = conn.transaction()?;
         let mut wrote = false;
         {
@@ -191,9 +188,7 @@ impl CacheStore {
         if limit == 0 {
             return Vec::new();
         }
-        let Ok(conn) = self.conn.lock() else {
-            return Vec::new();
-        };
+        let conn = self.conn.lock_recover();
         let limit = limit.min(MAX_MESSAGES_PER_CHANNEL) as i64;
         let Ok(mut statement) = conn.prepare(
             "SELECT message_id, payload FROM (
@@ -214,7 +209,7 @@ impl CacheStore {
     /// Drops cached history and snapshots, keeps which account they belong to, and gives
     /// the space back to the file system.
     pub fn clear_content(&self) -> Result<(), Error> {
-        let conn = self.conn.lock().map_err(|_| Error::SnapshotTooLarge)?;
+        let conn = self.conn.lock_recover();
         conn.execute_batch(
             "DELETE FROM messages; DELETE FROM channels; DELETE FROM snapshots;
              VACUUM; PRAGMA wal_checkpoint(TRUNCATE);",
@@ -223,7 +218,7 @@ impl CacheStore {
     }
 
     pub fn clear(&self) -> Result<(), Error> {
-        let conn = self.conn.lock().map_err(|_| Error::SnapshotTooLarge)?;
+        let conn = self.conn.lock_recover();
         conn.execute_batch(
             "DELETE FROM messages; DELETE FROM channels; DELETE FROM snapshots; DELETE FROM meta;",
         )?;
@@ -384,7 +379,7 @@ mod tests {
         for channel in 2..(MAX_CHANNELS as u64 + 5) {
             cache.upsert_message(channel, 1, r#"{"id":"1"}"#).unwrap();
         }
-        let conn = cache.conn.lock().unwrap();
+        let conn = cache.conn.lock_recover();
         let channels: i64 = conn
             .query_row("SELECT COUNT(*) FROM channels", [], |row| row.get(0))
             .unwrap();
@@ -466,7 +461,7 @@ mod tests {
         let cache = CacheStore::open(dir.to_str().unwrap()).unwrap();
         assert_eq!(cache.schema_version(), SCHEMA_VERSION);
         assert_eq!(cache.get_snapshot("account"), None);
-        let conn = cache.conn.lock().unwrap();
+        let conn = cache.conn.lock_recover();
         let legacy: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='legacy'",

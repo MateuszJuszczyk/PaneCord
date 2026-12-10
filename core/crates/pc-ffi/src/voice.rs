@@ -1,3 +1,4 @@
+use pc_model::locks::LockRecover;
 mod screen;
 use crate::{CoreError, PaneClient, rt};
 use pc_voice::runtime::{ConnectionInfo, ReceivedUserPcm, Status, VoiceRuntime};
@@ -233,17 +234,17 @@ impl VoiceCoordinator {
         s.error = None;
     }
     pub(crate) fn reset(&self) {
-        Self::clear(&mut self.state.lock().unwrap());
+        Self::clear(&mut self.state.lock_recover());
     }
     fn reset_if_generation(&self, generation: u64) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock_recover();
         if state.generation == generation {
             Self::clear(&mut state);
         }
     }
     #[cfg(test)]
     fn join(self: &Arc<Self>, guild: Option<u64>, channel: u64, user: u64) {
-        self.join_locked(&mut self.state.lock().unwrap(), guild, channel, user);
+        self.join_locked(&mut self.state.lock_recover(), guild, channel, user);
     }
     fn join_locked(self: &Arc<Self>, s: &mut State, guild: Option<u64>, channel: u64, user: u64) {
         Self::clear(s);
@@ -253,7 +254,7 @@ impl VoiceCoordinator {
         s.task = Some(rt().spawn(async move {
             tokio::time::sleep(std::time::Duration::from_secs(20)).await;
             if let Some(owner) = owner.upgrade() {
-                let mut s = owner.state.lock().unwrap();
+                let mut s = owner.state.lock_recover();
                 if s.generation == generation && s.runtime.is_none() {
                     s.connecting = false;
                     s.session = None;
@@ -267,7 +268,7 @@ impl VoiceCoordinator {
         self.dispatch_inner(kind, d, true);
     }
     fn dispatch_inner(self: &Arc<Self>, kind: &str, d: &serde_json::Value, connect: bool) {
-        let mut s = self.state.lock().unwrap();
+        let mut s = self.state.lock_recover();
         let Some((guild, channel, user)) = s.target else {
             return;
         };
@@ -384,7 +385,7 @@ impl VoiceCoordinator {
                 let Some(owner) = coordinator.upgrade() else {
                     return;
                 };
-                let mut s = owner.state.lock().unwrap();
+                let mut s = owner.state.lock_recover();
                 if s.generation != generation {
                     return;
                 }
@@ -409,7 +410,7 @@ impl VoiceCoordinator {
             let Some(owner) = coordinator.upgrade() else {
                 return;
             };
-            let mut s = owner.state.lock().unwrap();
+            let mut s = owner.state.lock_recover();
             if s.generation == generation {
                 owner.stop_screen_locked(&mut s, true, None);
                 owner.stop_screen_locked(&mut s, false, None);
@@ -417,7 +418,7 @@ impl VoiceCoordinator {
         }));
     }
     pub(super) fn microphone_states(&self, guild: u64, channel: u64) -> HashMap<u64, bool> {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock_recover();
         if let Some((active_guild, active_channel, _)) = state.target
             && active_guild.unwrap_or(0) == guild
             && active_channel == channel
@@ -428,7 +429,7 @@ impl VoiceCoordinator {
         HashMap::new()
     }
     fn snapshot(&self) -> VoiceSnapshot {
-        let s = self.state.lock().unwrap();
+        let s = self.state.lock_recover();
         VoiceSnapshot {
             generation: s.generation,
             guild: s.target.and_then(|t| t.0),
@@ -539,7 +540,7 @@ fn validate_channel(
 #[uniffi::export(async_runtime = "tokio")]
 impl PaneClient {
     pub fn join_voice(&self, guild: u64, channel: u64) -> Result<(), CoreError> {
-        let lifecycle = self.lifecycle.lock().unwrap();
+        let lifecycle = self.lifecycle.lock_recover();
         let session = lifecycle
             .session
             .as_ref()
@@ -560,7 +561,7 @@ impl PaneClient {
             .voice_commands
             .try_reserve()
             .map_err(|_| invalid("Voice command queue unavailable"))?;
-        let mut state = self.voice.state.lock().unwrap();
+        let mut state = self.voice.state.lock_recover();
         let mut batch: Vec<_> = state.screen.stops().collect();
         // A call is active when it names a channel; a direct-message call has no guild.
         if let Some((old_guild, _, _)) =
@@ -582,8 +583,8 @@ impl PaneClient {
     }
     pub async fn leave_voice(&self) -> Result<(), CoreError> {
         let (sender, generation) = {
-            let lifecycle = self.lifecycle.lock().unwrap();
-            let mut state = self.voice.state.lock().unwrap();
+            let lifecycle = self.lifecycle.lock_recover();
+            let mut state = self.voice.state.lock_recover();
             self.voice.stop_screen_locked(&mut state, true, None);
             self.voice.stop_screen_locked(&mut state, false, None);
             (
@@ -596,8 +597,8 @@ impl PaneClient {
             return Ok(());
         };
         let permit = sender.reserve().await;
-        let lifecycle = self.lifecycle.lock().unwrap();
-        let mut state = self.voice.state.lock().unwrap();
+        let lifecycle = self.lifecycle.lock_recover();
+        let mut state = self.voice.state.lock_recover();
         // A join may have replaced this call while queue capacity was awaited.
         if state.generation != generation {
             return Ok(());
@@ -620,15 +621,15 @@ impl PaneClient {
     /// VideoToolbox). Legs connected afterwards offer receive-only H.265 in
     /// SelectProtocol; the current leg, if any, is unaffected.
     pub fn set_voice_hevc_receive(&self, enabled: bool) {
-        self.voice.state.lock().unwrap().hevc_receive = enabled;
+        self.voice.state.lock_recover().hevc_receive = enabled;
     }
     pub fn set_voice_controls(&self, muted: bool, deafened: bool) -> Result<(), CoreError> {
-        let lifecycle = self.lifecycle.lock().unwrap();
+        let lifecycle = self.lifecycle.lock_recover();
         let session = lifecycle
             .session
             .as_ref()
             .ok_or_else(|| invalid("Gateway is not running"))?;
-        let mut s = self.voice.state.lock().unwrap();
+        let mut s = self.voice.state.lock_recover();
         if let Some((guild, channel, _)) = s.target {
             session
                 .voice_commands
@@ -665,12 +666,12 @@ impl PaneClient {
     /// voice state update as the mute flags, so it is sent only while a call is
     /// active and is carried forward by every later mute change.
     pub fn set_self_stream(&self, self_stream: bool) -> Result<(), CoreError> {
-        let lifecycle = self.lifecycle.lock().unwrap();
+        let lifecycle = self.lifecycle.lock_recover();
         let session = lifecycle
             .session
             .as_ref()
             .ok_or_else(|| invalid("Gateway is not running"))?;
-        let mut s = self.voice.state.lock().unwrap();
+        let mut s = self.voice.state.lock_recover();
         if let Some((guild, channel, _)) = s.target {
             session
                 .voice_commands
@@ -694,7 +695,7 @@ impl PaneClient {
         generation: u64,
         watch_user: Option<u64>,
     ) -> Result<(), CoreError> {
-        let lifecycle = self.lifecycle.lock().unwrap();
+        let lifecycle = self.lifecycle.lock_recover();
         let session = lifecycle
             .session
             .as_ref()
@@ -719,12 +720,12 @@ impl PaneClient {
         let validated = quality
             .validated()
             .ok_or_else(|| invalid("Unsupported screen share quality"))?;
-        self.voice.state.lock().unwrap().screen.quality = Some(validated);
+        self.voice.state.lock_recover().screen.quality = Some(validated);
         Ok(())
     }
 
     pub fn stop_voice_screen(&self, generation: u64, watching: bool) -> Result<(), CoreError> {
-        let mut s = self.voice.state.lock().unwrap();
+        let mut s = self.voice.state.lock_recover();
         if generation != s.generation {
             return Ok(());
         }
@@ -737,7 +738,7 @@ impl PaneClient {
         generation: u64,
         frame: Vec<u8>,
     ) -> Result<u32, CoreError> {
-        let mut s = self.voice.state.lock().unwrap();
+        let mut s = self.voice.state.lock_recover();
         if generation != s.generation || s.error.is_some() {
             return Err(invalid("Voice session is inactive"));
         }
@@ -748,7 +749,7 @@ impl PaneClient {
     }
 
     pub fn receive_voice_screen_frames(&self, generation: u64) -> Vec<VoiceVideoFrame> {
-        let mut s = self.voice.state.lock().unwrap();
+        let mut s = self.voice.state.lock_recover();
         if generation != s.generation || !s.voice_ready() {
             return Vec::new();
         }
@@ -809,7 +810,7 @@ impl PaneClient {
         if samples.len() != 1920 {
             return Err(invalid("Expected 1920 interleaved PCM samples"));
         }
-        let s = self.voice.state.lock().unwrap();
+        let s = self.voice.state.lock_recover();
         if generation != s.generation || s.muted || s.deafened {
             return Err(invalid("Voice session is inactive or muted"));
         }
@@ -821,8 +822,8 @@ impl PaneClient {
     }
     /// Announce the camera on the voice WebSocket, scoped to this call generation.
     pub fn set_voice_camera(&self, generation: u64, enabled: bool) -> Result<(), CoreError> {
-        let lifecycle = self.lifecycle.lock().unwrap();
-        let mut s = self.voice.state.lock().unwrap();
+        let lifecycle = self.lifecycle.lock_recover();
+        let mut s = self.voice.state.lock_recover();
         let target = s
             .target
             .filter(|_| generation == s.generation && s.error.is_none());
@@ -873,7 +874,7 @@ impl PaneClient {
         #[cfg(test)]
         let transport;
         {
-            let mut s = self.voice.state.lock().unwrap();
+            let mut s = self.voice.state.lock_recover();
             if generation != s.generation || s.target.is_none() || s.error.is_some() {
                 return Err(invalid("Voice session is inactive"));
             }
@@ -907,7 +908,7 @@ impl PaneClient {
     pub async fn receive_voice_pcm(&self, generation: u64) -> Option<VoicePcmFrame> {
         loop {
             {
-                let mut s = self.voice.state.lock().unwrap();
+                let mut s = self.voice.state.lock_recover();
                 if generation != s.generation || s.target.is_none() || s.error.is_some() {
                     return None;
                 }
@@ -938,7 +939,7 @@ impl PaneClient {
     pub async fn receive_voice_pcm_per_user(&self, generation: u64) -> Vec<VoiceUserPcmFrame> {
         loop {
             {
-                let mut s = self.voice.state.lock().unwrap();
+                let mut s = self.voice.state.lock_recover();
                 if generation != s.generation || s.target.is_none() || s.error.is_some() {
                     return Vec::new();
                 }
@@ -967,7 +968,7 @@ impl PaneClient {
     }
     /// Drain DAVE-authenticated camera frames for the active call.
     pub fn receive_voice_video_frames(&self, generation: u64) -> Vec<VoiceVideoFrame> {
-        let mut s = self.voice.state.lock().unwrap();
+        let mut s = self.voice.state.lock_recover();
         if generation != s.generation || s.target.is_none() || s.error.is_some() {
             return Vec::new();
         }
@@ -1054,7 +1055,7 @@ mod tests {
             .store(true, std::sync::atomic::Ordering::Release);
         let (voice_commands, commands) = tokio::sync::mpsc::channel(16);
         let (stop, _stop_rx) = tokio::sync::watch::channel(false);
-        client.lifecycle.lock().unwrap().session = Some(crate::SessionTask {
+        client.lifecycle.lock_recover().session = Some(crate::SessionTask {
             stop,
             task: rt().spawn(async {}),
             voice_commands,
@@ -1069,14 +1070,14 @@ mod tests {
     fn hevc_capability_survives_joining_a_call() {
         rt().block_on(async {
             let (client, _commands) = client_with_session();
-            assert!(!client.voice.state.lock().unwrap().hevc_receive);
+            assert!(!client.voice.state.lock_recover().hevc_receive);
             client.set_voice_hevc_receive(true);
             client.join_voice(1, 2).unwrap();
-            assert!(client.voice.state.lock().unwrap().hevc_receive);
+            assert!(client.voice.state.lock_recover().hevc_receive);
             client.voice.reset();
-            assert!(client.voice.state.lock().unwrap().hevc_receive);
+            assert!(client.voice.state.lock_recover().hevc_receive);
             client.set_voice_hevc_receive(false);
-            assert!(!client.voice.state.lock().unwrap().hevc_receive);
+            assert!(!client.voice.state.lock_recover().hevc_receive);
         });
     }
     #[test]
@@ -1149,13 +1150,13 @@ mod tests {
             &json!({"guild_id":"1","channel_id":"2","user_id":"3","session_id":"wrong"}),
             false,
         );
-        assert!(c.state.lock().unwrap().session.is_none());
+        assert!(c.state.lock_recover().session.is_none());
         c.dispatch_inner(
             "VOICE_STATE_UPDATE",
             &json!({"guild_id":null,"channel_id":"2","user_id":"3","session_id":"session"}),
             false,
         );
-        assert!(c.state.lock().unwrap().session.is_some());
+        assert!(c.state.lock_recover().session.is_some());
         for channel in [json!("44"), json!(null)] {
             c.dispatch_inner(
                 "VOICE_SERVER_UPDATE",
@@ -1164,14 +1165,14 @@ mod tests {
                 }),
                 false,
             );
-            assert!(c.state.lock().unwrap().server.is_none());
+            assert!(c.state.lock_recover().server.is_none());
         }
         c.dispatch_inner(
             "VOICE_SERVER_UPDATE",
             &json!({"guild_id":null,"channel_id":"2","endpoint":"invalid.example","token":"secret"}),
             false,
         );
-        assert!(c.state.lock().unwrap().connecting);
+        assert!(c.state.lock_recover().connecting);
         c.dispatch_inner(
             "VOICE_STATE_UPDATE",
             &json!({"guild_id":null,"channel_id":null,"user_id":"3"}),
@@ -1220,7 +1221,7 @@ mod tests {
             false,
         );
         assert_eq!(c.snapshot().region, None);
-        assert!(!c.state.lock().unwrap().connecting);
+        assert!(!c.state.lock_recover().connecting);
         c.reset();
     }
     #[test]
@@ -1232,25 +1233,25 @@ mod tests {
             &json!({"guild_id":null,"channel_id":"2","user_id":"3","session_id":"wrong"}),
             false,
         );
-        assert!(c.state.lock().unwrap().session.is_none());
+        assert!(c.state.lock_recover().session.is_none());
         c.dispatch_inner(
             "VOICE_STATE_UPDATE",
             &json!({"guild_id":"1","channel_id":"2","user_id":"3","session_id":"session"}),
             false,
         );
-        assert!(c.state.lock().unwrap().session.is_some());
+        assert!(c.state.lock_recover().session.is_some());
         c.dispatch_inner(
             "VOICE_SERVER_UPDATE",
             &json!({"guild_id":null,"channel_id":"2","endpoint":"invalid.example","token":"secret"}),
             false,
         );
-        assert!(!c.state.lock().unwrap().connecting);
+        assert!(!c.state.lock_recover().connecting);
         c.dispatch_inner(
             "VOICE_SERVER_UPDATE",
             &json!({"guild_id":"1","endpoint":"invalid.example","token":"secret"}),
             false,
         );
-        assert!(c.state.lock().unwrap().connecting);
+        assert!(c.state.lock_recover().connecting);
         c.reset();
     }
     #[test]
@@ -1272,8 +1273,8 @@ mod tests {
                 &json!({"guild_id":"9","endpoint":"bad","token":"bad"}),
                 false,
             );
-            assert!(c.state.lock().unwrap().session.is_none());
-            assert!(c.state.lock().unwrap().server.is_none());
+            assert!(c.state.lock_recover().session.is_none());
+            assert!(c.state.lock_recover().server.is_none());
             let events = if reverse {
                 [
                     ("VOICE_SERVER_UPDATE", &server),
@@ -1286,9 +1287,9 @@ mod tests {
                 ]
             };
             c.dispatch_inner(events[0].0, events[0].1, false);
-            assert!(!c.state.lock().unwrap().connecting);
+            assert!(!c.state.lock_recover().connecting);
             c.dispatch_inner(events[1].0, events[1].1, false);
-            assert!(c.state.lock().unwrap().connecting);
+            assert!(c.state.lock_recover().connecting);
             c.reset();
             c.dispatch_inner("VOICE_STATE_UPDATE", &state, false);
             c.dispatch_inner("VOICE_SERVER_UPDATE", &server, false);
@@ -1402,7 +1403,7 @@ mod tests {
             &json!({"guild_id":"1","endpoint":"example","token":"old"}),
             false,
         );
-        assert!(c.state.lock().unwrap().server.is_none());
+        assert!(c.state.lock_recover().server.is_none());
     }
     #[test]
     fn stale_own_leave_before_new_state_does_not_cancel_join() {
@@ -1444,7 +1445,7 @@ mod tests {
             &json!({"guild_id":"1","channel_id":"2","user_id":"30","ssrc":77,"speaking":1}),
             false,
         );
-        assert_eq!(c.state.lock().unwrap().users.get(&77), Some(&30));
+        assert_eq!(c.state.lock_recover().users.get(&77), Some(&30));
         // Malformed or foreign payloads leave the mapping untouched.
         for payload in [
             json!({"user_id":"30","ssrc":0}),
@@ -1457,13 +1458,13 @@ mod tests {
         ] {
             c.dispatch_inner("SPEAKING", &payload, false);
         }
-        assert_eq!(c.state.lock().unwrap().users.len(), 1);
+        assert_eq!(c.state.lock_recover().users.len(), 1);
         c.dispatch_inner(
             "VOICE_STATE_UPDATE",
             &json!({"guild_id":"1","channel_id":null,"user_id":"30"}),
             false,
         );
-        assert!(c.state.lock().unwrap().users.is_empty());
+        assert!(c.state.lock_recover().users.is_empty());
         c.reset();
     }
     #[test]
@@ -1501,7 +1502,7 @@ mod tests {
                     .await
                     .is_empty()
             );
-            client.voice.state.lock().unwrap().deafened = true;
+            client.voice.state.lock_recover().deafened = true;
             let receiving = client.receive_voice_pcm_per_user(generation);
             tokio::pin!(receiving);
             assert!(
@@ -1540,7 +1541,7 @@ mod tests {
         let c = Arc::new(VoiceCoordinator::default());
         c.join(Some(1), 2, 3);
         assert_eq!(c.snapshot().connection, VoiceConnectionInfo::default());
-        c.state.lock().unwrap().server = Some((
+        c.state.lock_recover().server = Some((
             "c-fra03-1234.discord.media:443".into(),
             pc_voice::Secret::new("token"),
         ));
@@ -1568,7 +1569,7 @@ mod tests {
             data: &[u8],
             peer: std::net::SocketAddr,
         ) -> Result<usize, pc_transport::TransportError> {
-            self.sent.lock().unwrap().push((data.to_vec(), peer));
+            self.sent.lock_recover().push((data.to_vec(), peer));
             Ok(data.len())
         }
         async fn recv_from(
@@ -1601,7 +1602,7 @@ mod tests {
                     .is_err()
             );
             // Signalling without a transport is still not a send path.
-            client.voice.state.lock().unwrap().video = Some(learned_video());
+            client.voice.state.lock_recover().video = Some(learned_video());
             assert!(
                 client
                     .submit_voice_video_frame(generation, vec![0x65; 4])
@@ -1643,7 +1644,7 @@ mod tests {
             )
             .unwrap();
             {
-                let mut s = client.voice.state.lock().unwrap();
+                let mut s = client.voice.state.lock_recover();
                 s.video = Some(learned_video());
                 s.video_transport = Some(Arc::new(tokio::sync::Mutex::new(VideoTransport {
                     sender: owner,
@@ -1660,7 +1661,7 @@ mod tests {
                     .unwrap(),
                 1
             );
-            let sent = socket.sent.lock().unwrap();
+            let sent = socket.sent.lock_recover();
             assert_eq!(sent.len(), 1);
             assert_eq!(sent[0].1.port(), 50_000);
             client.voice.reset();
@@ -1698,7 +1699,7 @@ mod tests {
             .unwrap();
             assert!(receiver.receive(0, &datagram).unwrap());
             {
-                let mut s = client.voice.state.lock().unwrap();
+                let mut s = client.voice.state.lock_recover();
                 s.users.insert(77, 30);
                 s.video_receive = Some(receiver);
             }

@@ -2521,6 +2521,7 @@ name = "pc-account"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "pc-model",
  "prost",
  "serde_json",
 ]
@@ -2531,6 +2532,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
+ "pc-model",
  "pc-transport",
  "rand 0.8.8",
  "rsa",
@@ -2544,6 +2546,7 @@ dependencies = [
 name = "pc-cache"
 version = "0.1.0"
 dependencies = [
+ "pc-model",
  "rusqlite",
  "thiserror 2.0.21",
 ]
@@ -2657,6 +2660,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "futures-util",
+ "pc-model",
  "reqwest",
  "thiserror 2.0.21",
  "tokio",
@@ -2675,6 +2679,7 @@ dependencies = [
  "openmls_basic_credential",
  "openmls_rust_crypto",
  "openmls_traits",
+ "pc-model",
  "pc-transport",
  "serde_json",
  "songbird",

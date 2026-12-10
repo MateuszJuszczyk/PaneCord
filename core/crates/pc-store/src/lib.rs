@@ -1,4 +1,5 @@
 use pc_model::Message;
+use pc_model::locks::{LockRecover, RwLockRecover};
 use std::sync::Mutex;
 use tokio::sync::Notify;
 
@@ -188,7 +189,7 @@ pub struct ChangeHub {
 }
 impl ChangeHub {
     pub fn push(&self, change: Change) {
-        let mut s = self.state.lock().unwrap();
+        let mut s = self.state.lock_recover();
         if s.closed {
             return;
         }
@@ -401,13 +402,13 @@ impl ChangeHub {
     }
     /// Discard undelivered pulses for a closed conversation.
     pub fn clear_typing(&self, channel: u64) {
-        self.state.lock().unwrap().pending.retain(
+        self.state.lock_recover().pending.retain(
             |change| !matches!(change, Change::Typing { channel: id, .. } | Change::TypingState { channel: id, .. } if *id == channel),
         );
     }
     /// Publish a new epoch and its snapshot under the same change-stream barrier.
     pub fn reset_epoch(&self, apply: impl FnOnce(u32, u64)) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock_recover();
         if state.closed {
             return;
         }
@@ -420,7 +421,7 @@ impl ChangeHub {
         self.notify.notify_one();
     }
     pub fn shutdown(&self) {
-        self.state.lock().unwrap().closed = true;
+        self.state.lock_recover().closed = true;
         self.notify.notify_waiters();
     }
     pub async fn next(&self) -> Option<ChangeBatch> {
@@ -429,7 +430,7 @@ impl ChangeHub {
             tokio::pin!(notified);
             notified.as_mut().enable();
             {
-                let mut s = self.state.lock().unwrap();
+                let mut s = self.state.lock_recover();
                 if !s.pending.is_empty() {
                     return Some(ChangeBatch {
                         epoch: s.epoch,
@@ -521,6 +522,19 @@ mod tests {
         assert!(h.next().await.is_none());
     }
     #[tokio::test]
+    async fn a_poisoned_state_lock_recovers_instead_of_cascading() {
+        let hub = std::sync::Arc::new(ChangeHub::default());
+        let poisoned = hub.clone();
+        let thread = std::thread::spawn(move || {
+            let _guard = poisoned.state.lock().unwrap();
+            panic!("poison the hub state");
+        });
+        assert!(thread.join().is_err());
+        hub.push(Change::GuildListInvalidated);
+        let batch = hub.next().await.unwrap();
+        assert_eq!(batch.changes, vec![Change::GuildListInvalidated]);
+    }
+    #[tokio::test]
     async fn wakes_waiter() {
         let h = std::sync::Arc::new(ChangeHub::default());
         let c = h.clone();
@@ -564,17 +578,17 @@ pub struct ChannelSummary {
 pub struct NavigationStore(std::sync::RwLock<NavigationSnapshot>);
 impl NavigationStore {
     pub fn snapshot(&self) -> NavigationSnapshot {
-        self.0.read().unwrap().clone()
+        self.0.read_recover().clone()
     }
     /// Replaces the projection from a validated cache snapshot. No change is emitted.
     pub fn restore(&self, snapshot: NavigationSnapshot) {
-        *self.0.write().unwrap() = snapshot;
+        *self.0.write_recover() = snapshot;
     }
     pub fn user_id(&self) -> Option<u64> {
-        self.0.read().unwrap().user_id
+        self.0.read_recover().user_id
     }
     pub fn channel_name(&self, id: u64) -> Option<String> {
-        let snapshot = self.0.read().unwrap();
+        let snapshot = self.0.read_recover();
         snapshot
             .channels
             .iter()
@@ -583,7 +597,7 @@ impl NavigationStore {
             .filter(|n| !n.is_empty())
     }
     pub fn role(&self, id: u64) -> Option<RoleSummary> {
-        self.0.read().unwrap().roles.get(&id).cloned()
+        self.0.read_recover().roles.get(&id).cloned()
     }
     pub fn apply_ready(
         &self,
@@ -669,7 +683,7 @@ impl NavigationStore {
         hub.reset_epoch(|epoch, seq| {
             next.epoch = epoch;
             next.seq = seq;
-            *self.0.write().unwrap() = next.clone();
+            *self.0.write_recover() = next.clone();
         });
         Ok(next)
     }

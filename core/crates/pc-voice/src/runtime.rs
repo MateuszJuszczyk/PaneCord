@@ -1,6 +1,7 @@
 //! Live Songbird voice session. PCM is interleaved stereo at 48 kHz.
 pub use crate::camera::ReceivedCameraFrame;
 use crate::{Secret, camera::CallCamera, driver::voice_url};
+use pc_model::locks::LockRecover;
 use songbird::{
     Config, ConnectionInfo as SongbirdInfo,
     driver::{Channels, DecodeConfig, DecodeMode, Driver, MixMode, SampleRate},
@@ -74,7 +75,7 @@ impl Read for PcmReader {
         let mut pos = 0;
         while pos < out.len() {
             if self.offset == self.pending.len() {
-                self.pending = self.rx.lock().unwrap().try_recv().unwrap_or_default();
+                self.pending = self.rx.lock_recover().try_recv().unwrap_or_default();
                 self.offset = 0;
                 if self.pending.is_empty() {
                     out[pos..].fill(0);
@@ -124,7 +125,7 @@ impl Events {
         let screen_pcm = self
             .screen_pcm_enabled
             .as_ref()
-            .map(|gate| gate.lock().unwrap());
+            .map(|gate| gate.lock_recover());
         if screen_pcm.as_deref() == Some(&false) {
             return;
         }
@@ -148,7 +149,7 @@ impl EventHandler for Events {
                 if let Some(user) = event.user_id.filter(|id| id.0 != 0)
                     && event.ssrc != 0
                 {
-                    let mut speakers = self.speakers.lock().unwrap();
+                    let mut speakers = self.speakers.lock_recover();
                     speakers.retain(|_, previous| previous.user_id != user.0);
                     speakers.insert(
                         event.ssrc,
@@ -161,8 +162,7 @@ impl EventHandler for Events {
             }
             EventContext::ClientDisconnect(event) => {
                 self.speakers
-                    .lock()
-                    .unwrap()
+                    .lock_recover()
                     .retain(|_, speaker| speaker.user_id != event.user_id.0);
             }
             EventContext::VoiceTick(tick) => {
@@ -175,7 +175,7 @@ impl EventHandler for Events {
                 self.status.send_replace(Status::Connected);
             }
             EventContext::DriverDisconnect(_) => {
-                self.speakers.lock().unwrap().clear();
+                self.speakers.lock_recover().clear();
                 self.status.send_replace(Status::Disconnected);
             }
             _ => {}
@@ -311,8 +311,7 @@ impl VoiceRuntime {
     /// Voice WebSocket microphone flags keyed by Discord user, including explicit silence.
     pub fn microphone_states(&self) -> HashMap<u64, bool> {
         self.speakers
-            .lock()
-            .unwrap()
+            .lock_recover()
             .values()
             .map(|speaker| (speaker.user_id, speaker.microphone))
             .collect()
@@ -387,7 +386,7 @@ impl VoiceRuntime {
         let Some(gate) = &self.screen_pcm_enabled else {
             return;
         };
-        let mut current = gate.lock().unwrap();
+        let mut current = gate.lock_recover();
         if *current == enabled {
             return;
         }
@@ -403,7 +402,7 @@ impl VoiceRuntime {
         self.driver.mute(muted);
         if muted {
             self.driver.stop();
-            while self.input_rx.lock().unwrap().try_recv().is_ok() {}
+            while self.input_rx.lock_recover().try_recv().is_ok() {}
         } else {
             self.driver
                 .play_only_input(microphone_input(self.input_rx.clone()));
@@ -567,13 +566,10 @@ mod runtime_tests {
             events
                 .act(&EventContext::SpeakingStateUpdate(speaking))
                 .await;
-            assert_eq!(
-                events.speakers.lock().unwrap()[&ssrc].microphone,
-                flags == 1
-            );
+            assert_eq!(events.speakers.lock_recover()[&ssrc].microphone, flags == 1);
         }
         {
-            let speakers = events.speakers.lock().unwrap();
+            let speakers = events.speakers.lock_recover();
             assert_eq!(speakers.len(), 1);
             assert_eq!(speakers[&9].user_id, 42);
         }
@@ -581,7 +577,7 @@ mod runtime_tests {
         events
             .act(&EventContext::ClientDisconnect(disconnect))
             .await;
-        assert!(events.speakers.lock().unwrap().is_empty());
+        assert!(events.speakers.lock_recover().is_empty());
     }
 
     #[tokio::test]

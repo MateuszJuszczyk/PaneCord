@@ -1,6 +1,7 @@
 use super::{ConnectionInfo, State, VoiceCoordinator, VoiceRuntime, id, invalid};
 use crate::{CoreError, rt};
 use pc_gateway::{StreamCommand, StreamTarget, VoiceCommand};
+use pc_model::locks::LockRecover;
 use pc_voice::{
     Secret,
     runtime::{PCM_SAMPLES_PER_FRAME, ReceivedUserPcm, Status},
@@ -282,7 +283,7 @@ impl VoiceCoordinator {
         commands: &Commands,
         account: &pc_account::AccountState,
     ) -> Result<(), CoreError> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock_recover();
         let Some((guild, channel, user)) = state.target.filter(|_| generation == state.generation)
         else {
             return Err(invalid("Voice session is inactive"));
@@ -341,7 +342,7 @@ impl VoiceCoordinator {
                 let Some(owner) = coordinator.upgrade() else {
                     return;
                 };
-                let mut state = owner.state.lock().unwrap();
+                let mut state = owner.state.lock_recover();
                 if state.generation != generation {
                     return;
                 }
@@ -406,7 +407,7 @@ impl VoiceCoordinator {
                     let Some(owner) = coordinator.upgrade() else {
                         return;
                     };
-                    let mut state = owner.state.lock().unwrap();
+                    let mut state = owner.state.lock_recover();
                     if state.generation != generation {
                         return;
                     }
@@ -446,7 +447,7 @@ impl VoiceCoordinator {
         session.timeout = Some(rt().spawn(async move {
             tokio::time::sleep(SIGNAL_TIMEOUT).await;
             let Some(owner) = coordinator.upgrade() else { return };
-            let mut state = owner.state.lock().unwrap();
+            let mut state = owner.state.lock_recover();
             if state.generation == generation
                 && state.screen.outgoing.as_ref().is_some_and(|session| {
                     session.serial == serial && session.phase == Phase::AwaitingDelete
@@ -528,7 +529,7 @@ impl VoiceCoordinator {
                 let Some(owner) = coordinator.upgrade() else {
                     return;
                 };
-                let mut state = owner.state.lock().unwrap();
+                let mut state = owner.state.lock_recover();
                 if state.generation != generation {
                     return;
                 }
@@ -566,7 +567,7 @@ impl VoiceCoordinator {
             let Some(owner) = coordinator.upgrade() else {
                 return;
             };
-            let mut state = owner.state.lock().unwrap();
+            let mut state = owner.state.lock_recover();
             if state.generation != generation {
                 return;
             }
@@ -683,7 +684,7 @@ mod tests {
         user: u64,
         sender: &Commands,
     ) -> Result<StreamTarget, CoreError> {
-        let mut state = voice.state.lock().unwrap();
+        let mut state = voice.state.lock_recover();
         let (guild, channel, _) = state.target.unwrap();
         let target = target(guild, channel, user).unwrap();
         voice.start_screen_locked(&mut state, publish, target, sender)?;
@@ -701,7 +702,7 @@ mod tests {
         assert_eq!(voice.snapshot().screen.watch_serial, Some(first_serial));
 
         commands.try_recv().unwrap();
-        voice.stop_screen_locked(&mut voice.state.lock().unwrap(), false, None);
+        voice.stop_screen_locked(&mut voice.state.lock_recover(), false, None);
         assert_eq!(voice.snapshot().screen.watch_serial, None);
 
         commands.try_recv().unwrap();
@@ -711,7 +712,7 @@ mod tests {
         assert_eq!(reopened.screen.watching, first.screen.watching);
         let reopened_serial = reopened.screen.watch_serial.unwrap();
         assert_ne!(reopened_serial, first_serial);
-        let mut state = voice.state.lock().unwrap();
+        let mut state = voice.state.lock_recover();
         assert!(
             state
                 .screen
@@ -793,7 +794,7 @@ mod tests {
             let watch = start(&voice, false, 4, &sender).unwrap();
             assert_eq!(voice.snapshot().screen.watching, Some(4));
             assert!(start(&voice, false, 5, &sender).is_err());
-            voice.stop_screen_locked(&mut voice.state.lock().unwrap(), false, None);
+            voice.stop_screen_locked(&mut voice.state.lock_recover(), false, None);
             assert_eq!(voice.snapshot().screen.watching, None);
             assert_eq!(voice.snapshot().screen.watch_serial, None);
             assert!(start(&voice, false, 5, &sender).is_err());
@@ -855,7 +856,7 @@ mod tests {
             false,
         );
         let publishing_serial = {
-            let state = voice.state.lock().unwrap();
+            let state = voice.state.lock_recover();
             let outgoing = state.screen.active(true).unwrap();
             assert_eq!(outgoing.serial, first_serial);
             assert_eq!(outgoing.rtc, Some((30, 41)));
@@ -879,7 +880,7 @@ mod tests {
         assert_eq!(voice.snapshot().screen.watching, None);
         assert!(voice.snapshot().screen.sharing);
 
-        voice.stop_screen_locked(&mut voice.state.lock().unwrap(), true, None);
+        voice.stop_screen_locked(&mut voice.state.lock_recover(), true, None);
         assert_eq!(
             commands.try_recv().unwrap()[0].stream,
             Some(StreamCommand::Stop(publish))
@@ -905,7 +906,7 @@ mod tests {
         assert_eq!(reopened.generation, snapshot.generation);
         assert_ne!(reopened.screen.publish_serial.unwrap(), first_serial);
         assert_eq!(reopened.screen.publish_audio_epoch, None);
-        let mut state = voice.state.lock().unwrap();
+        let mut state = voice.state.lock_recover();
         assert!(
             state
                 .screen
@@ -927,8 +928,7 @@ mod tests {
         let submit = |serial| {
             voice
                 .state
-                .lock()
-                .unwrap()
+                .lock_recover()
                 .screen
                 .send_pcm(serial, 1, &samples)
         };
@@ -1008,8 +1008,7 @@ mod tests {
         assert_eq!(
             voice
                 .state
-                .lock()
-                .unwrap()
+                .lock_recover()
                 .screen
                 .stops()
                 .collect::<Vec<_>>(),
@@ -1040,8 +1039,7 @@ mod tests {
         let generation = client.voice_snapshot().generation;
         let sender = client
             .lifecycle
-            .lock()
-            .unwrap()
+            .lock_recover()
             .session
             .as_ref()
             .unwrap()
