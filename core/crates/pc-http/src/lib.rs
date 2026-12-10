@@ -1921,9 +1921,9 @@ fn validate_activity_invite(
 /// could change the route is rejected before the transport sees it.
 fn validate_session_id(id: &str) -> Result<(), Error> {
     if id.is_empty()
-        || id
-            .chars()
-            .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '/' | '?' | '#' | '%'))
+        || id.chars().any(|c| {
+            c.is_control() || c.is_whitespace() || matches!(c, '/' | '\\' | '?' | '#' | '%')
+        })
     {
         return Err(Error::InvalidId);
     }
@@ -10784,7 +10784,16 @@ mod tests {
     #[tokio::test]
     async fn session_and_application_ids_are_validated_before_the_transport() {
         let (client, fake) = client(vec![]);
-        for id in ["", "a/b", "a b", "a?b", "a#b", "a%b", "a\nb"] {
+        for id in [
+            "",
+            "a/b",
+            "a b",
+            "a?b",
+            "a#b",
+            "a%b",
+            "a\nb",
+            "..\\relationships\\1",
+        ] {
             assert!(
                 matches!(client.revoke_session(id).await, Err(Error::InvalidId)),
                 "accepted {id:?}"

@@ -2140,4 +2140,25 @@ mod tests {
         assert_eq!(decoder.decode(WsFrame::Binary(compressed)).unwrap().op, 10);
         assert!(decoder.decode(WsFrame::Text("not JSON".into())).is_err());
     }
+    #[test]
+    fn compressed_payload_of_exact_chunk_multiple() {
+        use std::io::Write;
+        let mut decoder = Decoder::new().unwrap().unwrap();
+        let mut encoder = zstd::stream::write::Encoder::new(Vec::new(), 0).unwrap();
+        for size in [65_536, 2 * 65_536] {
+            let prefix = br#"{"op":0,"s":1,"t":"BIG","d":{"x":""#;
+            let suffix = br#""}}"#;
+            let mut data = prefix.to_vec();
+            data.resize(size - suffix.len(), b'a');
+            data.extend_from_slice(suffix);
+            assert_eq!(data.len(), size);
+            encoder.write_all(&data).unwrap();
+            encoder.flush().unwrap();
+            let frame = std::mem::take(encoder.get_mut());
+            assert_eq!(
+                decoder.decode(WsFrame::Binary(frame)).unwrap().t.as_deref(),
+                Some("BIG")
+            );
+        }
+    }
 }

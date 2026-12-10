@@ -219,7 +219,7 @@ public final class ChannelTimeline {
                 }
             }
         }
-        let baseline = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
+        let baseline = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
         do {
             let page = try await service.messages(channel: channelID, before: nil, limit: min(pageSize, messageLimit))
             await prewarm?(page)
@@ -277,7 +277,7 @@ public final class ChannelTimeline {
         beginSnapshot()
         defer { endSnapshot() }
         let ticket = generation
-        let baseline = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
+        let baseline = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
         do {
             let page = try await service.messages(channel: channelID, before: nil, limit: min(pageSize, messageLimit))
             await prewarm?(page)
