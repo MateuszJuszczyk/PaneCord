@@ -5356,6 +5356,28 @@ impl HttpClient {
         Ok(())
     }
 
+    /// Move the signed-in member between the audience and the speakers of a stage channel
+    /// (`PATCH /guilds/{guild}/voice-states/@me` with `suppress`). Suppressing yourself is
+    /// always allowed, which is how an invited member declines; unsuppressing yourself
+    /// needs `MUTE_MEMBERS`, except to accept an open invite, which Discord also reads
+    /// from a cleared `request_to_speak_timestamp`.
+    pub async fn set_self_voice_suppressed(
+        &self,
+        guild: u64,
+        suppressed: bool,
+    ) -> Result<(), Error> {
+        validate_id(guild)?;
+        let body = serde_json::json!({ "suppress": suppressed });
+        let _: serde_json::Value = self
+            .request(
+                "PATCH",
+                format!("/guilds/{guild}/voice-states/@me"),
+                Some(body.to_string().into_bytes()),
+            )
+            .await?;
+        Ok(())
+    }
+
     /// Create one guild role. Every field is optional; Discord fills the rest.
     pub async fn create_guild_role(
         &self,
@@ -12481,6 +12503,40 @@ mod protection_tests {
                 json!({ "suppress": suppressed })
             );
         }
+    }
+
+    #[tokio::test]
+    async fn the_signed_in_member_suppresses_themselves_through_the_me_route() {
+        let (member, fake) = client(vec![
+            response(204, json!(null), &[]),
+            response(204, json!(null), &[]),
+        ]);
+        member.set_self_voice_suppressed(5, true).await.unwrap();
+        member.set_self_voice_suppressed(5, false).await.unwrap();
+        {
+            let requests = fake.requests.lock().unwrap();
+            assert_eq!(requests.len(), 2);
+            for (index, suppressed) in [true, false].into_iter().enumerate() {
+                assert_eq!(requests[index].1.method, "PATCH");
+                assert_eq!(
+                    requests[index].1.url,
+                    "https://discord.com/api/v9/guilds/5/voice-states/@me"
+                );
+                assert_eq!(
+                    serde_json::from_slice::<serde_json::Value>(
+                        requests[index].1.body.as_ref().unwrap()
+                    )
+                    .unwrap(),
+                    json!({ "suppress": suppressed })
+                );
+            }
+        }
+        let (bad_client, bad_fake) = client(vec![]);
+        assert!(matches!(
+            bad_client.set_self_voice_suppressed(0, true).await,
+            Err(Error::InvalidId)
+        ));
+        assert!(bad_fake.requests.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

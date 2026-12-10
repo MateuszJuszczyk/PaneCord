@@ -180,7 +180,7 @@ private struct StageFailingService: DiscordClientService {
         #expect(await mock.mockRequestToSpeak(channel: target.channel, user: me.id) == nil)
     }
 
-    @Test func invitingAMemberAlsoMovesThemOutOfTheAudience() async throws {
+    @Test func invitingAMemberInvitesThemToSpeak() async throws {
         let mock = MockDiscordClient()
         let model = AppModel(service: mock, persistsAppearance: false)
         await model.bootstrap()
@@ -191,16 +191,24 @@ private struct StageFailingService: DiscordClientService {
         await model.open(channel: target.channel)
         let seeded = try await mock.voiceParticipants(guild: target.guild, channel: target.channel)
         guard let requester = seeded.first else { Issue.record("stage channel has no roster"); return }
+        // Start from the audience with a raised hand, the state a moderator invites from.
+        try await mock.setVoiceSuppressed(guild: target.guild, user: requester.user, suppressed: true)
         try await mock.requestToSpeak(guild: target.guild, channel: target.channel,
                                       user: requester.user, timestamp: Date())
+        let raised = try await mock.voiceParticipants(guild: target.guild, channel: target.channel)
+        #expect(raised.first { $0.user == requester.user }?.stageRole == .raisedHand)
 
         await model.inviteToSpeak(target.channel, guild: target.guild, user: requester.user)
         #expect(model.stageError == nil)
-        // Clearing the request alone would leave them suppressed, so both writes land.
-        #expect(await mock.mockRequestToSpeak(channel: target.channel, user: requester.user) == nil)
+        // Discord's invite is the unsuppress alone: it sets the member's request
+        // timestamp, and they become a speaker only when they accept it. The mock
+        // stamps the invitation the same way, so the member reads as invited, not
+        // already speaking.
         #expect(await mock.mockSuppressed(channel: target.channel, user: requester.user) == false)
+        #expect(await mock.mockRequestToSpeak(channel: target.channel, user: requester.user) != nil)
         let roster = try await mock.voiceParticipants(guild: target.guild, channel: target.channel)
-        #expect(roster.first { $0.user == requester.user }?.suppressed == false)
+        #expect(roster.first { $0.user == requester.user }?.stageRole == .invited)
+        #expect(roster.first { $0.user == requester.user }?.stageRole.canSpeak == false)
     }
 
     @Test func aSpeakerIsMovedBackIntoTheAudience() async throws {

@@ -1369,6 +1369,10 @@ extension CoreDiscordClient {
         guard guild != 0, user != 0 else { throw DiscordServiceError.unknownChannel }
         try await client.setVoiceSuppressed(guild: guild, user: user, suppressed: suppressed)
     }
+    public func setSelfVoiceSuppressed(guild: Snowflake, suppressed: Bool) async throws {
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        try await client.setSelfVoiceSuppressed(guild: guild, suppressed: suppressed)
+    }
     /// The core reports the privacy level as a raw number, so a level this build does not
     /// know reads as guild-only.
     nonisolated static func stageInstance(_ view: StageInstanceView) -> StageInstance {

@@ -2816,16 +2816,62 @@ public final class AppModel {
         await setRequestToSpeak(channel, guild: guild, user: nil, timestamp: nil)
     }
 
-    /// Grants the microphone to one member: clears their request timestamp and moves
-    /// them out of the audience. Clearing the request alone leaves them suppressed, so
-    /// both writes are needed for the member to actually be heard.
+    /// Invites one member to speak. Unsuppressing another member is the invite itself:
+    /// Discord sets their request timestamp, and they become a speaker only when they
+    /// accept it (see `acceptSpeakInvite`). Clearing the timestamp here as well would
+    /// skip that acceptance and put them on stage unasked.
     public func inviteToSpeak(_ channel: Snowflake, guild: Snowflake, user: Snowflake) async {
         guard user != 0 else {
             stageError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
             return
         }
-        await setRequestToSpeak(channel, guild: guild, user: user, timestamp: nil)
+        _ = channel
         await setSuppressed(guild: guild, user: user, suppressed: false)
+    }
+
+    /// Accepts an invitation to speak: clearing the signed-in member's own request
+    /// timestamp is what turns an invited (unsuppressed, timestamp set) member into a
+    /// speaker.
+    public func acceptSpeakInvite(_ channel: Snowflake, guild: Snowflake) async {
+        await setRequestToSpeak(channel, guild: guild, user: nil, timestamp: nil)
+    }
+
+    /// Declines an invitation to speak by suppressing yourself, which also clears the
+    /// request timestamp Discord set for the invite.
+    public func declineSpeakInvite(_ channel: Snowflake, guild: Snowflake) async {
+        _ = channel
+        await setSelfSuppressed(guild: guild, suppressed: true)
+    }
+
+    /// Dismisses one member's raised hand. Suppressing them removes the timestamp
+    /// Discord keeps for the request, so this is the moderator's "no" for a hand.
+    public func dismissSpeakRequest(guild: Snowflake, user: Snowflake) async {
+        await moveToAudience(guild: guild, user: user)
+    }
+
+    /// Takes the stage as a speaker yourself, for members who may grant the microphone
+    /// (`MUTE_MEMBERS`) and do not need an invitation.
+    public func becomeSpeaker(guild: Snowflake) async {
+        await setSelfSuppressed(guild: guild, suppressed: false)
+    }
+
+    /// Moves yourself back into the audience.
+    public func leaveStageAsSpeaker(guild: Snowflake) async {
+        await setSelfSuppressed(guild: guild, suppressed: true)
+    }
+
+    private func setSelfSuppressed(guild: Snowflake, suppressed: Bool) async {
+        guard guild != 0 else {
+            stageError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return
+        }
+        do {
+            try await service.setSelfVoiceSuppressed(guild: guild, suppressed: suppressed)
+            stageError = nil
+            voice.refreshParticipants()
+        } catch {
+            stageError = ServiceErrorMessage.text(error)
+        }
     }
 
     /// Moves one speaker back into the audience, which mutes them for everyone.
@@ -2841,6 +2887,7 @@ public final class AppModel {
         do {
             try await service.setVoiceSuppressed(guild: guild, user: user, suppressed: suppressed)
             stageError = nil
+            voice.refreshParticipants()
         } catch {
             stageError = ServiceErrorMessage.text(error)
         }

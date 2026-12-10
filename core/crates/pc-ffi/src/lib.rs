@@ -3561,6 +3561,24 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// Move the signed-in member between the audience and the speakers of a stage channel.
+    /// Suppressing yourself always works (declining an invite); unsuppressing yourself
+    /// accepts an open invite or, with `MUTE_MEMBERS`, makes you a speaker.
+    pub async fn set_self_voice_suppressed(
+        &self,
+        guild: u64,
+        suppressed: bool,
+    ) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.set_self_voice_suppressed(guild, suppressed)
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     /// Remove one member from a guild.
     pub async fn kick_guild_member(&self, guild: u64, user: u64) -> Result<(), CoreError> {
         let rest = self.rest_client()?;

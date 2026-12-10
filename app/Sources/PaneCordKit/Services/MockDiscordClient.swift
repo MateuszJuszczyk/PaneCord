@@ -1700,6 +1700,26 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
             throw DiscordServiceError.sendFailed("the member is not in a stage channel")
         }
         suppressedOverrides[channel.id, default: [:]][user] = suppressed
+        // As Discord does: unsuppressing another member invites them (their request
+        // timestamp is set), and suppressing them takes the timestamp away.
+        if suppressed {
+            speakRequests[channel.id]?[user] = nil
+        } else if speakRequests[channel.id]?[user] == nil {
+            speakRequests[channel.id, default: [:]][user] = Date()
+        }
+    }
+    public func setSelfVoiceSuppressed(guild: Snowflake, suppressed: Bool) async throws {
+        try await delay()
+        guard guild != 0 else { throw DiscordServiceError.unknownChannel }
+        let me = world.me.id
+        let stages = (world.channels[guild] ?? []).filter { $0.kind == .stage }
+        guard let channel = stages.first(where: { occupancy($0.id).contains { $0.user == me } }) else {
+            throw DiscordServiceError.sendFailed("not in a stage channel")
+        }
+        suppressedOverrides[channel.id, default: [:]][me] = suppressed
+        // Unsuppressing yourself accepts an invite or takes the stage as a moderator:
+        // either way there is no outstanding request afterwards.
+        speakRequests[channel.id]?[me] = nil
     }
     /// The suppression the mock holds for one member, so a write is observable.
     func mockSuppressed(channel: Snowflake, user: Snowflake) -> Bool? {

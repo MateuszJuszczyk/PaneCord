@@ -227,6 +227,11 @@ public protocol DiscordClientService: NavigationAdminService, ProfileExtrasServi
     /// Move one member between the audience and the speakers of a stage channel.
     /// `suppressed` true puts them in the audience, false makes them a speaker.
     func setVoiceSuppressed(guild: Snowflake, user: Snowflake, suppressed: Bool) async throws
+    /// Move the signed-in member between the audience and the speakers
+    /// (`PATCH .../voice-states/@me`). Suppressing yourself always works — it declines
+    /// an invite; unsuppressing yourself accepts an open invite, or with `MUTE_MEMBERS`
+    /// makes you a speaker.
+    func setSelfVoiceSuppressed(guild: Snowflake, suppressed: Bool) async throws
     func banGuildMember(guild: Snowflake, user: Snowflake, deleteMessageSeconds: Int?) async throws
     func unbanGuildMember(guild: Snowflake, user: Snowflake) async throws
     /// One page of guild bans, newest first. `before` is the last user ID of the previous page.
