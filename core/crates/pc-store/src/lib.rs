@@ -175,6 +175,13 @@ pub struct ChangeBatch {
     pub seq: u64,
     pub changes: Vec<Change>,
 }
+/// Cap on undelivered ops for one channel. Past it the pending ops collapse to
+/// `WindowReplaced`, so a burst the consumer cannot keep up with costs one
+/// window re-read instead of unbounded memory.
+pub const MAX_PENDING_MESSAGE_OPS_PER_CHANNEL: usize = 512;
+/// Cap on undelivered one-shot voice effects and forum activities in one batch.
+const MAX_PENDING_PER_EVENT_CHANGES: usize = 64;
+
 #[derive(Default)]
 struct State {
     epoch: u32,
@@ -279,9 +286,27 @@ impl ChangeHub {
                 }
             }
             // A burst is drawn once, so two bursts are two changes and never merge.
-            Change::VoiceChannelEffect { .. } => s.pending.push(change),
+            Change::VoiceChannelEffect { .. } => {
+                if s.pending
+                    .iter()
+                    .filter(|c| matches!(c, Change::VoiceChannelEffect { .. }))
+                    .count()
+                    < MAX_PENDING_PER_EVENT_CHANGES
+                {
+                    s.pending.push(change);
+                }
+            }
             // Deliver post activity in dispatch order, including removals.
-            Change::ForumPostActivity { .. } => s.pending.push(change),
+            Change::ForumPostActivity { .. } => {
+                if s.pending
+                    .iter()
+                    .filter(|c| matches!(c, Change::ForumPostActivity { .. }))
+                    .count()
+                    < MAX_PENDING_PER_EVENT_CHANGES
+                {
+                    s.pending.push(change);
+                }
+            }
             Change::ChannelListInvalidated { .. }
             | Change::ChannelsChanged { .. }
             | Change::MembersChanged { .. }
@@ -329,7 +354,18 @@ impl ChangeHub {
                     .iter_mut()
                     .find(|c| matches!(c, Change::Messages { channel: id, .. } if *id == channel))
                 {
-                    old.extend(ops);
+                    if old.as_slice() == [MessageOp::WindowReplaced] {
+                        // Already collapsed: the coming re-read observes this op too.
+                    } else if old.len() + ops.len() > MAX_PENDING_MESSAGE_OPS_PER_CHANNEL {
+                        *old = vec![MessageOp::WindowReplaced];
+                    } else {
+                        old.extend(ops);
+                    }
+                } else if ops.len() > MAX_PENDING_MESSAGE_OPS_PER_CHANNEL {
+                    s.pending.push(Change::Messages {
+                        channel,
+                        ops: vec![MessageOp::WindowReplaced],
+                    });
                 } else {
                     s.pending.push(Change::Messages { channel, ops });
                 }
@@ -890,5 +926,114 @@ mod typing_state_tests {
             batch.changes.last(),
             Some(Change::Notification { event }) if event.message == 63
         ));
+    }
+
+    fn remove(id: u64) -> MessageOp {
+        MessageOp::Remove { id }
+    }
+
+    #[tokio::test]
+    async fn message_ops_collapse_to_window_replaced_past_the_cap() {
+        let hub = ChangeHub::default();
+        // Exactly at the cap the ops survive untouched.
+        hub.push(Change::Messages {
+            channel: 1,
+            ops: (0..MAX_PENDING_MESSAGE_OPS_PER_CHANNEL as u64)
+                .map(remove)
+                .collect(),
+        });
+        hub.push(Change::Messages {
+            channel: 2,
+            ops: vec![remove(1)],
+        });
+        let batch = hub.next().await.unwrap();
+        assert!(
+            batch.changes.contains(&Change::Messages {
+                channel: 1,
+                ops: (0..MAX_PENDING_MESSAGE_OPS_PER_CHANNEL as u64)
+                    .map(remove)
+                    .collect(),
+            })
+        );
+        // One more op past the cap collapses the channel, and later ops stay dropped.
+        hub.push(Change::Messages {
+            channel: 1,
+            ops: (0..MAX_PENDING_MESSAGE_OPS_PER_CHANNEL as u64)
+                .map(remove)
+                .collect(),
+        });
+        hub.push(Change::Messages {
+            channel: 1,
+            ops: vec![remove(9_999)],
+        });
+        hub.push(Change::Messages {
+            channel: 1,
+            ops: (0..MAX_PENDING_MESSAGE_OPS_PER_CHANNEL as u64 + 1)
+                .map(remove)
+                .collect(),
+        });
+        assert_eq!(
+            hub.next().await.unwrap().changes,
+            vec![Change::Messages {
+                channel: 1,
+                ops: vec![MessageOp::WindowReplaced],
+            }]
+        );
+        // After delivery the channel accumulates normally again.
+        hub.push(Change::Messages {
+            channel: 1,
+            ops: vec![remove(5)],
+        });
+        assert_eq!(
+            hub.next().await.unwrap().changes,
+            vec![Change::Messages {
+                channel: 1,
+                ops: vec![remove(5)],
+            }]
+        );
+    }
+
+    #[tokio::test]
+    async fn voice_effects_and_forum_activity_are_bounded() {
+        let hub = ChangeHub::default();
+        for _ in 0..100 {
+            hub.push(Change::VoiceChannelEffect {
+                effect: VoiceChannelEffect {
+                    channel: 1,
+                    user: 2,
+                    emoji_id: None,
+                    emoji_name: Some("wave".into()),
+                    animation_type: 0,
+                    animation_id: 0,
+                    sound_id: None,
+                    sound_volume: None,
+                },
+            });
+            hub.push(Change::ForumPostActivity {
+                activity: ForumPostActivity {
+                    guild: 1,
+                    forum: 2,
+                    thread: 3,
+                    ..Default::default()
+                },
+            });
+        }
+        let batch = hub.next().await.unwrap();
+        assert_eq!(
+            batch
+                .changes
+                .iter()
+                .filter(|c| matches!(c, Change::VoiceChannelEffect { .. }))
+                .count(),
+            64
+        );
+        assert_eq!(
+            batch
+                .changes
+                .iter()
+                .filter(|c| matches!(c, Change::ForumPostActivity { .. }))
+                .count(),
+            64
+        );
     }
 }
