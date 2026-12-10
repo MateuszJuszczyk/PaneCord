@@ -105,6 +105,7 @@ final class EmojiPickerModel {
         self.revision = revision
         error = nil
         if let hit = cache[guild], hit.revision == revision {
+            Self.recordOrigins(guild: guild, hit.contents)
             contents = hit.contents
             isLoading = false
             return
@@ -115,6 +116,7 @@ final class EmojiPickerModel {
             do {
                 let loaded = try await fetch(guild, service)
                 guard let self, !Task.isCancelled, self.guild == guild else { return }
+                Self.recordOrigins(guild: guild, loaded)
                 self.contents = loaded
                 self.isLoading = false
                 self.store(guild: guild, contents: loaded, revision: revision)
@@ -129,6 +131,12 @@ final class EmojiPickerModel {
     func cancel() {
         task?.cancel()
         task = nil
+    }
+
+    /// Plugin hooks tell a server's own emoji from borrowed ones by where they were loaded.
+    private static func recordOrigins(guild: Snowflake, _ contents: EmojiPickerContents) {
+        PluginHost.shared.media.record(guild: guild, emojis: contents.emojis)
+        PluginHost.shared.media.record(guild: guild, stickers: contents.stickers)
     }
 
     private func store(guild: Snowflake, contents: EmojiPickerContents, revision: Int) {
@@ -159,6 +167,7 @@ final class StickerPackModel {
             do {
                 let loaded = try await service.stickerPacks()
                 guard let self, !Task.isCancelled else { return }
+                PluginHost.shared.media.record(guild: nil, stickers: loaded.flatMap(\.stickers))
                 self.packs = loaded
                 self.isLoading = false
             } catch {
@@ -194,11 +203,17 @@ struct EmojiPickerView: View {
     @State private var tab = Tab.emoji
     @State private var scope = Scope.server
     @State private var sending: Snowflake?
+    /// The server whose emoji and stickers are listed. Only a plugin that unlocks other
+    /// servers' emoji lets it differ from `guild`.
+    @State private var sourceGuild: Snowflake?
 
     init(guild: Snowflake?, onEmoji: @escaping (CustomEmoji) -> Void,
          onSticker: ((Sticker) -> Void)? = nil, onUnicodeEmoji: @escaping (String) -> Void,
-         onConvertLinks: (() -> Void)? = nil, canConvertLinks: Bool = true) {
+         onConvertLinks: (() -> Void)? = nil, canConvertLinks: Bool = true,
+         initialQuery: String = "", startsOnStickers: Bool = false) {
         self.guild = guild
+        _query = State(initialValue: initialQuery)
+        if startsOnStickers && onSticker != nil { _tab = State(initialValue: .stickers) }
         self.onEmoji = onEmoji
         self.onSticker = onSticker
         self.onUnicodeEmoji = onUnicodeEmoji
@@ -212,6 +227,27 @@ struct EmojiPickerView: View {
             _picker = State(initialValue: EmojiPickerModel())
         }
         _scope = State(initialValue: guild == nil ? .unicode(.smileysAndPeople) : .server)
+        _sourceGuild = State(initialValue: guild)
+    }
+
+    /// Plugin hook: the composer picker may browse every server when a plugin unlocks it.
+    private var browsesOtherServers: Bool { onSticker != nil && PluginHost.shared.unlocks(.pickAnyEmoji) }
+    private var shownGuild: Snowflake? { browsesOtherServers ? sourceGuild : guild }
+
+    /// Plugin hook: a plugin may let the composer pick an emoji the account cannot send.
+    private func isPickable(_ emoji: CustomEmoji) -> Bool {
+        emoji.available || (onSticker != nil && PluginHost.shared.allowsPicking(emoji))
+    }
+
+    @ViewBuilder private var serverMenu: some View {
+        if browsesOtherServers {
+            Picker(LocalizedString.string("plugins.picker.server"), selection: $sourceGuild) {
+                if guild == nil { Text(LocalizedString.string("plugins.picker.chooseServer")).tag(Snowflake?.none) }
+                ForEach(model.allGuilds) { item in Text(item.name).tag(Optional(item.id)) }
+            }
+            .pickerStyle(.menu)
+            .controlSize(.small)
+        }
     }
 
     enum Tab: Hashable { case emoji, stickers }
@@ -279,6 +315,7 @@ struct EmojiPickerView: View {
             }
             TextField(LocalizedString.string("common.search"), text: $query)
                 .textFieldStyle(.roundedBorder)
+            if tab == .stickers || scope == .server { serverMenu }
             content
             if let error = picker.error {
                 Text(error).font(.caption).foregroundStyle(.red)
@@ -294,10 +331,10 @@ struct EmojiPickerView: View {
         }
         .padding(12)
         .frame(width: 320, height: 360)
-        .task(id: EmojiPickerKey(guild: guild, revision: guild.map { model.emojiRevisions[$0] ?? 0 } ?? 0)) {
-            picker.load(guild: guild,
+        .task(id: EmojiPickerKey(guild: shownGuild, revision: shownGuild.map { model.emojiRevisions[$0] ?? 0 } ?? 0)) {
+            picker.load(guild: shownGuild,
                         service: model.service,
-                        revision: guild.map { model.emojiRevisions[$0] ?? 0 } ?? 0)
+                        revision: shownGuild.map { model.emojiRevisions[$0] ?? 0 } ?? 0)
         }
         .task { if onSticker != nil { packModel.load(service: model.service) } }
         .task { await model.loadEmojiFrecency() }
@@ -327,7 +364,7 @@ struct EmojiPickerView: View {
     private var categoryStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 2) {
-                if guild != nil { categoryButton(.server, title: LocalizedString.string("chat.emoji.server"), systemImage: "person.2") }
+                if guild != nil || browsesOtherServers { categoryButton(.server, title: LocalizedString.string("chat.emoji.server"), systemImage: "person.2") }
                 if !frequentEmojis.isEmpty {
                     categoryButton(.frequent,
                                    title: LocalizedString.string("chat.emoji.frequent"),
@@ -361,7 +398,10 @@ struct EmojiPickerView: View {
 
     @ViewBuilder private var emojiGrid: some View {
         if isSearching {
-            if serverEmojis.isEmpty && unicodeEmojis.isEmpty {
+            if picker.isLoading && serverEmojis.isEmpty && unicodeEmojis.isEmpty {
+                // Still loading the server list: "No matches" would be a false empty state.
+                loading
+            } else if serverEmojis.isEmpty && unicodeEmojis.isEmpty {
                 placeholder("No matches", "Try another name or keyword.")
             } else {
                 ScrollView {
@@ -396,7 +436,7 @@ struct EmojiPickerView: View {
                 }
                 .padding(.vertical, 2)
             }
-        } else if guild == nil {
+        } else if shownGuild == nil {
             placeholder("No custom emoji here", "Server emoji and stickers are available in servers.")
         } else if picker.isLoading {
             loading
@@ -473,11 +513,11 @@ struct EmojiPickerView: View {
         Button {
             onEmoji(emoji)
             if onSticker != nil { Task { await model.recordEmojiUse(emoji.id.description, reaction: false) } }
-        } label: { EmojiCell(emoji: emoji) }
+        } label: { EmojiCell(emoji: emoji, enabled: isPickable(emoji)) }
             .buttonStyle(.plain)
-            .disabled(!emoji.available)
-            .help(emoji.available ? ":\(emoji.name):" : ":\(emoji.name): is unavailable")
-            .accessibilityLabel(emoji.available ? "Emoji \(emoji.name)" : "Emoji \(emoji.name), unavailable")
+            .disabled(!isPickable(emoji))
+            .help(isPickable(emoji) ? ":\(emoji.name):" : ":\(emoji.name): is unavailable")
+            .accessibilityLabel(isPickable(emoji) ? "Emoji \(emoji.name)" : "Emoji \(emoji.name), unavailable")
     }
 
     private func unicodeEmojiButton(_ entry: UnicodeEmoji.Entry) -> some View {
@@ -509,6 +549,7 @@ struct EmojiPickerView: View {
 
 private struct EmojiCell: View {
     var emoji: CustomEmoji
+    var enabled: Bool
     var body: some View {
         let store = EmojiStore.shared
         _ = store.revision
@@ -525,7 +566,7 @@ private struct EmojiCell: View {
             }
         }
         .frame(width: 34, height: 34)
-        .opacity(emoji.available ? 1 : 0.35)
+        .opacity(enabled ? 1 : 0.35)
         .hoverHighlight(cornerRadius: 6)
     }
 }

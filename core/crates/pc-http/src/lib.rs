@@ -1,5 +1,7 @@
 //! Authenticated Discord REST client over an injected transport.
 pub mod account_profile;
+pub mod account_security;
+pub mod captcha;
 pub mod connections;
 pub mod emoji_frecency;
 pub mod forum_posts;
@@ -11,8 +13,10 @@ pub mod guild_notifications;
 pub mod guild_preview;
 pub mod interactions;
 pub mod invites;
+pub mod navigation_admin;
 pub mod poll_actions;
 pub mod privacy_settings;
+pub mod profile_extras;
 pub mod prune;
 pub mod restrictions;
 pub mod screening;
@@ -141,6 +145,7 @@ pub enum Error {
         sitekey: String,
         rqdata: Option<String>,
         rqtoken: Option<String>,
+        session_id: Option<String>,
     },
     #[error("the invite does not point to a guild")]
     NotAGuildInvite,
@@ -178,6 +183,9 @@ pub const MAX_INVITE_USES: u32 = 100;
 /// Discord's ceiling for one bulk delete; the floor is two, since a single message has its
 /// own route.
 pub const MAX_BULK_DELETE: usize = 100;
+/// Discord usernames are 2 to 32 characters.
+const MAX_USERNAME_CHARS: usize = 32;
+
 /// Discord's ceiling for one bulk acknowledge. Requests are chunked well below it, because
 /// the route is undocumented and a smaller body is the safer bet.
 pub const MAX_BULK_ACK: usize = 1024;
@@ -743,6 +751,13 @@ pub struct UserProfileResponse {
     /// Legacy effect metadata; its `id` is the effect SKU when `collectibles` is absent.
     #[serde(default)]
     pub profile_effect: Option<LegacyProfileEffect>,
+    /// Profile Privacy withheld details from this viewer. Unofficial, seen in the official client.
+    #[serde(default)]
+    pub private: bool,
+    /// Game widgets (favourite game, rotation, played, want to play), kept raw because the
+    /// shape evolves; `profile_extras::parse_board` reads what it understands.
+    #[serde(default, deserialize_with = "pc_model::lenient::vec")]
+    pub widgets: Vec<serde_json::Value>,
 }
 /// One entry of a profile's `collectibles` list.
 #[derive(Debug, Clone, Default, serde::Deserialize)]
@@ -2573,6 +2588,78 @@ pub struct UserBadge {
     pub next_tier: Option<String>,
     #[serde(default)]
     pub info_label: Option<String>,
+    /// Every level of a tiered badge, lowest first.
+    #[serde(default)]
+    pub tiers: Vec<UserBadgeTier>,
+    /// The count toward the next tier.
+    #[serde(default)]
+    pub progress: Option<UserBadgeProgress>,
+    /// When the account earned it: ISO-8601 text or a Unix number, as Discord sent it.
+    #[serde(default)]
+    pub obtained_at: Option<String>,
+}
+
+/// The most tiers kept for one badge.
+pub const MAX_BADGE_TIERS: usize = 24;
+
+/// One level of a tiered badge.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct UserBadgeTier {
+    pub key: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub icon_url: Option<String>,
+    #[serde(default)]
+    pub milestone_text: Option<String>,
+}
+
+/// How far the account is toward a badge's next tier.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct UserBadgeProgress {
+    pub current: f64,
+    pub threshold: f64,
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
+fn badge_text(value: &serde_json::Value, key: &str) -> Option<String> {
+    value
+        .get(key)
+        .and_then(|v| v.as_str())
+        .filter(|text| !text.is_empty() && text.chars().count() <= 200)
+        .map(str::to_owned)
+}
+
+/// Discord sends the artwork under three names; take the first that is a usable URL.
+fn badge_icon(value: &serde_json::Value) -> Option<String> {
+    [
+        "simple_icon_raster_url",
+        "complex_icon_static_url",
+        "simple_icon_url",
+    ]
+    .iter()
+    .find_map(|key| {
+        badge_text(value, key).filter(|url| {
+            let path = url.split(['?', '#']).next().unwrap_or(url);
+            url.starts_with("https://") && !path.to_ascii_lowercase().ends_with(".svg")
+        })
+    })
+}
+
+fn badge_progress(value: &serde_json::Value) -> Option<UserBadgeProgress> {
+    let number = |key: &str| {
+        let value = value.get(key)?;
+        value
+            .as_f64()
+            .or_else(|| value.as_str()?.trim().parse().ok())
+            .filter(|number: &f64| number.is_finite() && *number >= 0.0)
+    };
+    Some(UserBadgeProgress {
+        current: number("current")?,
+        threshold: number("threshold").filter(|threshold| *threshold > 0.0)?,
+        label: badge_text(value, "progress_helper_text"),
+    })
 }
 
 /// Read one badge entry. Returns `None` for anything the UI could not render, which is how
@@ -2580,26 +2667,27 @@ pub struct UserBadge {
 fn user_badge(value: &serde_json::Value) -> Option<UserBadge> {
     let badge_id = value.get("badge_id")?.as_u64()?;
     let badge_id = u32::try_from(badge_id).ok()?;
-    let text = |key: &str| {
-        value
-            .get(key)
-            .and_then(|v| v.as_str())
-            .filter(|text| !text.is_empty() && text.chars().count() <= 200)
-            .map(str::to_owned)
-    };
+    let text = |key: &str| badge_text(value, key);
     let flag = |key: &str| value.get(key).and_then(|v| v.as_bool()).unwrap_or(false);
-    // Discord sends the artwork under three names; take the first that is a usable URL.
-    let icon_url = [
-        "simple_icon_raster_url",
-        "complex_icon_static_url",
-        "simple_icon_url",
-    ]
-    .iter()
-    .find_map(|key| {
-        text(key).filter(|url| {
-            let path = url.split(['?', '#']).next().unwrap_or(url);
-            url.starts_with("https://") && !path.to_ascii_lowercase().ends_with(".svg")
+    let list = |key: &str| value.get(key).and_then(|v| v.as_array());
+    let tiers = list("tiers")
+        .into_iter()
+        .flatten()
+        .filter_map(|tier| {
+            Some(UserBadgeTier {
+                key: badge_text(tier, "key")?,
+                name: badge_text(tier, "name"),
+                icon_url: badge_icon(tier),
+                milestone_text: badge_text(tier, "milestone_text"),
+            })
         })
+        .take(MAX_BADGE_TIERS)
+        .collect();
+    let obtained_at = text("obtained_at").or_else(|| {
+        value
+            .get("obtained_at")
+            .and_then(|v| v.as_u64())
+            .map(|number| number.to_string())
     });
     Some(UserBadge {
         badge_id,
@@ -2608,7 +2696,7 @@ fn user_badge(value: &serde_json::Value) -> Option<UserBadge> {
         owned: flag("owned"),
         hidden: flag("hidden"),
         is_earnable: flag("is_earnable"),
-        icon_url,
+        icon_url: badge_icon(value),
         rarity: value
             .get("rarity")
             .and_then(|v| v.as_u64())
@@ -2617,6 +2705,12 @@ fn user_badge(value: &serde_json::Value) -> Option<UserBadge> {
         current_tier: text("current_tier"),
         next_tier: text("next_tier"),
         info_label: text("info_label"),
+        tiers,
+        progress: list("progress")
+            .into_iter()
+            .flatten()
+            .find_map(badge_progress),
+        obtained_at,
     })
 }
 
@@ -3287,6 +3381,28 @@ impl HttpClient {
     /// Send a request to one user. An existing incoming request may be accepted by Discord.
     pub async fn send_friend_request(&self, own_id: u64, user_id: u64) -> Result<(), Error> {
         self.put_relationship(own_id, user_id, b"{}").await
+    }
+    /// Send a friend request to the account with this username (new-style, no discriminator).
+    pub async fn send_friend_request_by_username(&self, username: &str) -> Result<(), Error> {
+        let username = username.trim().trim_start_matches('@');
+        if username.is_empty()
+            || username.chars().count() > MAX_USERNAME_CHARS
+            || username
+                .chars()
+                .any(|c| c.is_control() || c.is_whitespace())
+        {
+            return Err(Error::InvalidName);
+        }
+        self.request(
+            "POST",
+            "/users/@me/relationships".into(),
+            Some(
+                serde_json::json!({"username": username, "discriminator": null})
+                    .to_string()
+                    .into_bytes(),
+            ),
+        )
+        .await
     }
     /// Accept one incoming request. The caller must establish that it is incoming;
     /// the server route also creates a request if none exists.
@@ -4239,6 +4355,30 @@ impl HttpClient {
             .await?;
         Ok(())
     }
+    /// Mark a channel unread from the message after `cursor`: Discord's manual acknowledge,
+    /// which moves the read marker back to `cursor`. `mention_count` is the number of pings
+    /// past the cursor, which Discord does not work out for a manual acknowledge.
+    pub async fn mark_unread(
+        &self,
+        channel: u64,
+        cursor: u64,
+        mention_count: u32,
+    ) -> Result<(), Error> {
+        validate_id(channel)?;
+        validate_id(cursor)?;
+        let _: serde_json::Value = self
+            .request(
+                "POST",
+                format!("/channels/{channel}/messages/{cursor}/ack"),
+                Some(
+                    serde_json::json!({"manual": true, "mention_count": mention_count})
+                        .to_string()
+                        .into_bytes(),
+                ),
+            )
+            .await?;
+        Ok(())
+    }
     /// Acknowledge several channels in one go, so "mark all as read" reaches Discord instead
     /// of only clearing the local badge.
     ///
@@ -4332,6 +4472,23 @@ impl HttpClient {
         self.request(
             if add { "PUT" } else { "DELETE" },
             format!("/channels/{channel}/messages/{message}/reactions/{encoded}/@me"),
+            None,
+        )
+        .await
+    }
+    /// Set the authenticated user's super (burst) reaction. Discord keeps it apart from the
+    /// normal reaction with the same emoji, so adding and removing both name `type=1`.
+    pub async fn set_burst_reaction(
+        &self,
+        channel: u64,
+        message: u64,
+        emoji: String,
+        add: bool,
+    ) -> Result<(), Error> {
+        let encoded = encode_emoji(&emoji);
+        self.request(
+            if add { "PUT" } else { "DELETE" },
+            format!("/channels/{channel}/messages/{message}/reactions/{encoded}/@me?type=1"),
             None,
         )
         .await
@@ -6990,6 +7147,7 @@ impl HttpClient {
                     name: "X-Context-Properties".into(),
                     value: context.header(),
                 }))
+                .chain(captcha::headers())
                 .collect(),
             };
             let req = HttpRequest {
@@ -7049,6 +7207,10 @@ impl HttpClient {
                 if let Some(sitekey) = v.get("captcha_sitekey").and_then(serde_json::Value::as_str)
                 {
                     return Err(Error::CaptchaRequired {
+                        session_id: v
+                            .get("captcha_session_id")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_owned),
                         sitekey: sitekey.to_owned(),
                         rqdata: v
                             .get("captcha_rqdata")
@@ -7746,6 +7908,32 @@ mod tests {
             fake.requests.lock().unwrap()[0].1.url,
             "https://discord.com/api/v9/users/@me/badges"
         );
+    }
+
+    #[test]
+    fn badge_tiers_progress_and_dates_are_kept() {
+        let badges = user_badges(&json!({"badges": [
+            {"badge_id": 18, "is_earnable": true, "obtained_at": "2018-08-30T00:00:00Z",
+             "progress": [{"current": "x"}, {"current": 8.5, "threshold": "9",
+                           "progress_helper_text": "11 months to go"}],
+             "tiers": [
+                {"key": "first", "name": "First", "milestone_text": "1 year",
+                 "simple_icon_url": "https://cdn.example/first.svg",
+                 "simple_icon_raster_url": "https://cdn.example/first.png"},
+                {"name": "no key"}
+             ]},
+            {"badge_id": 1, "obtained_at": 1776556800000u64}
+        ]}));
+        assert_eq!(badges[0].tiers.len(), 1);
+        assert_eq!(
+            badges[0].tiers[0].icon_url.as_deref(),
+            Some("https://cdn.example/first.png")
+        );
+        let progress = badges[0].progress.as_ref().unwrap();
+        assert_eq!((progress.current, progress.threshold), (8.5, 9.0));
+        assert_eq!(progress.label.as_deref(), Some("11 months to go"));
+        assert_eq!(badges[1].obtained_at.as_deref(), Some("1776556800000"));
+        assert!(badges[1].tiers.is_empty() && badges[1].progress.is_none());
     }
 
     #[tokio::test]
@@ -9366,6 +9554,74 @@ mod tests {
             serde_json::from_slice::<serde_json::Value>(req.body.as_ref().unwrap()).unwrap(),
             json!({"token": null})
         );
+    }
+    #[tokio::test]
+    async fn mark_unread_sends_a_manual_acknowledge_before_the_message() {
+        let (client, fake) = client(vec![response(200, json!({}), &[])]);
+        client.mark_unread(10, 11, 2).await.unwrap();
+        let requests = fake.requests.lock().unwrap();
+        let req = &requests[0].1;
+        assert_eq!(req.method, "POST");
+        assert_eq!(
+            req.url,
+            "https://discord.com/api/v9/channels/10/messages/11/ack"
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(req.body.as_ref().unwrap()).unwrap(),
+            json!({"manual": true, "mention_count": 2})
+        );
+    }
+    #[tokio::test]
+    async fn burst_reactions_name_the_burst_type() {
+        let mut empty = response(204, json!(null), &[]).unwrap();
+        empty.body.clear();
+        let (client, fake) = client(vec![Ok(empty.clone()), Ok(empty)]);
+        client
+            .set_burst_reaction(10, 12, "👍".into(), true)
+            .await
+            .unwrap();
+        client
+            .set_burst_reaction(10, 12, "blob:123".into(), false)
+            .await
+            .unwrap();
+        let requests = fake.requests.lock().unwrap();
+        assert_eq!(requests[0].1.method, "PUT");
+        assert!(
+            requests[0]
+                .1
+                .url
+                .ends_with("/reactions/%F0%9F%91%8D/@me?type=1")
+        );
+        assert_eq!(requests[1].1.method, "DELETE");
+        assert!(
+            requests[1]
+                .1
+                .url
+                .ends_with("/reactions/blob%3A123/@me?type=1")
+        );
+    }
+    #[tokio::test]
+    async fn friend_request_by_username_posts_the_name() {
+        let mut empty = response(204, json!(null), &[]).unwrap();
+        empty.body.clear();
+        let (client, fake) = client(vec![Ok(empty)]);
+        client
+            .send_friend_request_by_username("  @wumpus ")
+            .await
+            .unwrap();
+        {
+            let requests = fake.requests.lock().unwrap();
+            let req = &requests[0].1;
+            assert_eq!(req.method, "POST");
+            assert!(req.url.ends_with("/users/@me/relationships"));
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(req.body.as_ref().unwrap()).unwrap(),
+                json!({"username": "wumpus", "discriminator": null})
+            );
+        }
+        for bad in ["", "   ", "a b", &"x".repeat(33)] {
+            assert!(client.send_friend_request_by_username(bad).await.is_err());
+        }
     }
     #[tokio::test]
     async fn bulk_acknowledge_sends_every_channel_in_one_request() {
@@ -11330,7 +11586,7 @@ mod protection_tests {
         )]);
         assert!(matches!(
             captcha_client.join_invite("abc").await,
-            Err(Error::CaptchaRequired { sitekey, rqdata, rqtoken })
+            Err(Error::CaptchaRequired { sitekey, rqdata, rqtoken, session_id: None })
                 if sitekey == "site" && rqdata.as_deref() == Some("rq") && rqtoken.as_deref() == Some("token")
         ));
     }

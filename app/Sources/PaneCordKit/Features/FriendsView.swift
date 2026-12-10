@@ -40,18 +40,36 @@ struct FriendsView: View {
         }
     }
 
+    /// Which of loading, empty-for-this-filter, or the list is on screen, so the three
+    /// crossfade instead of replacing each other in a jump.
+    private var phaseKey: String {
+        "\(model.friendsLoading && model.friends.isEmpty)|\(model.friends.filter { filter.includes($0.kind) }.isEmpty)|\(filter.rawValue)"
+    }
+
+    private func addFriend() {
+        let input = addID
+        guard AppModel.FriendTarget(input) != nil else { return }
+        Task { await model.addFriend(input) }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text(LocalizedString.string("friends.title")).font(.title2.weight(.semibold))
             HStack {
                 TextField(LocalizedString.string("friends.userIDField"), text: $addID).textFieldStyle(.roundedBorder)
-                Button(LocalizedString.string("friends.add")) {
-                    guard let id = UInt64(addID), id > 0 else { return }
-                    Task { await model.performFriendAction(.add, user: id) }
-                }.disabled(UInt64(addID) == nil || UInt64(addID) == 0)
+                    .onSubmit(addFriend)
+                Button(LocalizedString.string("friends.add"), action: addFriend)
+                    .disabled(AppModel.FriendTarget(addID) == nil)
             }
-            if let id = UInt64(addID), let status = model.friendActions[id] { statusText(status) }
-            if let notice = model.friendActionNotice { Text(notice).font(.callout).foregroundStyle(.secondary) }
+            if case .id(let id)? = AppModel.FriendTarget(addID), let status = model.friendActions[id] {
+                statusText(status).transition(.opacity).paneMotion(value: status, duration: 0.15)
+            }
+            if let notice = model.friendActionNotice {
+                Text(notice).font(.callout).foregroundStyle(.secondary)
+                    .contentTransition(.opacity)
+                    .paneMotion(value: notice, duration: 0.15)
+                    .transition(.opacity)
+            }
             Picker(LocalizedString.string("friends.filterLabel"), selection: $filter) {
                 ForEach(Filter.allCases) { item in
                     Text(item.title).tag(item)
@@ -60,9 +78,11 @@ struct FriendsView: View {
             let entries = model.friends.filter { filter.includes($0.kind) }
             if model.friendsLoading && model.friends.isEmpty {
                 ProgressView(LocalizedString.string("friends.loading")).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .transition(.opacity)
             } else if entries.isEmpty {
                 ContentUnavailableView(filter.emptyTitle, systemImage: "person.2",
                                        description: Text(LocalizedString.string("friends.empty.detail")))
+                    .transition(.opacity)
             } else {
                 List(entries) { entry in
                     HStack(spacing: 12) {
@@ -74,9 +94,10 @@ struct FriendsView: View {
                                               saveNote: { await model.setUserNote(user.id, note: $0) },
                                               loadBadges: { await model.loadUserBadges(user.id) },
                                               loadProfileEffect: { await model.loadProfileEffect($0) },
-                                              sendMessage: { await model.sendDirectMessage(to: user.id, text: $0) })
+                                              sendMessage: { await model.sendDirectMessage(to: user.id, text: $0) },
+                                              extras: ProfileCardLoaders(model, user: user.id))
                             VStack(alignment: .leading) {
-                                StyledName(text: entry.nickname ?? user.displayName, style: user.nameStyle)
+                                StyledName(text: entry.nickname ?? user.displayName, style: user.shownNameStyle)
                                     .fontWeight(.medium)
                                 if user.status != .unknown { Text(user.status.label).font(.caption).foregroundStyle(.secondary) }
                             }
@@ -91,7 +112,9 @@ struct FriendsView: View {
                             }
                         }
                         Spacer()
-                        if let status = model.friendActions[entry.id] { statusText(status) }
+                        if let status = model.friendActions[entry.id] {
+                            statusText(status).transition(.opacity).paneMotion(value: status, duration: 0.15)
+                        }
                         rowActions(for: entry)
                     }
                     .padding(.vertical, 4)
@@ -103,8 +126,10 @@ struct FriendsView: View {
                 .listStyle(.plain)
                 // Let the window material show through, like the chat column.
                 .scrollContentBackground(.hidden)
+                .transition(.opacity)
             }
         }
+        .paneMotion(value: phaseKey, duration: 0.18)
         .confirmationDialog(confirmation?.label ?? LocalizedString.string("friends.confirm"), isPresented: Binding(get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }), presenting: confirmation) { item in
             Button(item.label, role: .destructive) { Task { await model.performFriendAction(item.action, user: item.id, expectedKind: item.kind) } }
         } message: { item in Text(LocalizedString.string("friends.confirmDetail", item.label, String(item.id))) }

@@ -11,6 +11,9 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
     public func acknowledge(channel: Snowflake, message: Snowflake) async throws {
         try await client.acknowledgeMessage(channel: channel, message: message)
     }
+    public func markUnread(channel: Snowflake, cursor: Snowflake, mentionCount: Int) async throws {
+        try await client.markUnread(channel: channel, cursor: cursor, mentionCount: UInt32(clamping: max(0, mentionCount)))
+    }
     public func acknowledgeBulk(_ states: [(channel: Snowflake, message: Snowflake)]) async throws -> Int {
         guard !states.isEmpty else { return 0 }
         let inputs = states.map { ReadStateInput(channelId: $0.channel, messageId: $0.message) }
@@ -145,6 +148,7 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
     public func manageableChannels(guild: Snowflake) async -> Set<Snowflake> {
         Set(client.guildManageableChannels(guild: guild) ?? [])
     }
+    public func accountPremiumType() async -> Int? { client.accountPremiumType().map(Int.init) }
     public func channelPermission(channel: Snowflake, flag: PermissionFlag) async -> ChannelVisibilityState {
         guard channel != 0 else { return .unknown }
         switch client.channelPermission(channel: channel, bit: flag.bit) {
@@ -192,9 +196,14 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
                                   slowmode: Int(clamping: value.rateLimitPerUser ?? 0))
             channel.threadKind = value.kind.flatMap { ThreadChannelKind(rawValue: UInt32(clamping: $0)) }
             channel.threadArchived = value.threadMetadata?.archived
+            channel.threadLocked = value.threadMetadata?.locked
+            channel.threadOwnerID = value.ownerId
             channel.isThreadMember = value.threadMember != nil
             channel.voiceStartTime = value.voiceStartTime.map { Date(timeIntervalSince1970: TimeInterval($0)) }
             channel.voiceStatus = value.voiceStatus
+            channel.liveStreams = value.liveStreams.compactMap { stream in
+                stream.userId.map { ChannelLiveStream(user: $0, key: stream.streamKey) }
+            }
             channel.latestMessageID = value.lastMessageId
             if isThread { threads.append(channel) } else { channels.append(channel) }
         }
@@ -286,6 +295,8 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
                               position: Int(c.position), topic: c.topic, threadKind: ThreadChannelKind(rawValue: UInt32(c.kind)),
                               threadArchived: c.threadArchived, appliedTags: c.appliedTags)
         channel.isThreadMember = c.isThreadMember
+        channel.threadLocked = c.threadLocked
+        channel.threadOwnerID = c.threadOwnerId
         channel.latestMessageID = c.lastMessageId
         channel.threadReplyCount = c.messageCount
         return channel
@@ -295,6 +306,9 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
             RelationshipEntry(id: $0.userId, kind: $0.kind, nickname: $0.nickname,
                               user: $0.user.map(Self.user), ignored: $0.ignored)
         }
+    }
+    public func sendFriendRequest(username: String) async throws {
+        try await client.sendFriendRequestByUsername(username: username)
     }
     public func relationshipAction(_ action: FriendAction, user: Snowflake) async throws {
         let bridgeAction: RelationshipAction
@@ -306,10 +320,12 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
         case .ignore: bridgeAction = .ignore
         case .unignore: bridgeAction = .unignore
         }
-        try await client.relationshipAction(userId: user, action: bridgeAction)
+        try await CaptchaRetry.run { captcha in
+            try await client.relationshipAction(userId: user, action: bridgeAction, captcha: captcha)
+        }
     }
     public func openDM(user: Snowflake) async throws -> PrivateChannel {
-        let channel = try await client.openDm(userId: user)
+        let channel = try await CaptchaRetry.run { captcha in try await client.openDm(userId: user, captcha: captcha) }
         return Self.privateChannels([channel])[0]
     }
     public func acceptMessageRequest(channel: Snowflake) async throws {
@@ -609,6 +625,10 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
         let emoji = reaction.custom.map { "\($0.name):\($0.id)" } ?? reaction.emoji
         try await client.setReaction(channel: channel, message: message, emoji: emoji, add: add)
     }
+    public func setBurstReaction(channel: Snowflake, message: Snowflake, reaction: Reaction, add: Bool) async throws {
+        let emoji = reaction.custom.map { "\($0.name):\($0.id)" } ?? reaction.emoji
+        try await client.setBurstReaction(channel: channel, message: message, emoji: emoji, add: add)
+    }
     public func reactionUsers(channel: Snowflake, message: Snowflake, reaction: Reaction,
                               after: Snowflake?, limit: Int) async throws -> [User] {
         guard channel != 0, message != 0, (1...100).contains(limit) else {
@@ -630,7 +650,11 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
              richActivities: richActivities(value.activityViews),
              avatarDecoration: decoration(value.avatarDecoration),
              nameplate: nameplate(value.nameplate),
-             nameStyle: nameStyle(value.nameStyle))
+             nameStyle: nameStyle(value.nameStyle),
+             guildTag: guildTag(value.guildTag))
+    }
+    nonisolated static func guildTag(_ value: GuildTagView?) -> GuildTag? {
+        value.map { GuildTag(guildID: $0.guildId, tag: $0.tag, badgeURL: $0.badgeUrl.flatMap(URL.init(string:))) }
     }
     /// A decoration whose preset address the core could not build is dropped rather than drawn
     /// as a broken image.
@@ -718,7 +742,7 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
                 partyMax: value.party?.max.map { Int(clamping: $0) },
                 buttons: value.buttons.compactMap { button in
                     activityURL(button.url).map { RichActivityButton(label: button.label, url: $0) }
-                })
+                }, spotifyTrackID: value.spotifyTrackId)
         }
     }
     nonisolated public static func message(_ value: MessageView) -> Message {
@@ -726,7 +750,8 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
                           status: .unknown, isBot: value.author.bot, avatarURL: value.author.avatarUrl.flatMap(URL.init(string:)),
                           avatarDecoration: decoration(value.author.avatarDecoration),
                           nameplate: nameplate(value.author.nameplate),
-                          nameStyle: nameStyle(value.author.nameStyle))
+                          nameStyle: nameStyle(value.author.nameStyle),
+                          guildTag: guildTag(value.author.guildTag))
         let reply = value.reply.map { r -> ReplyPreview in
             let state: ReplyPreview.State = switch r.state { case .present: .present; case .deleted: .deleted; case .unknown: .unknown }
             let replyAuthor = User(id: r.authorId ?? 0, username: r.authorName ?? "", displayName: r.authorName ?? "", avatarHue: 0, status: .unknown,
@@ -737,7 +762,7 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
             id: value.id, channelID: value.channelId, author: author, content: value.content, timestamp: date(value.timestampMs),
             editedAt: value.editedMs.map(date), reply: reply,
             reactions: value.reactions.map { r in
-                Reaction(emoji: r.emoji.name, count: Int(r.count), me: r.me || r.meBurst,
+                Reaction(emoji: r.emoji.name, count: Int(r.count), me: r.me,
                          custom: r.emoji.id.map { CustomEmoji(id: $0, name: r.emoji.name, animated: r.emoji.animated, url: r.emoji.url.flatMap(URL.init(string:))) },
                          burstCount: Int(r.burstCount), meBurst: r.meBurst)
             },
@@ -799,7 +824,7 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
               authorURL: e.author?.url.flatMap(URL.init(string:)), authorIconURL: e.author?.iconUrl.flatMap(URL.init(string:)),
               footerText: e.footer?.text, footerIconURL: e.footer?.iconUrl.flatMap(URL.init(string:)),
               fields: e.fields.map { EmbedField(name: $0.name, value: $0.value, inline: $0.inline) },
-              thumbnail: media(e.thumbnail), image: media(e.image), video: media(e.video), images: e.images.compactMap { media($0) })
+              thumbnail: media(e.thumbnail), image: media(e.image), video: media(e.video), audio: media(e.audio), images: e.images.compactMap { media($0) })
     }
     nonisolated static func sticker(_ s: StickerView) -> Sticker {
         Sticker(id: s.id, name: s.name, format: Sticker.Format(rawValue: Int(s.format)) ?? .unknown,
@@ -843,18 +868,17 @@ extension CoreDiscordClient {
                 throw MessageSearchError.invalidFilter("This channel is unavailable to your account")
             }
         }
-        func snowflake(_ day: SearchDay?, nextDay: Bool = false) throws -> UInt64? {
-            guard let day else { return nil }
-            var calendar = Calendar(identifier: .gregorian)
-            calendar.timeZone = TimeZone(identifier: "UTC")!
-            guard let date = day.start(in: calendar) else { throw MessageSearchError.invalidFilter("Invalid date") }
-            let boundary = nextDay ? calendar.date(byAdding: .day, value: 1, to: date)! : date
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let bounds = try query.dateBounds(in: calendar)
+        func snowflake(_ boundary: Date?) throws -> UInt64? {
+            guard let boundary else { return nil }
             let ms = Int64(boundary.timeIntervalSince1970 * 1000) - 1_420_070_400_000
             guard ms >= 0, ms <= Int64(UInt64.max >> 22) else { throw MessageSearchError.invalidFilter("Date is outside Discord's range") }
             return UInt64(ms) << 22
         }
         let request = Self.searchRequest(query, authorIds: try query.from.map(resolveUser), channelIds: channelIDs,
-                                         minId: try snowflake(query.after, nextDay: true), maxId: try snowflake(query.before),
+                                         minId: try snowflake(bounds.from), maxId: try snowflake(bounds.until),
                                          mention: try query.mention.map(resolveUser))
         let page = try await client.searchMessages(id: id, guild: isGuild, query: request)
         return SearchResultsPage(totalResults: Int(clamping: page.totalResults), messages: page.messages.map(Self.message), consumedCount: Int(page.consumedCount))
@@ -955,7 +979,10 @@ extension CoreDiscordClient {
             },
             profileEffectSKU: value.profileEffectSku,
             profileFrameSKU: value.profileFrameSku,
-            themeColors: value.themeColors.compactMap { UInt32(exactly: $0) })
+            themeColors: value.themeColors.compactMap { UInt32(exactly: $0) },
+            isPrivate: value.isPrivate, profileDetailsAvailable: value.profileDetailsAvailable,
+            mutualsAvailable: value.mutualsAvailable, connectionsAvailable: value.connectionsAvailable,
+            boards: value.board.map(Self.profileBoard))
     }
     public func profileEffect(sku: Snowflake) async throws -> ProfileEffect? {
         guard sku != 0 else { return nil }
@@ -1071,7 +1098,7 @@ extension CoreDiscordClient {
             expiresAt: Self.isoDate(value.expiresAt))
     }
     public func joinInvite(code: String) async throws -> JoinedGuild {
-        let value = try await client.joinInvite(code: code)
+        let value = try await CaptchaRetry.run { captcha in try await client.joinInvite(code: code, captcha: captcha) }
         return JoinedGuild(id: value.id, name: value.name)
     }
     public func leaveGuild(_ guild: Snowflake) async throws {
@@ -1115,7 +1142,18 @@ extension CoreDiscordClient {
                       iconURL: badge.iconUrl.flatMap(URL.init(string:)),
                       rarity: badge.rarity.flatMap(BadgeRarity.init(rawValue:)),
                       currentTier: badge.currentTier, nextTier: badge.nextTier,
-                      infoLabel: badge.infoLabel)
+                      infoLabel: badge.infoLabel,
+                      tiers: badge.tiers.map {
+                          BadgeTier(key: $0.key, name: $0.name,
+                                    iconURL: $0.iconUrl.flatMap(URL.init(string:)),
+                                    milestone: $0.milestoneText)
+                      },
+                      progress: badge.progressCurrent.flatMap { current in
+                          badge.progressThreshold.map {
+                              BadgeProgress(current: current, threshold: $0, label: badge.progressLabel)
+                          }
+                      },
+                      obtainedAt: badge.obtainedAtMs.map { Date(timeIntervalSince1970: Double($0) / 1000) })
     }
     public func saveBadgeSettings(_ settings: BadgeSettings) async throws -> BadgeSettings {
         let saved = try await client.saveBadgeSettings(
@@ -1248,7 +1286,8 @@ extension CoreDiscordClient {
                             members: view.members.map {
                                 ThreadMember(userID: $0.userId,
                                              joinTimestamp: $0.joinTimestamp,
-                                             flags: $0.flags)
+                                             flags: $0.flags,
+                                             name: $0.displayName)
                             })
     }
     nonisolated static func voiceParticipants(_ views: [VoiceStateView], streams: [StreamView]) -> [VoiceParticipant] {

@@ -97,6 +97,29 @@ pub struct User {
         skip_serializing_if = "Option::is_none"
     )]
     pub display_name_styles: Option<NameStyle>,
+    /// The server tag the user wears. Unofficial for normal accounts: read from `primary_guild`,
+    /// with the older `clan` shape as a fallback. A malformed object is dropped.
+    #[serde(
+        default,
+        deserialize_with = "lenient::opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub primary_guild: Option<PrimaryGuild>,
+    #[serde(default, deserialize_with = "lenient::opt", skip_serializing)]
+    pub clan: Option<PrimaryGuild>,
+}
+/// A server tag as it arrives on the wire. Nothing here is validated: `pc-account` decides
+/// whether it is drawable.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PrimaryGuild {
+    #[serde(default)]
+    pub identity_guild_id: Option<Snowflake>,
+    #[serde(default)]
+    pub identity_enabled: Option<bool>,
+    #[serde(default)]
+    pub tag: Option<String>,
+    #[serde(default)]
+    pub badge: Option<String>,
 }
 /// One equipped avatar decoration as it arrives on the wire. `asset` is a preset hash, not a URL.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -214,6 +237,13 @@ pub struct Channel {
     /// The current account's own membership of a thread. Absent means it is not a member.
     #[serde(default)]
     pub member: Option<ChannelThreadMember>,
+    /// The member who started a thread.
+    #[serde(
+        default,
+        deserialize_with = "lenient::opt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub owner_id: Option<Snowflake>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ChannelThreadMember {
@@ -228,6 +258,9 @@ pub struct ChannelThreadMember {
 pub struct ChannelThreadMetadata {
     #[serde(default)]
     pub archived: Option<bool>,
+    /// A locked thread accepts messages only from members who manage threads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locked: Option<bool>,
 }
 /// One announcement channel followed into a target channel through a webhook.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -413,6 +446,9 @@ pub struct Embed {
     pub thumbnail: Option<EmbedMedia>,
     #[serde(default, deserialize_with = "lenient::opt")]
     pub video: Option<EmbedMedia>,
+    /// The audio file an `audio` embed carries; Discord's media proxy passes it through.
+    #[serde(default, deserialize_with = "lenient::opt")]
+    pub audio: Option<EmbedMedia>,
     #[serde(default, deserialize_with = "lenient::opt")]
     pub provider: Option<EmbedProvider>,
     #[serde(default, deserialize_with = "lenient::opt")]

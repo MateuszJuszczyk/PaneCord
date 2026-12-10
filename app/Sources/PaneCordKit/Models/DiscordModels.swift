@@ -374,13 +374,15 @@ public struct User: Identifiable, Hashable, Sendable {
     public var nameplate: Nameplate?
     /// The Nitro display name style this user has equipped, if any.
     public var nameStyle: NameStyle?
+    /// The server tag this user wears, if any.
+    public var guildTag: GuildTag?
 
-    public init(id: Snowflake, username: String, displayName: String, avatarHue: Double, status: PresenceStatus = .online, isBot: Bool = false, avatarURL: URL? = nil, activities: [String] = [], customStatusText: String? = nil, richActivities: [RichActivity] = [], avatarDecoration: AvatarDecoration? = nil, nameplate: Nameplate? = nil, nameStyle: NameStyle? = nil) {
+    public init(id: Snowflake, username: String, displayName: String, avatarHue: Double, status: PresenceStatus = .online, isBot: Bool = false, avatarURL: URL? = nil, activities: [String] = [], customStatusText: String? = nil, richActivities: [RichActivity] = [], avatarDecoration: AvatarDecoration? = nil, nameplate: Nameplate? = nil, nameStyle: NameStyle? = nil, guildTag: GuildTag? = nil) {
         self.id = id; self.username = username; self.displayName = displayName
         self.avatarHue = avatarHue; self.status = status; self.isBot = isBot; self.avatarURL = avatarURL; self.activities = activities
         self.customStatusText = customStatusText
         self.richActivities = richActivities; self.avatarDecoration = avatarDecoration
-        self.nameplate = nameplate; self.nameStyle = nameStyle
+        self.nameplate = nameplate; self.nameStyle = nameStyle; self.guildTag = guildTag
     }
 
     public var initials: String {
@@ -596,9 +598,11 @@ public struct ThreadMember: Identifiable, Equatable, Sendable {
     public var userID: Snowflake
     public var joinTimestamp: String?
     public var flags: UInt64?
+    /// The name the roster itself carried, for people the member list has not loaded.
+    public var name: String?
     public var id: Snowflake { userID }
-    public init(userID: Snowflake, joinTimestamp: String? = nil, flags: UInt64? = nil) {
-        self.userID = userID; self.joinTimestamp = joinTimestamp; self.flags = flags
+    public init(userID: Snowflake, joinTimestamp: String? = nil, flags: UInt64? = nil, name: String? = nil) {
+        self.userID = userID; self.joinTimestamp = joinTimestamp; self.flags = flags; self.name = name
     }
 }
 
@@ -811,12 +815,23 @@ extension GuildFolderLayout {
 
 public enum ChannelKind: String, Sendable, Hashable, Codable {
     case category, text, announcement, forum, voice, stage
-    /// A stage channel carries a text chat under its stage panel, so it takes messages too.
-    public var isMessageable: Bool { self == .text || self == .announcement || self == .stage }
+    /// Voice and stage channels carry a text chat of their own (a stage's sits under its stage
+    /// panel), so they take messages too.
+    public var isMessageable: Bool { self == .text || self == .announcement || self == .stage || self == .voice }
 }
 
 public enum ThreadChannelKind: UInt32, Hashable, Sendable {
     case announcement = 10, `public` = 11, `private` = 12
+}
+
+/// One screen share in a voice channel. The key addresses its preview image.
+public struct ChannelLiveStream: Hashable, Sendable {
+    public var user: Snowflake
+    public var key: String
+    public init(user: Snowflake, key: String) {
+        self.user = user
+        self.key = key
+    }
 }
 
 public struct Channel: Identifiable, Hashable, Sendable {
@@ -825,6 +840,10 @@ public struct Channel: Identifiable, Hashable, Sendable {
     /// Whether the signed-in account is a member of this thread. Only threads carry it; the
     /// gateway reports membership for the current account alone.
     public var isThreadMember: Bool = false
+    /// Whether the thread is locked. Nil means the response did not say.
+    public var threadLocked: Bool? = nil
+    /// Who started the thread, when the response says.
+    public var threadOwnerID: Snowflake? = nil
     public let id: Snowflake
     public var guildID: Snowflake
     public var name: String
@@ -851,6 +870,8 @@ public struct Channel: Identifiable, Hashable, Sendable {
     /// The line shown under this voice channel. Nil means no status is set, so the
     /// sidebar draws nothing.
     public var voiceStatus: String? = nil
+    /// Screen shares running in this voice channel, for the sidebar's LIVE badge.
+    public var liveStreams: [ChannelLiveStream] = []
     public init(id: Snowflake, guildID: Snowflake, name: String, kind: ChannelKind, parentID: Snowflake? = nil, position: Int, topic: String? = nil, hasUnread: Bool = false, mentionCount: Int = 0, isNSFW: Bool = false, slowmode: Int = 0, threadKind: ThreadChannelKind? = nil, threadArchived: Bool? = nil, appliedTags: [Snowflake] = [], rtcRegion: String? = nil, voiceStartTime: Date? = nil, voiceStatus: String? = nil) {
         self.threadKind = threadKind; self.threadArchived = threadArchived
         self.id = id; self.guildID = guildID; self.name = name; self.kind = kind; self.parentID = parentID
@@ -1027,14 +1048,20 @@ public struct UserBadge: Identifiable, Hashable, Sendable {
     public var currentTier: String?
     public var nextTier: String?
     public var infoLabel: String?
+    /// Every level of a tiered badge, lowest first.
+    public var tiers: [BadgeTier]
+    public var progress: BadgeProgress?
+    public var obtainedAt: Date?
     public init(badgeID: UInt32, name: String? = nil, description: String? = nil,
                 owned: Bool = false, hidden: Bool = false, isEarnable: Bool = false,
                 iconURL: URL? = nil, rarity: BadgeRarity? = nil, currentTier: String? = nil,
-                nextTier: String? = nil, infoLabel: String? = nil) {
+                nextTier: String? = nil, infoLabel: String? = nil, tiers: [BadgeTier] = [],
+                progress: BadgeProgress? = nil, obtainedAt: Date? = nil) {
         self.badgeID = badgeID; self.name = name; self.description = description
         self.owned = owned; self.hidden = hidden; self.isEarnable = isEarnable
         self.iconURL = iconURL; self.rarity = rarity; self.currentTier = currentTier
         self.nextTier = nextTier; self.infoLabel = infoLabel
+        self.tiers = tiers; self.progress = progress; self.obtainedAt = obtainedAt
     }
 
     /// Discord profile headers show up to six visible, earned badges in catalog order.
@@ -1048,6 +1075,30 @@ public struct UserBadge: Identifiable, Hashable, Sendable {
         if let currentTier, !currentTier.isEmpty { return currentTier }
         return String(badgeID)
     }
+}
+
+/// One level of a tiered badge.
+public struct BadgeTier: Identifiable, Hashable, Sendable {
+    public var id: String { key }
+    public var key: String
+    public var name: String?
+    public var iconURL: URL?
+    public var milestone: String?
+    public init(key: String, name: String? = nil, iconURL: URL? = nil, milestone: String? = nil) {
+        self.key = key; self.name = name; self.iconURL = iconURL; self.milestone = milestone
+    }
+}
+
+/// The count toward a badge's next tier.
+public struct BadgeProgress: Hashable, Sendable {
+    public var current: Double
+    public var threshold: Double
+    public var label: String?
+    public init(current: Double, threshold: Double, label: String? = nil) {
+        self.current = current; self.threshold = threshold; self.label = label
+    }
+    /// 0...1 of the way to `threshold`.
+    public var fraction: Double { threshold > 0 ? min(1, max(0, current / threshold)) : 0 }
 }
 
 /// The account's own badge display settings: the visible order and the hidden set. Both
@@ -1449,6 +1500,16 @@ public struct UserProfile: Hashable, Sendable {
     public var profileFrameSKU: Snowflake?
     /// Nitro profile theme: primary (top) then accent (bottom) colour. Empty without a theme.
     public var themeColors: [UInt32]
+    /// Profile Privacy withheld details from this viewer.
+    public var isPrivate: Bool
+    /// False when the response left a section out, which is not the same as it being empty.
+    public var profileDetailsAvailable: Bool
+    public var mutualsAvailable: Bool
+    public var connectionsAvailable: Bool
+    /// The game boards on the profile.
+    public var boards: [ProfileBoard]
+    /// Whether some part of the profile could not be loaded.
+    public var isPartial: Bool { !profileDetailsAvailable || !mutualsAvailable || !connectionsAvailable }
     var displayBio: String? {
         [guildBio, bio].compactMap { $0 }.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
@@ -1458,7 +1519,9 @@ public struct UserProfile: Hashable, Sendable {
                 guildAvatarURL: URL? = nil, guildBio: String? = nil, guildRoleIDs: [Snowflake] = [],
                 mutualGuilds: [MutualGuild] = [], mutualFriends: [User] = [], mutualFriendsCount: Int? = nil,
                 connectedAccounts: [ConnectedAccount] = [], profileEffectSKU: Snowflake? = nil,
-                profileFrameSKU: Snowflake? = nil, themeColors: [UInt32] = []) {
+                profileFrameSKU: Snowflake? = nil, themeColors: [UInt32] = [],
+                isPrivate: Bool = false, profileDetailsAvailable: Bool = true, mutualsAvailable: Bool = true,
+                connectionsAvailable: Bool = true, boards: [ProfileBoard] = []) {
         self.user = user; self.bio = bio; self.pronouns = pronouns; self.accentColor = accentColor
         self.bannerURL = bannerURL; self.guildID = guildID; self.guildName = guildName; self.guildNick = guildNick
         self.guildAvatarURL = guildAvatarURL; self.guildBio = guildBio; self.guildRoleIDs = guildRoleIDs
@@ -1467,6 +1530,9 @@ public struct UserProfile: Hashable, Sendable {
         self.profileEffectSKU = profileEffectSKU
         self.profileFrameSKU = profileFrameSKU
         self.themeColors = themeColors
+        self.isPrivate = isPrivate; self.profileDetailsAvailable = profileDetailsAvailable
+        self.mutualsAvailable = mutualsAvailable; self.connectionsAvailable = connectionsAvailable
+        self.boards = boards
     }
 }
 
@@ -1477,6 +1543,8 @@ public struct CustomEmoji: Hashable, Sendable {
     public var url: URL?
     /// False once the guild lost the boost level; the picker shows it disabled.
     public var available: Bool
+    /// A plugin's explanation of where this emoji came from, shown with its name.
+    public var pluginNote: String? = nil
     public init(id: Snowflake, name: String, animated: Bool, url: URL?, available: Bool = true) {
         self.id = id; self.name = name; self.animated = animated; self.url = url; self.available = available
     }
@@ -1578,15 +1646,17 @@ public struct Embed: Hashable, Sendable {
     public var thumbnail: EmbedMedia?
     public var image: EmbedMedia?
     public var video: EmbedMedia?
+    /// The audio file of an `audio` embed (a direct link to an audio file).
+    public var audio: EmbedMedia?
     /// Images of embeds sharing this URL; two or more render as a grid.
     public var images: [EmbedMedia]
     public init(kind: String = "rich", url: URL? = nil, title: String? = nil, description: String? = nil, color: UInt32? = nil, timestamp: Date? = nil,
                 providerName: String? = nil, authorName: String? = nil, authorURL: URL? = nil, authorIconURL: URL? = nil, footerText: String? = nil,
-                footerIconURL: URL? = nil, fields: [EmbedField] = [], thumbnail: EmbedMedia? = nil, image: EmbedMedia? = nil, video: EmbedMedia? = nil, images: [EmbedMedia]? = nil) {
+                footerIconURL: URL? = nil, fields: [EmbedField] = [], thumbnail: EmbedMedia? = nil, image: EmbedMedia? = nil, video: EmbedMedia? = nil, audio: EmbedMedia? = nil, images: [EmbedMedia]? = nil) {
         self.kind = kind; self.url = url; self.title = title; self.description = description; self.color = color; self.timestamp = timestamp
         self.providerName = providerName; self.authorName = authorName; self.authorURL = authorURL; self.authorIconURL = authorIconURL
         self.footerText = footerText; self.footerIconURL = footerIconURL; self.fields = fields; self.thumbnail = thumbnail; self.image = image
-        self.video = video; self.images = images ?? (image.map { [$0] } ?? [])
+        self.video = video; self.audio = audio; self.images = images ?? (image.map { [$0] } ?? [])
     }
 }
 
@@ -1600,6 +1670,8 @@ public struct Sticker: Hashable, Sendable, Identifiable {
     public var description: String
     /// Comma-separated search tags. Discord requires at least one.
     public var tags: String
+    /// A plugin's explanation of where this sticker came from, shown with its name.
+    public var pluginNote: String? = nil
     public init(id: Snowflake, name: String, format: Format, url: URL?, description: String = "", tags: String = "") {
         self.id = id; self.name = name; self.format = format; self.url = url
         self.description = description; self.tags = tags
@@ -2317,7 +2389,16 @@ public struct PermissionFlag: Identifiable, Hashable, Sendable {
     public static let kickMembers = PermissionFlag(bit: 1 << 1, key: "kickMembers")
     public static let banMembers = PermissionFlag(bit: 1 << 2, key: "banMembers")
     public static let manageNicknames = PermissionFlag(bit: 1 << 27, key: "manageNicknames")
+    /// Changing one's own nickname. Not in `all`: only the server profile editor reads it.
+    public static let changeNickname = PermissionFlag(bit: 1 << 26, key: "changeNickname")
     public static let moderateMembers = PermissionFlag(bit: 1 << 40, key: "moderateMembers")
+    // Server-level permissions the admin menus are gated on. None is in `all`: a channel
+    // overwrite cannot grant them, so the editor never offers them.
+    public static let manageThreads = PermissionFlag(bit: 1 << 34, key: "manageThreads")
+    public static let viewAuditLog = PermissionFlag(bit: 1 << 7, key: "viewAuditLog")
+    public static let manageWebhooks = PermissionFlag(bit: 1 << 29, key: "manageWebhooks")
+    public static let manageGuildExpressions = PermissionFlag(bit: 1 << 30, key: "manageGuildExpressions")
+    public static let createGuildExpressions = PermissionFlag(bit: 1 << 43, key: "createGuildExpressions")
     /// Grants every permission at once. It is not in `all`: Discord ignores it in a
     /// channel overwrite, so the editor never offers it.
     public static let administrator = PermissionFlag(bit: 1 << 3, key: "administrator")

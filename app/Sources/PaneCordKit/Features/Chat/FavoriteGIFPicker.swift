@@ -70,8 +70,11 @@ struct FavoriteGIFPicker: View {
     var search: (String?) async throws -> [GIFSearchResult]
     var onSend: (FavoriteGIF) -> Void
 
-    init(account: Snowflake, store: AccountGIFFavoriteStore, canSend: Bool, search: @escaping (String?) async throws -> [GIFSearchResult],
-         onSend: @escaping (FavoriteGIF) -> Void) {
+    init(account: Snowflake, store: AccountGIFFavoriteStore, canSend: Bool, initialQuery: String = "",
+         search: @escaping (String?) async throws -> [GIFSearchResult], onSend: @escaping (FavoriteGIF) -> Void) {
+        let initial = initialQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        _searchQuery = State(initialValue: initial)
+        _searchRequest = State(initialValue: SearchRequest(query: initial))
         _library = AppStorage(wrappedValue: FavoriteGIFLibrary(), FavoriteGIFLibrary.storageKey(for: account))
         self.account = account
         self.store = store
@@ -112,8 +115,11 @@ struct FavoriteGIFPicker: View {
                 }
                 if tab == .search { searchPanel }
                 else if tab == .favorites && store.collection == nil {
-                    if store.busy { ProgressView().controlSize(.small) }
-                } else { favoritesPanel }
+                    if store.busy {
+                        ProgressView().controlSize(.small)
+                            .frame(minHeight: 360, alignment: .topLeading)
+                    }
+                } else { favoritesPanel.frame(minHeight: 360, alignment: .topLeading) }
                 if let error { Text(error).font(.caption).foregroundStyle(.red) }
             }
         }
@@ -145,6 +151,9 @@ struct FavoriteGIFPicker: View {
                     .onSubmit(submitSearch)
                 Button(LocalizedString.string(trimmedSearchQuery.isEmpty ? "chat.favoriteGIF.trending" : "common.search"), action: submitSearch)
             }
+            // The results area keeps its final height in every state, so the picker does
+            // not resize when a search lands.
+            Group {
             switch searchState {
             case .idle: EmptyView()
             case .loading:
@@ -171,6 +180,7 @@ struct FavoriteGIFPicker: View {
                 }
                 .frame(minHeight: 360, maxHeight: 420)
             }
+            }.frame(minHeight: 360, alignment: .topLeading)
         }
     }
 

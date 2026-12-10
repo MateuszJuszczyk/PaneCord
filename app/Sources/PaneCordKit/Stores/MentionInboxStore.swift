@@ -30,11 +30,36 @@ public final class MentionInboxStore {
 
     public private(set) var entries: [MentionInboxEntry] = []
     @ObservationIgnored private let defaults: UserDefaults?
+    @ObservationIgnored private var account: Snowflake?
 
     /// `nil` disables persistence, which is how tests keep the real defaults clean.
+    /// Nothing loads until `activate(account:)` names the account this store belongs to:
+    /// entries are per account, so another account's mentions never show here.
     public init(defaults: UserDefaults? = nil) {
         self.defaults = defaults
-        load()
+    }
+
+    /// The persisted key for one account's inbox.
+    static func storageKey(_ account: Snowflake) -> String { "\(key).\(account)" }
+
+    /// Switches to another account's inbox, or to none while signed out. The first account
+    /// to activate inherits the pre-account global blob (`key`), which is then deleted, so
+    /// the old entries land with exactly one account instead of leaking to every switch.
+    func activate(account: Snowflake?) {
+        guard account != self.account else { return }
+        self.account = account
+        entries = []
+        guard let account, let defaults else { return }
+        if let data = defaults.data(forKey: Self.storageKey(account)),
+           let decoded = try? JSONDecoder().decode([MentionInboxEntry].self, from: data) {
+            entries = Array(decoded.prefix(Self.limit))
+            return
+        }
+        guard let legacy = defaults.data(forKey: Self.key) else { return }
+        defaults.removeObject(forKey: Self.key)
+        guard let decoded = try? JSONDecoder().decode([MentionInboxEntry].self, from: legacy) else { return }
+        entries = Array(decoded.prefix(Self.limit))
+        save()
     }
 
     public var unreadCount: Int { entries.reduce(0) { $0 + ($1.isUnread ? 1 : 0) } }
@@ -102,7 +127,6 @@ public final class MentionInboxStore {
     }
 
     public func clear() {
-        guard !entries.isEmpty else { return }
         entries.removeAll()
         save()
     }
@@ -122,20 +146,14 @@ public final class MentionInboxStore {
         return String(collapsed.prefix(previewLimit))
     }
 
-    private func load() {
-        guard let defaults, let data = defaults.data(forKey: Self.key),
-              let decoded = try? JSONDecoder().decode([MentionInboxEntry].self, from: data) else { return }
-        entries = Array(decoded.prefix(Self.limit))
-    }
-
     private func save() {
-        guard let defaults else { return }
+        guard let defaults, let account else { return }
         if entries.isEmpty {
-            defaults.removeObject(forKey: Self.key)
+            defaults.removeObject(forKey: Self.storageKey(account))
             return
         }
         if let data = try? JSONEncoder().encode(entries) {
-            defaults.set(data, forKey: Self.key)
+            defaults.set(data, forKey: Self.storageKey(account))
         }
     }
 }

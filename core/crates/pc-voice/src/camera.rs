@@ -4,7 +4,8 @@ use crate::{
     video_codec::VideoCodec,
     video_sps,
 };
-use songbird::driver::camera::{Camera, CameraMedia, CameraPacket, H264_PAYLOAD_TYPE};
+use songbird::driver::camera::{Camera, CameraCodec, CameraMedia, CameraPacket, H264_PAYLOAD_TYPE};
+pub use songbird::driver::camera::{ConnectionStats, VideoQuality};
 use std::{
     collections::{HashMap, VecDeque},
     sync::Arc,
@@ -20,7 +21,17 @@ const REORDER_WINDOW: i16 = 16;
 pub struct ReceivedCameraFrame {
     pub user: u64,
     pub timestamp: u32,
+    /// The codec the packets of this access unit carried.
+    pub codec: VideoCodec,
     pub data: Vec<u8>,
+}
+
+/// The `pc-voice` reading of the codec songbird routed a packet under.
+fn packet_codec(codec: CameraCodec) -> VideoCodec {
+    match codec {
+        CameraCodec::H264 => VideoCodec::H264,
+        CameraCodec::H265 => VideoCodec::H265,
+    }
 }
 
 #[derive(Default)]
@@ -34,9 +45,20 @@ pub(crate) struct CallCamera {
 }
 
 impl CallCamera {
-    pub fn screen(publish: bool) -> Self {
+    /// A plain voice leg. `hevc_receive` offers receive-only H.265 alongside
+    /// the camera this leg sends as H.264.
+    pub fn voice(hevc_receive: bool) -> Self {
         Self {
-            handle: Arc::new(Camera::screen(publish)),
+            handle: Arc::new(Camera::default().with_hevc_receive(hevc_receive)),
+            ..Self::default()
+        }
+    }
+
+    pub fn screen(publish: bool, quality: Option<VideoQuality>, hevc_receive: bool) -> Self {
+        Self {
+            handle: Arc::new(
+                Camera::screen_with_quality(publish, quality).with_hevc_receive(hevc_receive),
+            ),
             screen: true,
             ..Self::default()
         }
@@ -118,9 +140,12 @@ impl CallCamera {
                 .receiving
                 .entry(source)
                 .or_insert_with(|| Assembly::new(now));
-            if let Some(frame) = assembly.push(&packet, now)
-                && let Some(data) = media.decrypt(generation, packet.user, packet.ssrc, frame)
-                && VideoCodec::H264.nals(&data).next().is_some()
+            let completed = assembly.push(&packet, now).map(<[u8]>::to_vec);
+            if let Some(frame) = completed
+                && let Some(codec) = assembly.codec()
+                && let Some(data) =
+                    media.decrypt(generation, packet.user, packet.ssrc, packet.codec, &frame)
+                && codec.nals(&data).next().is_some()
             {
                 if frames.len() == video::MAX_QUEUED_FRAMES {
                     frames.pop_front();
@@ -128,6 +153,7 @@ impl CallCamera {
                 frames.push_back(ReceivedCameraFrame {
                     user: packet.user,
                     timestamp: packet.timestamp,
+                    codec,
                     data,
                 });
             }
@@ -141,6 +167,9 @@ impl CallCamera {
 struct Assembly {
     touched: Instant,
     started: Instant,
+    /// The codec of the access unit being assembled. A forward packet in the
+    /// other codec retires the buffered unit rather than mixing formats.
+    codec: Option<VideoCodec>,
     timestamp: Option<u32>,
     expected: u16,
     fragmented: bool,
@@ -155,6 +184,7 @@ impl Assembly {
         Self {
             touched: now,
             started: now,
+            codec: None,
             timestamp: None,
             expected: 0,
             fragmented: false,
@@ -165,7 +195,17 @@ impl Assembly {
         }
     }
 
+    fn codec(&self) -> Option<VideoCodec> {
+        self.codec
+    }
+
     fn push(&mut self, packet: &CameraPacket, now: Instant) -> Option<&[u8]> {
+        if self
+            .codec
+            .is_some_and(|current| current != packet_codec(packet.codec))
+        {
+            self.reset(packet, now);
+        }
         if self.timestamp != Some(packet.timestamp) {
             if self
                 .timestamp
@@ -225,6 +265,7 @@ impl Assembly {
     }
 
     fn reset(&mut self, packet: &CameraPacket, now: Instant) {
+        self.codec = Some(packet_codec(packet.codec));
         self.timestamp = Some(packet.timestamp);
         self.expected = packet.sequence;
         self.started = now;
@@ -236,6 +277,69 @@ impl Assembly {
     }
 
     fn append(&mut self, payload: &[u8]) -> bool {
+        match self.codec.unwrap_or(VideoCodec::H264) {
+            VideoCodec::H264 => self.append_h264(payload),
+            VideoCodec::H265 => self.append_h265(payload),
+        }
+    }
+
+    /// RFC 7798 payloads: a single NAL unit (types 0–47), an aggregation
+    /// packet (48) or a fragmentation unit (49), single layer, no DONL. The
+    /// reassembly is the same Annex-B access unit the sender's DAVE encryptor
+    /// saw, so H.265's unencrypted ranges (whole non-VCL units, VCL headers)
+    /// survive into `decrypt` untouched.
+    fn append_h265(&mut self, payload: &[u8]) -> bool {
+        let Some((&indicator, body)) = payload.split_first() else {
+            return false;
+        };
+        match (indicator >> 1) & 0x3f {
+            48 if !self.fragmented => {
+                let Some(units) = video::aggregate(payload, 2) else {
+                    return false;
+                };
+                self.bytes.extend_from_slice(&units);
+            }
+            49 => {
+                let Some((&layer, &header)) = body.first().zip(body.get(1)) else {
+                    return false;
+                };
+                let (start, end) = (header & 0x80 != 0, header & 0x40 != 0);
+                let kind = header & 0x3f;
+                let data = &body[2..];
+                if header & 0x20 != 0
+                    || data.is_empty()
+                    || start == self.fragmented
+                    || (start && end)
+                    || kind > 47
+                {
+                    return false;
+                }
+                if start {
+                    self.bytes.extend_from_slice(&[
+                        0,
+                        0,
+                        0,
+                        1,
+                        (indicator & 0x81) | (kind << 1),
+                        layer,
+                    ]);
+                }
+                self.bytes.extend_from_slice(data);
+                self.fragmented = !end;
+            }
+            0..=47 if !self.fragmented => {
+                if payload.len() < 2 {
+                    return false;
+                }
+                self.bytes.extend_from_slice(&[0, 0, 0, 1]);
+                self.bytes.extend_from_slice(payload);
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn append_h264(&mut self, payload: &[u8]) -> bool {
         let Some((&indicator, body)) = payload.split_first() else {
             return false;
         };
@@ -286,10 +390,11 @@ impl Assembly {
 mod tests {
     use super::*;
     use crate::packet::parse_rtp;
+    use davey::DaveSession;
 
-    #[test]
-    fn dave_authenticates_the_h264_access_unit_after_rtp_reassembly() {
-        use davey::{Codec, DaveSession, MediaType, ProposalsOperationType};
+    /// Two DAVE sessions in one established group: 41 sends, 42 receives.
+    fn dave_pair() -> (DaveSession, DaveSession) {
+        use davey::ProposalsOperationType;
         use openmls::prelude::*;
         use openmls_basic_credential::SignatureKeyPair;
         use openmls_rust_crypto::OpenMlsRustCrypto;
@@ -334,6 +439,14 @@ mod tests {
         alice.process_commit(&exchange.commit).unwrap();
         bob.process_welcome(exchange.welcome.as_ref().unwrap())
             .unwrap();
+        (alice, bob)
+    }
+
+    #[test]
+    fn dave_authenticates_the_h264_access_unit_after_rtp_reassembly() {
+        use davey::{Codec, MediaType};
+
+        let (mut alice, mut bob) = dave_pair();
 
         let mut plain = vec![0, 0, 0, 1, 0x65, 0x88, 0x84];
         plain.extend([0x7d; 3500]);
@@ -359,6 +472,7 @@ mod tests {
                 timestamp: rtp.header.timestamp,
                 sequence: rtp.header.sequence,
                 marker: bytes[1] & 0x80 != 0,
+                codec: CameraCodec::H264,
                 payload: rtp.payload.to_vec(),
             }
         };
@@ -400,6 +514,7 @@ mod tests {
                     timestamp: rtp.header.timestamp,
                     sequence: rtp.header.sequence,
                     marker: bytes[1] & 0x80 != 0,
+                    codec: CameraCodec::H264,
                     payload: rtp.payload.to_vec(),
                 }
             })
@@ -419,5 +534,141 @@ mod tests {
             .collect();
         assert_eq!(frames, [input]);
         assert!(complete.push(packets.last().unwrap(), now).is_none());
+    }
+
+    /// One H.265 NAL unit: two-byte header (type, layer 0, temporal id 1) and payload.
+    fn h265_nal(kind: u8, payload: &[u8]) -> Vec<u8> {
+        let mut nal = vec![kind << 1, 0x01];
+        nal.extend_from_slice(payload);
+        nal
+    }
+
+    fn annex_b(nals: &[Vec<u8>]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for nal in nals {
+            out.extend_from_slice(&[0, 0, 0, 1]);
+            out.extend_from_slice(nal);
+        }
+        out
+    }
+
+    fn packet(
+        codec: CameraCodec,
+        timestamp: u32,
+        sequence: u16,
+        marker: bool,
+        payload: Vec<u8>,
+    ) -> CameraPacket {
+        CameraPacket {
+            user: 42,
+            ssrc: 77,
+            timestamp,
+            sequence,
+            marker,
+            codec,
+            payload,
+        }
+    }
+
+    #[test]
+    fn h265_access_unit_reassembles_and_dave_decrypts_with_h265_ranges() {
+        use davey::{Codec, MediaType};
+        use songbird::driver::camera::H265_PAYLOAD_TYPE;
+
+        let (mut alice, mut bob) = dave_pair();
+        let mut idr = h265_nal(19, &[]);
+        idr.extend([0x7d; 3500]);
+        let plain = annex_b(&[
+            h265_nal(32, &[0x0c, 0x01, 0xff, 0xff]),
+            h265_nal(33, &[0x01, 0x02, 0x03, 0x04]),
+            h265_nal(34, &[0x05, 0x06]),
+            idr,
+        ]);
+        // The sender encrypts as H.265: non-VCL units and the VCL header stay
+        // clear, the rest is sealed. Reassembly must restore the exact frame.
+        let encrypted = alice
+            .encrypt(MediaType::VIDEO, Codec::H265, &plain)
+            .unwrap();
+        assert_ne!(&*encrypted, &plain);
+        let mut stream = VideoStream::new(77, H265_PAYLOAD_TYPE);
+        let mut packets = Vec::new();
+        assert!(
+            stream
+                .packetize_h265_access_unit(&encrypted, &mut packets)
+                .unwrap()
+                > 2
+        );
+        let received: Vec<_> = packets
+            .iter()
+            .map(|bytes| {
+                let rtp = parse_rtp(bytes).unwrap();
+                packet(
+                    CameraCodec::H265,
+                    rtp.header.timestamp,
+                    rtp.header.sequence,
+                    bytes[1] & 0x80 != 0,
+                    rtp.payload.to_vec(),
+                )
+            })
+            .collect();
+        let now = Instant::now();
+        let mut reassembly = Assembly::new(now);
+        assert!(reassembly.push(&received[0], now).is_none());
+        for packet in received.iter().skip(2) {
+            assert!(reassembly.push(packet, now).is_none());
+        }
+        let rebuilt = reassembly.push(&received[1], now).unwrap().to_vec();
+        assert_eq!(&*encrypted, &rebuilt);
+        assert_eq!(reassembly.codec(), Some(VideoCodec::H265));
+        let mut tampered = rebuilt.clone();
+        tampered[100] ^= 1;
+        assert!(bob.decrypt(41, MediaType::VIDEO, &tampered).is_err());
+        let decrypted = bob.decrypt(41, MediaType::VIDEO, &rebuilt).unwrap();
+        assert_eq!(decrypted, plain);
+        assert!(VideoCodec::H265.has_parameter_sets(&decrypted));
+        assert!(VideoCodec::H265.is_keyframe(&decrypted));
+    }
+
+    #[test]
+    fn a_codec_switch_on_one_source_discards_the_old_format() {
+        let now = Instant::now();
+        let mut assembly = Assembly::new(now);
+        let h264 = packet(CameraCodec::H264, 3_000, 0, true, vec![0x41, 0x9a, 7]);
+        assert_eq!(
+            assembly.push(&h264, now).unwrap(),
+            [0, 0, 0, 1, 0x41, 0x9a, 7]
+        );
+        assert_eq!(assembly.codec(), Some(VideoCodec::H264));
+        let h265 = packet(CameraCodec::H265, 6_000, 1, true, h265_nal(1, &[7]));
+        assert_eq!(
+            assembly.push(&h265, now).unwrap(),
+            [0, 0, 0, 1, 0x02, 0x01, 7]
+        );
+        assert_eq!(assembly.codec(), Some(VideoCodec::H265));
+        // Even at the same timestamp, the other codec starts a fresh unit.
+        let back = packet(CameraCodec::H264, 6_000, 2, true, vec![0x41, 0x9a, 9]);
+        assert_eq!(
+            assembly.push(&back, now).unwrap(),
+            [0, 0, 0, 1, 0x41, 0x9a, 9]
+        );
+        assert_eq!(assembly.codec(), Some(VideoCodec::H264));
+    }
+
+    #[test]
+    fn malformed_h265_packets_are_refused() {
+        let now = Instant::now();
+        for payload in [
+            vec![0x60, 0x01, 0, 9, 0x40, 0x01], // aggregation length past the end
+            vec![0x62, 0x01, 0x80 | 0x20 | 19, 1, 2], // fragmentation reserved bit set
+            vec![0x26],                         // one-byte unit: no room for a header
+            vec![0x64, 0x01, 1, 2],             // type 50 (PACI) is not carried
+        ] {
+            let mut assembly = Assembly::new(now);
+            let packet = packet(CameraCodec::H265, 3_000, 0, true, payload.clone());
+            assert!(
+                assembly.push(&packet, now).is_none(),
+                "payload {payload:02x?} must not complete a frame"
+            );
+        }
     }
 }

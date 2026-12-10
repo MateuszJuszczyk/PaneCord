@@ -11,9 +11,12 @@ final class RunningGames {
     private var catalog: MacGameCatalog?
     private var loading: Task<Void, Never>?
     private var lastName: String?
+    private let registry: RegisteredGames
+    private var registryObserver: (any NSObjectProtocol)?
 
     init(defaults: UserDefaults = .standard, loadCatalog: (() async throws -> [String: String])? = nil,
-         changed: @escaping (String?) -> Void) {
+         registry: RegisteredGames = .shared, changed: @escaping (String?) -> Void) {
+        self.registry = registry
         self.changed = changed
         let workspace = NSWorkspace.shared
         let center = workspace.notificationCenter
@@ -27,6 +30,10 @@ final class RunningGames {
                 selectGame()
             }
         ]
+        registryObserver = NotificationCenter.default.addObserver(
+            forName: RegisteredGames.didChange, object: registry, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.rescan() }
+        }
         if loadCatalog != nil { catalog = MacGameCatalog.cached(in: defaults) }
         rescan()
         if let loadCatalog, catalog?.fresh(at: Date()) != true {
@@ -66,13 +73,19 @@ final class RunningGames {
 
     private func record(_ app: NSRunningApplication) {
         guard app.activationPolicy == .regular, !app.isTerminated,
-              let url = app.bundleURL, let bundle = Bundle(url: url) else { return }
-        if let name = catalog?.name(for: url, executable: app.executableURL) {
-            games[app.processIdentifier] = name
-            return
-        }
+              let url = app.bundleURL else { return }
+        games[app.processIdentifier] = Self.name(of: url, executable: app.executableURL,
+                                                 catalog: catalog, registry: registry)
+    }
+
+    /// The name shared for one application: a registered name wins, then the catalog, then the
+    /// system's game categories.
+    static func name(of url: URL, executable: URL?, catalog: MacGameCatalog?, registry: RegisteredGames) -> String? {
+        if let entry = registry.entry(path: url.standardizedFileURL.path) { return entry.name }
+        if let name = catalog?.name(for: url, executable: executable) { return name }
+        guard let bundle = Bundle(url: url) else { return nil }
         let category = bundle.object(forInfoDictionaryKey: "LSApplicationCategoryType") as? String
-        games[app.processIdentifier] = Self.gameName(category: category, displayName:
+        return gameName(category: category, displayName:
             bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
                 ?? bundle.object(forInfoDictionaryKey: "CFBundleName") as? String)
     }
@@ -88,6 +101,8 @@ final class RunningGames {
     func stop() {
         loading?.cancel()
         loading = nil
+        if let registryObserver { NotificationCenter.default.removeObserver(registryObserver) }
+        registryObserver = nil
         for token in observers { NSWorkspace.shared.notificationCenter.removeObserver(token) }
         observers.removeAll()
     }

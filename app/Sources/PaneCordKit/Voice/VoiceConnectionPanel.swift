@@ -4,18 +4,18 @@ import SwiftUI
 enum VoiceParticipantAnnouncement {
     static func text(name: String, participant: VoiceParticipant, mutedForYou: Bool = false) -> String {
         var parts = [name]
-        if participant.speaking { parts.append("speaking") }
-        if participant.speakingSoundboard { parts.append("playing a soundboard sound") }
-        if participant.cameraOn { parts.append("camera on") }
-        if participant.streaming { parts.append("screen sharing") }
-        if let viewers = participant.streamViewers { parts.append("\(viewers) watching") }
-        if participant.streamPaused { parts.append("stream paused") }
-        if participant.suppressed { parts.append("suppressed") }
-        if participant.muted { parts.append("server muted") }
-        if participant.deafened { parts.append("server deafened") }
-        if participant.selfMuted { parts.append("muted") }
-        if participant.selfDeafened { parts.append("deafened") }
-        if mutedForYou { parts.append("muted for you") }
+        if participant.speaking { parts.append(LocalizedString.string("a11y.voice.speaking")) }
+        if participant.speakingSoundboard { parts.append(LocalizedString.string("a11y.voice.soundboard")) }
+        if participant.cameraOn { parts.append(LocalizedString.string("a11y.voice.camera")) }
+        if participant.streaming { parts.append(LocalizedString.string("a11y.voice.screen")) }
+        if let viewers = participant.streamViewers { parts.append(LocalizedString.string("a11y.voice.watching", Int(viewers))) }
+        if participant.streamPaused { parts.append(LocalizedString.string("a11y.voice.paused")) }
+        if participant.suppressed { parts.append(LocalizedString.string("a11y.voice.suppressed")) }
+        if participant.muted { parts.append(LocalizedString.string("a11y.voice.serverMuted")) }
+        if participant.deafened { parts.append(LocalizedString.string("a11y.voice.serverDeafened")) }
+        if participant.selfMuted { parts.append(LocalizedString.string("a11y.voice.muted")) }
+        if participant.selfDeafened { parts.append(LocalizedString.string("a11y.voice.deafened")) }
+        if mutedForYou { parts.append(LocalizedString.string("a11y.voice.mutedForYou")) }
         return parts.joined(separator: ", ")
     }
 }
@@ -36,13 +36,21 @@ struct VoiceConnectionPanel: View {
 
     var body: some View {
         let voice = model.voice
-        if voice.isActive || voice.error != nil {
+        Group {
+            if voice.isActive || voice.error != nil { panel(voice) }
+        }
+        .voiceMotion(value: voice.isActive || voice.error != nil)
+    }
+
+    @ViewBuilder
+    private func panel(_ voice: VoiceController) -> some View {
             VStack(alignment: .leading, spacing: 8) {
                 header(voice)
 
                 if voice.isActive {
                     if !voice.videoTiles.isEmpty {
                         VideoTileRow(tiles: voice.videoTiles, name: name)
+                            .transition(.voiceSection)
                     }
 
                     if let screenTile = voice.screenTile {
@@ -57,10 +65,12 @@ struct VoiceConnectionPanel: View {
                         .buttonStyle(.plain)
                         .help(LocalizedString.string("voice.screen.enlarge"))
                         .accessibilityLabel(LocalizedString.string("voice.screen.enlarge"))
+                        .transition(.voiceSection)
                     } else if let user = voice.watchingScreen {
                         Text(LocalizedString.string("voice.screen.watching", name(user)))
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
+                            .transition(.opacity)
                     }
 
                     participantsList(voice)
@@ -74,12 +84,14 @@ struct VoiceConnectionPanel: View {
                             .font(.system(size: 11))
                             .foregroundStyle(.red)
                             .fixedSize(horizontal: false, vertical: true)
+                            .transition(.opacity)
                     }
                     if let error = voice.screenError {
                         Text(error)
                             .font(.system(size: 11))
                             .foregroundStyle(.red)
                             .fixedSize(horizontal: false, vertical: true)
+                            .transition(.opacity)
                     }
                 }
 
@@ -88,8 +100,20 @@ struct VoiceConnectionPanel: View {
                         .font(.system(size: 11))
                         .foregroundStyle(.red)
                         .fixedSize(horizontal: false, vertical: true)
+                        .transition(.opacity)
                 }
             }
+            .voiceMotion(value: VoiceLayoutState(
+                isShown: voice.isActive,
+                participants: voice.participants.map(\.user),
+                hasVideoTiles: !voice.videoTiles.isEmpty,
+                hasScreenTile: voice.screenTile != nil,
+                watching: voice.watchingScreen,
+                hasMessages: voice.error != nil || voice.screenError != nil || model.voiceEffectError != nil))
+            .voiceMotion(value: camera.isRunning)
+            .voiceMotion(value: screen.isRunning)
+            .voiceMotion(value: cameraStatusNote?.text)
+            .voiceMotion(value: screenStatusNote(voice)?.text)
             .padding(10)
             .background(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -145,7 +169,6 @@ struct VoiceConnectionPanel: View {
                 voice.stopScreenShare()
                 voice.stopWatchingScreen()
             }
-        }
     }
 
     @ViewBuilder
@@ -154,6 +177,7 @@ struct VoiceConnectionPanel: View {
             Circle()
                 .fill(phaseColor(voice))
                 .frame(width: 8, height: 8)
+                .voiceMotion(value: voice.phase, duration: 0.2)
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 1) {
@@ -166,6 +190,8 @@ struct VoiceConnectionPanel: View {
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(phaseColor(voice))
                         .lineLimit(1)
+                        .contentTransition(.opacity)
+                        .voiceMotion(value: voice.phase, duration: 0.2)
                     if voice.isActive, let start = voice.channelStartTime {
                         Text("·")
                             .font(.system(size: 11))
@@ -195,6 +221,18 @@ struct VoiceConnectionPanel: View {
 
             if voice.isActive {
                 HStack(spacing: 5) {
+                    if voice.phase == "connected" || voice.phase == "ready" {
+                        VoiceConnectionInfoButton(details: voice.connection, region: voice.region)
+                    }
+                    if let channel = voice.channel {
+                        VoiceHeaderIconButton(
+                            symbol: "bubble.left.fill",
+                            label: LocalizedString.string("voice.chat.open"),
+                            fill: nil
+                        ) {
+                            Task { await model.open(channel: channel) }
+                        }
+                    }
                     VoiceHeaderIconButton(
                         symbol: "arrow.up.left.and.arrow.down.right",
                         label: LocalizedString.string("voice.call.open"),
@@ -232,6 +270,7 @@ struct VoiceConnectionPanel: View {
                         onWatch: { performMediaAction { await voice.watchScreen(participant.user) } },
                         model: model
                     )
+                    .transition(.opacity)
                 }
             }
             if voice.participants.count > 4 {
@@ -292,11 +331,13 @@ struct VoiceConnectionPanel: View {
                     isLive: voice.hasCameraFrames
                 )
             }
+            .transition(.voiceSection)
         } else if let note = cameraStatusNote {
             Text(note.text)
                 .font(.system(size: 11))
                 .foregroundStyle(note.isError ? .red : .secondary)
                 .fixedSize(horizontal: false, vertical: true)
+                .transition(.opacity)
         }
 
         if screen.isRunning {
@@ -312,11 +353,13 @@ struct VoiceConnectionPanel: View {
                     isLive: voice.hasScreenFrames
                 )
             }
+            .transition(.voiceSection)
         } else if let note = screenStatusNote(voice) {
             Text(note.text)
                 .font(.system(size: 11))
                 .foregroundStyle(note.isError ? .red : .secondary)
                 .fixedSize(horizontal: false, vertical: true)
+                .transition(.opacity)
         }
     }
 
@@ -437,6 +480,7 @@ private struct VoiceHeaderIconButton: View {
         .onHover { hovering = $0 }
         .help(label)
         .accessibilityLabel(label)
+        .accessibilityAddTraits(fill != nil ? .isSelected : [])
     }
 
     private var backgroundColor: Color {
@@ -469,6 +513,7 @@ private struct VoiceActionSquareButton: View {
         .onHover { hovering = $0 }
         .help(label)
         .accessibilityLabel(label)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
 
@@ -645,8 +690,10 @@ private struct VideoTileRow: View {
                     VideoTile(name: name(tile.user), buffer: tile.buffer)
                         .frame(width: 152, height: 100)
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .transition(.opacity)
                 }
             }
+            .voiceMotion(value: tiles.map(\.user))
         }
         .scrollIndicators(.hidden)
     }
@@ -687,18 +734,21 @@ private struct CallWorkspace: View {
                         VideoTile(name: name(share.user), buffer: share.buffer, fitsContent: true)
                             .frame(height: 150)
                             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .transition(.opacity)
                     }
                     if screen.isRunning {
                         ScreenPreview(frames: screen.frames)
                             .frame(height: 150)
                             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                             .accessibilityLabel(LocalizedString.string("voice.panel.screen"))
+                            .transition(.opacity)
                     }
                     if camera.isRunning, let session = camera.session {
                         CameraPreview(session: session)
                             .frame(height: 150)
                             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                             .accessibilityLabel(LocalizedString.string("voice.panel.camera"))
+                            .transition(.opacity)
                     }
                     ForEach(voice.participants) { participant in
                         VStack(spacing: 6) {
@@ -706,13 +756,26 @@ private struct CallWorkspace: View {
                                 VideoTile(name: name(participant.user), buffer: frame.buffer)
                                     .frame(height: 150)
                                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                    .transition(.opacity)
                             } else {
                                 participantTile(participant)
+                                    .transition(.opacity)
                             }
                             screenWatchButton(for: participant)
                         }
+                        .transition(.opacity)
                     }
                 }
+                .voiceMotion(value: VoiceLayoutState(
+                    isShown: voice.isActive,
+                    participants: voice.participants.map(\.user),
+                    hasVideoTiles: !voice.videoTiles.isEmpty,
+                    hasScreenTile: voice.screenTile != nil,
+                    watching: voice.watchingScreen,
+                    hasMessages: false))
+                .voiceMotion(value: Set(voice.videoTiles.map(\.user)))
+                .voiceMotion(value: camera.isRunning)
+                .voiceMotion(value: screen.isRunning)
                 .padding(16)
             }
             Divider()
@@ -803,8 +866,11 @@ private struct CallWorkspace: View {
                 }
             }
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(VoiceParticipantAnnouncement.text(name: name(participant.user), participant: participant))
         .frame(maxWidth: .infinity)
         .frame(height: 150)
+        .voiceMotion(value: participant.speaking, duration: 0.12)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(.primary.opacity(participant.speaking ? 0.11 : 0.06))
@@ -857,6 +923,7 @@ private struct CallWorkspaceButton: View {
         .disabled(disabled)
         .help(label)
         .accessibilityLabel(label)
+        .accessibilityAddTraits(tint != nil ? .isSelected : [])
     }
 
     private var backgroundColor: Color {
@@ -975,6 +1042,7 @@ private struct VoiceParticipantRow: View {
                 .overlay {
                     if participant.speaking { speakingRing }
                 }
+                .voiceMotion(value: participant.speaking, duration: 0.12)
         } else {
             Image(systemName: "person.circle.fill")
                 .font(.system(size: 18))
@@ -983,6 +1051,7 @@ private struct VoiceParticipantRow: View {
                 .overlay {
                     if participant.speaking { speakingRing }
                 }
+                .voiceMotion(value: participant.speaking, duration: 0.12)
         }
     }
 
@@ -1010,7 +1079,7 @@ private struct VoiceParticipantRow: View {
                     set: { volume in
                         settings.setVolume(volume, for: participant.user)
                         settings.save()
-                    }), in: 0...1)
+                    }), in: 0...VoiceUserAudioSettings.maximumVolume)
                 .accessibilityLabel(LocalizedString.string("voice.panel.volumeFor", name))
                 Text(settings.volume(for: participant.user), format: .percent.precision(.fractionLength(0)))
                     .monospacedDigit().frame(width: 40, alignment: .trailing)
@@ -1025,6 +1094,7 @@ private struct VoiceParticipantRow: View {
     /// start and stop talking.
     private var speakingRing: some View {
         Circle().strokeBorder(.green, lineWidth: 2).padding(-2)
+            .transition(.opacity)
             .accessibilityElement().accessibilityLabel(LocalizedString.string("voice.panel.speaking"))
     }
 

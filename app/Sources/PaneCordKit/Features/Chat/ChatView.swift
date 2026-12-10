@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 /// Detail column with an AppKit message list above the glass composer.
 struct ChatView: View {
+    @Environment(\.communityThemePalette) private var themePalette
     @Environment(AppModel.self) private var model
     @State private var actions = RowActions()
     @State private var replyState = ReplyComposerState()
@@ -12,6 +13,8 @@ struct ChatView: View {
     @State private var creatingThread: Message?
     @State private var forwarding: Message?
     @State private var reactingTo: Message?
+    /// Whether the reaction picker sends a super reaction instead of a normal one.
+    @State private var superReacting = false
     @State private var composerInset: CGFloat = 84
 
     var body: some View {
@@ -25,6 +28,9 @@ struct ChatView: View {
                 ForumView(parent: forum, service: model.service).id(forum.id)
             } else if let channelID = model.selectedChannelID {
                 let timeline = model.timeline(for: channelID)
+                // Which top banners the safe-area inset is showing, so they slide in and
+                // out as one stack instead of pushing the timeline down in a jump.
+                let topInsetSignature = "\(model.selectedPrivateChannel.map { $0.id == channelID && (model.voice.channel == $0.id || model.voice.failedChannel == $0.id || model.dmCall(channel: $0.id) != nil) } ?? false)|\(model.selectedChannel?.kind == .stage)|\(timeline.contextTarget ?? 0)|\(timeline.isLoadingContext)|\(timeline.isHistoryCapped)|\(timeline.lastError ?? "")|\(model.isMessageRequest(channelID))"
                 ZStack(alignment: .bottom) {
                     MessageListView(channelID: channelID, items: timeline.items, revision: timeline.revision, change: timeline.lastChange,
                                     context: rowContext, topInset: 0, bottomInset: composerInset, actions: actions, focus: timeline.focus,
@@ -37,9 +43,20 @@ struct ChatView: View {
                     .accessibilityLabel(messagesLabel)
                     .overlay(alignment: .top) {
                         if timeline.isLoadingOlder {
-                            ProgressView().controlSize(.small).padding(8)
+                            ProgressView().controlSize(.small).padding(8).transition(.opacity)
                         }
                     }
+                    .paneMotion(value: timeline.isLoadingOlder, duration: 0.15)
+                    // Blank table while the first page loads reads as an empty channel;
+                    // one centered spinner covers the wait without touching row heights.
+                    .overlay {
+                        if timeline.showsInitialLoading {
+                            ProgressView().controlSize(.large)
+                                .transition(.opacity)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .paneMotion(value: timeline.showsInitialLoading, duration: 0.2)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .overlay(alignment: .bottomLeading) {
                         if let channel = model.selectedChannel,
@@ -48,12 +65,14 @@ struct ChatView: View {
                            timeline.contextTarget == nil, timeline.lastError == nil {
                             EmptyChannelIntro(channel: channel)
                                 .padding(.bottom, composerInset)
+                                .transition(.opacity)
                         }
                     }
+                    .paneMotion(value: timeline.isLoaded && timeline.items.isEmpty, duration: 0.2)
 
                     VStack(alignment: .leading, spacing: 4) {
                         if model.isMessageRequest(channelID) {
-                            MessageRequestBar(channelID: channelID)
+                            MessageRequestBar(channelID: channelID).transition(.opacity)
                         } else {
                             // Reserve the same row while the indicator fades in or out.
                             ChannelTypingIndicator(channelID: channelID)
@@ -62,6 +81,8 @@ struct ChatView: View {
                                 .disabled(timeline.contextTarget != nil)
                         }
                     }
+                    .transition(.opacity)
+                    .paneMotion(value: model.isMessageRequest(channelID), duration: 0.2)
                     .padding(.horizontal, LayoutMetrics.columnInset)
                     .padding(.bottom, LayoutMetrics.bottomBarInset)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
@@ -99,10 +120,10 @@ struct ChatView: View {
                 .safeAreaInset(edge: .top, spacing: 0) {
                     if let dm = model.selectedPrivateChannel, dm.id == channelID,
                        model.voice.channel == dm.id || model.voice.failedChannel == dm.id || model.dmCall(channel: dm.id) != nil {
-                        ConversationCallView(channel: dm).id(dm.id)
+                        ConversationCallView(channel: dm).id(dm.id).transition(.paneBanner)
                     }
                     if let stage = model.selectedChannel, stage.kind == .stage {
-                        StagePanel(channel: stage)
+                        StagePanel(channel: stage).transition(.paneBanner)
                     }
                     if let target = timeline.contextTarget {
                         HStack {
@@ -112,7 +133,7 @@ struct ChatView: View {
                             Button(LocalizedString.string("chat.common.retry")) { Task { await timeline.jump(to: target) } }
                                 .disabled(timeline.isLoadingContext)
                             Button(LocalizedString.string("chat.timeline.returnToLatest")) { Task { await timeline.returnToLatest() } }
-                        }.padding(8).background(.regularMaterial)
+                        }.padding(8).background(.regularMaterial).transition(.paneBanner)
                     }
                     if timeline.isHistoryCapped {
                         Text(LocalizedString.string("chat.timeline.historyLimit", timeline.messageLimit))
@@ -121,6 +142,7 @@ struct ChatView: View {
                             .frame(maxWidth: .infinity)
                             .padding(8)
                             .background(.regularMaterial)
+                            .transition(.paneBanner)
                     }
                     if let error = timeline.lastError {
                         GlassStatusBanner(message: error, selectable: true) {
@@ -131,12 +153,15 @@ struct ChatView: View {
                         }
                     }
                 }
+                .paneMotion(value: topInsetSignature, duration: 0.2)
                 .overlay(alignment: .topTrailing) {
                     if timeline.hasPendingReactions {
                         ProgressView(LocalizedString.string("chat.timeline.updatingReactions")).controlSize(.small).padding(8)
                             .glassEffect(.regular, in: .capsule).padding(8)
+                            .transition(.opacity)
                     }
                 }
+                .paneMotion(value: timeline.hasPendingReactions, duration: 0.15)
                 .onChange(of: timeline.isLoadingOlder) { model.reevaluateAutoRead() }
                 .onChange(of: timeline.isLoaded) { model.reevaluateAutoRead() }
                 .onChange(of: timeline.contextTarget) { model.reevaluateAutoRead() }
@@ -184,6 +209,15 @@ struct ChatView: View {
                         guard let model, let timeline, model.selectedChannelID == channel, message.channelID == channel else { return }
                         Task { await timeline.toggleReaction(message: message.id, reaction: reaction) }
                     }
+                    actions.reactBurst = { [weak model, weak timeline, channel = channelID] message, reaction in
+                        guard let model, let timeline, model.selectedChannelID == channel, message.channelID == channel else { return }
+                        Task { await timeline.toggleReaction(message: message.id, reaction: reaction, burst: true) }
+                    }
+                    actions.chooseBurstReaction = { [weak model, target = $reactingTo, burst = $superReacting] message in
+                        guard model?.selectedChannelID == message.channelID, message.delivery == .sent else { return }
+                        burst.wrappedValue = true
+                        target.wrappedValue = message
+                    }
                     actions.reactionPending = { [weak timeline] message, reaction in timeline?.isReactionPending(message: message.id, reaction: reaction) == true }
                     actions.reactionUsers = { [weak timeline] message, reaction, after in
                         await timeline?.reactionUsers(message: message.id, reaction: reaction, after: after) ?? []
@@ -211,6 +245,8 @@ struct ChatView: View {
                         guard model.selectedChannelID == channelID, message.channelID == channelID, message.delivery == .sent else { return }
                         forwarding = message
                     }
+                    actions.canMarkUnread = { [weak model] message in model?.canMarkUnread(message) == true }
+                    actions.markUnread = { [weak model] message in Task { await model?.markUnread(message) } }
                     actions.canPublish = { [weak model] _ in
                         model?.selectedChannel?.kind == .announcement && model?.canModerateMessages(in: channelID) == true
                     }
@@ -220,8 +256,16 @@ struct ChatView: View {
                     }
                     actions.gifFavorites = model.gifFavorites
                     actions.loadProfile = { id in await model.loadProfile(user: id) }
+                    actions.openLink = { [weak model] link in Task { await model?.open(link: link) } }
+                    actions.threadCard = { [weak model] message in model?.threadCard(for: message) }
+                    actions.openThread = { [weak model] id in Task { await model?.openThreadCard(id) } }
+                    actions.invitePreview = { [weak model] code in await model?.invitePreviewCached(code) }
+                    actions.joinInvite = { [weak model] code in await model?.joinInvite(code) != nil }
+                    actions.isGuildMember = { [weak model] guild in model?.guild(guild) != nil }
                     actions.liveAuthor = { [weak model] id in model?.liveAuthor(id) }
                     actions.loadBadges = { id in await model.loadUserBadges(id) }
+                    actions.tagSource = model
+                    actions.profileExtras = { id in ProfileCardLoaders(model, user: id) }
                     actions.loadProfileEffect = { sku in await model.loadProfileEffect(sku) }
                     actions.note = { [weak model] id in model?.note(for: id) }
                     actions.saveNote = { [weak model] id, text in await model?.setUserNote(id, note: text) ?? false }
@@ -272,6 +316,15 @@ struct ChatView: View {
                         guard let model, let timeline, model.selectedChannelID == channel, message.channelID == channel else { return }
                         Task { await timeline.toggleReaction(message: message.id, reaction: reaction) }
                     }
+                    actions.reactBurst = { [weak model, weak timeline, channel = channelID] message, reaction in
+                        guard let model, let timeline, model.selectedChannelID == channel, message.channelID == channel else { return }
+                        Task { await timeline.toggleReaction(message: message.id, reaction: reaction, burst: true) }
+                    }
+                    actions.chooseBurstReaction = { [weak model, target = $reactingTo, burst = $superReacting] message in
+                        guard model?.selectedChannelID == message.channelID, message.delivery == .sent else { return }
+                        burst.wrappedValue = true
+                        target.wrappedValue = message
+                    }
                     actions.reactionPending = { [weak timeline] message, reaction in timeline?.isReactionPending(message: message.id, reaction: reaction) == true }
                     actions.reactionUsers = { [weak timeline] message, reaction, after in
                         await timeline?.reactionUsers(message: message.id, reaction: reaction, after: after) ?? []
@@ -299,6 +352,8 @@ struct ChatView: View {
                         guard model.selectedChannelID == channelID, message.channelID == channelID, message.delivery == .sent else { return }
                         forwarding = message
                     }
+                    actions.canMarkUnread = { [weak model] message in model?.canMarkUnread(message) == true }
+                    actions.markUnread = { [weak model] message in Task { await model?.markUnread(message) } }
                     actions.canPublish = { [weak model] _ in
                         model?.selectedChannel?.kind == .announcement && model?.canModerateMessages(in: channelID) == true
                     }
@@ -307,8 +362,16 @@ struct ChatView: View {
                         Task { await model.crosspostMessage(message) }
                     }
                     actions.loadProfile = { id in await model.loadProfile(user: id) }
+                    actions.openLink = { [weak model] link in Task { await model?.open(link: link) } }
+                    actions.threadCard = { [weak model] message in model?.threadCard(for: message) }
+                    actions.openThread = { [weak model] id in Task { await model?.openThreadCard(id) } }
+                    actions.invitePreview = { [weak model] code in await model?.invitePreviewCached(code) }
+                    actions.joinInvite = { [weak model] code in await model?.joinInvite(code) != nil }
+                    actions.isGuildMember = { [weak model] guild in model?.guild(guild) != nil }
                     actions.liveAuthor = { [weak model] id in model?.liveAuthor(id) }
                     actions.loadBadges = { id in await model.loadUserBadges(id) }
+                    actions.tagSource = model
+                    actions.profileExtras = { id in ProfileCardLoaders(model, user: id) }
                     actions.loadProfileEffect = { sku in await model.loadProfileEffect(sku) }
                     actions.note = { [weak model] id in model?.note(for: id) }
                     actions.saveNote = { [weak model] id, text in await model?.setUserNote(id, note: text) ?? false }
@@ -327,8 +390,13 @@ struct ChatView: View {
         .sheet(item: $reactingTo) { message in
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
-                    Text(LocalizedString.string("chat.row.react")).font(.headline)
+                    Text(LocalizedString.string(superReacting ? "chat.row.superReact" : "chat.row.react")).font(.headline)
                     Spacer()
+                    if actions.reactBurst != nil {
+                        Toggle(LocalizedString.string("chat.row.superReact"), systemImage: "sparkles", isOn: $superReacting)
+                            .toggleStyle(.button)
+                            .help(LocalizedString.string("chat.row.superReactHelp"))
+                    }
                     Button(LocalizedString.string("chat.common.cancel")) { reactingTo = nil }
                         .keyboardShortcut(.cancelAction)
                 }.padding([.top, .horizontal], 12)
@@ -338,6 +406,7 @@ struct ChatView: View {
             }
         }
         .onChange(of: model.selectedChannelID) { reactingTo = nil }
+        .onChange(of: reactingTo == nil) { _, closed in if closed { superReacting = false } }
         .sheet(item: $forwarding) { message in ForwardPickerView(message: message) }
         .onChange(of: model.currentUser?.id) { _, user in
             reactingTo = nil
@@ -348,7 +417,8 @@ struct ChatView: View {
     private func react(_ message: Message, emoji: String, custom: CustomEmoji? = nil) {
         reactingTo = nil
         guard model.selectedChannelID == message.channelID else { return }
-        actions.react?(message, Reaction(emoji: emoji, count: 0, me: false, custom: custom))
+        let reaction = Reaction(emoji: emoji, count: 0, me: false, custom: custom)
+        if superReacting { actions.reactBurst?(message, reaction) } else { actions.react?(message, reaction) }
     }
 
     private var placeholder: String {
@@ -374,8 +444,16 @@ struct ChatView: View {
             if let color = member.colorRole?.color { colors[member.id] = color }
             if let nick = member.nickname { names[member.id] = nick }
         }
-        return RowContext(density: model.appearance.density, accent: model.appearance.accent, meID: model.currentUser?.id, roleColors: colors, displayNames: names,
-                          display: MessageDisplayPreferences(model.userSettings), developerMode: model.developerMode, scope: model.scope)
+        var display = MessageDisplayPreferences(model.userSettings)
+        display.pluginRevision = PluginHost.shared.displayRevision
+        var context = RowContext(density: model.appearance.density, accent: model.appearance.accent, meID: model.currentUser?.id, roleColors: colors, displayNames: names,
+                                 display: display, developerMode: model.developerMode, scope: model.scope,
+                                 type: Typography.shared.style, textColors: ThemeTextColors(themePalette))
+        // JS display transforms land off-main after a row was drawn; reading the landed
+        // set here makes the list reload (and re-measure) just those rows.
+        context.pluginDisplayLandings = PluginHost.shared.landedDisplayMessageIDs
+        _ = PluginHost.shared.displayLandingRevision
+        return context
     }
 }
 
@@ -489,6 +567,13 @@ struct Composer: View {
     /// The form a command with required options opened, or nil when no form is showing.
     @State private var slashForm: SlashCommandForm?
     @State private var loadingCommands = false
+    @State private var showsTimestampPicker = false
+    /// Why the last local slash command could not run, shown above the composer.
+    @State private var localCommandError: String?
+    /// The search a `/gif` or `/sticker` command opens its picker with.
+    @State private var gifQuery = ""
+    @State private var stickerQuery = ""
+    @State private var opensStickers = false
     /// Server emoji for `:name:` autocomplete. The picker popover owns its own instance.
     @State private var emojiAutocomplete = EmojiPickerModel()
     @FocusState private var focused: Bool
@@ -543,7 +628,7 @@ struct Composer: View {
                     Text(LocalizedString.string("chat.composer.editing")).font(.caption.weight(.semibold))
                     Spacer()
                     Button(LocalizedString.string("chat.common.cancel")) { editState.cancel() }.controlSize(.small)
-                }.padding(.horizontal, 14)
+                }.padding(.horizontal, 14).transition(.opacity.combined(with: .move(edge: .bottom)))
             } else if let reply = replyState.reply {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
@@ -554,10 +639,26 @@ struct Composer: View {
                     Spacer()
                     Button { replyState.cancel() } label: { Image(systemName: "xmark") }
                         .buttonStyle(.plain).help(LocalizedString.string("chat.composer.cancelReply")).accessibilityLabel(LocalizedString.string("chat.composer.cancelReply"))
-                }.padding(.horizontal, 14)
+                }.padding(.horizontal, 14).transition(.opacity.combined(with: .move(edge: .bottom)))
             }
-            if let notice = model.interactionNotice, notice.channel == channelID { noticeBanner(notice) }
+            if let notice = model.interactionNotice, notice.channel == channelID { noticeBanner(notice).transition(.opacity.combined(with: .move(edge: .bottom))) }
             slowmodeHint
+            if editState.message == nil, SilentSend.isSilent(draft) {
+                HStack(spacing: 6) {
+                    Label(LocalizedString.string("composer.silent.notice"), systemImage: "bell.slash")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Button(LocalizedString.string("composer.silent.remove")) { toggleSilent() }
+                        .buttonStyle(.link).font(.caption)
+                }
+                .padding(.horizontal, 14)
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+            if let localCommandError {
+                Label(localCommandError, systemImage: "exclamationmark.circle")
+                    .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 14)
+                    .accessibilityLabel(localCommandError)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
         // One glass container: the send button is a water drop that pinches off the capsule
         // and coalesces back into it (see `SendDrop`). Driven per display frame only while it
         // moves; at rest the timeline is paused.
@@ -569,9 +670,10 @@ struct Composer: View {
                 insertionTools
                 TextField(placeholder, text: activeDraft, selection: activeSelection, axis: .vertical)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 14.5))
+                    .font(Typography.shared.style.text(size: 14.5))
                     .lineLimit(1...6)
                     .focused($focused)
+                    .background(ComposerPasteMonitor(isActive: focused && acceptsAttachments) { paste($0) })
                     // Never disabled while sending: a disabled field resigns first responder and
                     // the next message would need a click. `canSend` already blocks a double send.
                     .padding(.vertical, 6)
@@ -673,6 +775,20 @@ struct Composer: View {
                 await model.timeline(for: channelID).refreshLatest()
             }
         }
+        .sheet(isPresented: $showsTimestampPicker) {
+            TimestampPickerView(onInsert: { token in
+                showsTimestampPicker = false
+                input.insert(token, compose: &draft, edit: &editState.draft,
+                             editing: editState.message != nil, context: inputContext)
+                focused = true
+            }, onCancel: { showsTimestampPicker = false })
+        }
+        .onChange(of: model.composerFormat) { _, request in
+            // The menu bar sends the style to every composer; only the focused one applies it.
+            guard let request, focused else { return }
+            model.composerFormat = nil
+            applyFormat(request.style)
+        }
         .sheet(item: $slashForm) { form in
             SlashCommandFormView(form: form, submit: { values in
                 let body = await model.invokeApplicationCommand(form.command, guild: model.selectedChannel?.guildID,
@@ -730,6 +846,13 @@ struct Composer: View {
             draft = model.draft(for: channelID)
             focused = true
         }
+        .paneMotion(value: accessorySignature, duration: 0.18)
+    }
+
+    /// Which accessory rows (reply, edit, attachments, notices) are showing, so they
+    /// slide in and stack/unstack smoothly instead of pushing the composer pill down.
+    private var accessorySignature: String {
+        "\(editState.message != nil)|\(replyState.reply?.messageID ?? 0)|\(model.interactionNotice?.channel == channelID)|\(model.slowmodeSeconds(for: channelID) > 0)|\(editState.message == nil && SilentSend.isSilent(draft))|\(localCommandError ?? "")|\(attachmentDraft.attachments.count)|\(attachmentDraft.isLoading)|\(attachmentDraft.failure != nil)"
     }
 
     private var insertionTools: some View {
@@ -746,6 +869,21 @@ struct Composer: View {
                     .help(LocalizedString.string("chat.composer.createPoll"))
                     .accessibilityLabel(LocalizedString.string("chat.composer.createPoll"))
             }
+            Menu {
+                Button(LocalizedString.string("composer.insert.timestamp"), systemImage: "clock") { showsTimestampPicker = true }
+                Menu(LocalizedString.string("composer.format.menu"), systemImage: "textformat") { formatButtons }
+                if editState.message == nil {
+                    Divider()
+                    Button(LocalizedString.string("composer.silent.menu"),
+                           systemImage: SilentSend.isSilent(draft) ? "checkmark" : "bell.slash") { toggleSilent() }
+                }
+            } label: { Image(systemName: "plus") }
+                .menuStyle(.button)
+                .menuIndicator(.hidden)
+                .buttonStyle(ComposerToolStyle(isActive: showsTimestampPicker))
+                .fixedSize()
+                .help(LocalizedString.string("composer.insert.menu"))
+                .accessibilityLabel(LocalizedString.string("composer.insert.menu"))
         }
     }
 
@@ -764,8 +902,10 @@ struct Composer: View {
                                     onSticker: sendSticker,
                                     onUnicodeEmoji: insertUnicodeEmoji,
                                     onConvertLinks: convertEmojiLinks,
-                                    canConvertLinks: EmojiLinkConversion.convert(activeText) != nil)
+                                    canConvertLinks: EmojiLinkConversion.convert(activeText) != nil,
+                                    initialQuery: stickerQuery, startsOnStickers: opensStickers)
                 }
+                .onChange(of: showsEmojiPicker) { _, shown in if !shown { stickerQuery = ""; opensStickers = false } }
         }
     }
 
@@ -782,8 +922,10 @@ struct Composer: View {
             .buttonStyle(ComposerToolStyle(isActive: showsFavoriteGIFs))
             .help(title)
             .accessibilityLabel(title)
+            .onChange(of: showsFavoriteGIFs) { _, shown in if !shown { gifQuery = "" } }
             .popover(isPresented: $showsFavoriteGIFs, arrowEdge: .bottom) {
-                FavoriteGIFPicker(account: account, store: model.gifFavorites, canSend: canSendFavoriteGIF, search: model.service.searchGIFs(query:)) {
+                FavoriteGIFPicker(account: account, store: model.gifFavorites, canSend: canSendFavoriteGIF, initialQuery: gifQuery,
+                                  search: model.service.searchGIFs(query:)) {
                     sendFavoriteGIF($0, account: account)
                 }
                 .id(account)
@@ -815,20 +957,23 @@ struct Composer: View {
     }
 
     @ViewBuilder private var attachmentBar: some View {
-        if attachmentDraft.isLoading { ProgressView(LocalizedString.string("chat.composer.preparingAttachments")).controlSize(.small).padding(.horizontal, 14) }
+        if attachmentDraft.isLoading { ProgressView(LocalizedString.string("chat.composer.preparingAttachments")).controlSize(.small).padding(.horizontal, 14).transition(.opacity) }
         if !attachmentDraft.attachments.isEmpty {
             ScrollView {
                 VStack(spacing: 6) {
                     ForEach(attachmentDraft.attachments) { file in
-                        StagedAttachmentView(file: file) { attachmentDraft.remove(id: file.id) }
+                        StagedAttachmentView(file: file, remove: { attachmentDraft.remove(id: file.id) },
+                                             setSpoiler: { attachmentDraft.setSpoiler($0, for: file.id) })
                     }
                 }
             }
             .frame(height: CGFloat(min(attachmentDraft.attachments.count, 3) * 36 - 6))
             .scrollBounceBehavior(.basedOnSize)
+            .transition(.opacity)
         }
         if let failure = attachmentDraft.failure {
             Text(attachmentError(failure)).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 14)
+                .transition(.opacity)
         }
     }
     private func attachmentError(_ failure: AttachmentDraftStore.Failure) -> String {
@@ -858,6 +1003,19 @@ struct Composer: View {
         stagingTask = Task {
             guard !Task.isCancelled, owner == pickerToken, acceptsAttachments else { return }
             await attachmentDraft.stage(urls)
+        }
+    }
+    private func paste(_ content: ComposerPaste.Content) {
+        switch content {
+        case .files(let urls): stage(urls)
+        case .image(let data, let fileExtension):
+            guard let file = try? ComposerPaste.temporaryFile(data, fileExtension: fileExtension) else { return }
+            stage([file])
+            let staging = stagingTask
+            Task {
+                await staging?.value
+                try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+            }
         }
     }
     private func chooseAttachments() {
@@ -939,6 +1097,7 @@ struct Composer: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 14)
+                        .transition(.opacity)
                         .accessibilityLabel(LocalizedString.string("chat.composer.slowmodeLabel"))
                         .accessibilityValue(LocalizedString.string("chat.composer.slowmodeRemaining", remaining))
                 }
@@ -953,6 +1112,11 @@ struct Composer: View {
             let generation = editState.generation
             editState.saving = true
             Task {
+                // Link cleaning, then plugin hook: a plugin may rewrite the edit or cancel it.
+                guard let text = await model.applyPluginEditHooks(text, channel: channelID) else {
+                    if editState.generation == generation { editState.saving = false }
+                    return
+                }
                 let success = await model.timeline(for: channelID).edit(id: message.id, content: text, authorID: user.id)
                 if editState.generation == generation {
                     editState.saving = false
@@ -961,7 +1125,8 @@ struct Composer: View {
             }
             return
         }
-        let text = draft
+        let typed = draft
+        guard let text = outgoingText(for: typed) else { return }
         let timeline = model.timeline(for: channelID)
         guard let author = model.currentUser else { return }
         let files = attachmentDraft.attachments.map { MessageUpload(filename: $0.filename, data: $0.data) }
@@ -971,11 +1136,16 @@ struct Composer: View {
         let token = replyState.generation
         let replyID = replyState.reply?.messageID
         Task {
-            let success = await timeline.send(text, author: author, replyTo: replyID, files: files,
+            // Plugin hook: a plugin may rewrite the message, add attachments or cancel it.
+            guard let outgoing = await model.applyPluginSendHooks(OutgoingMessage(content: text, attachments: files), channel: channelID) else {
+                if pickerToken == owner { isEnqueuing = false }
+                return
+            }
+            let success = await timeline.send(outgoing.content, author: author, replyTo: replyID, files: outgoing.attachments,
                                               ttsAllowed: model.userSettings?.enableTtsCommand ?? true, onEnqueued: {
                 guard pickerToken == owner, model.selectedChannelID == channelID else { return }
                 isEnqueuing = false
-                guard draft == text, attachmentDraft.attachments.map(\.id) == fileIDs else { return }
+                guard draft == typed, attachmentDraft.attachments.map(\.id) == fileIDs else { return }
                 input.reset(); draft = ""; attachmentDraft.clear()
             })
             if pickerToken == owner { isEnqueuing = false }
@@ -986,8 +1156,83 @@ struct Composer: View {
         }
     }
 
+    /// The text to send for a draft. A local slash command expands here (`/shrug hi` becomes the
+    /// message text) or runs its own action and returns nil, so the send path below only ever
+    /// sees final message text. Plugins that rewrite outgoing text hook in at this function.
+    private func outgoingText(for typed: String) -> String? {
+        localCommandError = nil
+        guard editState.message == nil else { return typed }
+        guard let invocation = LocalSlashCommand.parse(typed) else { return LinkCleaner.cleanIfEnabled(typed) }
+        switch LocalSlashCommand.action(for: invocation) {
+        case .failure(let failure):
+            localCommandError = failure.message
+            return nil
+        case .success(.send(let expanded)):
+            return LinkCleaner.cleanIfEnabled(expanded)
+        case .success(let action):
+            runLocalSlash(action, typed: typed)
+            return nil
+        }
+    }
+
+    private func runLocalSlash(_ action: LocalSlashCommand.Action, typed: String) {
+        let channel = channelID
+        Task {
+            let outcome = await model.performLocalSlash(action)
+            let stillHere = model.selectedChannelID == channel
+            switch outcome {
+            case .done where stillHere:
+                if draft == typed { input.reset(); draft = "" }
+            case .done:
+                // `/msg` moved to another conversation; the command's own draft is spent.
+                model.setDraft("", for: channel)
+            case .openGIFs(let query) where stillHere:
+                gifQuery = query
+                showsFavoriteGIFs = true
+            case .openStickers(let query) where stillHere:
+                stickerQuery = query
+                opensStickers = true
+                showsEmojiPicker = true
+            case .failed(let message) where stillHere:
+                localCommandError = message
+            default:
+                break
+            }
+        }
+    }
+
+    @ViewBuilder private var formatButtons: some View {
+        ForEach(ComposerFormatStyle.allCases) { style in
+            Button(LocalizedString.string(style.titleKey), systemImage: style.symbol) { applyFormat(style) }
+        }
+    }
+
+    /// Adds or removes the `@silent` prefix (Discord's "send without a notification").
+    private func toggleSilent() {
+        let offsets = input.selectedOffsets(in: draft, context: inputContext)
+        let result = SilentSend.toggled(draft, selection: offsets)
+        guard result.text.count <= ComposerInput.limit else { return }
+        draft = result.text
+        let range = String.Index(utf16Offset: result.selection.lowerBound, in: result.text)
+            ..< String.Index(utf16Offset: result.selection.upperBound, in: result.text)
+        input.select(TextSelection(range: range), in: result.text, context: inputContext)
+        focused = true
+    }
+
+    /// Wraps the selection in the style's Discord markdown (or unwraps it) and keeps it selected.
+    private func applyFormat(_ style: ComposerFormatStyle) {
+        let text = activeText
+        let offsets = input.selectedOffsets(in: text, context: inputContext)
+        guard let result = ComposerFormatting.apply(style, to: text, selection: offsets) else { return }
+        if editState.message != nil { editState.draft = result.text } else { draft = result.text }
+        let range = String.Index(utf16Offset: result.selection.lowerBound, in: result.text)
+            ..< String.Index(utf16Offset: result.selection.upperBound, in: result.text)
+        input.select(TextSelection(range: range), in: result.text, context: inputContext)
+        focused = true
+    }
+
     private func insertEmoji(_ emoji: CustomEmoji) {
-        guard emoji.available else { return }
+        guard emoji.available || PluginHost.shared.allowsPicking(emoji) else { return }
         input.insert(emoji.token, compose: &draft, edit: &editState.draft,
                      editing: editState.message != nil, context: inputContext)
         focused = true
@@ -1029,19 +1274,17 @@ struct Composer: View {
             return
         }
         let guild = model.selectedChannel?.guildID
+        let local = LocalSlashCommand.catalog(model.availableLocalSlashCommands())
         let commands = model.applicationCommands(channel: channelID)
-        guard commands.isEmpty else {
-            slash.update(text: activeText, caret: caret, commands: commands)
-            return
-        }
-        guard !loadingCommands else { return }
+        slash.update(text: activeText, caret: caret, commands: local + commands)
+        guard commands.isEmpty, !loadingCommands else { return }
         loadingCommands = true
         Task {
             await model.loadApplicationCommands(channel: channelID, guild: guild)
             loadingCommands = false
             guard model.selectedChannelID == channelID else { return }
             slash.update(text: activeText, caret: caretOffset ?? activeText.utf16.count,
-                         commands: model.applicationCommands(channel: channelID))
+                         commands: local + model.applicationCommands(channel: channelID))
         }
     }
 
@@ -1052,6 +1295,8 @@ struct Composer: View {
                       compose: &draft, edit: &editState.draft,
                       editing: editState.message != nil, context: inputContext)
         focused = true
+        // A local command waits for its arguments: Return then runs it through `send()`.
+        guard !LocalSlashCommand.isLocal(accepted.command.id) else { return }
         switch SlashCommandChoice.of(accepted.command) {
         case .form(let command): slashForm = SlashCommandForm(command: command)
         case .invoke(let command): Task { await runCommand(command, options: []) }
@@ -1177,7 +1422,15 @@ struct Composer: View {
     private func sendSticker(_ sticker: Sticker) {
         guard editState.message == nil, model.selectedChannelID == channelID, let author = model.currentUser else { return }
         let timeline = model.timeline(for: channelID)
-        Task { _ = await timeline.sendSticker(sticker, author: author) }
+        Task {
+            // Plugin hook: a plugin may turn the sticker into a link or an attachment.
+            guard let outgoing = await model.applyPluginSendHooks(OutgoingMessage(content: "", stickerIDs: [sticker.id]),
+                                                                  channel: channelID) else { return }
+            if !outgoing.content.isEmpty || !outgoing.attachments.isEmpty {
+                _ = await timeline.send(outgoing.content, author: author, files: outgoing.attachments)
+            }
+            if outgoing.stickerIDs.contains(sticker.id) { _ = await timeline.sendSticker(sticker, author: author) }
+        }
     }
 }
 
@@ -1279,6 +1532,7 @@ struct ChannelActionsMenu: View {
     var onShowNotifications: (() -> Void)?
     @Environment(AppModel.self) private var model
     @State private var showsTopic = false
+    @State private var showsParticipants = false
     @State private var renamingGroup = false
     @State private var groupName = ""
     @State private var confirmingLeave = false
@@ -1305,6 +1559,10 @@ struct ChannelActionsMenu: View {
                 Button(LocalizedString.string("root.notifications"), systemImage: "bell", action: onShowNotifications)
             }
             if (onShowThreads != nil && canShowThreads) || (onShowNotifications != nil && model.selectedChannel != nil) {
+                Divider()
+            }
+            if model.selectedChannel?.threadKind != nil {
+                Button(LocalizedString.string("chat.threads.participants"), systemImage: "person.2") { showsParticipants = true }
                 Divider()
             }
             if topic != nil {
@@ -1413,6 +1671,11 @@ struct ChannelActionsMenu: View {
             Button(LocalizedString.string("chat.common.cancel"), role: .cancel) {}
         } message: {
             Text(LocalizedString.string("chat.header.leaveGroupDetail"))
+        }
+        .popover(isPresented: $showsParticipants, arrowEdge: .bottom) {
+            if let thread = model.selectedChannel, thread.threadKind != nil {
+                ThreadParticipantsView(thread: thread.id).id(thread.id)
+            }
         }
         .popover(isPresented: $showsTopic, arrowEdge: .bottom) {
             if let topic {

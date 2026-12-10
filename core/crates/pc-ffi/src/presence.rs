@@ -19,6 +19,8 @@ struct Desired {
     manual_status: Option<String>,
     manual_custom: Option<Option<Value>>,
     game: Option<(String, String)>,
+    /// The user's own Rich Presence, which replaces the detected game while it is set.
+    custom_activity: Option<(String, Value)>,
     sharing: bool,
 }
 
@@ -70,10 +72,16 @@ impl SessionPresence {
             }
         };
         let mut activities = Vec::new();
-        if let Some((id, game)) = &d.game
-            && d.sharing
-            && d.account.as_ref() == Some(id)
-            && status != "invisible"
+        let visible = d.sharing && status != "invisible";
+        let owned = |id: &String| d.account.as_ref() == Some(id);
+        if let Some((id, custom)) = &d.custom_activity
+            && visible
+            && owned(id)
+        {
+            activities.push(custom.clone());
+        } else if let Some((id, game)) = &d.game
+            && visible
+            && owned(id)
         {
             activities.push(json!({"type":0,"name":game}));
         }
@@ -124,6 +132,192 @@ impl SessionPresence {
         d.game = name.map(|name| (id, name));
         self.publish(&d);
     }
+
+    fn custom_activity(&self, account: u64, activity: Option<Value>) {
+        let mut d = self.desired.lock().unwrap();
+        let id = account.to_string();
+        if d.account.as_ref().is_some_and(|connected| connected != &id) {
+            return;
+        }
+        d.custom_activity = activity.map(|activity| (id, activity));
+        self.publish(&d);
+    }
+}
+
+/// The most one custom activity may take of the 4 KiB gateway packet.
+const MAX_CUSTOM_ACTIVITY_BYTES: usize = 3 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct CustomActivityButtonView {
+    pub label: String,
+    pub url: String,
+}
+
+/// A Rich Presence the user wrote themselves. Images are either an asset key registered with
+/// the application or an HTTPS URL, which needs an application id to be resolved.
+#[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
+pub struct CustomActivityView {
+    /// 0 playing, 1 streaming, 2 listening, 3 watching, 5 competing.
+    pub kind: u8,
+    pub name: String,
+    pub application_id: Option<u64>,
+    pub details: Option<String>,
+    pub state: Option<String>,
+    /// Streaming only.
+    pub url: Option<String>,
+    /// Milliseconds since the Unix epoch.
+    pub start_ms: Option<i64>,
+    pub end_ms: Option<i64>,
+    pub large_image: Option<String>,
+    pub large_text: Option<String>,
+    pub small_image: Option<String>,
+    pub small_text: Option<String>,
+    pub buttons: Vec<CustomActivityButtonView>,
+    pub party_current: Option<u32>,
+    pub party_max: Option<u32>,
+}
+
+fn invalid_activity(message: &str) -> CoreError {
+    CoreError::InvalidState {
+        message: message.to_owned(),
+    }
+}
+
+fn bounded(value: Option<&str>, max: usize) -> Result<Option<&str>, CoreError> {
+    let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    if value.chars().count() > max || value.chars().any(char::is_control) {
+        return Err(invalid_activity("A Rich Presence field is too long"));
+    }
+    Ok(Some(value))
+}
+
+fn web_url(value: &str) -> bool {
+    value.starts_with("https://")
+        && value.len() <= pc_http::profile_extras::MAX_EXTERNAL_URL
+        && !value.chars().any(|c| c.is_control() || c.is_whitespace())
+}
+
+/// The URLs among a draft's images, in the order `activity_json` consumes the answers.
+fn external_images(draft: &CustomActivityView) -> Result<Vec<String>, CoreError> {
+    let urls: Vec<String> = [&draft.large_image, &draft.small_image]
+        .into_iter()
+        .filter_map(|image| image.as_deref().map(str::trim))
+        .filter(|image| image.contains("://"))
+        .map(str::to_owned)
+        .collect();
+    if !urls.is_empty() {
+        if draft.application_id.unwrap_or(0) == 0 {
+            return Err(invalid_activity("Image URLs need an application ID"));
+        }
+        if !urls
+            .iter()
+            .all(|url| pc_http::profile_extras::external_image_url(url))
+        {
+            return Err(invalid_activity("Images must be HTTPS URLs"));
+        }
+    }
+    Ok(urls)
+}
+
+/// Builds the wire activity, replacing each image URL with the resolved key.
+fn activity_json(draft: &CustomActivityView, resolved: &[String]) -> Result<Value, CoreError> {
+    if !matches!(draft.kind, 0..=3 | 5) {
+        return Err(invalid_activity("Unknown activity type"));
+    }
+    let name = bounded(Some(&draft.name), 128)?
+        .ok_or_else(|| invalid_activity("An activity needs a name"))?;
+    let mut value = json!({"type": draft.kind, "name": name});
+    if let Some(id) = draft.application_id.filter(|id| *id != 0) {
+        value["application_id"] = json!(id.to_string());
+    }
+    for (key, field) in [("details", &draft.details), ("state", &draft.state)] {
+        if let Some(text) = bounded(field.as_deref(), 128)? {
+            value[key] = json!(text);
+        }
+    }
+    if draft.kind == 1 {
+        let url = bounded(draft.url.as_deref(), 512)?
+            .filter(|url| web_url(url))
+            .ok_or_else(|| invalid_activity("Streaming needs an HTTPS stream URL"))?;
+        value["url"] = json!(url);
+    }
+    let times = [("start", draft.start_ms), ("end", draft.end_ms)];
+    for (key, time) in times {
+        if let Some(time) = time {
+            if time <= 0 {
+                return Err(invalid_activity("Invalid timestamp"));
+            }
+            value["timestamps"][key] = json!(time);
+        }
+    }
+    if matches!((draft.start_ms, draft.end_ms), (Some(start), Some(end)) if end <= start) {
+        return Err(invalid_activity("The end time must follow the start time"));
+    }
+    let mut next = resolved.iter();
+    for (key, image, text_key, text) in [
+        (
+            "large_image",
+            &draft.large_image,
+            "large_text",
+            &draft.large_text,
+        ),
+        (
+            "small_image",
+            &draft.small_image,
+            "small_text",
+            &draft.small_text,
+        ),
+    ] {
+        let Some(image) = bounded(image.as_deref(), 512)? else {
+            continue;
+        };
+        let image = if image.contains("://") {
+            next.next()
+                .ok_or_else(|| invalid_activity("An image could not be resolved"))?
+                .as_str()
+        } else {
+            image
+        };
+        value["assets"][key] = json!(image);
+        if let Some(text) = bounded(text.as_deref(), 128)? {
+            value["assets"][text_key] = json!(text);
+        }
+    }
+    if draft.buttons.len() > 2 {
+        return Err(invalid_activity("A Rich Presence has at most two buttons"));
+    }
+    let mut labels = Vec::new();
+    let mut urls = Vec::new();
+    for button in &draft.buttons {
+        let label = bounded(Some(&button.label), 32)?;
+        let url = bounded(Some(&button.url), 512)?;
+        match (label, url) {
+            (None, None) => {}
+            (Some(label), Some(url)) if web_url(url) => {
+                labels.push(label);
+                urls.push(url);
+            }
+            _ => return Err(invalid_activity("A button needs a label and an HTTPS link")),
+        }
+    }
+    if !labels.is_empty() {
+        value["buttons"] = json!(labels);
+        value["metadata"]["button_urls"] = json!(urls);
+    }
+    if let (Some(current), Some(max)) = (draft.party_current, draft.party_max) {
+        if current == 0 || current > max {
+            return Err(invalid_activity(
+                "Party size must be between 1 and its maximum",
+            ));
+        }
+        value["party"] = json!({"size": [current, max]});
+    }
+    if value.to_string().len() > MAX_CUSTOM_ACTIVITY_BYTES {
+        return Err(invalid_activity("The Rich Presence is too large"));
+    }
+    Ok(value)
 }
 
 #[uniffi::export(async_runtime = "tokio")]
@@ -142,6 +336,45 @@ impl PaneClient {
             })
             .await
             .map_err(|_| CoreError::Cancelled)?
+    }
+
+    /// Shows the user's own Rich Presence in place of the detected game, or stops with
+    /// `None`. Image URLs are resolved through Discord first.
+    pub async fn set_custom_activity(
+        &self,
+        account: u64,
+        activity: Option<CustomActivityView>,
+    ) -> Result<(), CoreError> {
+        let value = match activity {
+            Some(draft) => {
+                // Reject a bad draft before any request is made.
+                let urls = external_images(&draft)?;
+                activity_json(&draft, &urls)?;
+                let resolved = if urls.is_empty() {
+                    Vec::new()
+                } else {
+                    let rest = self.rest_client()?;
+                    let changes = self.hub.clone();
+                    let application = draft.application_id.unwrap_or_default();
+                    crate::rt()
+                        .spawn(async move {
+                            rest.external_assets(application, &urls)
+                                .await
+                                .map_err(|error| crate::rest_error(error, &changes))
+                        })
+                        .await
+                        .map_err(|_| CoreError::Cancelled)??
+                };
+                Some(activity_json(&draft, &resolved)?)
+            }
+            None => None,
+        };
+        let session = self.lifecycle.lock().unwrap();
+        let session = session.session.as_ref().ok_or(CoreError::InvalidState {
+            message: "Not connected".into(),
+        })?;
+        session.presence_commands.custom_activity(account, value);
+        Ok(())
     }
 
     /// Only the game's display name crosses the native boundary.
@@ -169,6 +402,84 @@ impl PaneClient {
 mod tests {
     use super::*;
     use base64::{Engine, engine::general_purpose::STANDARD};
+
+    #[test]
+    fn a_custom_activity_replaces_the_detected_game_and_invisible_hides_it() {
+        let account = AccountState::default();
+        account
+            .apply_ready(json!({
+                "user":{"id":"1"}, "sessions":[{"session_id":"all","status":"online"}],
+                "user_settings":{"status":"online","show_current_game":true}
+            }))
+            .unwrap();
+        let (sender, rx) = pc_gateway::presence_commands();
+        let presence = SessionPresence::new(sender);
+        presence.settings(&account, false, false);
+        presence.game(1, Some("Chess".into()));
+        let custom = json!({"type":3,"name":"Films"});
+        presence.custom_activity(2, Some(custom.clone()));
+        let activities = || rx.borrow().clone().unwrap().activities;
+        assert_eq!(activities(), [json!({"type":0,"name":"Chess"})]);
+        presence.custom_activity(1, Some(custom.clone()));
+        assert_eq!(activities().as_slice(), std::slice::from_ref(&custom));
+        presence.manual("invisible".into(), None);
+        assert!(activities().is_empty());
+        presence.manual("online".into(), None);
+        assert_eq!(activities(), [custom]);
+        presence.custom_activity(1, None);
+        assert_eq!(activities(), [json!({"type":0,"name":"Chess"})]);
+    }
+
+    #[test]
+    fn a_custom_activity_builds_the_wire_shape_and_rejects_bad_drafts() {
+        let draft = CustomActivityView {
+            kind: 0,
+            name: " My app ".into(),
+            application_id: Some(42),
+            details: Some("Details".into()),
+            state: Some("".into()),
+            start_ms: Some(1000),
+            end_ms: Some(2000),
+            large_image: Some("https://example.com/a.png".into()),
+            large_text: Some("big".into()),
+            small_image: Some("registered_key".into()),
+            buttons: vec![CustomActivityButtonView {
+                label: "Site".into(),
+                url: "https://example.com".into(),
+            }],
+            party_current: Some(1),
+            party_max: Some(4),
+            ..Default::default()
+        };
+        let urls = external_images(&draft).unwrap();
+        assert_eq!(urls, ["https://example.com/a.png"]);
+        assert_eq!(
+            activity_json(&draft, &["mp:external/a".into()]).unwrap(),
+            json!({
+                "type":0,"name":"My app","application_id":"42","details":"Details",
+                "timestamps":{"start":1000,"end":2000},
+                "assets":{"large_image":"mp:external/a","large_text":"big","small_image":"registered_key"},
+                "buttons":["Site"],"metadata":{"button_urls":["https://example.com"]},
+                "party":{"size":[1,4]}
+            })
+        );
+        let broken = |edit: fn(&mut CustomActivityView)| {
+            let mut copy = draft.clone();
+            copy.large_image = None;
+            edit(&mut copy);
+            activity_json(&copy, &[]).is_err()
+        };
+        assert!(broken(|d| d.name = "  ".into()));
+        assert!(broken(|d| d.kind = 4));
+        assert!(broken(|d| d.kind = 1));
+        assert!(broken(|d| d.end_ms = Some(500)));
+        assert!(broken(|d| d.details = Some("x".repeat(129))));
+        assert!(broken(|d| d.buttons[0].url = "javascript:alert(1)".into()));
+        assert!(broken(|d| d.party_current = Some(5)));
+        let mut no_app = draft.clone();
+        no_app.application_id = None;
+        assert!(external_images(&no_app).is_err());
+    }
 
     #[test]
     fn detected_game_composes_with_settings_and_manual_presence() {

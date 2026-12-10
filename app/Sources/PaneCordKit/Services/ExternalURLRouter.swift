@@ -15,6 +15,16 @@ final class ExternalURLRouter {
         self.launch = launch
     }
 
+    /// Opens `url`. A Discord link the app can follow goes to `inApp` (when given) instead of
+    /// leaving for the browser; everything else takes the confirmed external path.
+    func open(_ url: URL, labels: [String] = [], inApp: (@MainActor (DeepLink) -> Void)?) {
+        if let inApp, let link = DeepLink.parse(url) {
+            inApp(link)
+            return
+        }
+        open(url, labels: labels)
+    }
+
     func open(_ url: URL, labels: [String] = []) {
         guard !isConfirming else { return }
         switch URLOpenPolicy.decide(url, labels: labels) {
@@ -27,9 +37,9 @@ final class ExternalURLRouter {
         }
     }
 
-    func action(labels: [URL: [String]] = [:]) -> OpenURLAction {
+    func action(labels: [URL: [String]] = [:], inApp: (@MainActor (DeepLink) -> Void)? = nil) -> OpenURLAction {
         OpenURLAction { url in
-            self.open(url, labels: labels[url] ?? [])
+            self.open(url, labels: labels[url] ?? [], inApp: inApp)
             // Always consume the event, including rejection/cancellation. No system fallback.
             return .handled
         }

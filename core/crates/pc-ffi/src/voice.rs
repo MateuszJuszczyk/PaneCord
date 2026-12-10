@@ -3,7 +3,7 @@ use crate::{CoreError, PaneClient, rt};
 use pc_voice::runtime::{ConnectionInfo, ReceivedUserPcm, Status, VoiceRuntime};
 #[cfg(test)]
 use pc_voice::video::{SendError, VideoReceiver, VideoSender};
-pub use screen::VoiceScreenState;
+pub use screen::{VoiceScreenQuality, VoiceScreenState};
 use std::collections::HashMap;
 use std::num::NonZeroU64;
 use std::sync::{Arc, Mutex};
@@ -22,6 +22,28 @@ pub struct VoiceSnapshot {
     pub region: Option<String>,
     pub video: VoiceVideoState,
     pub screen: VoiceScreenState,
+    /// Facts about the live voice connection, for the connection-info popover.
+    #[uniffi(default)]
+    pub connection: VoiceConnectionInfo,
+}
+/// What the voice connection reports about itself. Empty until the voice WebSocket opens.
+#[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
+pub struct VoiceConnectionInfo {
+    /// Round trip of the last acknowledged voice gateway heartbeat, in milliseconds.
+    #[uniffi(default)]
+    pub ping_ms: Option<u32>,
+    /// The voice server host the gateway handed over, without credentials.
+    #[uniffi(default)]
+    pub endpoint: Option<String>,
+    /// The transport encryption mode, e.g. `aead_aes256_gcm_rtpsize`.
+    #[uniffi(default)]
+    pub encryption_mode: Option<String>,
+    /// The DAVE protocol version; zero when the call is not end-to-end encrypted.
+    #[uniffi(default)]
+    pub dave_protocol: u16,
+    /// The voice privacy code of the current DAVE group, which every participant can compare.
+    #[uniffi(default)]
+    pub privacy_code: Option<String>,
 }
 /// Video signalling for the current call. `ready` requires a connected DAVE video transport.
 #[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
@@ -41,14 +63,16 @@ pub struct VoiceUserPcmFrame {
     pub user_id: u64,
     pub samples: Vec<i16>,
 }
-/// One encoded video frame received from a remote speaker. The bytes are the
-/// encoded H.264 NAL unit; no decoder is attached.
+/// One encoded video frame received from a remote speaker, in Annex-B form.
+/// `codec` is the signalling name (`H264` or `H265`) of the stream it came
+/// from; no decoder is attached.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct VoiceVideoFrame {
     pub generation: u64,
     pub user_id: u64,
     /// The RTP timestamp every packet of the frame carried.
     pub timestamp: u32,
+    pub codec: String,
     pub data: Vec<u8>,
 }
 
@@ -77,6 +101,10 @@ struct State {
     deafened: bool,
     /// The legacy stream flag from set_self_stream, carried beside Go Live state.
     streaming: bool,
+    /// Whether the app can hardware-decode HEVC, reported by Swift before a
+    /// call joins. A device capability, so it survives call teardown; it only
+    /// takes effect on legs connected after it is set.
+    hevc_receive: bool,
     camera_announced: Option<bool>,
     screen: screen::ScreenSessions,
     error: Option<String>,
@@ -136,6 +164,28 @@ fn learn_ssrc(s: &mut State, guild: Option<u64>, channel: u64, d: &serde_json::V
         return;
     };
     s.users.insert(ssrc, user);
+}
+/// The endpoint host, without a port, plus what the voice connection measured. The token
+/// stays inside `server`; only the host is exposed.
+fn connection_info(s: &State) -> VoiceConnectionInfo {
+    let endpoint = s.server.as_ref().map(|(endpoint, _)| {
+        endpoint
+            .rsplit_once(':')
+            .map_or(endpoint.as_str(), |(host, _)| host)
+            .to_owned()
+    });
+    let stats = s
+        .runtime
+        .as_ref()
+        .and_then(VoiceRuntime::connection_stats)
+        .unwrap_or_default();
+    VoiceConnectionInfo {
+        ping_ms: stats.gateway_rtt_ms,
+        endpoint,
+        encryption_mode: stats.encryption_mode,
+        dave_protocol: stats.dave_protocol,
+        privacy_code: stats.privacy_code,
+    }
 }
 fn map_user_frames(generation: u64, frames: Vec<ReceivedUserPcm>) -> Vec<VoiceUserPcmFrame> {
     frames
@@ -313,6 +363,7 @@ impl VoiceCoordinator {
             task.abort();
         }
         let generation = s.generation;
+        let hevc_receive = s.hevc_receive;
         let coordinator = Arc::downgrade(self);
         s.task = Some(rt().spawn(async move {
             let result = tokio::time::timeout(
@@ -325,6 +376,7 @@ impl VoiceCoordinator {
                     session,
                     endpoint,
                     token,
+                    hevc_receive,
                 }),
             )
             .await;
@@ -403,6 +455,7 @@ impl VoiceCoordinator {
             deafened: s.deafened,
             region: s.region.clone(),
             screen: s.screen.snapshot(s.error.is_none() && s.voice_ready()),
+            connection: connection_info(&s),
             video: if let Some(runtime) = &s.runtime {
                 let (ssrc, ready) = runtime.camera_status();
                 VoiceVideoState {
@@ -563,6 +616,12 @@ impl PaneClient {
         }
         Ok(())
     }
+    /// Record whether this Mac can hardware-decode HEVC (Swift asks
+    /// VideoToolbox). Legs connected afterwards offer receive-only H.265 in
+    /// SelectProtocol; the current leg, if any, is unaffected.
+    pub fn set_voice_hevc_receive(&self, enabled: bool) {
+        self.voice.state.lock().unwrap().hevc_receive = enabled;
+    }
     pub fn set_voice_controls(&self, muted: bool, deafened: bool) -> Result<(), CoreError> {
         let lifecycle = self.lifecycle.lock().unwrap();
         let session = lifecycle
@@ -654,6 +713,16 @@ impl PaneClient {
         )
     }
 
+    /// Sets what the next Go Live stream announces. Call before `start_voice_screen`; a
+    /// stream already connecting keeps the quality it started with.
+    pub fn set_voice_screen_quality(&self, quality: VoiceScreenQuality) -> Result<(), CoreError> {
+        let validated = quality
+            .validated()
+            .ok_or_else(|| invalid("Unsupported screen share quality"))?;
+        self.voice.state.lock().unwrap().screen.quality = Some(validated);
+        Ok(())
+    }
+
     pub fn stop_voice_screen(&self, generation: u64, watching: bool) -> Result<(), CoreError> {
         let mut s = self.voice.state.lock().unwrap();
         if generation != s.generation {
@@ -690,6 +759,7 @@ impl PaneClient {
                 generation,
                 user_id: frame.user,
                 timestamp: frame.timestamp,
+                codec: frame.codec.name().to_owned(),
                 data: frame.data,
             })
             .collect()
@@ -909,6 +979,7 @@ impl PaneClient {
                     generation,
                     user_id: frame.user,
                     timestamp: frame.timestamp,
+                    codec: frame.codec.name().to_owned(),
                     data: frame.data,
                 })
                 .collect();
@@ -916,19 +987,27 @@ impl PaneClient {
         #[cfg(not(test))]
         return Vec::new();
         #[cfg(test)]
-        s.video_receive
-            .as_mut()
-            .map_or_else(Vec::new, VideoReceiver::drain)
-            .into_iter()
-            .filter_map(|frame| {
-                Some(VoiceVideoFrame {
-                    generation,
-                    user_id: *s.users.get(&frame.ssrc)?,
-                    timestamp: frame.timestamp,
-                    data: frame.data,
+        {
+            let codec = s
+                .video_receive
+                .as_ref()
+                .map_or("H264", |receiver| receiver.codec().name())
+                .to_owned();
+            s.video_receive
+                .as_mut()
+                .map_or_else(Vec::new, VideoReceiver::drain)
+                .into_iter()
+                .filter_map(|frame| {
+                    Some(VoiceVideoFrame {
+                        generation,
+                        user_id: *s.users.get(&frame.ssrc)?,
+                        timestamp: frame.timestamp,
+                        codec: codec.clone(),
+                        data: frame.data,
+                    })
                 })
-            })
-            .collect()
+                .collect()
+        }
     }
 }
 
@@ -985,6 +1064,20 @@ mod tests {
             member_requests: pc_gateway::member_requests().0,
         });
         (client, commands)
+    }
+    #[test]
+    fn hevc_capability_survives_joining_a_call() {
+        rt().block_on(async {
+            let (client, _commands) = client_with_session();
+            assert!(!client.voice.state.lock().unwrap().hevc_receive);
+            client.set_voice_hevc_receive(true);
+            client.join_voice(1, 2).unwrap();
+            assert!(client.voice.state.lock().unwrap().hevc_receive);
+            client.voice.reset();
+            assert!(client.voice.state.lock().unwrap().hevc_receive);
+            client.set_voice_hevc_receive(false);
+            assert!(!client.voice.state.lock().unwrap().hevc_receive);
+        });
     }
     #[test]
     fn joining_a_direct_message_channel_sends_a_command_without_a_guild() {
@@ -1443,6 +1536,20 @@ mod tests {
         );
     }
     #[test]
+    fn snapshot_exposes_the_endpoint_host_but_not_the_token() {
+        let c = Arc::new(VoiceCoordinator::default());
+        c.join(Some(1), 2, 3);
+        assert_eq!(c.snapshot().connection, VoiceConnectionInfo::default());
+        c.state.lock().unwrap().server = Some((
+            "c-fra03-1234.discord.media:443".into(),
+            pc_voice::Secret::new("token"),
+        ));
+        let info = c.snapshot().connection;
+        assert_eq!(info.endpoint.as_deref(), Some("c-fra03-1234.discord.media"));
+        assert_eq!(info.ping_ms, None);
+        c.reset();
+    }
+    #[test]
     fn snapshot_reports_video_not_ready_before_any_opcode() {
         let c = Arc::new(VoiceCoordinator::default());
         c.join(Some(1), 2, 3);
@@ -1601,6 +1708,7 @@ mod tests {
                     generation,
                     user_id: 30,
                     timestamp: 0,
+                    codec: "H264".into(),
                     data: vec![0x65; 40],
                 }]
             );

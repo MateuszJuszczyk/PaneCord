@@ -117,6 +117,11 @@ enum VideoNALUnits {
         unit.first.map { $0 & 0x1F }
     }
 
+    /// The H.265 NAL unit type, from bits 1–6 of the first byte.
+    static func hevcType(_ unit: Data) -> UInt8? {
+        unit.first.map { ($0 >> 1) & 0x3F }
+    }
+
     /// Units framed by a four-byte big-endian length. Anything that does not consume the whole
     /// buffer is not this framing.
     private static func lengthPrefixed(_ data: Data) -> [Data] {
@@ -190,10 +195,11 @@ private final class VideoDecodeOutput: @unchecked Sendable {
     }
 }
 
-/// Decodes one remote participant's H.264 stream with VideoToolbox. The session is built from the
-/// frame's parameter sets the first time they arrive, so a stream that starts mid-call still
-/// decodes, and it is invalidated on stop. A frame that cannot be decoded is dropped and counted;
-/// only a session VideoToolbox refuses is a failure.
+/// Decodes one remote participant's H.264 or H.265 stream with VideoToolbox. The session is built
+/// from the frame's parameter sets the first time they arrive, so a stream that starts mid-call
+/// still decodes, and it is invalidated on stop. A frame that cannot be decoded is dropped and
+/// counted; only a session VideoToolbox refuses is a failure. A frame in the other codec retires
+/// the session, so a source that switches format starts over from its next keyframe.
 ///
 /// One decoder serves one participant: the parameter sets and the session belong to that stream.
 public final class VideoDecoder: @unchecked Sendable {
@@ -201,6 +207,13 @@ public final class VideoDecoder: @unchecked Sendable {
     private var machine = VideoDecoderStateMachine()
     private var session: VTDecompressionSession?
     private var format: CMVideoFormatDescription?
+    private var codec: VideoCodec = .h264
+
+    /// Whether this Mac has a hardware HEVC decoder. The voice core only offers
+    /// to receive H.265 when this holds.
+    public static var hevcHardwareDecodeSupported: Bool {
+        VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC)
+    }
 
     public init() {}
 
@@ -216,9 +229,16 @@ public final class VideoDecoder: @unchecked Sendable {
 
     public var isRunning: Bool { state == .running }
 
-    /// Decodes one encoded frame. Returns nil when the frame cannot be decoded, which leaves
-    /// the decoder running.
+    /// Decodes one encoded H.264 frame.
     public func decode(_ data: Data, at timestamp: CMTime) -> CVPixelBuffer? {
+        decode(data, at: timestamp, codec: .h264)
+    }
+
+    /// Decodes one encoded frame in `codec`. Returns nil when the frame cannot be decoded, which
+    /// leaves the decoder running. A codec different from the stream so far retires the session
+    /// first, so the frame is read with a fresh format description.
+    public func decode(_ data: Data, at timestamp: CMTime, codec: VideoCodec) -> CVPixelBuffer? {
+        adopt(codec)
         guard !hasFailed else { return nil }
         let units = VideoNALUnits.parse(data)
         guard !units.isEmpty else { return nil }
@@ -258,6 +278,24 @@ public final class VideoDecoder: @unchecked Sendable {
         return false
     }
 
+    /// Records the stream's codec, ending the session when it changed so the
+    /// next keyframe builds a format description for the new codec.
+    private func adopt(_ newCodec: VideoCodec) {
+        lock.lock()
+        let changed = codec != newCodec
+        lock.unlock()
+        guard changed else { return }
+        stop()
+        lock.lock()
+        codec = newCodec
+        lock.unlock()
+    }
+
+    private var currentCodec: VideoCodec {
+        lock.lock(); defer { lock.unlock() }
+        return codec
+    }
+
     /// The format description the frame's parameter sets describe, built once per stream. A frame
     /// without both sets cannot start a session, so it is dropped until a keyframe carrying them
     /// arrives.
@@ -266,7 +304,7 @@ public final class VideoDecoder: @unchecked Sendable {
         let existing = format
         lock.unlock()
         if let existing { return existing }
-        guard let created = Self.formatDescription(from: units) else { return nil }
+        guard let created = Self.formatDescription(from: units, codec: currentCodec) else { return nil }
         lock.lock()
         format = created
         lock.unlock()
@@ -299,29 +337,61 @@ public final class VideoDecoder: @unchecked Sendable {
         lock.unlock()
     }
 
-    /// The format description the parameter sets describe. A frame without both sets cannot start
-    /// a session.
-    private static func formatDescription(from units: [Data]) -> CMVideoFormatDescription? {
-        guard let sps = units.first(where: { VideoNALUnits.type($0) == 7 }),
-              let pps = units.first(where: { VideoNALUnits.type($0) == 8 }) else { return nil }
-        return sps.withUnsafeBytes { spsBytes -> CMVideoFormatDescription? in
-            pps.withUnsafeBytes { ppsBytes -> CMVideoFormatDescription? in
-                guard let spsPointer = spsBytes.bindMemory(to: UInt8.self).baseAddress,
-                      let ppsPointer = ppsBytes.bindMemory(to: UInt8.self).baseAddress else {
-                    return nil
+    /// The format description the parameter sets describe. A frame without every set its codec
+    /// needs (SPS+PPS for H.264, VPS+SPS+PPS for H.265) cannot start a session. Internal so a
+    /// test can build one from a known fixture without decoding.
+    static func formatDescription(from units: [Data], codec: VideoCodec) -> CMVideoFormatDescription? {
+        switch codec {
+        case .h264:
+            guard let sps = units.first(where: { VideoNALUnits.type($0) == 7 }),
+                  let pps = units.first(where: { VideoNALUnits.type($0) == 8 }) else { return nil }
+            return sps.withUnsafeBytes { spsBytes -> CMVideoFormatDescription? in
+                pps.withUnsafeBytes { ppsBytes -> CMVideoFormatDescription? in
+                    guard let spsPointer = spsBytes.bindMemory(to: UInt8.self).baseAddress,
+                          let ppsPointer = ppsBytes.bindMemory(to: UInt8.self).baseAddress else {
+                        return nil
+                    }
+                    var pointers: [UnsafePointer<UInt8>] = [spsPointer, ppsPointer]
+                    var sizes: [Int] = [sps.count, pps.count]
+                    var format: CMVideoFormatDescription?
+                    let status = CMVideoFormatDescriptionCreateFromH264ParameterSets(
+                        allocator: kCFAllocatorDefault,
+                        parameterSetCount: 2,
+                        parameterSetPointers: &pointers,
+                        parameterSetSizes: &sizes,
+                        nalUnitHeaderLength: 4,
+                        formatDescriptionOut: &format)
+                    guard status == noErr else { return nil }
+                    return format
                 }
-                var pointers: [UnsafePointer<UInt8>] = [spsPointer, ppsPointer]
-                var sizes: [Int] = [sps.count, pps.count]
-                var format: CMVideoFormatDescription?
-                let status = CMVideoFormatDescriptionCreateFromH264ParameterSets(
-                    allocator: kCFAllocatorDefault,
-                    parameterSetCount: 2,
-                    parameterSetPointers: &pointers,
-                    parameterSetSizes: &sizes,
-                    nalUnitHeaderLength: 4,
-                    formatDescriptionOut: &format)
-                guard status == noErr else { return nil }
-                return format
+            }
+        case .h265:
+            guard let vps = units.first(where: { VideoNALUnits.hevcType($0) == 32 }),
+                  let sps = units.first(where: { VideoNALUnits.hevcType($0) == 33 }),
+                  let pps = units.first(where: { VideoNALUnits.hevcType($0) == 34 }) else { return nil }
+            return vps.withUnsafeBytes { vpsBytes -> CMVideoFormatDescription? in
+                sps.withUnsafeBytes { spsBytes -> CMVideoFormatDescription? in
+                    pps.withUnsafeBytes { ppsBytes -> CMVideoFormatDescription? in
+                        guard let vpsPointer = vpsBytes.bindMemory(to: UInt8.self).baseAddress,
+                              let spsPointer = spsBytes.bindMemory(to: UInt8.self).baseAddress,
+                              let ppsPointer = ppsBytes.bindMemory(to: UInt8.self).baseAddress else {
+                            return nil
+                        }
+                        var pointers: [UnsafePointer<UInt8>] = [vpsPointer, spsPointer, ppsPointer]
+                        var sizes: [Int] = [vps.count, sps.count, pps.count]
+                        var format: CMVideoFormatDescription?
+                        let status = CMVideoFormatDescriptionCreateFromHEVCParameterSets(
+                            allocator: kCFAllocatorDefault,
+                            parameterSetCount: 3,
+                            parameterSetPointers: &pointers,
+                            parameterSetSizes: &sizes,
+                            nalUnitHeaderLength: 4,
+                            extensions: nil,
+                            formatDescriptionOut: &format)
+                        guard status == noErr else { return nil }
+                        return format
+                    }
+                }
             }
         }
     }

@@ -167,7 +167,8 @@ struct VoiceDeviceApplier {
         next.inputVolume = settings.inputVolume
         next.outputVolume = settings.outputVolume
         next.inputMode = settings.inputMode
-        next.pushToTalkKey = settings.pushToTalkKey
+        next.pushToTalkShortcut = settings.pushToTalkShortcut
+        next.pushToTalkReleaseDelay = settings.pushToTalkReleaseDelay
         applied = next
         lastError = failure
         return failure

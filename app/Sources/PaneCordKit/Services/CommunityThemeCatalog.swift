@@ -5,6 +5,8 @@ enum CommunityThemeCatalog {
     private static let origin = "https://raw.githubusercontent.com/ViceVerse-cz/Serein"
     private static let catalogURL = URL(string: origin + "/main/extensions/catalog.json")!
     private static let apiVersion = 1
+    /// File extension of a theme package in the catalog.
+    static let packageExtension = "serein-extension"
     private static let catalogLimit = 128 * 1024
     // The gallery is for palette packages. Upstream's wallpaper bundles are several MiB.
     private static let packageLimit = 256 * 1024
@@ -35,8 +37,8 @@ enum CommunityThemeCatalog {
                   isLowercaseHex(sha256, length: 64), isLowercaseHex(sourceCommit, length: 40) else { return false }
 
             let filename = releaseURL.lastPathComponent
-            return releaseURL.pathExtension == "serein-extension"
-                && isSlug(String(filename.dropLast(".serein-extension".count)))
+            return releaseURL.pathExtension == CommunityThemeCatalog.packageExtension
+                && isSlug(String(filename.dropLast(CommunityThemeCatalog.packageExtension.count + 1)))
                 && releaseURL.absoluteString == "\(CommunityThemeCatalog.origin)/\(sourceCommit)/extensions/themes/\(filename)"
         }
     }
@@ -91,7 +93,8 @@ enum CommunityThemeCatalog {
         let light = package.theme.light?.palette
         let dark = package.theme.dark?.palette
         guard light != nil || dark != nil else { throw Failure.invalidPackage }
-        return CommunityTheme(id: entry.id, name: entry.manifest.name, light: light, dark: dark)
+        return CommunityTheme(id: entry.id, name: entry.manifest.name, light: light, dark: dark,
+                              bodySize: package.theme.style?.body_size, radius: package.theme.style?.widget_radius)
     }
 
     private static func download(_ url: URL, limit: Int) async throws -> Data {
@@ -133,6 +136,12 @@ enum CommunityThemeCatalog {
         struct Variants: Decodable {
             let light: Variant?
             let dark: Variant?
+            let style: Style?
+        }
+
+        struct Style: Decodable {
+            let body_size: Double?
+            let widget_radius: Double?
         }
 
         struct Variant: Decodable {

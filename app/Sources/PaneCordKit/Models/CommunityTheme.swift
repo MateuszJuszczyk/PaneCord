@@ -6,14 +6,19 @@ struct CommunityTheme: Codable, Equatable, Sendable {
     let name: String
     let light: ThemePalette?
     let dark: ThemePalette?
+    /// Theme `style` metrics; absent keeps the built-in ones.
+    var bodySize: Double?
+    var radius: Double?
 }
 
 struct ThemePalette: Codable, Equatable, Sendable {
-    let base: UInt32?
-    let sidebar: UInt32?
-    let chat: UInt32?
-    let raised: UInt32?
-    let accent: UInt32?
+    var base: UInt32?
+    var sidebar: UInt32?
+    var chat: UInt32?
+    var raised: UInt32?
+    var accent: UInt32?
+    var text: UInt32?
+    var muted: UInt32?
 
     init(colors: [String: String]) {
         base = Self.rgb(colors["base"])
@@ -21,7 +26,20 @@ struct ThemePalette: Codable, Equatable, Sendable {
         chat = Self.rgb(colors["chat"])
         raised = Self.rgb(colors["raised"])
         accent = Self.rgb(colors["accent"])
+        text = Self.rgb(colors["text"])
+        muted = Self.rgb(colors["muted"])
     }
+
+    /// The colour tokens as a theme package writes them.
+    var colors: [String: String] {
+        let pairs = [("base", base), ("sidebar", sidebar), ("chat", chat), ("raised", raised),
+                     ("accent", accent), ("text", text), ("muted", muted)]
+        return Dictionary(uniqueKeysWithValues: pairs.compactMap { name, value in
+            value.map { (name, String(format: "#%06X", $0 & 0xFF_FF_FF)) }
+        })
+    }
+
+    var isEmpty: Bool { colors.isEmpty }
 
     private static func rgb(_ hex: String?) -> UInt32? {
         guard let hex, hex.hasPrefix("#") else { return nil }

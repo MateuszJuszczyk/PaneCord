@@ -12,31 +12,37 @@ struct PinnedMessagesView: View {
     @State private var retry = 0
 
     var body: some View {
+        let phaseKey = "\(loading)|\(error ?? "")|\(messages.isEmpty)"
         VStack(alignment: .leading, spacing: 0) {
             Text(LocalizedString.string("chat.pins.title")).font(.headline).padding()
             Divider()
             if loading {
                 ProgressView(LocalizedString.string("chat.pins.loading")).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .transition(.opacity)
             } else if let error {
                 VStack(spacing: 12) {
                     Text(LocalizedString.string("chat.pins.loadFailed")).font(.headline)
                     Text(error).foregroundStyle(.secondary)
                     Button(LocalizedString.string("common.retry")) { retry += 1 }
                 }.padding().frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .transition(.opacity)
             } else if messages.isEmpty {
                 ContentUnavailableView(LocalizedString.string("chat.pins.emptyTitle"), systemImage: "pin", description: Text(LocalizedString.string("chat.pins.emptyBody")))
+                    .transition(.opacity)
             } else {
                 ScrollView {
                     LazyVStack(spacing: 12) {
                         if let actionError {
                             Text(actionError).font(.callout).foregroundStyle(.red)
                                 .frame(maxWidth: .infinity, alignment: .leading)
+                                .transition(.opacity)
                         }
                         ForEach(messages) { message in
                             MessageRowView(item: .message(message, groupStart: true), context: RowContext(
                                 density: model.appearance.density, accent: model.appearance.accent,
                                 meID: model.currentUser?.id, roleColors: [:], displayNames: [:],
-                                display: MessageDisplayPreferences(model.userSettings), developerMode: model.developerMode, scope: model.scope), actions: nil)
+                                display: MessageDisplayPreferences(model.userSettings), developerMode: model.developerMode, scope: model.scope,
+                                type: Typography.shared.style), actions: nil)
                             .padding(.bottom, 8)
                             .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
                             HStack(spacing: 12) {
@@ -49,9 +55,11 @@ struct PinnedMessagesView: View {
                             }
                         }
                     }.padding()
-                }
+                    .paneMotion(value: actionError, duration: 0.18)
+                }.transition(.opacity)
             }
         }
+        .paneMotion(value: phaseKey, duration: 0.18)
         .frame(width: 420, height: 520)
         .task(id: retry) {
             loading = true

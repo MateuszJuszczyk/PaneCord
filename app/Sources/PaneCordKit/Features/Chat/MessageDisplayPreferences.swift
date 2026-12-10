@@ -16,6 +16,9 @@ struct MessageDisplayPreferences: Equatable, Sendable {
     var playsGIFs: Bool
     /// Let animated custom emoji and stickers play.
     var animatesEmoji: Bool
+    /// `PluginHost.displayRevision` when the row was built, so toggling a plugin that
+    /// changes how messages draw re-measures the rows.
+    var pluginRevision = 0
 
     init(showsEmbeds: Bool = true, showsInlineMedia: Bool = true,
          playsGIFs: Bool = true, animatesEmoji: Bool = true) {
@@ -41,15 +44,20 @@ struct RowLayoutKey: Hashable {
     var density: Density
     var showsEmbeds: Bool
     var showsInlineMedia: Bool
+    var pluginRevision = 0
+    var type: TypographyStyle
 
-    init(density: Density, showsEmbeds: Bool = true, showsInlineMedia: Bool = true) {
+    init(density: Density, showsEmbeds: Bool = true, showsInlineMedia: Bool = true,
+         type: TypographyStyle = TypographyStyle()) {
+        self.type = type
         self.density = density
         self.showsEmbeds = showsEmbeds
         self.showsInlineMedia = showsInlineMedia
     }
 
-    init(density: Density, display: MessageDisplayPreferences) {
+    init(density: Density, display: MessageDisplayPreferences, type: TypographyStyle = TypographyStyle()) {
         self.init(density: density, showsEmbeds: display.showsEmbeds,
-                  showsInlineMedia: display.showsInlineMedia)
+                  showsInlineMedia: display.showsInlineMedia, type: type)
+        pluginRevision = display.pluginRevision
     }
 }

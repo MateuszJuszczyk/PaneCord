@@ -32,6 +32,9 @@ pub struct ConnectionInfo {
     pub session: Secret,
     pub endpoint: String,
     pub token: Secret,
+    /// Offer receive-only H.265 in SelectProtocol. Only set when the app can
+    /// hardware-decode HEVC; sending stays H.264.
+    pub hevc_receive: bool,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -197,15 +200,24 @@ pub struct VoiceRuntime {
 }
 impl VoiceRuntime {
     pub async fn connect(info: ConnectionInfo) -> Result<Self, Error> {
-        Self::connect_media(info, None).await
+        Self::connect_media(info, None, None).await
     }
 
     /// The screen transport has its own voice socket and DAVE group.
-    pub async fn connect_screen(info: ConnectionInfo, publish: bool) -> Result<Self, Error> {
-        Self::connect_media(info, Some(publish)).await
+    /// A publisher announces `quality`, or the default screen profile when it is `None`.
+    pub async fn connect_screen(
+        info: ConnectionInfo,
+        publish: bool,
+        quality: Option<crate::camera::VideoQuality>,
+    ) -> Result<Self, Error> {
+        Self::connect_media(info, Some(publish), quality).await
     }
 
-    async fn connect_media(info: ConnectionInfo, screen: Option<bool>) -> Result<Self, Error> {
+    async fn connect_media(
+        info: ConnectionInfo,
+        screen: Option<bool>,
+        quality: Option<crate::camera::VideoQuality>,
+    ) -> Result<Self, Error> {
         voice_url(&info.endpoint).map_err(|_| Error::InvalidConnection)?;
         let nz = |value| NonZeroU64::new(value).ok_or(Error::InvalidConnection);
         if info.session.expose().is_empty() || info.token.expose().is_empty() {
@@ -236,7 +248,10 @@ impl VoiceRuntime {
         let users_wanted = Arc::new(AtomicBool::new(viewer));
         let screen_pcm_enabled = viewer.then(|| Arc::new(Mutex::new(false)));
         let (status, _) = watch::channel(Status::Connecting);
-        let camera = screen.map_or_else(CallCamera::default, CallCamera::screen);
+        let camera = screen.map_or_else(
+            || CallCamera::voice(info.hevc_receive),
+            |publish| CallCamera::screen(publish, quality, info.hevc_receive),
+        );
         let mut config = Config::default().decode_mode(DecodeMode::Decode(DecodeConfig::new(
             Channels::Stereo,
             SampleRate::Hz48000,
@@ -304,6 +319,11 @@ impl VoiceRuntime {
     }
     pub fn status(&self) -> Status {
         *self.status.borrow()
+    }
+    /// Heartbeat round trip, encryption mode and DAVE state of the current voice connection.
+    /// `None` before the voice WebSocket has been opened.
+    pub fn connection_stats(&self) -> Option<crate::camera::ConnectionStats> {
+        self.camera.handle.connection().map(|media| media.stats())
     }
     pub fn subscribe_status(&self) -> watch::Receiver<Status> {
         self.status.subscribe()
@@ -571,7 +591,7 @@ mod runtime_tests {
         let (users_tx, users) = async_mpsc::channel(QUEUE_FRAMES);
         let (status, _) = watch::channel(Status::Connected);
         let mut runtime = VoiceRuntime {
-            camera: CallCamera::screen(false),
+            camera: CallCamera::screen(false, None, false),
             speakers: Default::default(),
             driver: Driver::new(Config::default()),
             input,
@@ -679,6 +699,7 @@ mod runtime_tests {
             session: Secret::new("session"),
             endpoint: "evil.invalid".into(),
             token: Secret::new("token"),
+            hevc_receive: false,
         };
         assert!(matches!(
             VoiceRuntime::connect(info).await,
@@ -691,6 +712,7 @@ mod runtime_tests {
             session: Secret::new("session"),
             endpoint: "abc.discord.media".into(),
             token: Secret::new("token"),
+            hevc_receive: false,
         };
         assert!(matches!(
             VoiceRuntime::connect(info).await,
@@ -703,9 +725,10 @@ mod runtime_tests {
             session: Secret::new("session"),
             endpoint: "abc.discord.media".into(),
             token: Secret::new("token"),
+            hevc_receive: false,
         };
         assert!(matches!(
-            VoiceRuntime::connect_screen(info, true).await,
+            VoiceRuntime::connect_screen(info, true, None).await,
             Err(Error::InvalidConnection)
         ));
     }

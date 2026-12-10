@@ -20,10 +20,11 @@
  builtin-queue = []
  default = [
      "driver",
-@@ -359,6 +360,16 @@
+@@ -358,6 +359,16 @@
+ 
  [dev-dependencies.ntest]
  version = "0.9"
- 
++
 +[dev-dependencies.openmls]
 +version = "=0.8.1"
 +default-features = false
@@ -33,10 +34,10 @@
 +
 +[dev-dependencies.openmls_rust_crypto]
 +version = "=0.5.1"
-+
+ 
  [dev-dependencies.symphonia]
  version = "0.5.2"
- features = [
+Binary files a/resources/loop.wav and b/resources/loop.wav differ
 --- a/src/config.rs
 +++ b/src/config.rs
 @@ -32,6 +32,11 @@
@@ -76,9 +77,9 @@
      pub(crate) fn initialise_disposer(self) -> Self {
          self
      }
---- /dev/null
+--- a/src/driver/camera.rs
 +++ b/src/driver/camera.rs
-@@ -0,0 +1,755 @@
+@@ -0,0 +1,1132 @@
 +//! PaneCord's H.264 camera extension to the existing Discord voice connection.
 +use super::{crypto::Cipher, tasks::message::WsMessage, CryptoState};
 +use crate::constants::STEREO_FRAME_SIZE;
@@ -97,6 +98,50 @@
 +/// The offered H.264 media payload type (RFC 6184).
 +pub const H264_PAYLOAD_TYPE: u8 = 101;
 +const H264_RTX_PAYLOAD_TYPE: u8 = 102;
++/// The offered H.265 media payload type (RFC 7798): receive-only, advertised
++/// only when the client can hardware-decode HEVC.
++pub const H265_PAYLOAD_TYPE: u8 = 103;
++const H265_RTX_PAYLOAD_TYPE: u8 = 104;
++
++/// The codec an incoming RTP payload belongs to, from the payload type this
++/// client advertised in SelectProtocol. Incoming packets are routed by this,
++/// never by the session's outgoing `video_codec`.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum CameraCodec {
++    /// H.264 (RFC 6184), payload type 101.
++    H264,
++    /// H.265 (RFC 7798), payload type 103.
++    H265,
++}
++
++impl CameraCodec {
++    /// `(codec, is_rtx)` for an advertised primary or RTX payload type.
++    fn from_payload(payload_type: u8) -> Option<(Self, bool)> {
++        match payload_type {
++            H264_PAYLOAD_TYPE => Some((Self::H264, false)),
++            H264_RTX_PAYLOAD_TYPE => Some((Self::H264, true)),
++            H265_PAYLOAD_TYPE => Some((Self::H265, false)),
++            H265_RTX_PAYLOAD_TYPE => Some((Self::H265, true)),
++            _ => None,
++        }
++    }
++
++    /// The advertised primary payload type for this codec.
++    pub fn payload_type(self) -> u8 {
++        match self {
++            Self::H264 => H264_PAYLOAD_TYPE,
++            Self::H265 => H265_PAYLOAD_TYPE,
++        }
++    }
++
++    /// The signalling name of this codec, as advertised in the codec list.
++    pub fn name(self) -> &'static str {
++        match self {
++            Self::H264 => "H264",
++            Self::H265 => "H265",
++        }
++    }
++}
 +const MAX_SOURCES: usize = 64;
 +const MAX_PACKETS: usize = 512;
 +const MAX_SCREEN_AUDIO_SAMPLES: usize = 5 * STEREO_FRAME_SIZE;
@@ -114,8 +159,40 @@
 +    pub timestamp: u32,
 +    /// True for the last packet of the access unit.
 +    pub marker: bool,
-+    /// H.264 RTP payload. The access unit is still encrypted by DAVE.
++    /// The codec this packet's payload type advertised, after any RTX restore.
++    pub codec: CameraCodec,
++    /// RTP payload. The access unit is still encrypted by DAVE.
 +    pub payload: Vec<u8>,
++}
++
++/// The upper bound an outgoing video stream announces in its `streams` entry.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct VideoQuality {
++    /// Largest encoded width in pixels.
++    pub width: u32,
++    /// Largest encoded height in pixels.
++    pub height: u32,
++    /// Largest frame rate.
++    pub framerate: u32,
++    /// Target bitrate in bits per second.
++    pub bitrate: u32,
++}
++
++impl VideoQuality {
++    /// The camera's fixed 720p30 profile.
++    pub const CAMERA: Self = Self {
++        width: 1280,
++        height: 720,
++        framerate: 30,
++        bitrate: 2_500_000,
++    };
++    /// The Go Live profile used when the sender chose none.
++    pub const SCREEN: Self = Self {
++        width: 1920,
++        height: 1080,
++        framerate: 15,
++        bitrate: 4_000_000,
++    };
 +}
 +
 +/// A call's current camera connection.
@@ -124,6 +201,8 @@
 +    active: Mutex<Option<Arc<CameraMedia>>>,
 +    closed: AtomicBool,
 +    screen: Option<bool>,
++    quality: Option<VideoQuality>,
++    hevc_receive: bool,
 +}
 +
 +impl Camera {
@@ -135,8 +214,37 @@
 +        }
 +    }
 +
++    /// A Go Live connection that announces `quality` instead of the default screen profile.
++    pub fn screen_with_quality(publish: bool, quality: Option<VideoQuality>) -> Self {
++        Self {
++            screen: Some(publish),
++            quality,
++            ..Self::default()
++        }
++    }
++
 +    pub(crate) fn screen_mode(&self) -> Option<bool> {
 +        self.screen
++    }
++
++    /// Offer receive-only H.265 alongside H.264. Set only when the app can
++    /// hardware-decode HEVC; sending stays H.264 either way.
++    pub fn with_hevc_receive(mut self, enabled: bool) -> Self {
++        self.hevc_receive = enabled;
++        self
++    }
++
++    pub(crate) fn hevc_receive(&self) -> bool {
++        self.hevc_receive
++    }
++
++    /// The bound the outgoing stream announces.
++    pub fn video_quality(&self) -> VideoQuality {
++        self.quality.unwrap_or(if self.screen.is_some() {
++            VideoQuality::SCREEN
++        } else {
++            VideoQuality::CAMERA
++        })
 +    }
 +
 +    pub(crate) fn attach(&self, media: Arc<CameraMedia>) {
@@ -188,6 +296,7 @@
 +    video: u32,
 +    rtx: u32,
 +    h264: bool,
++    h265: bool,
 +    sources: HashMap<u32, (u64, u32)>,
 +    repairs: HashMap<u32, u32>,
 +    packets: VecDeque<CameraPacket>,
@@ -262,6 +371,22 @@
 +    published: AtomicBool,
 +    screen: Option<bool>,
 +    screen_audio: Option<Mutex<ScreenAudio>>,
++    quality: Option<VideoQuality>,
++    hevc_receive: bool,
++    stats: Mutex<ConnectionStats>,
++}
++
++/// What the voice connection reports about itself, for a connection-info panel.
++#[derive(Clone, Debug, Default, PartialEq, Eq)]
++pub struct ConnectionStats {
++    /// Round trip of the last acknowledged voice gateway heartbeat, in milliseconds.
++    pub gateway_rtt_ms: Option<u32>,
++    /// The transport encryption mode Discord selected, e.g. `aead_aes256_gcm_rtpsize`.
++    pub encryption_mode: Option<String>,
++    /// The negotiated DAVE protocol version; zero when end-to-end encryption is off.
++    pub dave_protocol: u16,
++    /// The DAVE voice privacy code of the current MLS group, when one is established.
++    pub privacy_code: Option<String>,
 +}
 +
 +impl std::fmt::Debug for CameraMedia {
@@ -278,6 +403,48 @@
 +            screen_audio: (screen == Some(true)).then(|| Mutex::new(ScreenAudio::new())),
 +            ..Self::default()
 +        }
++    }
++
++    /// A snapshot of the connection facts recorded so far.
++    pub fn stats(&self) -> ConnectionStats {
++        self.stats.lock().unwrap().clone()
++    }
++
++    pub(crate) fn record_heartbeat_rtt(&self, rtt: std::time::Duration) {
++        let millis = u32::try_from(rtt.as_millis()).unwrap_or(u32::MAX);
++        self.stats.lock().unwrap().gateway_rtt_ms = Some(millis);
++    }
++
++    pub(crate) fn record_encryption_mode(&self, mode: &str) {
++        self.stats.lock().unwrap().encryption_mode = Some(mode.to_owned());
++    }
++
++    pub(crate) fn record_dave(&self, protocol: u16, privacy_code: Option<&str>) {
++        let mut stats = self.stats.lock().unwrap();
++        stats.dave_protocol = protocol;
++        stats.privacy_code = privacy_code.map(str::to_owned);
++    }
++
++    pub(crate) fn with_quality(mut self, quality: VideoQuality) -> Self {
++        self.quality = Some(quality);
++        self
++    }
++
++    pub(crate) fn with_hevc_receive(mut self, enabled: bool) -> Self {
++        self.hevc_receive = enabled;
++        self
++    }
++
++    pub(crate) fn hevc_receive(&self) -> bool {
++        self.hevc_receive
++    }
++
++    fn quality(&self) -> VideoQuality {
++        self.quality.unwrap_or(if self.screen.is_some() {
++            VideoQuality::SCREEN
++        } else {
++            VideoQuality::CAMERA
++        })
 +    }
 +
 +    pub(crate) fn publishes_screen(&self) -> bool {
@@ -336,7 +503,21 @@
 +    }
 +
 +    pub(crate) fn supported_session(&self) -> bool {
-+        self.screen.is_none() || self.signal.lock().unwrap().h264
++        let state = self.signal.lock().unwrap();
++        self.session_supported(&state)
++    }
++
++    /// Whether the session's outgoing `video_codec` selection is one this leg
++    /// can run. A publisher can only send H.264 and a plain call defers the
++    /// choice, while a Go Live viewer may also run an H.265 session when HEVC
++    /// reception is enabled. Received packets are routed by payload type
++    /// independently of this selection.
++    fn session_supported(&self, state: &Signal) -> bool {
++        match self.screen {
++            None => true,
++            Some(true) => state.h264,
++            Some(false) => state.h264 || (state.h265 && self.hevc_receive),
++        }
 +    }
 +
 +    pub(crate) fn install(&self, transport: CameraTransport) {
@@ -383,15 +564,19 @@
 +                    .and_then(|streams| {
 +                        streams
 +                            .iter()
-+                            .find(|stream| stream["type"] == "video" && stream["rid"] == "100")
++                            .find(|stream| {
++                                stream.get("type").is_none_or(|value| value == "video")
++                                    && stream["rid"] == "100"
++                            })
 +                            .or_else(|| {
-+                                // Go Live can return one assignment with no type or RID.
++                                // Voice and Go Live can return one assignment with no type or RID.
 +                                let [stream] = streams.as_slice() else {
 +                                    return None;
 +                                };
-+                                (self.screen == Some(true)
-+                                    && stream.get("type").is_none_or(|value| value == "video")
-+                                    && stream.get("rid").is_none_or(|value| value == "100"))
++                                (stream.get("type").is_none_or(|value| value == "video")
++                                    && stream
++                                        .get("rid")
++                                        .is_none_or(|value| value == "100" || value == ""))
 +                                .then_some(stream)
 +                            })
 +                    })
@@ -405,11 +590,13 @@
 +                }
 +            },
 +            4 if self.transport.get().is_none() => {
-+                state.h264 = is_h264(data);
++                state.h264 = self.allows_h264(data);
++                state.h265 = is_h265(data);
 +            },
 +            14 if data.get("video_codec").is_some() => {
-+                let h264 = is_h264(data);
-+                if state.h264 != h264 && self.announcing() {
++                let h264 = self.allows_h264(data);
++                let h265 = is_h265(data);
++                if (state.h264 != h264 || state.h265 != h265) && self.announcing() {
 +                    if let Some(ws) = self
 +                        .transport
 +                        .get()
@@ -419,7 +606,8 @@
 +                    }
 +                }
 +                state.h264 = h264;
-+                if !state.h264 && self.screen.is_some() {
++                state.h265 = h265;
++                if !self.session_supported(&state) && self.screen.is_some() {
 +                    self.invalidate_screen_audio();
 +                    state.invalidate_receive();
 +                }
@@ -508,6 +696,24 @@
 +        }
 +    }
 +
++    fn allows_h264(&self, data: &Value) -> bool {
++        if is_h264(data) {
++            return true;
++        }
++        // Regular voice calls can receive `"video_codec": "unknown"` or no codec
++        // in OP 4 until a client announces video via OP 12. Since we only offered
++        // H.264 in SelectProtocol, allow sending unless the server explicitly picks
++        // an incompatible codec (e.g. VP8/AV1).
++        self.screen.is_none()
++            && match data.get("video_codec") {
++                None | Some(Value::Null) => true,
++                Some(Value::String(codec)) => {
++                    codec.is_empty() || codec.eq_ignore_ascii_case("unknown")
++                },
++                Some(_) => false,
++            }
++    }
++
 +    fn send_ready(&self, state: &Signal) -> bool {
 +        self.sends_video()
 +            && state.video != 0
@@ -593,17 +799,18 @@
 +    pub(crate) fn announcement(&self, enabled: bool) -> Value {
 +        let state = self.signal.lock().unwrap();
 +        let (video, rtx, streams) = if enabled && state.h264 && state.video != 0 {
++            let quality = self.quality();
 +            (
 +                state.video,
 +                state.rtx,
 +                json!([{
 +                    "type":"video", "rid":"100", "quality":100, "active":true,
 +                    "ssrc":state.video, "rtx_ssrc":state.rtx,
-+                    "max_bitrate":if self.screen.is_some() {4_000_000} else {2_500_000},
-+                    "max_framerate":if self.screen.is_some() {15} else {30},
++                    "max_bitrate":quality.bitrate,
++                    "max_framerate":quality.framerate,
 +                    "max_resolution":{"type":"fixed",
-+                        "width":if self.screen.is_some() {1920} else {1280},
-+                        "height":if self.screen.is_some() {1080} else {720}
++                        "width":quality.width,
++                        "height":quality.height
 +                    }
 +                }]),
 +            )
@@ -652,14 +859,19 @@
 +    ) {
 +        let mut state = self.signal.lock().unwrap();
 +        if !self.receives_video()
-+            || (self.screen.is_some() && !state.h264)
 +            || self.secure_transport().is_none()
 +            || payload.is_empty()
 +            || payload.len() > 1500
 +        {
 +            return;
 +        }
-+        let (id, sequence, payload) = if payload_type == H264_RTX_PAYLOAD_TYPE {
++        let Some((codec, rtx)) = CameraCodec::from_payload(payload_type) else {
++            return;
++        };
++        if codec == CameraCodec::H265 && !self.hevc_receive {
++            return;
++        }
++        let (id, sequence, payload) = if rtx {
 +            let Some(&primary) = state.repairs.get(&id) else {
 +                return;
 +            };
@@ -682,6 +894,7 @@
 +            sequence,
 +            timestamp,
 +            marker,
++            codec,
 +            payload: payload.to_vec(),
 +        });
 +    }
@@ -696,14 +909,25 @@
 +    }
 +
 +    /// Decrypt a complete Annex-B access unit for a currently announced sender.
-+    pub fn decrypt(&self, generation: u64, user: u64, id: u32, frame: &[u8]) -> Option<Vec<u8>> {
++    /// `codec` is the codec the reassembled packets carried. DAVE's decryptor
++    /// takes no codec: the sender's encryptor already marked each byte range
++    /// encrypted or not (for H.265, non-VCL units and VCL headers stay clear),
++    /// so an exactly reassembled H.265 frame decrypts through the same call.
++    pub fn decrypt(
++        &self,
++        generation: u64,
++        user: u64,
++        id: u32,
++        codec: CameraCodec,
++        frame: &[u8],
++    ) -> Option<Vec<u8>> {
 +        if frame.len() < 11 || !frame.ends_with(&[0xfa, 0xfa]) {
 +            return None;
 +        }
 +        let state = self.signal.lock().unwrap();
 +        let transport = self.secure_transport()?;
 +        if generation != state.receive_generation
-+            || (self.screen.is_some() && !state.h264)
++            || (codec == CameraCodec::H265 && !self.hevc_receive)
 +            || state.sources.get(&id)?.0 != user
 +        {
 +            return None;
@@ -767,8 +991,30 @@
 +        .is_some_and(|codec| codec.eq_ignore_ascii_case("H264"))
 +}
 +
++fn is_h265(data: &Value) -> bool {
++    data["video_codec"]
++        .as_str()
++        .is_some_and(|codec| codec.eq_ignore_ascii_case("H265"))
++}
++
++/// The `codecs` list for SelectProtocol (opcode 1). H.265 is receive-only and
++/// preferred over H.264 when the client can hardware-decode HEVC; the H.264
++/// entry keeps this leg's sending role. Payload assignments are ours to pick,
++/// not Discord constants.
++pub(crate) fn select_codecs(sends: bool, receives: bool, hevc_receive: bool) -> Value {
++    let hevc = hevc_receive && receives;
++    let mut codecs = vec![json!({"name":"opus","type":"audio","priority":1000,"payload_type":120})];
++    if hevc {
++        codecs.push(json!({"name":"H265","type":"video","priority":1000,"payload_type":H265_PAYLOAD_TYPE,"rtx_payload_type":H265_RTX_PAYLOAD_TYPE,"encode":false,"decode":true}));
++    }
++    codecs.push(json!({"name":"H264","type":"video","priority":if hevc {2000} else {1000},"payload_type":H264_PAYLOAD_TYPE,"rtx_payload_type":H264_RTX_PAYLOAD_TYPE,"encode":sends,"decode":receives}));
++    json!(codecs)
++}
++
++/// Whether an RTP payload type belongs to a video stream this client offered.
++/// Routing only: `CameraMedia::receive` drops H.265 when reception is off.
 +pub(crate) fn supports(payload_type: u8) -> bool {
-+    matches!(payload_type, H264_PAYLOAD_TYPE | H264_RTX_PAYLOAD_TYPE)
++    CameraCodec::from_payload(payload_type).is_some()
 +}
 +
 +#[cfg(test)]
@@ -812,6 +1058,65 @@
 +    }
 +
 +    #[test]
++    fn connection_stats_keep_the_latest_facts() {
++        let camera = CameraMedia::new(None);
++        assert_eq!(camera.stats(), ConnectionStats::default());
++        camera.record_heartbeat_rtt(std::time::Duration::from_millis(42));
++        camera.record_encryption_mode("aead_aes256_gcm_rtpsize");
++        camera.record_dave(1, Some("12345 67890"));
++        let stats = camera.stats();
++        assert_eq!(stats.gateway_rtt_ms, Some(42));
++        assert_eq!(stats.encryption_mode.as_deref(), Some("aead_aes256_gcm_rtpsize"));
++        assert_eq!((stats.dave_protocol, stats.privacy_code.as_deref()), (1, Some("12345 67890")));
++        camera.record_dave(0, None);
++        assert_eq!(camera.stats().privacy_code, None);
++    }
++
++    #[test]
++    fn go_live_announces_the_chosen_quality() {
++        let quality = VideoQuality {
++            width: 2560,
++            height: 1440,
++            framerate: 60,
++            bitrate: 12_000_000,
++        };
++        let camera = CameraMedia::new(Some(true)).with_quality(quality);
++        camera.observe(2, &json!({"ssrc": 70, "streams": [{"ssrc": 71, "rtx_ssrc": 72}]}));
++        camera.observe(4, &json!({"video_codec": "H264"}));
++        let stream = &camera.announcement(true)["d"]["streams"][0];
++        assert_eq!(stream["max_framerate"], 60);
++        assert_eq!(stream["max_bitrate"], 12_000_000);
++        assert_eq!(stream["max_resolution"]["width"], 2560);
++        assert_eq!(stream["max_resolution"]["height"], 1440);
++        let default = CameraMedia::new(Some(true));
++        default.observe(2, &json!({"ssrc": 70, "streams": [{"ssrc": 71}]}));
++        default.observe(4, &json!({"video_codec": "H264"}));
++        assert_eq!(default.announcement(true)["d"]["streams"][0]["max_framerate"], 15);
++        assert_eq!(
++            Camera::screen_with_quality(true, Some(quality)).video_quality(),
++            quality
++        );
++        assert_eq!(Camera::screen(true).video_quality(), VideoQuality::SCREEN);
++        assert_eq!(Camera::default().video_quality(), VideoQuality::CAMERA);
++    }
++
++    #[test]
++    fn regular_call_accepts_unlabelled_stream_and_deferred_h264_codec() {
++        let camera = CameraMedia::new(None);
++        camera.observe(
++            2,
++            &json!({"ssrc": 70, "streams": [{"ssrc": 71, "rtx_ssrc": 72, "rid": ""}]}),
++        );
++        assert_eq!(camera.status().0, Some(71));
++        camera.observe(4, &json!({"audio_codec": "opus", "video_codec": "unknown"}));
++        assert!(camera.signal.lock().unwrap().h264);
++        camera.observe(14, &json!({"video_codec": "VP8"}));
++        assert!(!camera.signal.lock().unwrap().h264);
++        camera.observe(14, &json!({"video_codec": "H264"}));
++        assert!(camera.signal.lock().unwrap().h264);
++    }
++
++    #[test]
 +    fn remote_video_uses_rtx_from_either_announcement_and_removes_inactive_sources() {
 +        let camera = CameraMedia::new(None);
 +        camera.observe(
@@ -832,6 +1137,79 @@
 +        let state = camera.signal.lock().unwrap();
 +        assert!(state.sources.is_empty());
 +        assert!(state.repairs.is_empty());
++    }
++
++    #[test]
++    fn hevc_payloads_are_routed_by_the_advertised_assignments() {
++        assert_eq!(
++            CameraCodec::from_payload(101),
++            Some((CameraCodec::H264, false))
++        );
++        assert_eq!(
++            CameraCodec::from_payload(102),
++            Some((CameraCodec::H264, true))
++        );
++        assert_eq!(
++            CameraCodec::from_payload(103),
++            Some((CameraCodec::H265, false))
++        );
++        assert_eq!(
++            CameraCodec::from_payload(104),
++            Some((CameraCodec::H265, true))
++        );
++        assert_eq!(CameraCodec::from_payload(105), None);
++        assert!(supports(103) && supports(104) && !supports(105) && !supports(120));
++        assert_eq!(CameraCodec::H265.payload_type(), 103);
++        assert_eq!(CameraCodec::H265.name(), "H265");
++    }
++
++    #[test]
++    fn hevc_is_advertised_receive_only_and_preferred_when_enabled() {
++        let listed = |sends: bool, receives: bool, hevc: bool| {
++            select_codecs(sends, receives, hevc)
++                .as_array()
++                .unwrap()
++                .clone()
++        };
++        // A receiving leg with HEVC decode: H.265 first, H.264 demoted, and
++        // H.265 never claims encoding.
++        let codecs = listed(true, true, true);
++        assert_eq!(codecs.len(), 3);
++        assert_eq!(codecs[1]["name"], "H265");
++        assert_eq!(codecs[1]["priority"], 1000);
++        assert_eq!(codecs[1]["payload_type"], H265_PAYLOAD_TYPE);
++        assert_eq!(codecs[1]["rtx_payload_type"], H265_RTX_PAYLOAD_TYPE);
++        assert_eq!(codecs[1]["encode"], false);
++        assert_eq!(codecs[1]["decode"], true);
++        assert_eq!(codecs[2]["name"], "H264");
++        assert_eq!(codecs[2]["priority"], 2000);
++        assert_eq!(codecs[2]["encode"], true);
++        // Without HEVC support the offer is the H.264-only list it always was.
++        let codecs = listed(true, true, false);
++        assert_eq!(codecs.len(), 2);
++        assert_eq!(codecs[1]["name"], "H264");
++        assert_eq!(codecs[1]["priority"], 1000);
++        // A publisher-only leg never offers to receive anything.
++        let codecs = listed(true, false, true);
++        assert_eq!(codecs.len(), 2);
++        assert_eq!(codecs[1]["name"], "H264");
++        assert_eq!(codecs[1]["decode"], false);
++    }
++
++    #[test]
++    fn an_h265_session_codec_supports_a_viewer_but_not_a_publisher() {
++        let viewer = CameraMedia::new(Some(false)).with_hevc_receive(true);
++        viewer.observe(4, &json!({"video_codec": "H265"}));
++        assert!(viewer.supported_session());
++        let plain_viewer = CameraMedia::new(Some(false));
++        plain_viewer.observe(4, &json!({"video_codec": "H265"}));
++        assert!(!plain_viewer.supported_session());
++        // Sending stays H.264 on every leg, HEVC reception or not.
++        let publisher = CameraMedia::new(Some(true)).with_hevc_receive(true);
++        publisher.observe(4, &json!({"video_codec": "H265"}));
++        assert!(!publisher.supported_session());
++        publisher.observe(14, &json!({"video_codec": "H264"}));
++        assert!(publisher.supported_session());
 +    }
 +}
 --- a/src/driver/connection/error.rs
@@ -907,7 +1285,7 @@
  
          let mut client = WsStream::connect(url).await?;
          let (ws_msg_tx, ws_msg_rx) = flume::unbounded();
-@@ -70,16 +91,41 @@
+@@ -70,16 +91,47 @@
          let mut hello = None;
          let mut ready = None;
  
@@ -925,7 +1303,13 @@
 +            client.1 = config
 +                .camera
 +                .as_ref()
-+                .map(|_| Arc::new(super::camera::CameraMedia::new(screen)));
++                .map(|camera| {
++                    Arc::new(
++                        super::camera::CameraMedia::new(screen)
++                            .with_quality(camera.video_quality())
++                            .with_hevc_receive(camera.hevc_receive()),
++                    )
++                });
 +            client.2 = client
 +                .1
 +                .as_ref()
@@ -958,7 +1342,7 @@
          loop {
              let Some(value) = client.recv_event().await? else {
                  continue;
-@@ -93,6 +139,7 @@
+@@ -93,6 +145,7 @@
                      }
                  },
                  GatewayEvent::Hello(h) => {
@@ -966,7 +1350,7 @@
                      hello = Some(h);
                      if ready.is_some() {
                          break;
-@@ -103,7 +150,7 @@
+@@ -103,7 +156,7 @@
                      // There's no guarantee that will remain the case, so buffer it like all
                      // subsequent steps where we know they *do* send these packets.
                      debug!("Expected ready/hello; got: {:?}", other);
@@ -975,7 +1359,7 @@
                  },
              }
          }
-@@ -112,7 +159,20 @@
+@@ -112,7 +165,20 @@
              hello.expect("Hello packet expected in connection initialisation, but not found.");
          let ready =
              ready.expect("Ready packet expected in connection initialisation, but not found.");
@@ -996,7 +1380,7 @@
          let chosen_crypto = CryptoMode::negotiate(&ready.modes, Some(config.crypto_mode))?;
  
          info!(
-@@ -120,7 +180,12 @@
+@@ -120,7 +186,12 @@
              config.crypto_mode, chosen_crypto, ready.modes
          );
  
@@ -1010,7 +1394,7 @@
  
          // Optimisation for non-receive case: set rx buffer size to zero.
          let udp = if cfg!(feature = "receive") {
-@@ -138,9 +203,10 @@
+@@ -138,9 +209,10 @@
          udp.connect((ready.ip, ready.port)).await?;
  
          // Follow Discord's IP Discovery procedures, in case NAT tunnelling is needed.
@@ -1023,7 +1407,7 @@
                  "Too few bytes in 'bytes' for IPDiscovery packet.\
                      (Blame: IpDiscoveryPacket::const_packet_size()?)",
              );
-@@ -149,14 +215,21 @@
+@@ -149,14 +221,21 @@
              view.set_ssrc(ready.ssrc);
          }
  
@@ -1047,7 +1431,7 @@
                  return Err(Error::IllegalDiscoveryResponse);
              }
  
-@@ -174,16 +247,28 @@
+@@ -174,16 +253,33 @@
  
              let address = IpAddr::from_str(address_str).map_err(|_| Error::IllegalIp)?;
  
@@ -1070,13 +1454,18 @@
 +                },
 +            });
 +            #[cfg(feature = "panecord-require-dave")]
++            if let Some(media) = client.1.as_ref() {
++                media.record_encryption_mode(chosen_crypto.to_request_str());
++            }
++            #[cfg(feature = "panecord-require-dave")]
 +            if let Some(camera) = client.camera() {
 +                let mut data =
 +                    serde_json::to_value(&select).expect("voice protocol selection serializes");
-+                data["d"]["codecs"] = serde_json::json!([
-+                    {"name":"opus","type":"audio","priority":1000,"payload_type":120},
-+                    {"name":"H264","type":"video","priority":1000,"payload_type":101,"rtx_payload_type":102,"encode":camera.sends_video(),"decode":camera.receives_video()}
-+                ]);
++                data["d"]["codecs"] = super::camera::select_codecs(
++                    camera.sends_video(),
++                    camera.receives_video(),
++                    camera.hevc_receive(),
++                );
 +                client.send_value(&data).await?;
 +            } else {
 +                client.send_json(&select).await?;
@@ -1086,7 +1475,7 @@
          }
  
          let (cipher, dave_session, dave_protocol_version) =
-@@ -216,6 +301,23 @@
+@@ -216,6 +312,23 @@
  
          let ssrc = ready.ssrc;
  
@@ -1110,7 +1499,7 @@
          let mix_conn = MixerConnection {
              #[cfg(feature = "receive")]
              cipher: cipher.clone(),
-@@ -223,7 +325,9 @@
+@@ -223,7 +336,9 @@
              cipher,
              dave_session: dave_session.clone(),
              dave_protocol_version: dave_protocol_version.clone(),
@@ -1121,7 +1510,7 @@
              #[cfg(feature = "receive")]
              udp_rx: udp_receiver_msg_tx,
              udp_tx,
-@@ -237,6 +341,11 @@
+@@ -237,6 +352,11 @@
              .mixer
              .send(MixerMessage::SetConn(mix_conn, ready.ssrc))?;
  
@@ -1133,7 +1522,7 @@
          #[cfg(feature = "receive")]
          let ssrc_tracker = Arc::new(SsrcTracker::default());
  
-@@ -269,15 +378,23 @@
+@@ -269,15 +389,23 @@
              chosen_crypto,
              config.clone(),
              udp_rx,
@@ -1158,7 +1547,7 @@
          })
      }
  
-@@ -292,22 +409,47 @@
+@@ -292,22 +420,47 @@
  
      #[instrument(skip(self))]
      pub async fn reconnect_inner(&mut self) -> Result<()> {
@@ -1180,14 +1569,6 @@
          // Thread may have died, we want to send to prompt a clean exit
          // (if at all possible) and then proceed as normal.
          let mut client = WsStream::connect(url).await?;
--
--        client
--            .send_json(&GatewayEvent::from(Resume {
--                server_id: self.info.guild_id.into(),
--                session_id: self.info.session_id.clone(),
--                token: self.info.token.clone(),
--            }))
--            .await?;
 +        #[cfg(feature = "panecord-require-dave")]
 +        {
 +            client.1 = self.camera.clone();
@@ -1209,13 +1590,21 @@
 +        #[cfg(not(feature = "panecord-require-dave"))]
 +        client.send_json(&resume).await?;
  
+-        client
+-            .send_json(&GatewayEvent::from(Resume {
+-                server_id: self.info.guild_id.into(),
+-                session_id: self.info.session_id.clone(),
+-                token: self.info.token.clone(),
+-            }))
+-            .await?;
+-
          let mut hello = None;
          let mut resumed = None;
 +        let mut buffered = Vec::new();
  
          loop {
              let Some(value) = client.recv_event().await? else {
-@@ -322,13 +464,18 @@
+@@ -322,13 +475,18 @@
                      }
                  },
                  GatewayEvent::Hello(h) => {
@@ -1235,7 +1624,7 @@
                  },
              }
          }
-@@ -338,7 +485,7 @@
+@@ -338,7 +496,7 @@
  
          self.ws
              .send(WsMessage::SetKeepalive(hello.heartbeat_interval))?;
@@ -1244,7 +1633,7 @@
  
          info!("Reconnected to: {}", &self.info.endpoint);
          Ok(())
-@@ -347,14 +494,39 @@
+@@ -347,14 +505,39 @@
  
  impl Drop for Connection {
      fn drop(&mut self) {
@@ -1286,7 +1675,7 @@
  #[inline]
  async fn init_cipher(
      client: &mut WsStream,
-@@ -369,10 +541,22 @@
+@@ -369,10 +552,22 @@
  
          match value {
              GatewayEvent::SessionDescription(desc) => {
@@ -1309,7 +1698,7 @@
                  let dave_session =
                      if let Some(version) = NonZeroU16::new(desc.dave_protocol_version) {
                          let mut session = davey::DaveSession::new(
-@@ -406,7 +590,7 @@
+@@ -406,7 +601,7 @@
              other => {
                  // Discord can and will send user-specific payload packets during this time
                  // which are needed to map SSRCs to `UserId`s.
@@ -1320,23 +1709,19 @@
      }
 --- a/src/driver/crypto.rs
 +++ b/src/driver/crypto.rs
-@@ -344,15 +344,25 @@
-     /// and `payload_len` specifies the number of bytes after the header including this nonce.
-     #[inline]
-     pub fn encrypt_pkt_in_place(
-+        &self,
-+        packet: &mut impl MutablePacket,
-+        payload_len: usize,
-+    ) -> Result<(), CryptoError> {
+@@ -348,11 +348,21 @@
+         packet: &mut impl MutablePacket,
+         payload_len: usize,
+     ) -> Result<(), CryptoError> {
 +        self.encrypt_pkt_with_clear_prefix(packet, payload_len, 0)
 +    }
 +
 +    pub(crate) fn encrypt_pkt_with_clear_prefix(
-         &self,
-         packet: &mut impl MutablePacket,
-         payload_len: usize,
++        &self,
++        packet: &mut impl MutablePacket,
++        payload_len: usize,
 +        clear_payload_len: usize,
-     ) -> Result<(), CryptoError> {
++    ) -> Result<(), CryptoError> {
          let mode = self.mode();
          let header_len = packet.packet().len() - packet.payload().len();
  
@@ -1487,7 +1872,7 @@
 +    // Sharing each binding separately distinguishes a rejoin from an unchanged
 +    // announcement, even when the user ID and SSRC are both reused.
 +    sources: RwLock<Option<HashMap<u32, Arc<UserId>>>>,
- }
++}
 +
 +impl Default for SsrcTracker {
 +    fn default() -> Self {
@@ -1557,7 +1942,7 @@
 +        tracker.bind(first, 7);
 +        assert!(tracker.source(7).is_none());
 +    }
-+}
+ }
 --- a/src/driver/tasks/message/ws.rs
 +++ b/src/driver/tasks/message/ws.rs
 @@ -4,9 +4,11 @@
@@ -1620,7 +2005,7 @@
              interconnect,
              mix_rx,
              muted: false,
-@@ -508,16 +525,53 @@
+@@ -508,7 +525,7 @@
      }
  
      pub fn crypto_mode(&self) -> CryptoMode {
@@ -1629,10 +2014,10 @@
          if cfg!(not(test)) {
              mode.expect("Shouldn't be mixing packets without access to a cipher + UDP dest.")
          } else {
-             mode.unwrap_or_else(|| self.config.crypto_mode)
-+        }
-+    }
-+
+@@ -516,8 +533,45 @@
+         }
+     }
+ 
 +    pub(crate) fn has_media_source(&self) -> bool {
 +        !self.tracks.is_empty() || self.is_screen_publisher()
 +    }
@@ -1653,7 +2038,7 @@
 +    fn mix_screen_audio(&mut self, packet: &mut [u8]) -> Result<usize> {
 +        if self.muted || self.config.mix_mode != MixMode::Stereo {
 +            return Ok(0);
-         }
++        }
 +        let Some((epoch, frame)) = self.screen_publisher().and_then(CameraMedia::take_screen_audio)
 +        else {
 +            return Ok(0);
@@ -1663,8 +2048,8 @@
 +            self.screen_audio_epoch = Some(epoch);
 +        }
 +        self.prep_packet(PacketAudio::Soundshare(&frame), packet)
-     }
- 
++    }
++
      #[inline]
      pub fn mix_and_build_packet(&mut self, packet: &mut [u8]) -> Result<usize> {
 +        #[cfg(feature = "panecord-require-dave")]
@@ -1824,10 +2209,12 @@
              let now = now.unwrap_or_else(Instant::now);
              if now >= self.keepalive_deadline {
                  conn.udp_tx.send(&self.keepalive_packet)?;
-@@ -882,3 +992,21 @@
+@@ -880,5 +990,23 @@
+         }
+ 
          MixType::MixedPcm(len)
-     }
- }
++    }
++}
 +
 +#[cfg(all(test, feature = "panecord-require-dave"))]
 +mod panecord_tests {
@@ -1844,8 +2231,8 @@
 +            mixer.conn_active.as_ref().unwrap().dave_protocol_version.store(version, Ordering::Relaxed);
 +            assert_eq!(mixer.prep_packet(PacketAudio::Tracks(&MixType::Passthrough(3)), &mut packet).unwrap(), 0);
 +        }
-+    }
-+}
+     }
+ }
 --- a/src/driver/tasks/mod.rs
 +++ b/src/driver/tasks/mod.rs
 @@ -207,6 +207,7 @@
@@ -2112,10 +2499,11 @@
      };
  
      state.run(&mut interconnect).await;
-@@ -356,3 +392,28 @@
+@@ -355,4 +391,29 @@
+ #[inline]
  fn rtp_valid(packet: &RtpPacket<'_>) -> bool {
      packet.get_version() == RTP_VERSION && packet.get_payload_type() == RTP_PROFILE_TYPE
- }
++}
 +
 +#[cfg(feature = "panecord-require-dave")]
 +fn dave_frame_allowed(version: u16, authenticated: bool, body: &[u8]) -> bool {
@@ -2140,7 +2528,7 @@
 +        frame[end-1] ^= 1;
 +        assert!(!dave_frame_allowed(davey::DAVE_PROTOCOL_VERSION, true, &frame));
 +    }
-+}
+ }
 --- a/src/driver/tasks/udp_rx/playout_buffer.rs
 +++ b/src/driver/tasks/udp_rx/playout_buffer.rs
 @@ -8,6 +8,8 @@
@@ -2437,7 +2825,7 @@
 +        assert!(!state.has_source(Some(&Arc::new(UserId(42)))));
      }
  }
---- /dev/null
+--- a/src/driver/tasks/ws/soundshare_tests.rs
 +++ b/src/driver/tasks/ws/soundshare_tests.rs
 @@ -0,0 +1,325 @@
 +use super::*;
@@ -2776,25 +3164,29 @@
  pub(crate) struct AuxNetwork {
      rx: Receiver<WsMessage>,
      ws_client: WsStream,
-@@ -52,6 +54,8 @@
+@@ -52,6 +54,10 @@
  
      speaking: SpeakingState,
      last_heartbeat_nonce: Option<u64>,
 +    #[cfg(feature = "panecord-require-dave")]
 +    missed_heartbeats: u8,
++    #[cfg(feature = "panecord-require-dave")]
++    last_heartbeat_sent: Option<Instant>,
  
      attempt_idx: usize,
      info: ConnectionInfo,
-@@ -91,6 +95,8 @@
+@@ -91,6 +97,10 @@
  
              speaking: SpeakingState::empty(),
              last_heartbeat_nonce: None,
 +            #[cfg(feature = "panecord-require-dave")]
 +            missed_heartbeats: 0,
++            #[cfg(feature = "panecord-require-dave")]
++            last_heartbeat_sent: None,
  
              attempt_idx,
              info,
-@@ -108,10 +114,19 @@
+@@ -108,10 +118,19 @@
      #[instrument(skip(self))]
      async fn run(&mut self, interconnect: &mut Interconnect) {
          let mut next_heartbeat = Instant::now() + self.heartbeat_interval;
@@ -2814,7 +3206,7 @@
              let mut ws_reason = None;
  
              let hb = sleep_until(next_heartbeat);
-@@ -136,10 +151,26 @@
+@@ -136,10 +155,26 @@
                  }
                  inner_msg = self.rx.recv_async() => {
                      match inner_msg {
@@ -2842,7 +3234,7 @@
                          },
                          Ok(WsMessage::ReplaceInterconnect(i)) => {
                              *interconnect = i;
-@@ -149,6 +180,11 @@
+@@ -149,6 +184,11 @@
                              next_heartbeat = self.next_heartbeat();
                          },
                          Ok(WsMessage::Speaking(is_speaking)) => {
@@ -2854,13 +3246,10 @@
                              if self.speaking.contains(SpeakingState::MICROPHONE) != is_speaking && !self.dont_send {
                                  self.speaking.set(SpeakingState::MICROPHONE, is_speaking);
                                  info!("Changing to {:?}", self.speaking);
-@@ -169,6 +205,17 @@
-                                         true
-                                     },
-                                     _ => false,
-+                                }
-+                            }
-+                        },
+@@ -172,10 +212,22 @@
+                                 }
+                             }
+                         },
 +                        #[cfg(feature = "panecord-require-dave")]
 +                        Ok(WsMessage::Camera) => {
 +                            let camera = self.ws_client.camera().cloned().filter(|_| !self.dont_send);
@@ -2869,10 +3258,10 @@
 +                                    should_reconnect = ws_error_is_not_final(&e);
 +                                    ws_reason = Some((&e).into());
 +                                    ws_error = true;
-                                 }
-                             }
-                         },
-@@ -176,6 +223,7 @@
++                                }
++                            }
++                        },
+                         Ok(WsMessage::Deliver(msg)) => {
                              ws_error |= match self.process_ws(interconnect, msg).await {
                                  Err(e) => {
                                      should_reconnect = ws_error_is_not_final(&e);
@@ -2880,7 +3269,7 @@
                                      ws_reason = Some((&e).into());
                                      true
                                  }
-@@ -187,7 +235,9 @@
+@@ -187,7 +239,9 @@
                          },
                      }
                  }
@@ -2891,7 +3280,7 @@
                      ws_error = match ws_msg {
                          Err(e) => {
                              should_reconnect = ws_error_is_not_final(&e);
-@@ -198,6 +248,7 @@
+@@ -198,6 +252,7 @@
                              match self.process_ws(interconnect, msg).await {
                                  Err(e) => {
                                      should_reconnect = ws_error_is_not_final(&e);
@@ -2899,7 +3288,7 @@
                                      ws_reason = Some((&e).into());
                                      true
                                  },
-@@ -207,12 +258,31 @@
+@@ -207,12 +262,31 @@
                          _ => false,
                      };
                  }
@@ -2931,7 +3320,7 @@
                      drop(interconnect.core.send(CoreMessage::Reconnect));
                  } else {
                      drop(interconnect.core.send(CoreMessage::SignalWsClosure(
-@@ -231,6 +301,16 @@
+@@ -231,6 +305,16 @@
      }
  
      async fn send_heartbeat(&mut self) -> Result<(), WsError> {
@@ -2948,7 +3337,14 @@
          // Discord have suddenly, mysteriously, started rejecting
          // ints-as-strings. Keep JS happy here, I suppose...
          const JS_MAX_INT: u64 = (1u64 << 53) - 1;
-@@ -241,12 +321,68 @@
+@@ -238,15 +322,75 @@
+             Uniform::new(0, JS_MAX_INT).expect("uniform range is finite and nonempty");
+         let nonce = rand::rng().sample(nonce_range);
+         self.last_heartbeat_nonce = Some(nonce);
++        #[cfg(feature = "panecord-require-dave")]
++        {
++            self.last_heartbeat_sent = Some(Instant::now());
++        }
  
          trace!("Sent heartbeat {:?}", self.speaking);
  
@@ -3020,7 +3416,7 @@
          Ok(())
      }
  
-@@ -255,12 +391,28 @@
+@@ -255,12 +399,28 @@
          interconnect: &Interconnect,
          value: GatewayEvent,
      ) -> Result<(), WsError> {
@@ -3052,7 +3448,7 @@
                  }
  
                  drop(interconnect.events.send(EventMessage::FireCoreEvent(
-@@ -268,13 +420,16 @@
+@@ -268,13 +428,16 @@
                  )));
              },
              GatewayEvent::ClientConnect(ev) => {
@@ -3072,7 +3468,7 @@
  
                  self.recognized_user_ids.remove(&ev.user_id);
  
-@@ -286,8 +441,13 @@
+@@ -286,8 +449,24 @@
                  self.recognized_user_ids.extend(&ev.user_ids);
              },
              GatewayEvent::HeartbeatAck(ev) => {
@@ -3083,11 +3479,22 @@
 +                        #[cfg(feature = "panecord-require-dave")]
 +                        {
 +                            self.missed_heartbeats = 0;
++                            if let (Some(sent), Some(camera)) =
++                                (self.last_heartbeat_sent.take(), self.ws_client.1.as_ref())
++                            {
++                                camera.record_heartbeat_rtt(sent.elapsed());
++                                let protocol = self.dave_protocol_version.load(Ordering::Acquire);
++                                let session = self.dave_session.read().unwrap();
++                                let code = session
++                                    .as_ref()
++                                    .and_then(davey::DaveSession::voice_privacy_code);
++                                camera.record_dave(protocol, code);
++                            }
 +                        }
                          trace!("Heartbeat ACK received.");
                      } else {
                          warn!(
-@@ -298,12 +458,19 @@
+@@ -298,12 +477,19 @@
                  }
              },
              GatewayEvent::DavePrepareTransition(ev) => {
@@ -3107,7 +3514,7 @@
                      if let Some(ref mut dave_session) = *self.dave_session.write().unwrap() {
                          dave_session.set_passthrough_mode(true, Some(120));
                      }
-@@ -319,16 +486,29 @@
+@@ -319,16 +505,29 @@
              GatewayEvent::DaveExecuteTransition(ev) => {
                  self.execute_dave_transition(ev.transition_id);
              },
@@ -3146,7 +3553,7 @@
              },
              GatewayEvent::DaveMlsExternalSender(ev) => {
                  if let Some(ref mut dave_session) = *self.dave_session.write().unwrap() {
-@@ -390,18 +570,7 @@
+@@ -390,18 +589,7 @@
                      },
                      Some(Err(e)) => {
                          warn!("MLS commit errored: {e:?}");
@@ -3166,7 +3573,7 @@
                      },
                      Some(Ok(())) | None => {},
                  }
-@@ -422,18 +591,7 @@
+@@ -422,18 +610,7 @@
  
                  Some(Err(e)) => {
                      warn!("MLS welcome errored: {e:?}");
@@ -3186,7 +3593,7 @@
                  },
                  Some(Ok(())) | None => {},
              },
-@@ -442,6 +600,13 @@
+@@ -442,6 +619,13 @@
              },
          }
  
@@ -3200,7 +3607,7 @@
          Ok(())
      }
  
-@@ -465,6 +630,28 @@
+@@ -465,6 +649,28 @@
          Some(dave_session.process_welcome(welcome))
      }
  
@@ -3229,7 +3636,7 @@
      async fn reinit_dave_session(&mut self) -> Result<(), DaveReinitError> {
          let protocol_version = self.dave_protocol_version.load(Ordering::Relaxed);
  
-@@ -493,6 +680,7 @@
+@@ -493,6 +699,7 @@
                  .await?;
          } else if let Some(ref mut dave_session) = *self.dave_session.write().unwrap() {
              dave_session.reset()?;
@@ -3237,7 +3644,7 @@
              dave_session.set_passthrough_mode(true, Some(10));
          }
  
-@@ -504,12 +692,20 @@
+@@ -504,12 +711,20 @@
              warn!("Received DaveExecuteTransition for unknown transition ID {transition_id}");
              return;
          };
@@ -3258,7 +3665,7 @@
          if transition_id > 0 && old_version == 0 && new_version != 0 {
              if let Some(ref mut dave_session) = *self.dave_session.write().unwrap() {
                  dave_session.set_passthrough_mode(true, Some(10));
-@@ -529,24 +725,31 @@
+@@ -529,29 +744,49 @@
  
  fn ws_error_is_not_final(err: &WsError) -> bool {
      match err {
@@ -3294,10 +3701,11 @@
              _ => true,
          },
          e => {
-@@ -555,3 +758,16 @@
+             debug!("Error sending/receiving ws {:?}.", e);
+             true
          },
-     }
- }
++    }
++}
 +
 +#[cfg(all(test, feature = "panecord-require-dave", feature = "tungstenite"))]
 +mod soundshare_tests;
@@ -3309,8 +3717,8 @@
 +        assert!(!super::ws_error_is_not_final(
 +            &crate::ws::Error::DaveRequired
 +        ));
-+    }
-+}
+     }
+ }
 --- a/src/driver/test_impls.rs
 +++ b/src/driver/test_impls.rs
 @@ -84,9 +84,11 @@
@@ -3627,10 +4035,11 @@
                          e
                      })
                      .ok())
-@@ -193,3 +331,94 @@
+@@ -192,4 +330,95 @@
+         // ping/pong; will also be internally handled by tokio-websockets.
          _ => return Ok(None),
      };
- }
++}
 +
 +#[cfg(all(
 +    test,
@@ -3721,4 +4130,4 @@
 +        assert_eq!(sequence.load(Ordering::Acquire), 3);
 +        peer.await.unwrap();
 +    }
-+}
+ }

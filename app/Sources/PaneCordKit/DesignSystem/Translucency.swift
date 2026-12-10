@@ -155,6 +155,7 @@ struct GlassStatusBanner: View {
         .glassEffect(.regular, in: .rect(cornerRadius: 16))
         .padding(.horizontal, 12)
         .padding(.top, 6)
+        .transition(.paneBanner)
         .accessibilityElement(children: .contain)
     }
 

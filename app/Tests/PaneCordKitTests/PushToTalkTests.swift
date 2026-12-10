@@ -1,3 +1,5 @@
+import AppKit
+import Carbon.HIToolbox
 import Foundation
 import Testing
 @testable import PaneCordKit
@@ -59,30 +61,98 @@ private actor GateVoiceService: VoiceClientService {
         #expect(gate.isOpen)
     }
 
-    @Test func keyNamesMapToModifiersAndCharacters() {
-        #expect(PushToTalkKey.named("Control") == .modifier(.control))
-        #expect(PushToTalkKey.named("Option") == .modifier(.option))
-        #expect(PushToTalkKey.named("Command") == .modifier(.command))
-        #expect(PushToTalkKey.named("Shift") == .modifier(.shift))
-        #expect(PushToTalkKey.named("control") == .modifier(.control))
-        #expect(PushToTalkKey.named(" v ") == .character("v"))
-        #expect(PushToTalkKey.named("V") == .character("v"))
+    @Test func legacyKeyNamesMigrateToShortcuts() {
+        let control = NSEvent.ModifierFlags.control.rawValue
+        #expect(PushToTalkShortcut.legacy("Control")?.modifiers == control)
+        #expect(PushToTalkShortcut.legacy("control") == .control)
+        #expect(PushToTalkShortcut.legacy("Option")?.modifiers == NSEvent.ModifierFlags.option.rawValue)
+        #expect(PushToTalkShortcut.legacy(" v ")?.keyCode == UInt16(kVK_ANSI_V))
+        #expect(PushToTalkShortcut.legacy("V")?.label == "V")
+        #expect(PushToTalkShortcut.legacy("Hyper") == nil)
+        #expect(PushToTalkShortcut.legacy("") == nil)
     }
 
-    @Test func unrecognisedKeyNameStaysClosed() {
-        #expect(PushToTalkKey.named("Hyper") == .unrecognized)
-        #expect(PushToTalkKey.named("F13") == .unrecognized)
-        #expect(PushToTalkKey.named("") == .unrecognized)
-        #expect(PushToTalkKey.named("   ") == .unrecognized)
+    @Test func legacySettingsDecodeIntoAShortcut() throws {
+        let decoded = try JSONDecoder().decode(VoiceDeviceSettings.self,
+                                               from: Data(#"{"pushToTalkKey":"Option"}"#.utf8))
+        #expect(decoded.pushToTalkShortcut?.modifiers == NSEvent.ModifierFlags.option.rawValue)
+        let unknown = try JSONDecoder().decode(VoiceDeviceSettings.self,
+                                               from: Data(#"{"pushToTalkKey":"Hyper"}"#.utf8))
+        #expect(unknown.pushToTalkShortcut == nil)
+        var settings = VoiceDeviceSettings()
+        settings.pushToTalkShortcut = nil
+        settings.pushToTalkReleaseDelay = 5
+        let roundTrip = try JSONDecoder().decode(VoiceDeviceSettings.self, from: JSONEncoder().encode(settings))
+        #expect(roundTrip.pushToTalkShortcut == nil, "an explicit empty shortcut is kept")
+        #expect(roundTrip.pushToTalkReleaseDelay == VoiceDeviceSettings.maximumReleaseDelay)
     }
 
-    @Test func unrecognisedKeyInstallsNoMonitorsAndReportsANote() {
-        let monitor = PushToTalkKeyMonitor()
+    @Test func keyComboHoldsWhileKeyAndModifiersAreDown() {
+        let option = NSEvent.ModifierFlags.option.rawValue
+        let shortcut = PushToTalkShortcut(keyCode: 3, mouseButton: nil, modifiers: option, label: "⌥F")
+        #expect(!shortcut.held(after: .keyDown(code: 3, modifiers: 0), wasHeld: false), "modifier missing")
+        #expect(shortcut.held(after: .keyDown(code: 3, modifiers: option), wasHeld: false))
+        #expect(shortcut.held(after: .keyDown(code: 4, modifiers: option), wasHeld: true), "other keys are ignored")
+        #expect(!shortcut.held(after: .modifiersChanged(0), wasHeld: true), "releasing the modifier ends it")
+        #expect(!shortcut.held(after: .keyUp(code: 3), wasHeld: true))
+    }
+
+    @Test func modifierOnlyAndMouseShortcuts() {
+        let control = NSEvent.ModifierFlags.control.rawValue
+        let shift = NSEvent.ModifierFlags.shift.rawValue
+        #expect(PushToTalkShortcut.control.held(after: .modifiersChanged(control | shift), wasHeld: false))
+        #expect(!PushToTalkShortcut.control.held(after: .modifiersChanged(shift), wasHeld: true))
+        let mouse = PushToTalkShortcut(keyCode: nil, mouseButton: 3, modifiers: 0, label: "Mouse 4")
+        #expect(!mouse.needsAccessibility)
+        #expect(!mouse.held(after: .mouseDown(button: 2, modifiers: 0), wasHeld: false))
+        #expect(mouse.held(after: .mouseDown(button: 3, modifiers: 0), wasHeld: false))
+        #expect(mouse.held(after: .modifiersChanged(shift), wasHeld: true))
+        #expect(!mouse.held(after: .mouseUp(button: 3), wasHeld: true))
+    }
+
+    @Test func recordingCapturesKeysModifiersAndMouseButtons() {
+        let command = NSEvent.ModifierFlags.command.rawValue
+        let option = NSEvent.ModifierFlags.option.rawValue
+        var recording = PushToTalkRecording()
+        let step1 = recording.feed(.keyDown(code: UInt16(kVK_Escape), modifiers: 0))
+        #expect(step1 == .cancelled)
+        guard case .recorded(let key) = recording.feed(.keyDown(code: UInt16(kVK_ANSI_T), modifiers: command),
+                                                       characters: "t") else {
+            Issue.record("a key press records"); return
+        }
+        #expect(key.keyCode == UInt16(kVK_ANSI_T) && key.modifiers == command && key.label == "⌘T")
+        var modifiers = PushToTalkRecording()
+        let step2 = modifiers.feed(.modifiersChanged(option))
+        #expect(step2 == .pending)
+        let step3 = modifiers.feed(.modifiersChanged(option | command))
+        #expect(step3 == .pending)
+        let step4 = modifiers.feed(.modifiersChanged(command))
+        #expect(step4 == .pending)
+        guard case .recorded(let held) = modifiers.feed(.modifiersChanged(0)) else {
+            Issue.record("releasing modifiers records them"); return
+        }
+        #expect(held.modifiers == option | command && held.keyCode == nil)
+        var mouse = PushToTalkRecording()
+        let step5 = mouse.feed(.mouseDown(button: 1, modifiers: 0))
+        #expect(step5 == .pending, "the secondary button is not a shortcut")
+        guard case .recorded(let button) = mouse.feed(.mouseDown(button: 4, modifiers: 0)) else {
+            Issue.record("mouse 5 records"); return
+        }
+        #expect(button.mouseButton == 4)
+    }
+
+    @Test func missingShortcutInstallsNoMonitorsAndReportsANote() {
+        let monitor = PushToTalkKeyMonitor(isTrusted: { true })
         var states: [Bool] = []
-        let note = monitor.start(key: "Hyper") { states.append($0) }
+        let note = monitor.start(shortcut: nil) { states.append($0) }
         #expect(note != nil)
         #expect(states == [false])
-        monitor.stop()
+        #expect(monitor.start(shortcut: .control) { _ in } == nil)
+        let untrusted = PushToTalkKeyMonitor(isTrusted: { false })
+        #expect(untrusted.start(shortcut: .control) { _ in } != nil)
+        let mouse = PushToTalkShortcut(keyCode: nil, mouseButton: 2, modifiers: 0, label: "Mouse 3")
+        #expect(untrusted.start(shortcut: mouse) { _ in } == nil, "mouse buttons need no access")
+        monitor.stop(); untrusted.stop()
     }
 
     @Test func callEndClosesTheGate() async throws {
@@ -103,13 +173,13 @@ private actor GateVoiceService: VoiceClientService {
         #expect(audio.lastGate?.forwards == false)
     }
 
-    @Test func pushToTalkWithUnrecognisedKeyKeepsCaptureClosed() async throws {
+    @Test func pushToTalkWithoutAShortcutKeepsCaptureClosed() async throws {
         let suite = "PaneCord.PushToTalkTests.\(UUID().uuidString)"
         let store = try #require(UserDefaults(suiteName: suite))
         defer { store.removePersistentDomain(forName: suite) }
         var settings = VoiceDeviceSettings()
         settings.inputMode = .pushToTalk
-        settings.pushToTalkKey = "Hyper"
+        settings.pushToTalkShortcut = nil
         store.set(try JSONEncoder().encode(settings), forKey: VoiceDeviceSettings.defaultsKey)
         let service = GateVoiceService()
         var devices: [GatedAudio] = []
@@ -128,7 +198,7 @@ private actor GateVoiceService: VoiceClientService {
         let initial = try #require(devices.first)
         #expect(initial.openAtStart == false)
         #expect(initial.lastGate == PushToTalkGate(mode: .pushToTalk, held: false))
-        #expect(controller.error?.contains("Hyper") == true)
+        #expect(controller.error == LocalizedString.string("settings.voice.ptt.missing"))
 
         await service.replaceVoiceLeg()
         for _ in 0..<100 where devices.count < 2 { try await Task.sleep(for: .milliseconds(10)) }

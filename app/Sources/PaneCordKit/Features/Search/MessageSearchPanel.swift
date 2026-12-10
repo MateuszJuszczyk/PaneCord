@@ -12,6 +12,8 @@ struct MessageSearchPanel: View {
             header(search)
             FilterControls(query: SearchQuery.parse(search.text)) { filter, slot in
                 apply(filter, replacing: slot, to: search)
+            } applyDate: { filter in
+                rerun(SearchQuery.parse(search.text).settingDate(filter), in: search)
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 8)
@@ -22,6 +24,8 @@ struct MessageSearchPanel: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.bottom, 8)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+                .paneMotion(value: search.query.filters, duration: 0.2)
             }
             content(search)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -36,6 +40,10 @@ struct MessageSearchPanel: View {
         var query = SearchQuery.parse(search.text)
         query.filters.removeAll { $0.slot == slot }
         if let filter { query.filters.append(filter) }
+        rerun(query, in: search)
+    }
+
+    private func rerun(_ query: SearchQuery, in search: MessageSearchModel) {
         search.text = query.rawValue
         guard let scope = search.scope else { return }
         if search.begin(scope: scope) {
@@ -97,7 +105,7 @@ struct MessageSearchPanel: View {
                 ResultList(search: search).transition(.opacity)
             }
         }
-        .animation(.easeOut(duration: 0.18), value: phaseKey(search))
+        .paneMotion(value: phaseKey(search), duration: 0.18)
     }
 
     private func phaseKey(_ search: MessageSearchModel) -> Int {
@@ -152,7 +160,7 @@ private struct ResultList: View {
         }
         .scrollEdgeEffectStyle(.soft, for: .vertical)
         .opacity(search.phase == .loading ? 0.55 : 1)
-        .animation(.easeOut(duration: 0.15), value: search.phase == .loading)
+        .paneMotion(value: search.phase == .loading, duration: 0.15)
     }
 }
 
@@ -212,7 +220,7 @@ private struct ResultRow: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.12), value: hovering)
+        .paneMotion(value: hovering, duration: 0.12)
         .help(LocalizedString.string("chat.pins.jump"))
         .accessibilityElement(children: .combine)
         .accessibilityHint("Opens the conversation")
@@ -255,10 +263,14 @@ private struct ResultRow: View {
 private struct FilterControls: View {
     var query: SearchQuery
     var apply: (SearchFilter?, String) -> Void
+    var applyDate: (SearchFilter?) -> Void
+    @State private var picking: DateBound?
+    @State private var date = Date.now
 
     var body: some View {
         HStack(spacing: 6) {
             sortMenu
+            dateMenu
             toggle("Pinned", symbol: "pin", active: query.pinned == true,
                    help: query.pinned == true ? "Show any message" : "Show only pinned messages") {
                 apply(query.pinned == true ? nil : .pinned(true), "pinned")
@@ -289,6 +301,46 @@ private struct FilterControls: View {
         .fixedSize()
         .help(LocalizedString.string("search.sort"))
         .accessibilityLabel(LocalizedString.string("search.sort"))
+    }
+
+    private var dateMenu: some View {
+        let active = query.before != nil || query.after != nil || query.during != nil
+        return Menu {
+            ForEach(DateBound.allCases, id: \.self) { bound in
+                Button(LocalizedString.string(bound.menuKey)) {
+                    // Opens on the day already chosen, so adjusting it does not start from today.
+                    date = bound.day(in: query)?.start(in: Calendar(identifier: .gregorian)) ?? .now
+                    picking = bound
+                }
+            }
+            if active {
+                Divider()
+                Button(LocalizedString.string("search.date.clear")) { applyDate(nil) }
+            }
+        } label: {
+            pill(LocalizedString.string("search.date"), symbol: "calendar", active: active)
+        }
+        .menuIndicator(.hidden)
+        .buttonStyle(.plain)
+        .fixedSize()
+        .help(LocalizedString.string("search.date"))
+        .accessibilityLabel(LocalizedString.string("search.date"))
+        .popover(item: $picking, arrowEdge: .bottom) { bound in
+            VStack(alignment: .leading, spacing: 10) {
+                Text(LocalizedString.string(bound.menuKey)).font(.headline)
+                DatePicker(LocalizedString.string("search.date"), selection: $date, in: ...Date.now, displayedComponents: .date)
+                    .datePickerStyle(.graphical).labelsHidden()
+                HStack {
+                    Spacer()
+                    Button(LocalizedString.string("search.date.apply")) {
+                        picking = nil
+                        if let day = SearchDay(date, calendar: Calendar(identifier: .gregorian)) { applyDate(bound.filter(day)) }
+                    }
+                    .keyboardShortcut(.defaultAction)
+                }
+            }
+            .padding(14)
+        }
     }
 
     private var field: Binding<SearchSortField?> {
@@ -327,6 +379,26 @@ private struct FilterControls: View {
         .frame(height: 24)
         .background(Capsule().fill(.primary.opacity(active ? 0.14 : 0.06)))
         .contentShape(Capsule())
+    }
+}
+
+private enum DateBound: String, CaseIterable, Identifiable {
+    case before, during, after
+    var id: String { rawValue }
+    var menuKey: String { "search.date.\(rawValue)" }
+    func filter(_ day: SearchDay) -> SearchFilter {
+        switch self {
+        case .before: .before(day)
+        case .during: .during(day)
+        case .after: .after(day)
+        }
+    }
+    func day(in query: SearchQuery) -> SearchDay? {
+        switch self {
+        case .before: query.before
+        case .during: query.during
+        case .after: query.after
+        }
     }
 }
 

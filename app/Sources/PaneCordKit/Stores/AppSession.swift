@@ -42,6 +42,8 @@ public final class AppSession {
     public private(set) var isBusy = false
     public private(set) var sessionWarning: String?
     public private(set) var connectionStatus: String?
+    /// The gateway's last reported state, in English, for diagnostics.
+    @ObservationIgnored public private(set) var gatewayState = "idle"
     /// Which sign-in surface is showing. The QR code is the default because it needs no
     /// password to cross this process.
     public private(set) var signInMethod: SignInMethod = .qr
@@ -49,6 +51,23 @@ public final class AppSession {
     public private(set) var mfaPrompt: MfaPrompt?
     /// Whether a text message was already requested for the current prompt.
     public private(set) var smsRequested = false
+    /// What the last failed password sign-in lets the person do next, or nil.
+    public private(set) var signInProblem: SignInProblem?
+    /// Whether the hosted Discord login page is showing in a sheet.
+    public private(set) var webLoginPresented = false
+    /// The accounts this Mac can switch between, in the order they were added.
+    public private(set) var savedAccounts: [SavedAccount] = []
+    /// The account the running session belongs to, once it has connected.
+    public private(set) var activeAccountID: Snowflake?
+    /// The account a switch or reconnect is loading. While set, the window shows a neutral
+    /// loading surface instead of the sign-in screen, so the swap never flashes empty UI.
+    public private(set) var switchingTo: SavedAccount?
+    /// True from launch until the saved session resolves (connected, no credential, or a
+    /// load failure). While set, the window shows the restoring surface instead of flashing
+    /// the sign-in screen at a returning account.
+    public private(set) var isRestoring = false
+    /// True while the sign-in surface is adding another account to a running roster.
+    public private(set) var isAddingAccount = false
     /// The guild channel the last launch ended on, or nil before the first selection.
     public private(set) var lastSelection: ChannelSelection?
     @ObservationIgnored private let credentials: any SessionCredentialStore
@@ -66,17 +85,32 @@ public final class AppSession {
     @ObservationIgnored private var attempt = UUID()
     @ObservationIgnored private var restored = false
     @ObservationIgnored private let clientFactory: (@Sendable () -> PaneClient)?
+    @ObservationIgnored let accounts: AccountRoster
+    @ObservationIgnored let toasts: ToastCenter
+    /// The account to return to when a switch fails or an add-account sign-in is cancelled.
+    @ObservationIgnored private var fallbackAccount: (id: Snowflake, token: String)?
+    @ObservationIgnored private var pendingNotice: String?
+    /// A token Discord issued in place of the running one, not yet used for a connection.
+    @ObservationIgnored private var rotatedToken: String?
 
-    public init(credentials: any SessionCredentialStore = SessionKeychain(), clientFactory: (@Sendable () -> PaneClient)? = nil) {
+    public init(credentials: any SessionCredentialStore = SessionKeychain(), clientFactory: (@Sendable () -> PaneClient)? = nil,
+                accounts: AccountRoster? = nil, toasts: ToastCenter = .shared) {
         self.credentials = credentials
         self.clientFactory = clientFactory
         self.lifecycle = SessionLifecycle()
         self.lastSelection = Self.loadSelection()
+        // A session with injected credentials (tests, demos) never touches the real Keychain roster.
+        self.accounts = accounts ?? (credentials is SessionKeychain ? .system : .inMemory())
+        self.toasts = toasts
+        self.savedAccounts = self.accounts.accounts
+        // The proxy must be in place before the first connection; injected sessions stay direct.
+        if credentials is SessionKeychain { ProxySettingsStore.system.activate() }
     }
 
     public func restore() {
         guard !restored else { return }
         restored = true
+        isRestoring = true
         let generation = resetAttempt()
         status = LocalizedString.string("session.status.restoring")
         // Keychain IPC and SQLite cache hydration are independent; run them in parallel on
@@ -106,6 +140,7 @@ public final class AppSession {
                 if let prewarmClient {
                     Task { let core = await prewarmClient.value; await core.shutdown(logout: false) }
                 }
+                self.isRestoring = false
                 self.error = error.localizedDescription
                 self.isBusy = false
                 self.status = LocalizedString.string("session.status.unavailable")
@@ -127,6 +162,7 @@ public final class AppSession {
     }
 
     private func signIn(existingClient: PaneClient?) {
+        isRestoring = false
         signInMethod = .qr
         mfaPrompt = nil
         smsRequested = false
@@ -185,7 +221,10 @@ public final class AppSession {
         client = core
         status = LocalizedString.string("signIn.status.signingIn")
         do {
-            let outcome = try await core.login(login: form.trimmedLogin, password: form.password)
+            // A captcha is solved by the person in a sheet and the same submit replays once.
+            let outcome = try await CaptchaRetry.run { captcha in
+                try await core.login(login: form.trimmedLogin, password: form.password, captcha: captcha)
+            }
             guard attempt == generation, !Task.isCancelled else { return }
             switch outcome {
             case .token(let token):
@@ -197,6 +236,7 @@ public final class AppSession {
             }
         } catch let failure as LoginFailure {
             guard attempt == generation else { return }
+            signInProblem = SignInProblem(failure)
             fail(SignInFailureMessage.text(failure))
         } catch {
             guard attempt == generation else { return }
@@ -218,6 +258,7 @@ public final class AppSession {
             await connect(token: token, generation: generation)
         } catch let failure as LoginFailure {
             guard attempt == generation else { return }
+            signInProblem = SignInProblem(failure)
             fail(SignInFailureMessage.text(failure))
         } catch {
             guard attempt == generation else { return }
@@ -251,22 +292,190 @@ public final class AppSession {
     public func signOut() {
         model?.clearLocalDrafts()
         model?.clearLocalInbox()
+        let departing = activeAccountID
         _ = resetAttempt(logout: true)
         model = nil
         connectionStatus = nil
         forgetSelection()
+        if let departing { accounts.remove(departing) }
+        activeAccountID = nil
+        refreshRoster()
         do { try credentials.remove() }
         catch { fail(error.localizedDescription); return }
         isBusy = false
         status = LocalizedString.string("session.status.signInAgain")
+        // Another saved account takes over instead of dropping back to the sign-in screen.
+        if let next = savedAccounts.first { switchAccount(to: next.id) }
+    }
+
+    // MARK: Hosted web login
+
+    /// Opens Discord's own login page in a sheet, for what the native form cannot finish: a
+    /// security key or passkey, or a step such as a new password.
+    public func presentWebLogin() {
+        webLoginPresented = true
+    }
+
+    public func dismissWebLogin() {
+        webLoginPresented = false
+    }
+
+    /// The hosted page produced a session token. It connects like any other sign-in.
+    public func completeWebLogin(token: String) {
+        guard webLoginPresented, WebLoginToken.isPlausible(token) else { return }
+        let adding = isAddingAccount
+        let generation = resetAttempt()
+        isAddingAccount = adding
+        signInMethod = .password
+        status = LocalizedString.string("session.status.loadingAccount")
+        loginTask = Task { [weak self] in await self?.connect(token: token, generation: generation) }
+    }
+
+    // MARK: Connection
+
+    /// Skips the reconnect back-off: the same nudge a network change gives the gateway.
+    public func reconnectNow() {
+        client?.systemEvent(event: .networkChanged)
+        connectionStatus = LocalizedString.string("session.connection.reconnecting")
+    }
+
+    /// Puts a changed proxy in effect and reconnects the running account through it.
+    public func applyProxyChange() {
+        ProxySettingsStore.system.activate()
+        guard model != nil, let id = activeAccountID, let account = accounts.account(id), let token = sessionToken else { return }
+        fallbackAccount = nil
+        beginLoading(account: account, token: token)
+    }
+
+    // MARK: Accounts
+
+    func refreshRoster() { savedAccounts = accounts.accounts }
+
+    public var canAddAccount: Bool { savedAccounts.count < AccountRoster.maximum }
+
+    /// Records the connected account and its token so it can be switched to later. A token is
+    /// only written when it changed: with a changed code signature every Keychain write asks
+    /// for the login password.
+    private func registerActiveAccount(core: PaneClient) {
+        guard let token = sessionToken, let id = core.navigationSnapshot().userId, id != 0 else { return }
+        activeAccountID = id
+        let known = accounts.account(id)
+        guard accounts.upsert(known ?? SavedAccount(id: id, username: "", displayName: "")) else {
+            sessionWarning = LocalizedString.string("accounts.full", Int64(AccountRoster.maximum))
+            return
+        }
+        do { try accounts.rememberToken(token, for: id) }
+        catch { sessionWarning = Self.persistenceWarning }
+        refreshRoster()
+    }
+
+    /// Keeps the saved name and avatar in step with the live profile.
+    private func syncActiveAccountProfile(_ model: AppModel) {
+        guard let user = model.currentUser, user.id == activeAccountID else { return }
+        let entry = SavedAccount(id: user.id, username: user.username, displayName: user.displayName, avatarURL: user.avatarURL)
+        guard accounts.account(user.id) != entry, accounts.upsert(entry) else { return }
+        refreshRoster()
+    }
+
+    /// Switch to another saved account. The window shows a loading surface for it meanwhile;
+    /// if it fails the previous account comes back and a toast says why.
+    public func switchAccount(to id: Snowflake) {
+        guard id != activeAccountID || model == nil, let target = accounts.account(id) else { return }
+        let token: String
+        do {
+            guard let stored = try accounts.tokens.token(for: id) else {
+                accounts.remove(id); refreshRoster()
+                toasts.show(LocalizedString.string("accounts.switchFailed", target.displayName), kind: .error)
+                return
+            }
+            token = stored
+        } catch {
+            toasts.show(LocalizedString.string("accounts.switchFailed", target.displayName), kind: .error)
+            return
+        }
+        if fallbackAccount == nil, let current = activeAccountID, let currentToken = sessionToken {
+            fallbackAccount = (current, currentToken)
+        }
+        beginLoading(account: target, token: token)
+    }
+
+    /// Saves a token Discord issued after a password or two-factor change. The running
+    /// connection keeps going until `adoptRotatedToken`, so the screen that made the change
+    /// can finish what it is showing.
+    public func storeRotatedToken(_ token: String) {
+        guard WebLoginToken.isPlausible(token) else { return }
+        rotatedToken = token
+        do {
+            try credentials.save(token)
+            if let id = activeAccountID { try accounts.rememberToken(token, for: id) }
+        } catch { sessionWarning = Self.persistenceWarning }
+    }
+
+    /// Reconnects the running account with the rotated token, if there is one.
+    public func adoptRotatedToken() {
+        guard let token = rotatedToken, let id = activeAccountID, let current = accounts.account(id) else { return }
+        fallbackAccount = nil
+        beginLoading(account: current, token: token)
+    }
+
+    private func beginLoading(account: SavedAccount, token: String) {
+        switchingTo = account
+        isAddingAccount = false
+        forgetSelection()
+        try? credentials.save(token)
+        let generation = resetAttempt()
+        activeAccountID = nil
+        status = LocalizedString.string("session.status.loadingAccount")
+        loginTask = Task { [weak self] in await self?.connect(token: token, generation: generation) }
+    }
+
+    /// After a failed switch, reconnect the account that was running and tell the person.
+    /// Returns false when there is nothing to return to.
+    private func recoverFromFailedSwitch(_ error: Error) -> Bool {
+        guard let target = switchingTo, let back = fallbackAccount, back.id != target.id,
+              let previous = accounts.account(back.id) else { return false }
+        fallbackAccount = nil
+        pendingNotice = LocalizedString.string("accounts.switchFailed", target.displayName)
+        beginLoading(account: previous, token: back.token)
+        return true
+    }
+
+    /// Show the sign-in screen to add another account. The running account stays saved and is
+    /// the one that comes back if the person cancels.
+    public func beginAddingAccount() {
+        guard canAddAccount, model != nil else { return }
+        if let current = activeAccountID, let token = sessionToken { fallbackAccount = (current, token) }
+        signIn()
+        isAddingAccount = true
+    }
+
+    public func cancelAddingAccount() {
+        guard isAddingAccount, let back = fallbackAccount else { return }
+        isAddingAccount = false
+        switchAccount(to: back.id)
+    }
+
+    /// Forget a saved account on this Mac. The running account signs out; any other is only
+    /// removed locally, so its sessions stay listed under Settings → Sessions until revoked.
+    public func removeAccount(_ id: Snowflake) {
+        if id == activeAccountID { signOut(); return }
+        accounts.remove(id)
+        refreshRoster()
     }
 
     @discardableResult private func resetAttempt(logout: Bool = false) -> UUID {
         lifecycle.stop()
+        rotatedToken = nil
+        CaptchaCenter.shared.cancelAll()
+        DownloadCenter.shared.cancelAll()
+        gatewayState = "idle"
+        webLoginPresented = false
+        signInProblem = nil
         mediaPipeline.endAccount()
         mediaStarted = false
         sessionToken = nil
         EmojiStore.shared.clear()
+        PluginHost.shared.clearAccountData()
         MediaViewer.shared.dismiss()
         model?.voice.stop()
         model?.speech.stop()
@@ -359,7 +568,12 @@ public final class AppSession {
             if attempt == generation { lifecycle.stop() }
             await core.shutdown(logout: false)
             guard attempt == generation, !Task.isCancelled else { return }
-            if case CoreError.AuthInvalid = error { try? credentials.remove() }
+            if case CoreError.AuthInvalid = error {
+                try? credentials.remove()
+                if let target = switchingTo { accounts.remove(target.id); refreshRoster() }
+            }
+            if recoverFromFailedSwitch(error) { return }
+            switchingTo = nil
             fail(Self.message(for: error))
         }
     }
@@ -391,6 +605,7 @@ public final class AppSession {
         for change in batch.changes {
             switch change {
             case .connection(let state):
+                gatewayState = "\(state)"
                 // Connection changes can coalesce to just "connected" after a resume.
                 model.gifFavorites.reset(account: model.currentUser?.id)
                 switch state {
@@ -451,10 +666,14 @@ public final class AppSession {
                 // Read aloud after the row is in place, so a spoken message is also visible.
                 for message in spoken { model.announceSpoken(message) }
             case .authInvalid:
+                // The old token was retired by the account's own security change.
+                if rotatedToken != nil { adoptRotatedToken(); return }
+                let revoked = activeAccountID
                 _ = resetAttempt()
                 model.clearTyping()
                 self.model = nil
                 try? credentials.remove()
+                if let revoked { accounts.remove(revoked); activeAccountID = nil; refreshRoster() }
                 fail(LocalizedString.string("session.connection.revoked"))
                 return
             case .sessionInvalid:
@@ -463,6 +682,7 @@ public final class AppSession {
             default: break
             }
         }
+        syncActiveAccountProfile(model)
         if allReadStates || !readIDs.isEmpty {
             Task { await model.refreshReadStates(ids: readIDs, all: allReadStates) }
         }
@@ -512,6 +732,7 @@ public final class AppSession {
     }
 
     private func fail(_ message: String) {
+        isRestoring = false
         error = message
         isBusy = false
         qrCode = nil
@@ -539,6 +760,12 @@ public final class AppSession {
         model.restoredSelection = lastSelection
         model.selectionDidChange = { [weak self] selection in self?.remember(selection) }
         self.model = model
+        registerActiveAccount(core: core)
+        isRestoring = false
+        switchingTo = nil
+        isAddingAccount = false
+        fallbackAccount = nil
+        if let notice = pendingNotice { pendingNotice = nil; toasts.show(notice, kind: .error) }
         isBusy = false
         qrCode = nil
         connectionStatus = offline ? LocalizedString.string("session.connection.offline") : nil

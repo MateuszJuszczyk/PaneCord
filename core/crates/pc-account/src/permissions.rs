@@ -330,6 +330,37 @@ impl AccountState {
             .collect()
     }
 
+    /// The signed-in user's standing in the role hierarchy of every guild whose owner, roles
+    /// and own membership are projected: who owns it and the position of the user's highest
+    /// role (`@everyone` is 0). Discord lets a member act on another only when this is higher
+    /// than the target's highest role; the owner is above every role.
+    pub fn current_user_guild_standing(&self) -> Vec<(String, String, i64)> {
+        let Ok(s) = self.inner.read() else {
+            return Vec::new();
+        };
+        let Some(user) = s.current_user_id.as_deref() else {
+            return Vec::new();
+        };
+        s.guilds
+            .iter()
+            .filter_map(|(id, guild)| {
+                if guild.unavailable {
+                    return None;
+                }
+                let owner = guild.owner_id.clone()?;
+                let roles = guild.roles.as_ref()?;
+                let own = s.members.get(id)?.get(user)?.role_ids.as_ref()?;
+                let highest = roles
+                    .iter()
+                    .filter(|role| own.contains(&role.id))
+                    .filter_map(|role| role.position)
+                    .max()
+                    .unwrap_or(0);
+                Some((id.clone(), owner, highest))
+            })
+            .collect()
+    }
+
     /// Whether an event can change the current user's projected membership permissions.
     pub fn affects_current_member_visibility(&self, kind: &str, data: &Value) -> bool {
         let Ok(s) = self.inner.read() else {
@@ -695,6 +726,37 @@ mod current_user_permission_tests {
             s.current_user_channel_permission("g", "c", MUTE_MEMBERS),
             Visibility::Denied
         );
+    }
+
+    #[test]
+    fn the_current_user_standing_is_the_owner_and_highest_role_position() {
+        let s = AccountState::default();
+        s.apply_ready(json!({"user":{"id":"u"},"guilds":[{
+            "id":"g","owner_id":"owner",
+            "roles":[
+                {"id":"g","permissions":"0","position":0},
+                {"id":"low","permissions":"0","position":2},
+                {"id":"high","permissions":"0","position":7},
+                {"id":"other","permissions":"0","position":9}],
+            "members":[{"user":{"id":"u"},"roles":["low","high"]}],
+            "channels":[]
+        }]}))
+        .unwrap();
+        assert_eq!(
+            s.current_user_guild_standing(),
+            vec![("g".to_owned(), "owner".to_owned(), 7)]
+        );
+    }
+
+    #[test]
+    fn standing_needs_the_owner_and_the_own_membership() {
+        let s = AccountState::default();
+        s.apply_ready(json!({"user":{"id":"u"},"guilds":[
+            {"id":"nomember","owner_id":"o","roles":[{"id":"nomember","position":0}],"members":[],"channels":[]},
+            {"id":"noowner","roles":[{"id":"noowner","position":0}],
+             "members":[{"user":{"id":"u"},"roles":[]}],"channels":[]}]}))
+        .unwrap();
+        assert!(s.current_user_guild_standing().is_empty());
     }
 
     #[test]

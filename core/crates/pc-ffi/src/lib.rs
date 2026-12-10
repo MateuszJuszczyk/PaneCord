@@ -14,6 +14,9 @@ fn rt() -> &'static tokio::runtime::Runtime {
 uniffi::setup_scaffolding!();
 
 mod account_profile;
+mod account_security;
+mod captcha;
+pub use captcha::CaptchaSolution;
 mod attachment_upload;
 pub use attachment_upload::{AttachmentTransfer, AttachmentUploadObserver, UploadBodyProgress};
 mod connections;
@@ -23,11 +26,13 @@ mod gif_search;
 mod guild_preview;
 mod messages;
 mod voice;
+mod voice_quality;
 mod voice_regions;
 pub use voice::{VoicePcmFrame, VoiceSnapshot, VoiceVideoState};
 mod emoji_frecency;
 mod forum_actions;
 mod forum_activity;
+mod navigation_admin;
 pub use forum_activity::ForumPostActivity;
 mod guild_folders;
 mod guild_notifications;
@@ -38,6 +43,7 @@ mod poll_actions;
 mod poll_refresh;
 mod presence;
 mod privacy_settings;
+mod profile_extras;
 mod prune;
 mod screening;
 mod thread_admin;
@@ -518,6 +524,7 @@ pub enum CoreError {
         sitekey: String,
         rqdata: Option<String>,
         rqtoken: Option<String>,
+        session_id: Option<String>,
     },
     #[error("auth invalid")]
     AuthInvalid,
@@ -677,6 +684,8 @@ pub struct PaneClient {
     projection_barrier: Arc<Mutex<()>>,
     lifecycle: Mutex<Lifecycle>,
     selection: tokio::sync::watch::Sender<Option<(u64, u64)>>,
+    /// The thread whose participant list is open, subscribed through the gateway.
+    thread_roster: tokio::sync::watch::Sender<Option<u64>>,
     selection_lock: Mutex<()>,
     wake: tokio::sync::watch::Sender<u64>,
     rest: Mutex<Option<Arc<pc_http::HttpClient>>>,
@@ -996,6 +1005,20 @@ pub struct UserProfileView {
     /// Nitro profile theme: primary (top) and accent (bottom) card colours as 0xRRGGBB.
     /// Empty when the user has no theme.
     pub theme_colors: Vec<u64>,
+    /// Profile Privacy withheld details from this viewer.
+    #[uniffi(default = false)]
+    pub is_private: bool,
+    /// Which sections the response left out. A missing section is unavailable, which is
+    /// different from an empty one.
+    #[uniffi(default = true)]
+    pub profile_details_available: bool,
+    #[uniffi(default = true)]
+    pub mutuals_available: bool,
+    #[uniffi(default = true)]
+    pub connections_available: bool,
+    /// The game boards on the profile, in the order Discord sent them.
+    #[uniffi(default = [])]
+    pub board: Vec<profile_extras::ProfileBoardView>,
 }
 fn project_invite(value: pc_http::InviteInfo) -> InvitePreview {
     InvitePreview {
@@ -1052,6 +1075,11 @@ fn project_profile(
     let user_id = value.user.id.0;
     let profile_effect_sku = value.profile_effect_sku();
     let profile_frame_sku = value.profile_frame_sku();
+    let is_private = value.private;
+    let board = profile_extras::project_board(&value.widgets);
+    let profile_details_available = value.user_profile.is_some();
+    let mutuals_available = value.mutual_guilds.is_some() && value.mutual_friends.is_some();
+    let connections_available = value.connected_accounts.is_some();
     let details = value.user_profile.unwrap_or_default();
     let guild_id = requested_guild.filter(|_| {
         value.guild_member.is_some()
@@ -1123,6 +1151,11 @@ fn project_profile(
         mutual_friends_count: value.mutual_friends_count,
         profile_effect_sku,
         profile_frame_sku,
+        is_private,
+        profile_details_available,
+        mutuals_available,
+        connections_available,
+        board,
         connected_accounts: value
             .connected_accounts
             .unwrap_or_default()
@@ -1294,6 +1327,8 @@ pub struct ThreadMemberView {
     pub user_id: u64,
     pub join_timestamp: Option<String>,
     pub flags: Option<u64>,
+    #[uniffi(default = None)]
+    pub display_name: Option<String>,
 }
 /// Who is in one thread. `member_count` is Discord's own total, which can exceed the
 /// members it listed, so the two are kept apart rather than derived from each other.
@@ -1315,6 +1350,7 @@ fn project_thread_roster(thread: u64, roster: &pc_account::ThreadRoster) -> Thre
                     user_id: member.user_id.as_deref()?.parse().ok()?,
                     join_timestamp: member.join_timestamp.clone(),
                     flags: member.flags,
+                    display_name: member.display_name.clone(),
                 })
             })
             .collect(),
@@ -1423,6 +1459,7 @@ impl PaneClient {
             projection_barrier: Arc::new(Mutex::new(())),
             lifecycle: Mutex::new(Lifecycle::default()),
             selection: tokio::sync::watch::channel(None).0,
+            thread_roster: tokio::sync::watch::channel(None).0,
             selection_lock: Mutex::new(()),
             wake: tokio::sync::watch::channel(0).0,
             rest: Mutex::new(None),
@@ -1465,6 +1502,7 @@ impl PaneClient {
         let (stop, receiver) = tokio::sync::watch::channel(false);
         let selection = self.selection.subscribe();
         let forum_selection = selection.clone();
+        let thread_roster = self.thread_roster.subscribe();
         let wake = self.wake.subscribe();
         let ws = self.ws.clone();
         let hub = self.hub.clone();
@@ -1492,7 +1530,7 @@ impl PaneClient {
             let (tx, mut rx) = tokio::sync::mpsc::channel(64);
             // The same identity every REST request describes itself with, so one launch
             // presents one client rather than two.
-            let gateway = rt().spawn(pc_gateway::run_with_voice_queue_presence_and_members(
+            let gateway = rt().spawn(pc_gateway::run_with_thread_rosters(
                 ws,
                 token,
                 pc_identity::Identity::new().properties(),
@@ -1503,6 +1541,7 @@ impl PaneClient {
                 voice_receiver,
                 presence_receiver,
                 member_receiver,
+                thread_roster,
             ));
             loop {
                 let event = tokio::select! {
@@ -1948,6 +1987,11 @@ impl PaneClient {
     pub fn account_projection(&self) -> AccountProjection {
         self.account.with_snapshot(project_account)
     }
+    /// The signed-in account's Nitro tier (`premium_type`: 0 none, 1 Classic, 2 Nitro,
+    /// 3 Basic), or `None` before the gateway reports it.
+    pub fn account_premium_type(&self) -> Option<u8> {
+        self.account.with_snapshot(|snapshot| snapshot.premium_type)
+    }
     pub fn projected_guild_channels(&self, guild: u64) -> Option<GuildChannelListing> {
         let (channels, list_received) = self.account.guild_channel_listing(&guild.to_string())?;
         Some(GuildChannelListing {
@@ -1956,6 +2000,10 @@ impl PaneClient {
             channels: channels
                 .into_iter()
                 .filter_map(project_guild_channel)
+                .map(|mut channel| {
+                    channel.live_streams = self.channel_streams(channel.id);
+                    channel
+                })
                 .collect(),
         })
     }
@@ -2075,6 +2123,23 @@ impl PaneClient {
             rest.acknowledge_bulk(&pairs)
                 .await
                 .map(|count| count as u32)
+                .map_err(|e| rest_error(e, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Marks a channel unread from the message after `cursor` (manual acknowledge).
+    pub async fn mark_unread(
+        &self,
+        channel: u64,
+        cursor: u64,
+        mention_count: u32,
+    ) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.mark_unread(channel, cursor, mention_count)
+                .await
                 .map_err(|e| rest_error(e, &changes))
         })
         .await
@@ -2344,6 +2409,7 @@ impl PaneClient {
         &self,
         user_id: u64,
         action: RelationshipAction,
+        captcha: Option<CaptchaSolution>,
     ) -> Result<(), CoreError> {
         let snapshot = self.account.snapshot();
         let own_id = snapshot
@@ -2366,8 +2432,12 @@ impl PaneClient {
         let changes = self.hub.clone();
         rt().spawn(async move {
             let result = match action {
-                RelationshipAction::Add => rest.send_friend_request(own_id, user_id).await,
-                RelationshipAction::Accept => rest.accept_friend_request(own_id, user_id).await,
+                RelationshipAction::Add => {
+                    captcha::scoped(captcha, rest.send_friend_request(own_id, user_id)).await
+                }
+                RelationshipAction::Accept => {
+                    captcha::scoped(captcha, rest.accept_friend_request(own_id, user_id)).await
+                }
                 RelationshipAction::Remove => rest.remove_relationship(own_id, user_id).await,
                 RelationshipAction::Block => rest.block_user(own_id, user_id).await,
                 RelationshipAction::Ignore => rest.ignore_user(own_id, user_id).await,
@@ -2410,7 +2480,11 @@ impl PaneClient {
         Ok(stored)
     }
     /// Open a single DM without sending a message.
-    pub async fn open_dm(&self, user_id: u64) -> Result<AccountChannel, CoreError> {
+    pub async fn open_dm(
+        &self,
+        user_id: u64,
+        captcha: Option<CaptchaSolution>,
+    ) -> Result<AccountChannel, CoreError> {
         let (epoch, own_id) = {
             let _barrier = self.projection_barrier.lock().unwrap();
             let own_id = self
@@ -2427,7 +2501,7 @@ impl PaneClient {
         let changes = self.hub.clone();
         let channel = rt()
             .spawn(async move {
-                rest.open_dm(own_id, user_id)
+                captcha::scoped(captcha, rest.open_dm(own_id, user_id))
                     .await
                     .map_err(|e| rest_error(e, &changes))
             })
@@ -2901,13 +2975,16 @@ impl PaneClient {
         .map_err(|_| CoreError::Cancelled)?
     }
     /// Join a guild through an invite. Gateway GUILD_CREATE remains authoritative.
-    pub async fn join_invite(&self, code: String) -> Result<JoinedGuild, CoreError> {
+    pub async fn join_invite(
+        &self,
+        code: String,
+        captcha: Option<CaptchaSolution>,
+    ) -> Result<JoinedGuild, CoreError> {
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
         let hub = self.hub.clone();
         rt().spawn(async move {
-            let guild = rest
-                .join_invite(&code)
+            let guild = captcha::scoped(captcha, rest.join_invite(&code))
                 .await
                 .map_err(|error| rest_error(error, &changes))?;
             hub.push(pc_store::Change::GuildListInvalidated);
@@ -5373,6 +5450,36 @@ impl PaneClient {
         .await
         .map_err(|_| CoreError::Cancelled)?
     }
+    /// Add or remove the account's super (burst) reaction with one emoji.
+    pub async fn set_burst_reaction(
+        &self,
+        channel: u64,
+        message: u64,
+        emoji: String,
+        add: bool,
+    ) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.set_burst_reaction(channel, message, emoji, add)
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
+    /// Send a friend request to the account with this username.
+    pub async fn send_friend_request_by_username(&self, username: String) -> Result<(), CoreError> {
+        let rest = self.rest_client()?;
+        let changes = self.hub.clone();
+        rt().spawn(async move {
+            rest.send_friend_request_by_username(&username)
+                .await
+                .map_err(|error| rest_error(error, &changes))
+        })
+        .await
+        .map_err(|_| CoreError::Cancelled)?
+    }
     /// The users who reacted with one emoji, newest first. `after` pages past the last id
     /// of the previous page.
     pub async fn reaction_users(
@@ -5542,6 +5649,15 @@ impl PaneClient {
     pub fn version(&self) -> String {
         env!("CARGO_PKG_VERSION").to_owned()
     }
+    /// Deletes the cached history on disk. The running session is unaffected.
+    pub fn clear_message_cache(&self) -> Result<(), CoreError> {
+        let Some(cache) = &self.cache else {
+            return Ok(());
+        };
+        cache.clear_content().map_err(|_| CoreError::InvalidState {
+            message: "Message cache could not be cleared".into(),
+        })
+    }
     /// True when this client restored account/navigation data from the cache.
     /// Also false once `start` discarded a cache that belonged to another account, and when
     /// the cached account projection has no current user.
@@ -5599,13 +5715,19 @@ impl PaneClient {
         &self,
         login: String,
         password: String,
+        captcha: Option<CaptchaSolution>,
     ) -> Result<LoginOutcome, LoginFailure> {
         let client = pc_auth::login::LoginClient::new(self.http.clone());
-        rt().spawn(async move { client.login(&login, &password).await })
-            .await
-            .map_err(|_| LoginFailure::Cancelled)?
-            .map(LoginOutcome::from)
-            .map_err(LoginFailure::from)
+        let answer = captcha.map(pc_auth::login::CaptchaAnswer::from);
+        rt().spawn(async move {
+            client
+                .login_with_captcha(&login, &password, answer.as_ref())
+                .await
+        })
+        .await
+        .map_err(|_| LoginFailure::Cancelled)?
+        .map(LoginOutcome::from)
+        .map_err(LoginFailure::from)
     }
     /// One second-factor code for the ticket the password step returned.
     pub async fn submit_mfa(
@@ -5723,7 +5845,12 @@ pub enum LoginFailure {
     #[error("account step required")]
     RequiredAction,
     #[error("verification required")]
-    CaptchaRequired,
+    CaptchaRequired {
+        sitekey: String,
+        rqdata: Option<String>,
+        rqtoken: Option<String>,
+        session_id: Option<String>,
+    },
     #[error("sign-in restricted")]
     Restricted,
     #[error("request blocked")]
@@ -5750,7 +5877,12 @@ impl From<pc_auth::login::LoginError> for LoginFailure {
             E::TicketExpired => Self::TicketExpired,
             E::UnsupportedMfa => Self::UnsupportedMfa,
             E::RequiredAction => Self::RequiredAction,
-            E::CaptchaRequired => Self::CaptchaRequired,
+            E::CaptchaRequired(challenge) => Self::CaptchaRequired {
+                sitekey: challenge.sitekey,
+                rqdata: challenge.rqdata,
+                rqtoken: challenge.rqtoken,
+                session_id: challenge.session_id,
+            },
             E::Restricted => Self::Restricted,
             E::Blocked => Self::Blocked,
             E::RateLimited(seconds) => Self::RateLimited { seconds },
@@ -5951,10 +6083,12 @@ fn rest_error(error: pc_http::Error, changes: &pc_store::ChangeHub) -> CoreError
             sitekey,
             rqdata,
             rqtoken,
+            session_id,
         } => CoreError::CaptchaRequired {
             sitekey,
             rqdata,
             rqtoken,
+            session_id,
         },
         pc_http::Error::RateLimited {
             retry_after_ms,
@@ -5997,8 +6131,17 @@ pub enum RelationshipAction {
     Unignore,
 }
 
+/// One level of a tiered badge.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct UserBadgeTierView {
+    pub key: String,
+    pub name: Option<String>,
+    pub icon_url: Option<String>,
+    pub milestone_text: Option<String>,
+}
+
 /// One badge from a user's badge catalog.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct UserBadgeView {
     pub badge_id: u32,
     pub name: Option<String>,
@@ -6012,6 +6155,22 @@ pub struct UserBadgeView {
     pub current_tier: Option<String>,
     pub next_tier: Option<String>,
     pub info_label: Option<String>,
+    pub tiers: Vec<UserBadgeTierView>,
+    pub progress_current: Option<f64>,
+    pub progress_threshold: Option<f64>,
+    pub progress_label: Option<String>,
+    /// Unix milliseconds.
+    pub obtained_at_ms: Option<i64>,
+}
+
+/// Discord sends the date as ISO-8601 text or as Unix seconds or milliseconds.
+fn badge_date_ms(value: &str) -> Option<i64> {
+    match value.parse::<i64>() {
+        Ok(number) if number > 100_000_000_000 => Some(number),
+        Ok(number) if number > 0 => number.checked_mul(1000),
+        Ok(_) => None,
+        Err(_) => messages::timestamp_ms(value),
+    }
 }
 
 pub(crate) fn project_user_badge(value: pc_http::UserBadge) -> UserBadgeView {
@@ -6027,6 +6186,20 @@ pub(crate) fn project_user_badge(value: pc_http::UserBadge) -> UserBadgeView {
         current_tier: value.current_tier,
         next_tier: value.next_tier,
         info_label: value.info_label,
+        tiers: value
+            .tiers
+            .into_iter()
+            .map(|tier| UserBadgeTierView {
+                key: tier.key,
+                name: tier.name,
+                icon_url: tier.icon_url,
+                milestone_text: tier.milestone_text,
+            })
+            .collect(),
+        progress_current: value.progress.as_ref().map(|progress| progress.current),
+        progress_threshold: value.progress.as_ref().map(|progress| progress.threshold),
+        progress_label: value.progress.and_then(|progress| progress.label),
+        obtained_at_ms: value.obtained_at.as_deref().and_then(badge_date_ms),
     }
 }
 
@@ -7125,6 +7298,39 @@ pub struct ActivityView {
     pub timestamps: Option<ActivityTimestampsView>,
     pub party: Option<ActivityPartyView>,
     pub buttons: Vec<ActivityButtonView>,
+    /// The track a Listening to Spotify activity is playing, for an "open in Spotify" link.
+    #[uniffi(default = None)]
+    pub spotify_track_id: Option<String>,
+}
+/// Resolves an activity image key to a URL: Spotify album art, Discord's media proxy, or an
+/// application asset. A key that cannot be resolved is passed through, and draws a placeholder.
+fn activity_image(key: &str, application_id: Option<&str>) -> String {
+    let safe = |s: &str| {
+        !s.is_empty()
+            && s.len() <= 256
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    };
+    if let Some(hash) = key.strip_prefix("spotify:") {
+        if safe(hash) {
+            return format!("https://i.scdn.co/image/{hash}");
+        }
+    } else if let Some(path) = key.strip_prefix("mp:") {
+        if path.starts_with("external/")
+            && path.len() <= 1024
+            && !path.bytes().any(|b| b.is_ascii_control() || b == b'\\')
+        {
+            return format!("https://media.discordapp.net/{path}");
+        }
+    } else if let Some(app) = application_id.and_then(|id| id.parse::<u64>().ok())
+        && app != 0
+        && !key.is_empty()
+        && key.len() <= 32
+        && key.bytes().all(|b| b.is_ascii_digit())
+    {
+        return format!("https://cdn.discordapp.com/app-assets/{app}/{key}.png?size=128");
+    }
+    key.to_owned()
 }
 /// One equipped avatar decoration, already resolved to a CDN address.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -7247,6 +7453,39 @@ fn wire_name_style(value: &pc_model::NameStyle) -> Option<NameStyleView> {
         colors,
     })
 }
+/// A server tag next to a name: the tag text, its issuing server and the badge artwork.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct GuildTagView {
+    pub guild_id: u64,
+    pub tag: String,
+    /// The badge artwork on Discord's CDN, when the tag has a usable badge hash.
+    pub badge_url: Option<String>,
+}
+fn project_guild_tag(value: &pc_account::GuildTag) -> GuildTagView {
+    GuildTagView {
+        guild_id: value.guild,
+        tag: value.tag.clone(),
+        badge_url: value.badge.as_ref().map(|hash| {
+            format!(
+                "https://cdn.discordapp.com/clan-badges/{}/{hash}.png?size=64",
+                value.guild
+            )
+        }),
+    }
+}
+/// Reads a server tag from the shared wire type, applying the same validation as the account
+/// path so a message author and a member row agree on which tags are drawable.
+pub(crate) fn wire_guild_tag(user: &pc_model::User) -> Option<GuildTagView> {
+    let wire = user.primary_guild.as_ref().or(user.clan.as_ref())?;
+    pc_account::GuildTag::from_parts(
+        wire.identity_guild_id.map(|id| id.0),
+        wire.identity_enabled,
+        wire.tag.as_deref(),
+        wire.badge.as_deref(),
+    )
+    .as_ref()
+    .map(project_guild_tag)
+}
 /// One equipped nameplate, already resolved to CDN addresses.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct NameplateView {
@@ -7324,9 +7563,13 @@ pub struct AccountUser {
     pub nameplate: Option<NameplateView>,
     /// The Nitro display name style this user has equipped, if any.
     pub name_style: Option<NameStyleView>,
+    /// The server tag this user wears, if any.
+    #[uniffi(default = None)]
+    pub guild_tag: Option<GuildTagView>,
 }
 impl From<pc_model::User> for AccountUser {
     fn from(v: pc_model::User) -> Self {
+        let guild_tag = wire_guild_tag(&v);
         Self {
             id: v.id.0,
             display_name: v.global_name.unwrap_or_else(|| v.username.clone()),
@@ -7339,6 +7582,7 @@ impl From<pc_model::User> for AccountUser {
             avatar_decoration: None,
             nameplate: None,
             name_style: None,
+            guild_tag,
         }
     }
 }
@@ -7731,6 +7975,13 @@ fn channel_change_guild(
             .as_deref()?
             .parse()
             .ok(),
+        // A stream starting or ending changes which voice channels show a LIVE badge. The key
+        // names the guild (`guild:<guild>:<channel>:<user>`); a private call's key has none.
+        "STREAM_CREATE" | "STREAM_DELETE" => {
+            let mut parts = id("stream_key")?.split(':');
+            (parts.next()? == "guild").then_some(())?;
+            parts.next()?.parse().ok()
+        }
         "MESSAGE_CREATE" => id("guild_id")?.parse().ok(),
         "GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE" | "GUILD_ROLE_DELETE" => {
             id("guild_id")?.parse().ok()
@@ -7843,6 +8094,9 @@ pub struct ProjectedGuildChannel {
     /// The short status line under a voice channel's name. Absent means the channel has
     /// none, which is also what an empty status means.
     pub voice_status: Option<String>,
+    /// Live screen shares in this voice channel, for the sidebar's LIVE badge.
+    #[uniffi(default = [])]
+    pub live_streams: Vec<StreamView>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct ProjectedThreadMember {
@@ -7888,6 +8142,7 @@ fn project_guild_channel(c: pc_account::GuildChannel) -> Option<ProjectedGuildCh
         }),
         voice_start_time: c.voice_start_time,
         voice_status: c.voice_status,
+        live_streams: Vec::new(),
     })
 }
 #[derive(Clone, uniffi::Record)]
@@ -7950,11 +8205,19 @@ pub struct AccountChannel {
     /// The group's custom icon, when one is set.
     #[uniffi(default = None)]
     pub icon_url: Option<String>,
+    /// Whether a thread is locked. Absent when the response did not say.
+    #[uniffi(default = None)]
+    pub thread_locked: Option<bool>,
+    /// Who started a thread.
+    #[uniffi(default = None)]
+    pub thread_owner_id: Option<u64>,
 }
 impl From<pc_model::Channel> for AccountChannel {
     fn from(v: pc_model::Channel) -> Self {
         Self {
-            thread_archived: v.thread_metadata.and_then(|m| m.archived),
+            thread_archived: v.thread_metadata.as_ref().and_then(|m| m.archived),
+            thread_locked: v.thread_metadata.as_ref().and_then(|m| m.locked),
+            thread_owner_id: v.owner_id.map(|id| id.0),
             last_message_id: v.last_message_id.map(|id| id.0),
             message_count: v.message_count,
             id: v.id.0,
@@ -8020,6 +8283,7 @@ fn project_user(user: &pc_account::User) -> Option<AccountUser> {
         avatar_decoration: user.avatar_decoration.as_ref().and_then(project_decoration),
         nameplate: user.nameplate.as_ref().and_then(project_nameplate),
         name_style: user.name_style.as_ref().and_then(project_name_style),
+        guild_tag: user.guild_tag.as_ref().map(project_guild_tag),
     })
 }
 fn activity_text(a: &pc_account::Activity) -> Option<String> {
@@ -8054,9 +8318,15 @@ fn project_activity(a: &pc_account::Activity) -> Option<ActivityView> {
             animated: e.animated,
         }),
         assets: a.assets.as_ref().map(|x| ActivityAssetsView {
-            large_image: x.large_image.clone(),
+            large_image: x
+                .large_image
+                .as_deref()
+                .map(|key| activity_image(key, a.application_id.as_deref())),
             large_text: x.large_text.clone(),
-            small_image: x.small_image.clone(),
+            small_image: x
+                .small_image
+                .as_deref()
+                .map(|key| activity_image(key, a.application_id.as_deref())),
             small_text: x.small_text.clone(),
         }),
         timestamps: a.timestamps.as_ref().map(|x| ActivityTimestampsView {
@@ -8076,6 +8346,11 @@ fn project_activity(a: &pc_account::Activity) -> Option<ActivityView> {
                 url: b.url.clone(),
             })
             .collect(),
+        spotify_track_id: a
+            .sync_id
+            .clone()
+            .filter(|_| a.kind == Some(2) && a.name.as_deref() == Some("Spotify"))
+            .filter(|id| id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric())),
     })
 }
 #[derive(Clone, uniffi::Record)]
@@ -8273,6 +8548,8 @@ fn project_account(snapshot: &pc_account::AccountSnapshot) -> AccountProjection 
                 } else {
                     None
                 },
+                thread_locked: None,
+                thread_owner_id: None,
             })
         })
         .collect();
@@ -8451,6 +8728,8 @@ mod tests {
             avatar_decoration_data: None,
             collectibles: None,
             display_name_styles: None,
+            primary_guild: None,
+            clan: None,
         };
         let invite = project_invite(pc_http::InviteInfo {
             code: "abc".into(),
@@ -8531,6 +8810,8 @@ mod tests {
                     },
                 ]),
                 profile_effect: None,
+                private: false,
+                widgets: Vec::new(),
             },
             Some(5),
         );
@@ -8620,6 +8901,7 @@ mod tests {
             applied_tags: Vec::new(),
             rtc_region: None,
             member: None,
+            owner_id: None,
         });
         assert_eq!(payload["id"], 9);
         assert_eq!(payload["type"], 3);
@@ -9156,7 +9438,7 @@ mod tests {
                 )
                 .unwrap();
             let caller = client.clone();
-            let request = tokio::spawn(async move { caller.open_dm(2).await });
+            let request = tokio::spawn(async move { caller.open_dm(2, None).await });
             tokio::time::timeout(std::time::Duration::from_secs(2), http.entered.notified())
                 .await
                 .unwrap();
@@ -9192,7 +9474,7 @@ mod tests {
         let caller = client.clone();
         let request = tokio::spawn(async move {
             caller
-                .relationship_action(2, RelationshipAction::Accept)
+                .relationship_action(2, RelationshipAction::Accept, None)
                 .await
         });
         http.entered.notified().await;
@@ -9213,7 +9495,7 @@ mod tests {
             .unwrap();
         assert!(matches!(
             client
-                .relationship_action(2, RelationshipAction::Accept)
+                .relationship_action(2, RelationshipAction::Accept, None)
                 .await,
             Err(CoreError::InvalidState { .. })
         ));
@@ -9617,7 +9899,7 @@ mod tests {
                 .account
                 .apply_ready(serde_json::json!({"user":{"id":"1","username":"me"}}))
                 .unwrap();
-            let error = match client.open_dm(2).await {
+            let error = match client.open_dm(2, None).await {
                 Err(error) => error,
                 Ok(_) => panic!("a documented restriction must not open a conversation"),
             };
@@ -10712,7 +10994,7 @@ mod tests {
             (200, br#"{"token":"fixture-token"}"#.to_vec()),
         ]);
         let outcome = client
-            .login("a@example.com".into(), "hunter2".into())
+            .login("a@example.com".into(), "hunter2".into(), None)
             .await
             .unwrap();
         let LoginOutcome::Mfa { prompt } = outcome else {
@@ -10753,7 +11035,7 @@ mod tests {
         )]);
         assert_eq!(
             client
-                .login("a@example.com".into(), "hunter2".into())
+                .login("a@example.com".into(), "hunter2".into(), None)
                 .await
                 .unwrap_err(),
             LoginFailure::InvalidLogin
@@ -10764,15 +11046,20 @@ mod tests {
         )]);
         assert_eq!(
             client
-                .login("a@example.com".into(), "hunter2".into())
+                .login("a@example.com".into(), "hunter2".into(), None)
                 .await
                 .unwrap_err(),
-            LoginFailure::CaptchaRequired
+            LoginFailure::CaptchaRequired {
+                sitekey: "fixture-sitekey".into(),
+                rqdata: None,
+                rqtoken: None,
+                session_id: None,
+            }
         );
         let (client, _) = sign_in(vec![]);
         assert_eq!(
             client
-                .login("a@example.com".into(), "hunter2".into())
+                .login("a@example.com".into(), "hunter2".into(), None)
                 .await
                 .unwrap_err(),
             LoginFailure::Network
@@ -12691,6 +12978,7 @@ mod tests {
                     label: "Join".into(),
                     url: "https://example.com/join".into(),
                 }],
+                spotify_track_id: None,
             }]
         );
     }
@@ -12763,6 +13051,7 @@ mod tests {
                 timestamps: None,
                 party: None,
                 buttons: vec![],
+                spotify_track_id: None,
             }]
         );
     }
@@ -12870,6 +13159,8 @@ mod tests {
         assert_eq!(streams[0].channel_id, Some(10));
         assert_eq!(streams[0].user_id, Some(30));
         assert!(client.channel_streams(11).is_empty());
+        let listing = client.projected_guild_channels(1).unwrap();
+        assert_eq!(listing.channels[0].live_streams, streams);
         client
             .account
             .apply_dispatch(
@@ -12878,6 +13169,8 @@ mod tests {
             )
             .unwrap();
         assert!(client.channel_streams(10).is_empty());
+        let listing = client.projected_guild_channels(1).unwrap();
+        assert!(listing.channels[0].live_streams.is_empty());
     }
     #[test]
     fn a_thread_roster_is_projected_from_the_member_list_update() {
@@ -12925,11 +13218,13 @@ mod tests {
                     user_id: 1,
                     join_timestamp: Some("2026-01-01T00:00:00Z".into()),
                     flags: Some(1),
+                    display_name: None,
                 },
                 ThreadMemberView {
                     user_id: 2,
                     join_timestamp: None,
                     flags: None,
+                    display_name: None,
                 },
             ]
         );
@@ -17450,6 +17745,40 @@ mod reaction_user_tests {
 }
 
 #[cfg(test)]
+mod live_stream_badge_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn stream_start_and_stop_refresh_the_guild_whose_channel_shows_the_badge() {
+        let account = pc_account::AccountState::default();
+        account
+            .apply_ready(json!({"user":{"id":"1"},"guilds":[{"id":"2","channels":[
+                {"id":"3","type":2}]}]}))
+            .unwrap();
+        let key = json!({"stream_key":"guild:2:3:9"});
+        assert_eq!(
+            channel_change_guild(&account, "STREAM_CREATE", &key),
+            Some(2)
+        );
+        assert_eq!(
+            channel_change_guild(&account, "STREAM_DELETE", &key),
+            Some(2)
+        );
+        let call = json!({"stream_key":"call:3:9"});
+        assert_eq!(channel_change_guild(&account, "STREAM_CREATE", &call), None);
+        assert_eq!(
+            channel_change_guild(
+                &account,
+                "STREAM_CREATE",
+                &json!({"stream_key":"guild:x:3:9"})
+            ),
+            None
+        );
+    }
+}
+
+#[cfg(test)]
 mod voice_start_time_projection_tests {
     use super::*;
     use serde_json::json;
@@ -17934,5 +18263,111 @@ mod scheduled_event_recurrence_tests {
             "https://discord.com/api/v9/guilds/5/scheduled-events/7/exceptions/11"
         );
         assert_eq!(requests[3].method, "DELETE");
+    }
+}
+
+#[cfg(test)]
+mod profile_availability_tests {
+    use super::*;
+
+    fn project(json: serde_json::Value) -> UserProfileView {
+        let wire: pc_http::UserProfileResponse = serde_json::from_value(json).unwrap();
+        project_profile(wire, None)
+    }
+
+    #[test]
+    fn a_missing_section_is_unavailable_and_an_empty_one_is_not() {
+        let full = project(serde_json::json!({
+            "user":{"id":"1","username":"a"},
+            "user_profile":{"bio":"x"},
+            "mutual_guilds":[], "mutual_friends":[], "connected_accounts":[]
+        }));
+        assert!(
+            full.profile_details_available && full.mutuals_available && full.connections_available
+        );
+        assert!(!full.is_private);
+        let partial = project(serde_json::json!({
+            "user":{"id":"1","username":"a"},
+            "mutual_guilds":null, "mutual_friends":[]
+        }));
+        assert!(!partial.profile_details_available);
+        assert!(!partial.mutuals_available);
+        assert!(!partial.connections_available);
+    }
+
+    #[test]
+    fn the_private_flag_and_boards_reach_the_view() {
+        let view = project(serde_json::json!({
+            "user":{"id":"1","username":"a"},
+            "user_profile":{},
+            "private": true,
+            "widgets":[{"data":{"type":"favorite_games","games":[{"game_id":"9"}]}}]
+        }));
+        assert!(view.is_private);
+        assert_eq!(view.board.len(), 1);
+        assert_eq!(view.board[0].games[0].game_id, 9);
+    }
+
+    #[test]
+    fn the_profile_user_keeps_a_valid_server_tag() {
+        let view = project(serde_json::json!({
+            "user":{"id":"1","username":"a","primary_guild":{"identity_guild_id":"5","identity_enabled":true,"tag":"HI"}},
+            "user_profile":{}
+        }));
+        assert_eq!(view.user.guild_tag.unwrap().tag, "HI");
+    }
+}
+
+#[cfg(test)]
+mod activity_projection_tests {
+    use super::*;
+
+    #[test]
+    fn activity_images_resolve_per_source_and_spotify_exposes_its_track() {
+        let spotify = pc_account::Activity {
+            kind: Some(2),
+            name: Some("Spotify".into()),
+            details: Some("Song".into()),
+            sync_id: Some("4uLU6hMCjMI75M1A2tKUQC".into()),
+            assets: Some(pc_account::ActivityAssets {
+                large_image: Some("spotify:ab67616d0000b273abc".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let view = project_activity(&spotify).unwrap();
+        assert_eq!(
+            view.assets.unwrap().large_image.as_deref(),
+            Some("https://i.scdn.co/image/ab67616d0000b273abc")
+        );
+        assert_eq!(
+            view.spotify_track_id.as_deref(),
+            Some("4uLU6hMCjMI75M1A2tKUQC")
+        );
+
+        let game = pc_account::Activity {
+            kind: Some(0),
+            name: Some("Game".into()),
+            application_id: Some("77".into()),
+            sync_id: Some("abc".into()),
+            assets: Some(pc_account::ActivityAssets {
+                large_image: Some("123".into()),
+                small_image: Some("mp:external/x/https/a.png".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let view = project_activity(&game).unwrap();
+        let assets = view.assets.unwrap();
+        assert_eq!(
+            assets.large_image.as_deref(),
+            Some("https://cdn.discordapp.com/app-assets/77/123.png?size=128")
+        );
+        assert_eq!(
+            assets.small_image.as_deref(),
+            Some("https://media.discordapp.net/external/x/https/a.png")
+        );
+        assert_eq!(view.spotify_track_id, None);
+        assert_eq!(activity_image("big", Some("77")), "big");
     }
 }

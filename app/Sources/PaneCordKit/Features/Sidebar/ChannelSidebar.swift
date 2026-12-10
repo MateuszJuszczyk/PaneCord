@@ -31,31 +31,66 @@ struct SidebarView: View {
 
 struct ChannelList: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var guildID: Snowflake
+
+    /// Changes when a channel moves, so rows glide to their new slot instead of jumping.
+    private var layoutSignature: [Snowflake] {
+        model.channelList.favourites + model.sidebarSections(guild: guildID).flatMap { section in
+            [section.category?.id ?? 0] + section.channels.flatMap { [$0.id, $0.parentID ?? 0] }
+        }
+    }
 
     var body: some View {
         let metrics = DensityMetrics(model.appearance.density)
         VStack(spacing: 0) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 1) {
+                    let favourites = model.favouriteChannels(guild: guildID)
+                    let favouriteIDs = Set(favourites.map(\.id))
+                    if !favourites.isEmpty {
+                        SidebarHeading(title: LocalizedString.string("sidebar.favourites"))
+                        ForEach(favourites) { channel in
+                            ChannelRow(channel: channel, height: metrics.sidebarRow, reorderable: false)
+                        }
+                    }
                     ForEach(model.sidebarSections(guild: guildID), id: \.category?.id) { section in
                         if let category = section.category {
                             CategoryHeader(category: category, collapsed: model.collapsedCategories.contains(category.id))
                         }
                         let collapsed = section.category.map { model.collapsedCategories.contains($0.id) } ?? false
-                        ForEach(section.channels.filter { !collapsed || $0.id == model.selectedChannelID || $0.hasUnread }) { channel in
+                        ForEach(section.channels.filter { !favouriteIDs.contains($0.id) && (!collapsed || $0.id == model.selectedChannelID || $0.hasUnread) }) { channel in
                             ChannelRow(channel: channel, height: metrics.sidebarRow)
                             if let status = channel.voiceStatus {
                                 VoiceStatusLine(status: status)
                             }
                         }
+                        ChannelEndDropZone(guild: guildID, category: section.category?.id)
                     }
                 }
+                .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: layoutSignature)
+                // Another server is another list: switching must not animate the rows across.
+                .id(guildID)
                 .padding(.horizontal, 8)
                 .padding(.bottom, 8)
             }
             .scrollEdgeEffectStyle(.soft, for: .vertical)
         }
+    }
+}
+
+/// A sidebar section title that is not a category, so it cannot be collapsed.
+private struct SidebarHeading: View {
+    var title: String
+    var body: some View {
+        Text(title.uppercased())
+            .font(.subheadline.weight(.semibold))
+            .tracking(0.4)
+            .foregroundStyle(.secondary)
+            .padding(.leading, 4)
+            .padding(.top, 16)
+            .padding(.bottom, 4)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -86,6 +121,7 @@ private struct CategoryHeader: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .channelReorder(category, onChannel: .endOf(category: category.id), onCategory: .before(category.id))
         .contextMenu { CategoryMenuItems(model: model, category: category) }
         .accessibilityLabel(LocalizedString.string(collapsed ? "sidebar.category.collapsed" : "sidebar.category.expanded", category.name))
     }
@@ -147,6 +183,10 @@ private struct ChannelRow: View {
     @Environment(AppModel.self) private var model
     var channel: Channel
     var height: CGFloat
+    @State private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// False for the copy under Favourites, where dragging would move the real channel.
+    var reorderable = true
 
     var body: some View {
         let selected = model.selectedChannelID == channel.id
@@ -155,7 +195,7 @@ private struct ChannelRow: View {
         let emphasized = selected || unread
         Button {
             if channel.kind == .voice {
-                model.voice.join(guild: channel.guildID, channel: channel.id, name: channel.name,
+                model.voice.requestJoin(guild: channel.guildID, channel: channel.id, name: channel.name,
                                      startTime: channel.voiceStartTime)
                 return
             }
@@ -168,7 +208,8 @@ private struct ChannelRow: View {
                     .frame(width: 18)
                     .foregroundStyle(emphasized ? .primary : .secondary)
                 Text(channel.name)
-                    .font(.body.weight(emphasized ? .semibold : .regular))
+                    .font(Typography.shared.style.label(.body.weight(emphasized ? .semibold : .regular),
+                                                        size: 13, weight: emphasized ? .semibold : .regular))
                     .foregroundStyle(emphasized ? .primary : .secondary)
                     .lineLimit(1)
                 Spacer(minLength: 4)
@@ -182,7 +223,8 @@ private struct ChannelRow: View {
                                                                        VoiceCallDuration.clock(since: start, now: context.date)))
                     }
                 }
-                if channel.mentionCount > 0 { MentionBadge(count: channel.mentionCount) }
+                if !channel.liveStreams.isEmpty { LiveStreamBadge(streams: channel.liveStreams).transition(.opacity) }
+                if channel.mentionCount > 0 { MentionBadge(count: channel.mentionCount).transition(.paneBadge) }
             }
             .modifier(SidebarRowChrome(selected: selected, height: height))
             .overlay(alignment: .leading) {
@@ -193,15 +235,41 @@ private struct ChannelRow: View {
             .opacity(muted && !selected ? 0.5 : 1)
         }
         .buttonStyle(.plain)
+        .channelReorder(channel, onChannel: .before(channel.id), onCategory: .before(channel.id), enabled: reorderable)
         .contextMenu { ChannelMenuItems(model: model, channel: channel) }
         .accessibilityLabel(ChannelAnnouncement.text(for: channel))
+        .accessibilityHint(channel.kind == .voice ? LocalizedString.string("a11y.channel.joinVoice") : "")
         .accessibilityAddTraits(selected ? .isSelected : [])
+        .onHover { hovering = $0 }
+        .overlay(alignment: .trailing) {
+            // A voice row joins the call; its text chat opens from here without joining.
+            if channel.kind == .voice, hovering || selected {
+                Button { Task { await model.open(channel: channel.id) } } label: {
+                    Image(systemName: "bubble.left.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 22)
+                        .background(.regularMaterial, in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 6)
+                .help(LocalizedString.string("voice.chat.open"))
+                .accessibilityLabel(LocalizedString.string("voice.chat.open"))
+                .transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovering)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: channel.liveStreams.isEmpty)
+        .paneMotion(value: channel.mentionCount, duration: 0.15)
     }
 }
 
 struct DirectMessageList: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var requestsExpanded = false
+    @State private var composing = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -214,56 +282,75 @@ struct DirectMessageList: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(model.showingFriends ? .isSelected : [])
-                    ForEach(model.acceptedPrivateChannels) { dm in
-                        let selected = model.selectedChannelID == dm.id
-                        let call = model.dmCall(channel: dm.id)
-                        let muted = model.notificationChoice(guild: 0, channel: dm.id).isMuted()
-                        Button { Task { await model.select(channel: dm.id) } } label: {
-                            HStack(spacing: 8) {
-                                PrivateChannelAvatar(channel: dm, size: LayoutMetrics.sidebarAvatar, showsStatus: true)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    PrivateChannelName(channel: dm)
-                                        .font(.body.weight(dm.hasUnread || selected ? .semibold : .regular))
-                                        .lineLimit(1)
-                                    let subtitle = call.map(Self.callSubtitle)
-                                        ?? (dm.isGroup
-                                            ? LocalizedString.string("sidebar.dm.memberCount", dm.recipients.count + 1)
-                                            : dm.recipients.first?.activities.first ?? dm.recipients.first?.status.label ?? "")
-                                    if !subtitle.isEmpty {
-                                        Text(subtitle)
-                                            .font(.subheadline).foregroundStyle(.secondary)
-                                            .lineLimit(1)
-                                    }
-                                }
-                                Spacer(minLength: 4)
-                                if muted {
-                                    Image(systemName: "bell.slash.fill")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .accessibilityLabel(LocalizedString.string("menu.muted"))
-                                }
-                                if call != nil {
-                                    Image(systemName: "phone.fill")
-                                        .font(.subheadline)
-                                        .foregroundStyle(.green)
-                                        .accessibilityLabel(LocalizedString.string("sidebar.dm.callActive"))
-                                }
-                                if dm.mentionCount > 0 { MentionBadge(count: dm.mentionCount) }
-                            }
-                            .modifier(SidebarRowChrome(selected: selected, height: LayoutMetrics.sidebarRow))
-                            .opacity(muted && !selected ? 0.55 : 1)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                        .contextMenu { ConversationMenuItems(model: model, conversation: dm) }
+                    Button { composing = true } label: {
+                        Label(LocalizedString.string("sidebar.title.newMessage"), systemImage: "square.and.pencil")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .modifier(SidebarRowChrome(selected: false, height: LayoutMetrics.sidebarRow))
                     }
+                    .buttonStyle(.plain)
+                    let conversations = model.favouriteAndOtherConversations
+                    if !conversations.favourites.isEmpty {
+                        SidebarHeading(title: LocalizedString.string("sidebar.favourites"))
+                        ForEach(conversations.favourites) { row($0) }
+                        SidebarHeading(title: LocalizedString.string("sidebar.dm.heading"))
+                    }
+                    ForEach(conversations.others) { row($0) }
                     if !model.messageRequests.isEmpty {
                         MessageRequestSection(expanded: $requestsExpanded)
                     }
                 }
+                .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: model.channelList.favourites)
                 .padding(.horizontal, 8)
             }
         }
+        .sheet(isPresented: $composing) { NewGroupDMView() }
+    }
+
+    @ViewBuilder private func row(_ dm: PrivateChannel) -> some View {
+        let selected = model.selectedChannelID == dm.id
+        let call = model.dmCall(channel: dm.id)
+        let muted = model.notificationChoice(guild: 0, channel: dm.id).isMuted()
+        Button { Task { await model.select(channel: dm.id) } } label: {
+            HStack(spacing: 8) {
+                PrivateChannelAvatar(channel: dm, size: LayoutMetrics.sidebarAvatar, showsStatus: true)
+                VStack(alignment: .leading, spacing: 2) {
+                    PrivateChannelName(channel: dm)
+                        .font(Typography.shared.style.label(
+                            .body.weight(dm.hasUnread || selected ? .semibold : .regular),
+                            size: 13, weight: dm.hasUnread || selected ? .semibold : .regular))
+                        .lineLimit(1)
+                    let subtitle = call.map(Self.callSubtitle)
+                        ?? (dm.isGroup
+                            ? LocalizedString.string("sidebar.dm.memberCount", dm.recipients.count + 1)
+                            : dm.recipients.first?.activities.first ?? dm.recipients.first?.status.label ?? "")
+                    if !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.subheadline).foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 4)
+                if muted {
+                    Image(systemName: "bell.slash.fill")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel(LocalizedString.string("menu.muted"))
+                }
+                if call != nil {
+                    Image(systemName: "phone.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(.green)
+                        .accessibilityLabel(LocalizedString.string("sidebar.dm.callActive"))
+                }
+                if dm.mentionCount > 0 { MentionBadge(count: dm.mentionCount).transition(.paneBadge) }
+            }
+            .modifier(SidebarRowChrome(selected: selected, height: LayoutMetrics.sidebarRow))
+            .opacity(muted && !selected ? 0.55 : 1)
+        }
+        .buttonStyle(.plain)
+        .paneMotion(value: dm.mentionCount, duration: 0.15)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .contextMenu { ConversationMenuItems(model: model, conversation: dm) }
     }
 
     /// What the row says instead of a status line while a call is live. An unavailable call
@@ -277,9 +364,15 @@ struct DirectMessageList: View {
 
 struct PrivateChannelName: View {
     let channel: PrivateChannel
+    @Environment(AppModel.self) private var model: AppModel?
 
     var body: some View {
-        StyledName(text: channel.displayName, style: channel.isGroup ? nil : channel.recipients.first?.nameStyle)
+        StyledName(text: nickname ?? channel.displayName,
+                   style: channel.isGroup ? nil : channel.recipients.first?.shownNameStyle)
+    }
+
+    private var nickname: String? {
+        channel.isGroup ? nil : channel.recipients.first.flatMap { model?.friendNickname(for: $0.id) }
     }
 }
 
@@ -337,12 +430,13 @@ struct PrivateChannelAvatar: View {
 /// collapsed and only reads their previews once it is opened.
 private struct MessageRequestSection: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var expanded: Bool
 
     var body: some View {
         Group {
             Button {
-                withAnimation(.snappy(duration: 0.2)) { expanded.toggle() }
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { expanded.toggle() }
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "chevron.down")
@@ -354,6 +448,8 @@ private struct MessageRequestSection: View {
                         .tracking(0.4)
                     Spacer()
                     Text("\(model.messageRequests.count)")
+                        .contentTransition(.numericText())
+                        .paneMotion(value: model.messageRequests.count, duration: 0.15)
                         .font(.subheadline.weight(.semibold))
                 }
                 .foregroundStyle(.secondary)
@@ -385,6 +481,7 @@ private struct MessageRequestSection: View {
                         .modifier(SidebarRowChrome(selected: selected, height: LayoutMetrics.sidebarRow))
                     }
                     .buttonStyle(.plain)
+                    .transition(.opacity)
                     .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
@@ -401,6 +498,7 @@ private struct MessageRequestSection: View {
 struct UserPanel: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.accountSession) private var accountSession
     @State private var showingStatusEditor = false
     @State private var showingStatusMenu = false
     @State private var customStatus = ""
@@ -421,7 +519,7 @@ struct UserPanel: View {
                             .layoutPriority(1)
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 2) {
-                            StyledName(text: me.displayName, style: me.nameStyle)
+                            StyledName(text: me.displayName, style: me.shownNameStyle)
                                 .font(.headline)
                                 .lineLimit(1)
                             Text(me.activities.first ?? me.status.label).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
@@ -489,6 +587,10 @@ struct UserPanel: View {
                 showingStatusMenu = false
                 Task { await model.setPresence(me.status, customStatus: nil) }
             }
+            if let accountSession {
+                Divider()
+                AccountSwitcherSection(session: accountSession) { showingStatusMenu = false }
+            }
         }
         .buttonStyle(.borderless)
         .padding(12)
@@ -524,5 +626,6 @@ private struct PanelButton: View {
         .onHover { hovering = $0 }
         .help(help)
         .accessibilityLabel(help)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 }

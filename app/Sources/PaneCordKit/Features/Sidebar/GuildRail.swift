@@ -40,7 +40,7 @@ struct GuildRail: View {
                     }
                 }
 
-                RailItem(isSelected: false, hasUnread: false, mentions: 0, id: "add", help: "Add a Server") {
+                RailItem(isSelected: false, hasUnread: false, mentions: 0, id: "add", help: LocalizedString.string("a11y.rail.addServer")) {
                     model.presentJoinServer()
                 } icon: { _ in
                     Circle().fill(.primary.opacity(0.07))
@@ -74,6 +74,7 @@ struct GuildRail: View {
         .frame(width: LayoutMetrics.railWidth)
         .sheet(isPresented: $model.isJoinServerPresented) {
             JoinServerView(initialCode: model.pendingInviteCode)
+                .captchaSheet()
         }
         .sheet(isPresented: $model.isCreateServerPresented) {
             CreateServerView()
@@ -138,7 +139,7 @@ private struct RailItem<Icon: View>: View {
                 .frame(width: LayoutMetrics.railIcon, height: LayoutMetrics.railIcon)
                 .railTooltip(id: id, help)
                 .overlay(alignment: .bottomTrailing) {
-                    if mentions > 0 { MentionBadge(count: mentions).offset(x: 6, y: 4) }
+                    if mentions > 0 { MentionBadge(count: mentions).offset(x: 6, y: 4).transition(.paneBadge) }
                 }
                 .contentShape(Rectangle())
         }
@@ -152,9 +153,13 @@ private struct RailItem<Icon: View>: View {
                 .opacity(isSelected || hovering || hasUnread ? 1 : 0)
                 .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: hovering)
                 .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: isSelected)
+                .paneMotion(value: hasUnread, duration: 0.18)
         }
         .onHover { hovering = $0 }
-        .accessibilityLabel(help + (mentions > 0 ? ", \(mentions) mentions" : hasUnread ? ", unread" : ""))
+        .paneMotion(value: mentions, duration: 0.15)
+        .accessibilityLabel(help)
+        .accessibilityValue(mentions > 0 ? LocalizedString.string("a11y.rail.mentions", mentions)
+                            : hasUnread ? LocalizedString.string("sidebar.channel.unread") : "")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
@@ -184,6 +189,7 @@ private struct FolderView: View {
                         }
                     }
             }
+            .accessibilityHint(LocalizedString.string(expanded ? "a11y.rail.folderExpanded" : "a11y.rail.folderCollapsed"))
             .modifier(RailDraggable(item: .folder(folder.id), isOpenFolder: expanded))
             .contextMenu { folderMenu }
             if expanded {

@@ -21,6 +21,10 @@ pub struct Activity {
     pub timestamps: Option<ActivityTimestamps>,
     pub party: Option<ActivityParty>,
     pub buttons: Vec<ActivityButton>,
+    /// The application that published the activity, which owns its numbered image assets.
+    pub application_id: Option<String>,
+    /// The track a Listening to Spotify activity is playing.
+    pub sync_id: Option<String>,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ActivityEmoji {
@@ -70,6 +74,57 @@ pub struct User {
     /// The Nitro display name style this user has equipped, if any. Unofficial: read from
     /// `display_name_styles` on user and member objects, as the official client does.
     pub name_style: Option<NameStyle>,
+    /// 0 none, 1 Nitro Classic, 2 Nitro, 3 Nitro Basic. Only the account's own user object
+    /// carries it reliably; other users' objects usually omit it.
+    pub premium_type: Option<u64>,
+    /// The server tag this user wears, if any. Unofficial: read from `primary_guild` (or the
+    /// older `clan`) on user objects, as the official client does.
+    pub guild_tag: Option<GuildTag>,
+}
+/// A server tag: up to four characters, an optional badge and the server that issued them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GuildTag {
+    pub guild: u64,
+    pub tag: String,
+    /// The badge asset hash, when it is a plain hash that can be placed in a CDN path.
+    pub badge: Option<String>,
+}
+impl GuildTag {
+    /// The longest tag Discord allows.
+    pub const MAX_TAG_CHARS: usize = 4;
+    /// Builds a tag from wire parts. A disabled identity, a missing server, or a tag that is
+    /// empty, too long or holds control characters yields `None`; a malformed badge hash is
+    /// dropped and the tag kept.
+    pub fn from_parts(
+        guild: Option<u64>,
+        enabled: Option<bool>,
+        tag: Option<&str>,
+        badge: Option<&str>,
+    ) -> Option<Self> {
+        if enabled == Some(false) {
+            return None;
+        }
+        let guild = guild.filter(|guild| *guild != 0)?;
+        let tag = tag?.trim();
+        if tag.is_empty()
+            || tag.chars().count() > Self::MAX_TAG_CHARS
+            || tag.chars().any(char::is_control)
+        {
+            return None;
+        }
+        let badge = badge
+            .filter(|hash| {
+                !hash.is_empty()
+                    && hash.len() <= 128
+                    && hash.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            })
+            .map(str::to_owned);
+        Some(Self {
+            guild,
+            tag: tag.to_owned(),
+            badge,
+        })
+    }
 }
 /// One equipped avatar decoration. The asset is a preset hash, not a URL.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -313,6 +368,8 @@ pub struct Guild {
     pub splash: Option<String>,
     pub description: Option<String>,
     pub features: Option<Vec<String>>,
+    /// Server boost level, 0...3.
+    pub premium_tier: Option<u64>,
 }
 /// Known gateway channel data, not a permission-filtered or complete guild listing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -351,6 +408,8 @@ pub struct ThreadMember {
     pub user_id: Option<String>,
     pub join_timestamp: Option<String>,
     pub flags: Option<u64>,
+    /// Server nickname or user name, when the roster entry carried the member object.
+    pub display_name: Option<String>,
 }
 /// Who is in one thread. `member_count` is Discord's own total, which can exceed the
 /// members it listed, so the two are kept apart rather than derived from each other.
@@ -999,6 +1058,9 @@ pub struct AccountSnapshot {
     pub read_states: BTreeMap<String, ChannelReadState>,
     pub relationships: BTreeMap<String, Relationship>,
     pub current_user_id: Option<String>,
+    /// The signed-in account's Nitro tier (`premium_type`: 0 none, 1 Classic, 2 Nitro,
+    /// 3 Basic). `None` until READY or a `USER_UPDATE` for the account reports it.
+    pub premium_type: Option<u8>,
     pub users: BTreeMap<String, User>,
     pub guilds: BTreeMap<String, Guild>,
     pub members: BTreeMap<String, BTreeMap<String, Member>>,
@@ -1218,6 +1280,12 @@ fn string(v: &Value) -> Option<String> {
         .map(str::to_owned)
         .or_else(|| v.as_u64().map(|x| x.to_string()))
 }
+/// The account's Nitro tier from a user object. Absent or out of range reads as unknown.
+fn premium_type(v: &Value) -> Option<u8> {
+    v.get("premium_type")
+        .and_then(Value::as_u64)
+        .and_then(|tier| u8::try_from(tier).ok())
+}
 fn field(v: &Value, key: &str) -> Option<String> {
     v.get(key).and_then(string)
 }
@@ -1243,6 +1311,7 @@ fn guild_settings(guild: &mut Guild, v: &Value) {
         ("afk_timeout", &mut guild.afk_timeout),
         ("system_channel_flags", &mut guild.system_channel_flags),
         ("mfa_level", &mut guild.mfa_level),
+        ("premium_tier", &mut guild.premium_tier),
     ] {
         if let Some(value) = v.get(key).and_then(Value::as_u64) {
             *slot = Some(value);
@@ -1308,6 +1377,9 @@ fn user(s: &mut AccountSnapshot, v: &Value) {
     if let Some(x) = v.get("bot") {
         u.bot = x.as_bool();
     }
+    if let Some(x) = v.get("premium_type").and_then(Value::as_u64) {
+        u.premium_type = Some(x);
+    }
     optional(
         &mut u.avatar_decoration,
         v,
@@ -1315,11 +1387,26 @@ fn user(s: &mut AccountSnapshot, v: &Value) {
         avatar_decoration,
     );
     optional(&mut u.name_style, v, "display_name_styles", name_style);
+    // An object that is present is authoritative: a disabled or unusable tag clears the old one.
+    match v.get("primary_guild").or_else(|| v.get("clan")) {
+        Some(Value::Null) => u.guild_tag = None,
+        Some(tag) => u.guild_tag = guild_tag(tag),
+        None => {}
+    }
     match v.get("collectibles") {
         Some(Value::Null) => u.nameplate = None,
         Some(collectibles) => optional(&mut u.nameplate, collectibles, "nameplate", nameplate),
         None => {}
     }
+}
+/// Reads one `primary_guild` object. A disabled or unusable tag yields `None`.
+fn guild_tag(v: &Value) -> Option<GuildTag> {
+    GuildTag::from_parts(
+        field(v, "identity_guild_id").and_then(|id| id.parse().ok()),
+        v.get("identity_enabled").and_then(Value::as_bool),
+        v.get("tag").and_then(Value::as_str),
+        v.get("badge").and_then(Value::as_str),
+    )
 }
 /// Reads one `display_name_styles` object. A style without a usable colour yields `None`, so a
 /// partial payload never clears a style that is already known.
@@ -1401,6 +1488,8 @@ fn activity(v: &Value) -> Activity {
             .and_then(Value::as_array)
             .map(|a| a.iter().filter_map(activity_button).collect())
             .unwrap_or_default(),
+        application_id: field(v, "application_id"),
+        sync_id: field(v, "sync_id"),
     }
 }
 // A sub-object that is not an object leaves the field absent instead of failing the activity.
@@ -1620,6 +1709,17 @@ fn member_list_update(s: &mut AccountSnapshot, v: &Value) {
                             list.items.remove(&(a + i));
                         }
                     }
+                }
+                // Rows the session no longer subscribes to stop being updated.
+                Some("INVALIDATE") => {
+                    let range = op.get("range").and_then(Value::as_array);
+                    let (Some(a), Some(b)) = (
+                        range.and_then(|r| r.first()).and_then(index),
+                        range.and_then(|r| r.get(1)).and_then(index),
+                    ) else {
+                        continue;
+                    };
+                    list.items.retain(|i, _| *i < a || *i > b);
                 }
                 Some("INSERT") => {
                     let Some(i) = op.get("index").and_then(index) else {
@@ -1856,9 +1956,25 @@ fn thread_member_list_update(s: &mut AccountSnapshot, v: &Value) {
         };
         optional(&mut member.join_timestamp, entry, "join_timestamp", string);
         optional(&mut member.flags, entry, "flags", Value::as_u64);
+        member.display_name = roster_display_name(entry);
         roster.members.push(member);
     }
     s.thread_rosters.insert(id, roster);
+}
+
+fn roster_display_name(entry: &Value) -> Option<String> {
+    let member = entry.get("member")?;
+    let user = member.get("user");
+    [
+        member.get("nick"),
+        user.and_then(|u| u.get("global_name")),
+        user.and_then(|u| u.get("username")),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(Value::as_str)
+    .find(|name| !name.is_empty() && name.len() <= 128)
+    .map(str::to_owned)
 }
 
 /// A screen share started or ended. The stream key is the identity; a key longer than the
@@ -2448,6 +2564,7 @@ impl AccountState {
         if let Some(u) = v.get("user") {
             user(&mut s, u);
             s.current_user_id = field(u, "id");
+            s.premium_type = premium_type(u);
         }
         // Only bots carry a top-level application, and it names the bot's own app.
         if let Some(application) = v.get("application") {
@@ -2717,7 +2834,15 @@ impl AccountState {
             | "APPLICATION_COMMAND_PERMISSIONS_UPDATE" => {
                 application_id(&mut s, v, "application_id")
             }
-            "USER_UPDATE" => user(&mut s, v),
+            "USER_UPDATE" => {
+                if s.current_user_id.is_some()
+                    && field(v, "id") == s.current_user_id
+                    && let Some(tier) = premium_type(v)
+                {
+                    s.premium_type = Some(tier);
+                }
+                user(&mut s, v)
+            }
             // A note update names the user it is about and carries the new text; an
             // empty note means the note was cleared.
             "USER_NOTE_UPDATE" => {
@@ -3057,6 +3182,29 @@ impl AccountState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn premium_type_follows_ready_and_own_user_update() {
+        let s = AccountState::default();
+        s.apply_ready(json!({"user":{"id":"1","username":"me","premium_type":2}}))
+            .unwrap();
+        assert_eq!(s.snapshot().premium_type, Some(2));
+        // Another user's update never changes the account's tier.
+        s.apply_dispatch("USER_UPDATE", json!({"id":"2","premium_type":0}))
+            .unwrap();
+        assert_eq!(s.snapshot().premium_type, Some(2));
+        // An update without the field keeps the last known tier.
+        s.apply_dispatch("USER_UPDATE", json!({"id":"1","global_name":"Me"}))
+            .unwrap();
+        assert_eq!(s.snapshot().premium_type, Some(2));
+        s.apply_dispatch("USER_UPDATE", json!({"id":"1","premium_type":0}))
+            .unwrap();
+        assert_eq!(s.snapshot().premium_type, Some(0));
+        let fresh = AccountState::default();
+        fresh
+            .apply_ready(json!({"user":{"id":"1","username":"me"}}))
+            .unwrap();
+        assert_eq!(fresh.snapshot().premium_type, None);
+    }
     use serde_json::json;
     #[test]
     fn a_relationship_reports_whether_the_user_is_ignored() {
@@ -3604,6 +3752,44 @@ mod fidelity_tests {
         // The SKU is the animated artwork's key, so a nameplate without one is unusable.
         assert!(state.user("7").unwrap().nameplate.is_none());
         assert!(state.user("8").unwrap().nameplate.is_none());
+    }
+    #[test]
+    fn a_server_tag_is_read_from_primary_guild_and_cleared_by_an_explicit_update() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"user":{"id":"1"},"users":[
+                {"id":"2","username":"tagged","primary_guild":{"identity_guild_id":"9","identity_enabled":true,"tag":"SRN","badge":"abc_123"}},
+                {"id":"3","username":"off","primary_guild":{"identity_guild_id":"9","identity_enabled":false,"tag":"OFF"}},
+                {"id":"4","username":"long","primary_guild":{"identity_guild_id":"9","identity_enabled":true,"tag":"TOOLONG"}},
+                {"id":"5","username":"legacy","clan":{"identity_guild_id":"10","identity_enabled":true,"tag":"OLD","badge":"../bad"}},
+                {"id":"6","username":"nobody","primary_guild":null}
+            ]}))
+            .unwrap();
+        let tag = state.user("2").unwrap().guild_tag.clone().unwrap();
+        assert_eq!(
+            (tag.guild, tag.tag.as_str(), tag.badge.as_deref()),
+            (9, "SRN", Some("abc_123"))
+        );
+        for id in ["3", "4", "6"] {
+            assert!(state.user(id).unwrap().guild_tag.is_none(), "{id}");
+        }
+        let legacy = state.user("5").unwrap().guild_tag.clone().unwrap();
+        assert_eq!(
+            (legacy.guild, legacy.tag.as_str(), legacy.badge),
+            (10, "OLD", None)
+        );
+        // A presence update that does not mention the tag keeps it; an explicit null removes it.
+        state
+            .apply_dispatch(
+                "PRESENCE_UPDATE",
+                json!({"user":{"id":"2"},"status":"idle"}),
+            )
+            .unwrap();
+        assert!(state.user("2").unwrap().guild_tag.is_some());
+        state
+            .apply_dispatch("USER_UPDATE", json!({"id":"2","primary_guild":null}))
+            .unwrap();
+        assert!(state.user("2").unwrap().guild_tag.is_none());
     }
     #[test]
     fn a_partial_nameplate_payload_keeps_the_known_one() {
@@ -4979,6 +5165,43 @@ mod channel_projection_tests {
         assert_eq!(ids, ["parent"]);
     }
 
+    #[test]
+    fn a_thread_roster_entry_names_its_member() {
+        assert_eq!(
+            roster_display_name(
+                &json!({"member":{"nick":"Nick","user":{"global_name":"G","username":"u"}}})
+            ),
+            Some("Nick".into())
+        );
+        assert_eq!(
+            roster_display_name(
+                &json!({"member":{"nick":null,"user":{"global_name":null,"username":"u"}}})
+            ),
+            Some("u".into())
+        );
+        assert_eq!(roster_display_name(&json!({"user_id":"1"})), None);
+    }
+
+    #[test]
+    fn invalidated_member_rows_are_dropped() {
+        let s = AccountState::default();
+        s.apply_ready(
+            json!({"user":{"id":"me"},"guilds":[{"id":"g","channels":[{"id":"c","type":0}]}]}),
+        )
+        .unwrap();
+        s.select_member_list("g", "c");
+        s.apply_dispatch(
+            "GUILD_MEMBER_LIST_UPDATE",
+            json!({"guild_id":"g","id":"list","ops":[
+                {"op":"SYNC","range":[0,1],"items":[
+                    {"member":{"user":{"id":"u"}}},{"member":{"user":{"id":"v"}}}]},
+                {"op":"INVALIDATE","range":[1,199]}]}),
+        )
+        .unwrap();
+        let list = s.snapshot().selected_member_list.unwrap();
+        assert_eq!(list.items.len(), 1);
+        assert!(list.items.contains_key(&0));
+    }
     #[test]
     fn a_thread_member_list_update_records_the_whole_roster() {
         let s = AccountState::default();

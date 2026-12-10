@@ -23,6 +23,8 @@ struct UserProfileButton: View {
     var loadProfileEffect: ((Snowflake) async -> ProfileEffect?)? = nil
     /// Opens a DM and sends the text there. Nil hides the card's message field.
     var sendMessage: ((String) async -> Bool)? = nil
+    /// Frames, game boards and the server profile editor.
+    var extras: ProfileCardLoaders? = nil
     @State private var isPresented = false
 
     var body: some View {
@@ -42,7 +44,7 @@ struct UserProfileButton: View {
                             animatesDecoration: animatesDecoration,
                             loadProfile: loadProfile, note: note, saveNote: saveNote,
                             loadBadges: loadBadges, loadProfileEffect: loadProfileEffect,
-                            sendMessage: sendMessage)
+                            sendMessage: sendMessage, extras: extras)
         }
         .onChange(of: user.id) { _, _ in isPresented = false }
     }
@@ -71,7 +73,11 @@ struct UserProfileView: View {
     var loadProfileEffect: ((Snowflake) async -> ProfileEffect?)? = nil
     /// Opens a DM and sends the text there. Nil hides the message field.
     var sendMessage: ((String) async -> Bool)? = nil
+    var extras: ProfileCardLoaders? = nil
     @State private var badges: [UserBadge] = []
+    @State private var profileFrame: ProfileFrame?
+    @State private var loadAttempt = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var profileEffect: ProfileEffect?
     var initialProfile: UserProfile? = nil
     @State private var fetchedProfile: UserProfile?
@@ -116,8 +122,14 @@ struct UserProfileView: View {
                     .allowsHitTesting(false)
             }
         }
+        // Frames overflow the card, so the popover grows by that margin to keep them on screen.
+        .background { if let profileFrame { ProfileFrameDecoration(frame: profileFrame, front: false) } }
+        .overlay { if let profileFrame { ProfileFrameDecoration(frame: profileFrame, front: true) } }
+        .padding(.top, frameOverflow.top)
+        .padding(.bottom, frameOverflow.bottom)
+        .padding(.horizontal, frameOverflow.side)
         .environment(\.openURL, ExternalURLRouter.shared.action())
-        .task(id: user.id) { await load() }
+        .task(id: [user.id, UInt64(loadAttempt)]) { await load() }
         .task(id: user.id) {
             if let loadBadges {
                 let loaded = await loadBadges()
@@ -125,6 +137,11 @@ struct UserProfileView: View {
             }
         }
         .task(id: profile?.profileEffectSKU) { await loadEffect() }
+        .task(id: profile?.profileFrameSKU) { await loadFrame() }
+    }
+
+    private var frameOverflow: (top: CGFloat, bottom: CGFloat, side: CGFloat) {
+        profileFrame?.overflow(forWidth: 300) ?? (0, 0, 0)
     }
 
     /// Discord's profile popout: banner, overlapping avatar, name, a one-line summary of what
@@ -146,6 +163,7 @@ struct UserProfileView: View {
 
             VStack(alignment: .leading, spacing: 12) {
                 header
+                notice
                 if let profile, let pronouns = profile.pronouns, !pronouns.isEmpty {
                     Text(pronouns).font(.callout).foregroundStyle(.secondary)
                 }
@@ -155,12 +173,16 @@ struct UserProfileView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 } else if isLoading {
                     ProgressView().controlSize(.small)
-                } else if let loadError {
-                    Text(loadError).font(.caption).foregroundStyle(.secondary)
                 }
                 summary
                 roles
                 if showsDetails { details }
+                if let edit = extras?.editServerProfile, profile?.guildID != nil {
+                    Button(LocalizedString.string("profile.editServerProfile"), systemImage: "person.crop.rectangle") {
+                        dismiss(); edit()
+                    }
+                    .controlSize(.small)
+                }
                 messageField
             }
             .padding(.horizontal, 16)
@@ -168,6 +190,23 @@ struct UserProfileView: View {
             .padding(.bottom, 16)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        // Sections arriving with the profile fade in instead of popping.
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: profile?.user.id)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: loadError)
+    }
+
+    @ViewBuilder private var notice: some View {
+        if profile?.isPrivate == true {
+            ProfileNoticeStrip(symbol: "lock.fill", text: LocalizedString.string("profile.private"))
+                .transition(.opacity)
+        } else if loadError != nil {
+            ProfileNoticeStrip(symbol: "exclamationmark.triangle", text: LocalizedString.string("profile.partial"),
+                               retry: { loadAttempt += 1 })
+                .transition(.opacity)
+        } else if profile?.isPartial == true {
+            ProfileNoticeStrip(symbol: "info.circle", text: LocalizedString.string("profile.partial"))
+                .transition(.opacity)
+        }
     }
 
     @ViewBuilder private var banner: some View {
@@ -220,20 +259,29 @@ struct UserProfileView: View {
                 Text(user.username).font(.callout).foregroundStyle(.secondary)
                     .textSelection(.enabled)
                     .lineLimit(1)
+                if let tag = profile?.user.guildTag ?? user.guildTag { GuildTagChip(tag: tag) }
                 if user.isBot {
                     Text(LocalizedString.string("profile.botBadge")).font(.system(size: 9, weight: .bold))
                         .padding(.horizontal, 4).padding(.vertical, 1)
                         .background(RoundedRectangle(cornerRadius: 3).fill(.secondary.opacity(0.25)))
                 }
                 if !badges.isEmpty {
-                    HStack(spacing: 3) {
-                        ForEach(badges) { badge in BadgeChip(badge: badge) }
+                    Button { extras?.viewBadges?() } label: {
+                        HStack(spacing: 3) {
+                            ForEach(badges) { badge in BadgeChip(badge: badge) }
+                        }
+                        .padding(.horizontal, 4).padding(.vertical, 2)
+                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(.separator))
+                        .contentShape(Rectangle())
                     }
-                    .padding(.horizontal, 4).padding(.vertical, 2)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(.separator))
-                    .accessibilityElement(children: .combine)
+                    .buttonStyle(.plain)
+                    .disabled(extras?.viewBadges == nil)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityAddTraits(.isButton)
                     .accessibilityLabel(LocalizedString.string(
                         "profile.badgesLabel", badges.map(\.title).joined(separator: ", ")))
+                    .accessibilityHint(LocalizedString.string("profile.viewBadges"))
+                    .accessibilityAction { extras?.viewBadges?() }
                 }
             }
         }
@@ -259,6 +307,8 @@ struct UserProfileView: View {
         let friends = profile.map { $0.mutualFriendsCount ?? $0.mutualFriends.count } ?? 0
         let servers = profile?.mutualGuilds.count ?? 0
         let hasDetails = friends > 0 || servers > 0 || !(profile?.connectedAccounts.isEmpty ?? true) || saveNote != nil
+            || !(profile?.boards.isEmpty ?? true) || profile?.mutualsAvailable == false
+            || profile?.connectionsAvailable == false
         if hasDetails {
             Button {
                 withAnimation(.smooth(duration: 0.2)) { showsDetails.toggle() }
@@ -323,7 +373,13 @@ struct UserProfileView: View {
     @ViewBuilder private var details: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let profile {
+                if !profile.mutualsAvailable {
+                    Text(LocalizedString.string("profile.mutualsUnavailable")).font(.caption).foregroundStyle(.secondary)
+                }
                 ProfileMutualsView(profile: profile)
+                if !profile.connectionsAvailable {
+                    Text(LocalizedString.string("profile.connectionsUnavailable")).font(.caption).foregroundStyle(.secondary)
+                }
                 if !profile.connectedAccounts.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(LocalizedString.string("profile.connectionsSection")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
@@ -336,6 +392,9 @@ struct UserProfileView: View {
                             }
                         }
                     }
+                }
+                if !profile.boards.isEmpty, let extras {
+                    ProfileBoardsView(boards: profile.boards, load: extras.games)
                 }
             }
             if saveNote != nil { noteSection }
@@ -367,7 +426,7 @@ struct UserProfileView: View {
 
     /// The Nitro profile theme, when the user set one.
     private var theme: (primary: Color, accent: Color)? {
-        guard let colors = profile?.themeColors, colors.count >= 2 else { return nil }
+        guard let colors = profile.map(PluginHost.shared.displayProfile)?.themeColors, colors.count >= 2 else { return nil }
         return (Color(rgb: colors[0]), Color(rgb: colors[1]))
     }
 
@@ -461,20 +520,31 @@ struct UserProfileView: View {
     }
 
     private var displayName: String {
-        profile?.guildNick ?? member?.displayName ?? user.displayName
+        profile?.guildNick ?? member?.displayName ?? extras?.friendNickname ?? user.displayName
     }
 
     /// Fetches the effect artwork once the profile names a SKU. A profile without one
     /// clears any effect left over from a previous user.
     private func loadEffect() async {
         guard let loadProfileEffect else { return }
-        let sku = profile?.profileEffectSKU
+        let sku = CosmeticPreferences.shared.allows(.effects, for: user.id) ? profile?.profileEffectSKU : nil
         guard let sku else {
             profileEffect = nil
             return
         }
         let loaded = await loadProfileEffect(sku)
         if !Task.isCancelled { profileEffect = loaded }
+    }
+
+    private func loadFrame() async {
+        guard let extras, CosmeticPreferences.shared.allows(.effects, for: user.id),
+              let sku = profile?.profileFrameSKU else {
+            profileFrame = nil
+            return
+        }
+        let loaded = await extras.frame(sku)
+        guard !Task.isCancelled else { return }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { profileFrame = loaded }
     }
 
     private func load() async {
@@ -522,10 +592,18 @@ private struct BadgeChip: View {
 }
 
 /// One Rich Presence activity: image, name, details, state, timer, party and buttons.
-private struct RichActivityBlock: View {
+struct RichActivityBlock: View {
     var activity: RichActivity
 
     var body: some View {
+        if activity.isSpotify {
+            SpotifyActivityCard(activity: activity)
+        } else {
+            standard
+        }
+    }
+
+    private var standard: some View {
         HStack(alignment: .top, spacing: 10) {
             ActivityImage(activity: activity, size: 48)
             VStack(alignment: .leading, spacing: 2) {

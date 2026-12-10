@@ -246,7 +246,7 @@ struct AvatarView: View {
 
     /// The decoration to draw, or nil when the user has none or the rental ran out.
     private var decoration: AvatarDecoration? {
-        guard let decoration = user.avatarDecoration, decoration.isActive() else { return nil }
+        guard let decoration = user.shownDecoration, decoration.isActive() else { return nil }
         return decoration
     }
 
@@ -523,6 +523,8 @@ struct MentionBadge: View {
     var count: Int
     var body: some View {
         Text(count > 99 ? "99+" : "\(count)")
+            .contentTransition(.numericText())
+            .paneMotion(value: count, duration: 0.15)
             .font(.system(size: 10, weight: .bold, design: .rounded))
             .monospacedDigit()
             .foregroundStyle(.white)

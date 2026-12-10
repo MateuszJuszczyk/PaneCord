@@ -7,7 +7,7 @@ struct KeyboardShortcutsView: View {
     var body: some View {
         Form {
             Section(LocalizedString.string("settings.shortcuts.section")) {
-                ForEach(NavigationCommand.allCases.filter { $0 != .showShortcuts }) { command in
+                ForEach(NavigationCommand.allCases.filter { $0 != .showShortcuts && shortcuts[$0].isAssigned }) { command in
                     shortcut(command.title, shortcuts[command].display)
                 }
                 shortcut(LocalizedString.string("shortcuts.deleteSelected"), "⌫")

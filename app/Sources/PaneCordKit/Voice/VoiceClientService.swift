@@ -23,15 +23,40 @@ struct VoiceSessionState: Sendable, Equatable {
     var watchingScreen: UInt64?
     var screenWatchSerial: UInt64?
     var screenError: String?
+    /// Ping, server and encryption facts for the connection-info popover.
+    var connection = VoiceConnectionDetails()
 }
 
-/// One encoded video frame from a remote speaker. The bytes are the H.264 frame the core
-/// reassembled; nothing here decodes them.
+/// What the voice connection reports about itself. Every field is empty until it is known.
+struct VoiceConnectionDetails: Sendable, Equatable {
+    /// Round trip of the last voice gateway heartbeat, in milliseconds.
+    var pingMilliseconds: Int?
+    /// The voice server host.
+    var endpoint: String?
+    /// The transport encryption mode, e.g. `aead_aes256_gcm_rtpsize`.
+    var encryptionMode: String?
+    /// The DAVE protocol version; zero when the call is not end-to-end encrypted.
+    var daveProtocol = 0
+    /// The voice privacy code every participant of the DAVE group can compare.
+    var privacyCode: String?
+}
+
+/// The account facts that decide which Go Live presets Discord accepts.
+struct VoiceQualityEntitlement: Sendable, Equatable {
+    var premiumType = 0
+    var guildBoostTier = 0
+}
+
+/// One encoded video frame from a remote speaker. The bytes are the frame the core
+/// reassembled, in Annex-B form; nothing here decodes them.
 struct VoiceRemoteVideoFrame: Equatable, Sendable {
     var generation: UInt64
     var userId: Snowflake
     /// The RTP timestamp every packet of the frame carried.
     var timestamp: UInt32
+    /// The codec the stream carried the frame in. Defaults to H.264 for callers
+    /// that only ever feed H.264.
+    var codec: VideoCodec = .h264
     var data: Data
 }
 
@@ -60,6 +85,10 @@ protocol VoiceClientService: Sendable {
     /// Encoded video frames received since the last call, one per remote speaker. Empty when the
     /// call cannot deliver video.
     func receiveVideoFrames(generation: UInt64) async -> [VoiceRemoteVideoFrame]
+    /// Sets what the next Go Live stream announces to Discord.
+    func setScreenQuality(_ configuration: VideoEncoderConfiguration) async throws
+    /// The Nitro type and, for a server call, its boost level. A guild of zero is a private call.
+    func voiceQualityEntitlement(guild: UInt64) async -> VoiceQualityEntitlement
 }
 
 extension VoiceClientService {
@@ -79,10 +108,14 @@ extension VoiceClientService {
     func receiveScreenPCM(generation: UInt64, watchSerial: UInt64) async -> [Int16] { [] }
     /// Services without a video receiver deliver no frames.
     func receiveVideoFrames(generation: UInt64) async -> [VoiceRemoteVideoFrame] { [] }
+    func setScreenQuality(_ configuration: VideoEncoderConfiguration) async throws {}
+    func voiceQualityEntitlement(guild: UInt64) async -> VoiceQualityEntitlement { VoiceQualityEntitlement() }
 }
 
 extension CoreDiscordClient: VoiceClientService {
     func joinVoice(guild: UInt64, channel: UInt64) async throws {
+        // The core offers receive-only H.265 only when this Mac can hardware-decode HEVC.
+        client.setVoiceHevcReceive(enabled: VideoDecoder.hevcHardwareDecodeSupported)
         try client.joinVoice(guild: guild, channel: channel)
     }
     func leaveVoice() async { try? await client.leaveVoice() }
@@ -99,7 +132,23 @@ extension CoreDiscordClient: VoiceClientService {
                                  screenPublishAudioEpoch: state.screen.publishAudioEpoch,
                                  screenPublishClosing: state.screen.publishClosing,
                                  watchingScreen: state.screen.watching, screenWatchSerial: state.screen.watchSerial,
-                                 screenError: state.screen.error)
+                                 screenError: state.screen.error,
+                                 connection: VoiceConnectionDetails(
+                                     pingMilliseconds: state.connection.pingMs.map(Int.init),
+                                     endpoint: state.connection.endpoint,
+                                     encryptionMode: state.connection.encryptionMode,
+                                     daveProtocol: Int(state.connection.daveProtocol),
+                                     privacyCode: state.connection.privacyCode))
+    }
+    func setScreenQuality(_ configuration: VideoEncoderConfiguration) async throws {
+        try client.setVoiceScreenQuality(quality: VoiceScreenQuality(
+            width: UInt32(configuration.width), height: UInt32(configuration.height),
+            framerate: UInt32(configuration.frameRate), bitrate: UInt32(configuration.bitrate)))
+    }
+    func voiceQualityEntitlement(guild: UInt64) async -> VoiceQualityEntitlement {
+        let value = client.voiceQualityEntitlement(guild: guild == 0 ? nil : guild)
+        return VoiceQualityEntitlement(premiumType: Int(value.premiumType),
+                                       guildBoostTier: Int(value.guildPremiumTier))
     }
     func submitVoicePCM(generation: UInt64, samples: [Int16]) async throws {
         try client.submitVoicePcm(generation: generation, samples: samples)
@@ -131,7 +180,8 @@ extension CoreDiscordClient: VoiceClientService {
     func receiveScreenFrames(generation: UInt64) async -> [VoiceRemoteVideoFrame] {
         client.receiveVoiceScreenFrames(generation: generation).map {
             VoiceRemoteVideoFrame(generation: $0.generation, userId: $0.userId,
-                                  timestamp: $0.timestamp, data: $0.data)
+                                  timestamp: $0.timestamp, codec: VideoCodec(wireName: $0.codec),
+                                  data: $0.data)
         }
     }
     func receiveScreenPCM(generation: UInt64, watchSerial: UInt64) async -> [Int16] {
@@ -140,7 +190,8 @@ extension CoreDiscordClient: VoiceClientService {
     func receiveVideoFrames(generation: UInt64) async -> [VoiceRemoteVideoFrame] {
         client.receiveVoiceVideoFrames(generation: generation).map {
             VoiceRemoteVideoFrame(generation: $0.generation, userId: $0.userId,
-                                  timestamp: $0.timestamp, data: $0.data)
+                                  timestamp: $0.timestamp, codec: VideoCodec(wireName: $0.codec),
+                                  data: $0.data)
         }
     }
 }

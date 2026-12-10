@@ -80,10 +80,16 @@ extension CameraCapture: VideoFrameSource {}
     var captureSize: (width: Int, height: Int)? { get set }
     /// System audio from the same source as the video. Nil for previews and silent shares.
     var audioOutput: ScreenAudioOutput? { get set }
+    /// The highest frame rate the stream delivers. The screen path sets it to the preset's rate.
+    var captureFrameRate: Int { get set }
     func prepareForSharing() async -> Bool
 }
 extension ScreenFrameSource {
     func prepareForSharing() async -> Bool { !isRunning }
+    var captureFrameRate: Int {
+        get { 30 }
+        set {}
+    }
 }
 extension ScreenCapture: ScreenFrameSource {}
 
@@ -159,10 +165,11 @@ final class VideoSendPath {
     /// Starts capture and encoding for a transport the caller has confirmed is ready.
     func start(source: any VideoSendSource,
                generation: UInt64,
+               configuration override: VideoEncoderConfiguration? = nil,
                send: @escaping @Sendable (UInt64, Data) async throws -> UInt32,
                flag: @escaping @Sendable (Bool) async throws -> Void) async {
         guard !source.isRunning else { return }
-        let configuration = profile.configuration
+        let configuration = override ?? profile.configuration
         let gate = VideoFrameGate(frameRate: configuration.frameRate)
         let (frames, continuation) = AsyncStream<VideoEncodedFrame>.makeStream(bufferingPolicy: .bufferingNewest(4))
         let encoder = makeEncoder { continuation.yield($0) }
@@ -261,8 +268,8 @@ final class VideoSendPath {
 /// The decoder the receive path drives. `VideoDecoder` is the real one.
 protocol VideoFrameDecoding: AnyObject, Sendable {
     var isRunning: Bool { get }
-    /// Decodes one encoded frame. Returns nil when the frame cannot be decoded.
-    func decode(_ data: Data, at timestamp: CMTime) -> CVPixelBuffer?
+    /// Decodes one encoded frame in `codec`. Returns nil when the frame cannot be decoded.
+    func decode(_ data: Data, at timestamp: CMTime, codec: VideoCodec) -> CVPixelBuffer?
     func stop()
 }
 extension VideoDecoder: VideoFrameDecoding {}
@@ -275,6 +282,8 @@ extension VideoDecoder: VideoFrameDecoding {}
     /// The region the voice server named for this call, e.g. `croatia`. Nil while the
     /// handshake is still in flight and for an endpoint with no usable label.
     private(set) var region: String?
+    /// Ping, server and encryption facts, refreshed with every state poll.
+    private(set) var connection = VoiceConnectionDetails()
     /// When the call this client is in started. Taken from the channel's own start time when
     /// the channel was already in use, and from the join instant otherwise.
     private(set) var channelStartTime: Date?
@@ -328,6 +337,8 @@ extension VideoDecoder: VideoFrameDecoding {}
     @ObservationIgnored private var screenAudioTask: Task<Void, Never>?
     @ObservationIgnored private var screenAudioGate: ScreenAudioGate?
     @ObservationIgnored private var shareIncludesAudio = false
+    /// What the current share encodes at, chosen in the Go Live picker.
+    @ObservationIgnored private var shareConfiguration = VoiceController.screenConfiguration
     @ObservationIgnored private var screenDecoder: (any VideoFrameDecoding)?
     @ObservationIgnored private let cameraPreview = LocalCallPreview()
     @ObservationIgnored private let screenPreview = LocalCallPreview()
@@ -340,8 +351,10 @@ extension VideoDecoder: VideoFrameDecoding {}
     private var voiceGeneration: UInt64?
     @ObservationIgnored private var deviceHotPlug: (any VoiceDeviceObserving)?
     @ObservationIgnored private var inputMode: VoiceInputMode = .voiceActivity
-    @ObservationIgnored private var monitoredKey: String?
+    @ObservationIgnored private var monitoredShortcut: PushToTalkShortcut??
     @ObservationIgnored private var pushToTalkHeld = false
+    @ObservationIgnored private var pushToTalkReleaseDelay = 0.0
+    @ObservationIgnored private var pushToTalkRelease: Task<Void, Never>?
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var captureTask: Task<Void, Never>?
     @ObservationIgnored private var captureContinuation: AsyncStream<[Int16]>.Continuation?
@@ -416,10 +429,47 @@ extension VideoDecoder: VideoFrameDecoding {}
         if let userAudioObserver { NotificationCenter.default.removeObserver(userAudioObserver) }
     }
 
+    /// A join that waits for the user to confirm leaving the current call.
+    struct SwitchRequest: Identifiable {
+        let id = UUID()
+        let guild: UInt64
+        let channel: UInt64
+        let name: String
+        let startTime: Date?
+        let onConnected: (@MainActor () -> Void)?
+    }
+
+    /// Set while the user is asked whether to leave the current call for another one.
+    private(set) var pendingSwitch: SwitchRequest?
+
+    /// Joins from a user action. While another call is live, the switch is held in
+    /// `pendingSwitch` until the user confirms it.
+    func requestJoin(guild: UInt64, channel: UInt64, name: String, startTime: Date? = nil,
+                     onConnected: (@MainActor () -> Void)? = nil) {
+        guard self.channel != channel else { return }
+        guard isActive else {
+            join(guild: guild, channel: channel, name: name, startTime: startTime, onConnected: onConnected)
+            return
+        }
+        pendingSwitch = SwitchRequest(guild: guild, channel: channel, name: name,
+                                      startTime: startTime, onConnected: onConnected)
+    }
+
+    /// Leaves the current call, then joins the held one once the leave has gone out.
+    func confirmSwitch() {
+        guard let request = pendingSwitch else { return }
+        pendingSwitch = nil
+        join(guild: request.guild, channel: request.channel, name: request.name,
+             startTime: request.startTime, onConnected: request.onConnected)
+    }
+
+    func cancelSwitch() { pendingSwitch = nil }
+
     func join(guild: UInt64, channel: UInt64, name: String, startTime: Date? = nil,
               onConnected: (@MainActor () -> Void)? = nil) {
         guard let service, self.channel != channel else { return }
-        stop(sendLeave: false)
+        // Switching sends a leave first; the new join waits for it below.
+        stop(sendLeave: isActive)
         let id = UUID(); ticket = id
         self.channel = channel; channelName = name; phase = "permission"; error = nil
         // A channel that already has people carries its own start time; joining an empty one
@@ -454,6 +504,7 @@ extension VideoDecoder: VideoFrameDecoding {}
                         applyDeafened(state.deafened)
                     }
                     region = state.region
+                    if connection != state.connection { connection = state.connection }
                     canSendCamera = state.canSendCamera
                     if cameraPath.captureEnded { stopCamera() }
                     if let message = state.error { fail(message); return }
@@ -584,6 +635,7 @@ extension VideoDecoder: VideoFrameDecoding {}
         stopVideoReception()
         voiceGeneration = nil
         audio?.stop(); audio = nil; channel = nil; guild = nil; phase = "idle"; region = nil
+        connection = VoiceConnectionDetails()
         channelStartTime = nil
         refreshParticipants()
         if sendLeave, let service {
@@ -638,23 +690,37 @@ extension VideoDecoder: VideoFrameDecoding {}
         inputMode = settings.inputMode
         guard settings.inputMode == .pushToTalk else {
             keyMonitor.stop()
-            monitoredKey = nil
+            monitoredShortcut = nil
             pushToTalkHeld = false
+            pushToTalkRelease?.cancel(); pushToTalkRelease = nil
             audio.setCaptureGate(PushToTalkGate(mode: .voiceActivity))
             return
         }
-        if monitoredKey != settings.pushToTalkKey {
-            monitoredKey = settings.pushToTalkKey
+        pushToTalkReleaseDelay = settings.pushToTalkReleaseDelay
+        if monitoredShortcut != .some(settings.pushToTalkShortcut) {
+            monitoredShortcut = .some(settings.pushToTalkShortcut)
             pushToTalkHeld = false
-            let note = keyMonitor.start(key: settings.pushToTalkKey) { [weak self] held in
+            let note = keyMonitor.start(shortcut: settings.pushToTalkShortcut) { [weak self] held in
                 self?.setPushToTalkHeld(held)
             }
             if let note { error = note }
         }
         audio.setCaptureGate(PushToTalkGate(mode: .pushToTalk, held: pushToTalkHeld))
     }
-    /// Forwards a key state change to the engine. Ignored once the mode or the call has changed.
+    /// Forwards a key state change to the engine. A release closes the gate after the release
+    /// delay, so the end of a word is not cut. Ignored once the mode or the call has changed.
     private func setPushToTalkHeld(_ held: Bool) {
+        guard inputMode == .pushToTalk, audio != nil else { return }
+        pushToTalkRelease?.cancel(); pushToTalkRelease = nil
+        guard !held, pushToTalkReleaseDelay > 0 else { applyPushToTalk(held); return }
+        let delay = pushToTalkReleaseDelay
+        pushToTalkRelease = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled else { return }
+            self?.applyPushToTalk(false)
+        }
+    }
+    private func applyPushToTalk(_ held: Bool) {
         guard inputMode == .pushToTalk, let audio else { return }
         pushToTalkHeld = held
         audio.setCaptureGate(PushToTalkGate(mode: .pushToTalk, held: held))
@@ -662,7 +728,8 @@ extension VideoDecoder: VideoFrameDecoding {}
     /// Ends key monitoring and closes the gate so a held key cannot leak into the next call.
     private func stopInputMonitoring() {
         keyMonitor.stop()
-        monitoredKey = nil
+        monitoredShortcut = nil
+        pushToTalkRelease?.cancel(); pushToTalkRelease = nil
         pushToTalkHeld = false
         audio?.setCaptureGate(.closed)
         deviceHotPlug?.stop(); deviceHotPlug = nil
@@ -694,6 +761,14 @@ extension VideoDecoder: VideoFrameDecoding {}
 
     func stopCamera() { cameraPath.stop() }
 
+    /// The Go Live presets Discord accepts from this account in the current call.
+    func allowedScreenQualities() async -> [ScreenShareQuality] {
+        guard let service else { return [.standard] }
+        let entitlement = await service.voiceQualityEntitlement(guild: guild ?? 0)
+        return ScreenShareQualityPolicy.allowedPresets(premiumType: entitlement.premiumType,
+                                                       guildBoostTier: entitlement.guildBoostTier)
+    }
+
     /// Encodes camera frames when the active voice leg reports its camera transport ready.
     /// The sender announces the camera after the first frame is delivered.
     func setCameraEnabled(_ enabled: Bool, camera: (any VideoFrameSource)? = nil) async {
@@ -711,11 +786,13 @@ extension VideoDecoder: VideoFrameDecoding {}
     }
 
     /// Starts signalling first, then waits for the separate encrypted media leg before capture.
-    func setScreenEnabled(_ enabled: Bool, screen: (any ScreenFrameSource)? = nil, includeAudio: Bool = false) async {
+    func setScreenEnabled(_ enabled: Bool, screen: (any ScreenFrameSource)? = nil, includeAudio: Bool = false,
+                          configuration: VideoEncoderConfiguration = VoiceController.screenConfiguration) async {
         guard enabled else { stopScreenShare(); return }
         guard let screen, let service, let generation = voiceGeneration,
               canStartScreenShare, !isSharingScreen, !screenPreview.isActive, !screen.isRunning else { return }
         let request = UUID()
+        shareConfiguration = configuration
         lastScreenRead = screenReadSequence
         shareRequest = request
         pendingScreen = screen
@@ -737,6 +814,8 @@ extension VideoDecoder: VideoFrameDecoding {}
             }
             shareSignalled = true
             do {
+                // The stream announces its quality when its media connection opens.
+                try await service.setScreenQuality(configuration)
                 try await service.startScreenSession(generation: generation, watching: nil)
                 let screenRead = nextScreenRead()
                 let state = await service.voiceState()
@@ -797,8 +876,9 @@ extension VideoDecoder: VideoFrameDecoding {}
         guard shareSignalled, state.sharingScreen, state.canShareScreen,
               let source = pendingScreen, screenCaptureTask == nil, !screenPath.isRunning,
               let service, let generation = voiceGeneration else { return }
-        let configuration = Self.screenConfiguration
+        let configuration = shareConfiguration
         source.captureSize = (width: configuration.width, height: configuration.height)
+        source.captureFrameRate = configuration.frameRate
         let request = shareRequest
         screenCaptureTask = Task { [weak self] in
             guard let self, self.shareRequest == request, self.voiceGeneration == generation, self.isSharingScreen else { return }
@@ -806,6 +886,7 @@ extension VideoDecoder: VideoFrameDecoding {}
                 self.startScreenAudio(source, generation: generation, service: service, route: audioRoute)
             }
             await self.screenPath.start(source: source, generation: generation,
+                                        configuration: configuration,
                                         send: { generation, bytes in
                                             try await service.submitScreenFrame(generation: generation, frame: bytes)
                                         },
@@ -857,6 +938,7 @@ extension VideoDecoder: VideoFrameDecoding {}
         screenPath.stop(clearFlag: false)
         if !hadCapture { source?.stop() }
         source?.captureSize = nil
+        source?.captureFrameRate = 30
         if signalled, let service, let generation = voiceGeneration {
             let previous = screenOperation
             screenOperation = Task {
@@ -948,7 +1030,7 @@ extension VideoDecoder: VideoFrameDecoding {}
             let decoder = screenDecoder ?? makeDecoder()
             screenDecoder = decoder
             let time = CMTime(value: CMTimeValue(frame.timestamp), timescale: 90_000)
-            if let picture = decoder.decode(frame.data, at: time) {
+            if let picture = decoder.decode(frame.data, at: time, codec: frame.codec) {
                 screenTile = VideoTileFrame(user: user, buffer: picture)
             }
         }
@@ -989,7 +1071,7 @@ extension VideoDecoder: VideoFrameDecoding {}
             let decoder = videoDecoders[frame.userId] ?? makeDecoder()
             videoDecoders[frame.userId] = decoder
             let timestamp = CMTime(value: CMTimeValue(frame.timestamp), timescale: 90_000)
-            guard let buffer = decoder.decode(frame.data, at: timestamp) else {
+            guard let buffer = decoder.decode(frame.data, at: timestamp, codec: frame.codec) else {
                 videoDecodeFailures += 1
                 reportVideoFailure(LocalizedString.string("voice.video.decodeFailed"))
                 continue

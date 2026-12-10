@@ -39,6 +39,33 @@ pub(super) struct ScreenSessions {
     viewer: Option<Session>,
     next: u64,
     error: Option<&'static str>,
+    /// What the next published stream announces. `None` keeps the default screen profile.
+    pub(super) quality: Option<pc_voice::VideoQuality>,
+}
+
+/// The size, rate and bitrate a Go Live stream announces to Discord. The sender encodes at
+/// or below this bound.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct VoiceScreenQuality {
+    pub width: u32,
+    pub height: u32,
+    pub framerate: u32,
+    pub bitrate: u32,
+}
+
+impl VoiceScreenQuality {
+    /// Rejects sizes and rates no encoder or Discord accepts. Width and height stay within 4K.
+    pub(super) fn validated(self) -> Option<pc_voice::VideoQuality> {
+        let size_ok = (2..=3840).contains(&self.width) && (2..=2160).contains(&self.height);
+        let rate_ok = (1..=60).contains(&self.framerate);
+        let bitrate_ok = (100_000..=20_000_000).contains(&self.bitrate);
+        (size_ok && rate_ok && bitrate_ok).then_some(pc_voice::VideoQuality {
+            width: self.width,
+            height: self.height,
+            framerate: self.framerate,
+            bitrate: self.bitrate,
+        })
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -445,6 +472,8 @@ impl VoiceCoordinator {
             (_, Some(session)) if session.key == key => false,
             _ => return,
         };
+        let quality = state.screen.quality;
+        let hevc_receive = state.hevc_receive;
         let slot = state.screen.slot(publish);
         let Some(session) = slot.as_mut() else { return };
         if event == "STREAM_DELETE" {
@@ -478,6 +507,7 @@ impl VoiceCoordinator {
         };
         let (generation, serial) = (state.generation, session.serial);
         let coordinator = Arc::downgrade(self);
+        let quality = if publish { quality } else { None };
         session.task = Some(rt().spawn(async move {
             let runtime = VoiceRuntime::connect_screen(
                 ConnectionInfo {
@@ -488,8 +518,10 @@ impl VoiceCoordinator {
                     session: main_session,
                     endpoint,
                     token,
+                    hevc_receive,
                 },
                 publish,
+                quality,
             )
             .await;
             let mut status = {
@@ -1044,5 +1076,42 @@ mod tests {
         assert_eq!(snapshot.screen.watching, Some(4));
         assert!(!snapshot.screen.sharing);
         assert!(commands.try_recv().is_err());
+    }
+}
+
+#[cfg(test)]
+mod quality_tests {
+    use super::VoiceScreenQuality;
+
+    #[test]
+    fn screen_quality_accepts_presets_and_rejects_unusable_bounds() {
+        let preset = VoiceScreenQuality {
+            width: 3840,
+            height: 2160,
+            framerate: 60,
+            bitrate: 16_000_000,
+        };
+        let validated = preset.validated().expect("4K60 is a valid preset");
+        assert_eq!((validated.width, validated.framerate), (3840, 60));
+        for bad in [
+            VoiceScreenQuality {
+                width: 7680,
+                ..preset
+            },
+            VoiceScreenQuality {
+                height: 0,
+                ..preset
+            },
+            VoiceScreenQuality {
+                framerate: 120,
+                ..preset
+            },
+            VoiceScreenQuality {
+                bitrate: 50_000_000,
+                ..preset
+            },
+        ] {
+            assert!(bad.validated().is_none());
+        }
     }
 }

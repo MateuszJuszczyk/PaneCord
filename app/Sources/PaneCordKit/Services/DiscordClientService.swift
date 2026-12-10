@@ -2,7 +2,7 @@ import Foundation
 
 /// Discord operations used by the native UI. Signed-in sessions use
 /// `CoreDiscordClient`, which calls the Rust `PaneClient` through UniFFI.
-public protocol DiscordClientService: Sendable {
+public protocol DiscordClientService: NavigationAdminService, ProfileExtrasService {
     var loadsChannelsOnDemand: Bool { get }
     var supportsReadStates: Bool { get }
     /// The newest page kept on disk from an earlier fetch, without a network request.
@@ -10,12 +10,17 @@ public protocol DiscordClientService: Sendable {
     func cachedMessages(channel: Snowflake, limit: Int) async -> [Message]
     func readStates(ids: [Snowflake]) async throws -> [ChannelReadState]
     func acknowledge(channel: Snowflake, message: Snowflake) async throws
+    /// Moves the channel's read marker back to `cursor` (Discord's manual acknowledge), so the
+    /// message after it shows as unread. `mentionCount` is the pings past the cursor.
+    func markUnread(channel: Snowflake, cursor: Snowflake, mentionCount: Int) async throws
     /// Acknowledge several channels in one request, so "mark all as read" reaches Discord
     /// instead of only clearing the local badge. Returns how many channels were acknowledged.
     func acknowledgeBulk(_ states: [(channel: Snowflake, message: Snowflake)]) async throws -> Int
     func accountPresentation() async -> AccountPresentation?
     func relationships() async -> [RelationshipEntry]
     func relationshipAction(_ action: FriendAction, user: Snowflake) async throws
+    /// Sends a friend request to the account with this username.
+    func sendFriendRequest(username: String) async throws
     func acceptMessageRequest(channel: Snowflake) async throws
     func openDM(user: Snowflake) async throws -> PrivateChannel
     /// Set or clear the account's private note about one user. An empty note clears it.
@@ -83,6 +88,9 @@ public protocol DiscordClientService: Sendable {
     /// overwrites applied. `unknown` means the projection is incomplete, so it must not be
     /// read as granted.
     func channelPermission(channel: Snowflake, flag: PermissionFlag) async -> ChannelVisibilityState
+    /// The account's Nitro tier (`premium_type`: 0 none, 1 Classic, 2 Nitro, 3 Basic), or
+    /// nil before the gateway reports it.
+    func accountPremiumType() async -> Int?
     /// Channels where the current user may delete other members' messages.
     func manageableChannels(guild: Snowflake) async -> Set<Snowflake>
     func projectedChannels(guild: Snowflake) async -> ChannelNavigationListing?
@@ -131,6 +139,9 @@ public protocol DiscordClientService: Sendable {
     /// Delete several messages in one request. Discord accepts 2 to 100 distinct ids.
     func bulkDeleteMessages(channel: Snowflake, ids: [Snowflake]) async throws -> Int
     func setReaction(channel: Snowflake, message: Snowflake, reaction: Reaction, add: Bool) async throws
+    /// Adds or removes the account's super (burst) reaction, which Discord keeps apart from the
+    /// normal reaction with the same emoji. Nitro is required to add one.
+    func setBurstReaction(channel: Snowflake, message: Snowflake, reaction: Reaction, add: Bool) async throws
     /// The users behind one reaction, newest first. `after` pages past the last id of the
     /// previous page.
     func reactionUsers(channel: Snowflake, message: Snowflake, reaction: Reaction,
@@ -472,6 +483,7 @@ public extension DiscordClientService {
         try await sendMessage(channel: channel, draft: draft)
     }
     func setReaction(channel: Snowflake, message: Snowflake, reaction: Reaction, add: Bool) async throws { throw MessageSearchError.notImplemented }
+    func setBurstReaction(channel: Snowflake, message: Snowflake, reaction: Reaction, add: Bool) async throws { throw MessageSearchError.notImplemented }
     func reactionUsers(channel: Snowflake, message: Snowflake, reaction: Reaction,
                        after: Snowflake?, limit: Int) async throws -> [User] { throw MessageSearchError.notImplemented }
     func editMessage(channel: Snowflake, message: Snowflake, content: String) async throws -> Message { throw MessageSearchError.notImplemented }
@@ -525,6 +537,7 @@ public extension DiscordClientService {
     func readStates(ids: [Snowflake]) async throws -> [ChannelReadState] { [] }
     func acknowledge(channel: Snowflake, message: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func acknowledgeBulk(_ states: [(channel: Snowflake, message: Snowflake)]) async throws -> Int { 0 }
+    func markUnread(channel: Snowflake, cursor: Snowflake, mentionCount: Int) async throws { throw MessageSearchError.notImplemented }
     func activate(channel: Snowflake?) async {}
     func sendComponentInteraction(_ interaction: ComponentInteraction) async throws -> String { throw MessageSearchError.notImplemented }
     func submitModal(_ form: ModalForm, values: [ModalInputValue]) async throws -> String { throw MessageSearchError.notImplemented }
@@ -616,6 +629,7 @@ public extension DiscordClientService {
     func channelVisibilities(guild: Snowflake) async -> [Snowflake: ChannelVisibilityState] { [:] }
     /// A service that cannot answer reports `unknown`, never `allowed`.
     func channelPermission(channel: Snowflake, flag: PermissionFlag) async -> ChannelVisibilityState { .unknown }
+    func accountPremiumType() async -> Int? { nil }
     func manageableChannels(guild: Snowflake) async -> Set<Snowflake> { [] }
     func visibleChannels(_ channels: [Channel], policy: [Snowflake: ChannelVisibilityState]) -> [Channel] {
         channels.filter { policy[$0.id] != .denied }
@@ -679,6 +693,7 @@ public extension DiscordClientService {
     func notificationScopes() async -> [Snowflake: NotificationScope] { [:] }
     func guildPermissions() async -> [Snowflake: UInt64] { [:] }
     func relationshipAction(_ action: FriendAction, user: Snowflake) async throws { throw MessageSearchError.notImplemented }
+    func sendFriendRequest(username: String) async throws { throw MessageSearchError.notImplemented }
     func openDM(user: Snowflake) async throws -> PrivateChannel { throw MessageSearchError.notImplemented }
     func acceptMessageRequest(channel: Snowflake) async throws { throw MessageSearchError.notImplemented }
     /// Set or clear the account's private note about one user. An empty note clears it.

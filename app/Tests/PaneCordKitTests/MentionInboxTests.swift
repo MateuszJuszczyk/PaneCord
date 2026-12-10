@@ -130,11 +130,13 @@ struct MentionInboxPersistenceTests {
     @Test func entriesSurviveAReload() {
         let defaults = suiteDefaults()
         let first = MentionInboxStore(defaults: defaults)
+        first.activate(account: 1)
         first.record(mention(channel: 10, message: 5, name: "Ada"))
         first.record(mention(channel: 11, message: 6, name: "Grace"))
         first.markRead(channel: 10)
 
         let second = MentionInboxStore(defaults: defaults)
+        second.activate(account: 1)
         #expect(second.entries.map(\.message) == [6, 5])
         #expect(second.entries.map(\.authorName) == ["Grace", "Ada"])
         #expect(second.unreadCount == 1)
@@ -143,23 +145,109 @@ struct MentionInboxPersistenceTests {
     @Test func clearingRemovesTheStoredValue() {
         let defaults = suiteDefaults()
         let first = MentionInboxStore(defaults: defaults)
+        first.activate(account: 1)
         first.record(mention(message: 5))
         first.clear()
-        #expect(defaults.data(forKey: MentionInboxStore.key) == nil)
-        #expect(MentionInboxStore(defaults: defaults).entries.isEmpty)
+        #expect(defaults.data(forKey: MentionInboxStore.storageKey(1)) == nil)
+        let second = MentionInboxStore(defaults: defaults)
+        second.activate(account: 1)
+        #expect(second.entries.isEmpty)
     }
 
     @Test func corruptPayloadIsIgnored() {
         let defaults = suiteDefaults()
         defaults.set(Data("not json".utf8), forKey: MentionInboxStore.key)
-        #expect(MentionInboxStore(defaults: defaults).entries.isEmpty)
+        let inbox = MentionInboxStore(defaults: defaults)
+        inbox.activate(account: 1)
+        #expect(inbox.entries.isEmpty)
     }
 
     @Test func withoutDefaultsNothingIsStored() {
         let inbox = MentionInboxStore()
+        inbox.activate(account: 1)
         inbox.record(mention(message: 5))
         #expect(inbox.entries.count == 1)
         #expect(UserDefaults.standard.data(forKey: MentionInboxStore.key) == nil)
+    }
+
+    @Test func inboxIsKeptPerAccount() {
+        let defaults = suiteDefaults()
+        let inbox = MentionInboxStore(defaults: defaults)
+        inbox.activate(account: 1)
+        inbox.record(mention(channel: 10, message: 5, name: "Ada"))
+        inbox.activate(account: 2)
+        #expect(inbox.entries.isEmpty)
+        #expect(inbox.unreadCount == 0)
+        inbox.activate(account: 1)
+        #expect(inbox.entries.map(\.message) == [5])
+        #expect(inbox.unreadCount == 1)
+    }
+
+    @Test func legacyGlobalBlobMigratesToTheFirstAccountOnly() throws {
+        let defaults = suiteDefaults()
+        let entry = MentionInboxEntry(channel: 10, message: 5, guild: 1, authorID: 99,
+                                      authorName: "Ada", preview: "hey @you", isUnread: true)
+        defaults.set(try JSONEncoder().encode([entry]), forKey: MentionInboxStore.key)
+
+        let inbox = MentionInboxStore(defaults: defaults)
+        inbox.activate(account: 1)
+        #expect(inbox.entries.map(\.message) == [5])
+        #expect(defaults.data(forKey: MentionInboxStore.key) == nil, "the global blob is deleted after migration")
+        #expect(defaults.data(forKey: MentionInboxStore.storageKey(1)) != nil)
+        inbox.activate(account: 2)
+        #expect(inbox.entries.isEmpty, "the migrated entries belong to the first account only")
+        inbox.activate(account: 1)
+        #expect(inbox.entries.map(\.message) == [5])
+    }
+}
+
+@MainActor
+@Suite("Account-scoped drafts and inbox")
+struct AccountLocalStateTests {
+    @Test func draftsAndInboxDoNotLeakAcrossAccounts() async throws {
+        let defaults = suiteDefaults()
+        let model = AppModel(service: MockDiscordClient(), persistsAppearance: false,
+                             persistsDrafts: true, localStateDefaults: defaults)
+        await model.bootstrap()
+        let first = try #require(model.currentUser).id
+        model.setDraft("draft for the first account", for: 10)
+        model.inbox.record(mention(channel: 10, message: 5))
+
+        // The switch `currentUser`'s didSet performs for the next account.
+        model.activateAccountLocalState(first + 1000)
+        #expect(model.draft(for: 10).isEmpty)
+        #expect(model.inbox.entries.isEmpty)
+        model.setDraft("draft for the second account", for: 11)
+        model.inbox.record(mention(channel: 11, message: 6))
+
+        model.activateAccountLocalState(first)
+        #expect(model.draft(for: 10) == "draft for the first account")
+        #expect(model.draft(for: 11).isEmpty)
+        // Bootstrap backfills the mock account's own mentions too; ours is among them and
+        // the second account's entry is not.
+        #expect(model.inbox.entries.contains { $0.message == 5 })
+        #expect(!model.inbox.entries.contains { $0.message == 6 })
+    }
+
+    @Test func legacyDraftsAndInboxMigrateToTheFirstAccountOnly() async throws {
+        let defaults = suiteDefaults()
+        defaults.set(try JSONEncoder().encode(["10": "legacy draft"]), forKey: "PaneCordDraftsV1")
+        let entry = MentionInboxEntry(channel: 10, message: 5, guild: 1, authorID: 99,
+                                      authorName: "Ada", preview: "hey @you", isUnread: true)
+        defaults.set(try JSONEncoder().encode([entry]), forKey: MentionInboxStore.key)
+
+        let model = AppModel(service: MockDiscordClient(), persistsAppearance: false,
+                             persistsDrafts: true, localStateDefaults: defaults)
+        await model.bootstrap()
+        #expect(model.draft(for: 10) == "legacy draft")
+        #expect(model.inbox.entries.contains { $0.message == 5 })
+        #expect(defaults.data(forKey: "PaneCordDraftsV1") == nil)
+        #expect(defaults.data(forKey: MentionInboxStore.key) == nil)
+
+        let first = try #require(model.currentUser).id
+        model.activateAccountLocalState(first + 1000)
+        #expect(model.draft(for: 10).isEmpty)
+        #expect(model.inbox.entries.isEmpty)
     }
 }
 

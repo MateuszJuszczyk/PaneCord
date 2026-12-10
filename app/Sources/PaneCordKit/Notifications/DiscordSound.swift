@@ -1,3 +1,4 @@
+import PaneCordCore
 import AppKit
 
 /// The sounds of Discord's own client. They are Discord's, so none ships with PaneCord: each
@@ -66,7 +67,11 @@ enum DiscordSound: CaseIterable {
         let folder = caches.appending(path: "PaneCord/Sounds")
         let file = folder.appending(path: "\(asset).mp3")
         if !FileManager.default.fileExists(atPath: file.path) {
-            guard let (data, response) = try? await URLSession.shared.data(from: source),
+            let configuration = URLSessionConfiguration.ephemeral
+            NetworkProxy.current?.apply(to: configuration)
+            let session = URLSession(configuration: configuration)
+            defer { session.finishTasksAndInvalidate() }
+            guard let (data, response) = try? await session.data(from: source),
                   (response as? HTTPURLResponse)?.statusCode == 200, data.count < 1_000_000 else { return nil }
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try? data.write(to: file, options: .atomic)

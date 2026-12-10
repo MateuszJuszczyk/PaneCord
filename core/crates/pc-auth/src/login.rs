@@ -78,6 +78,38 @@ impl MfaChallenge {
     }
 }
 
+/// The hCaptcha challenge a refused answer carried. Only these four fields are read from it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaptchaChallenge {
+    pub sitekey: String,
+    pub rqdata: Option<String>,
+    pub rqtoken: Option<String>,
+    pub session_id: Option<String>,
+}
+
+/// A passcode the person solved for a [`CaptchaChallenge`], sent once with the retried submit.
+#[derive(Clone, PartialEq, Eq)]
+pub struct CaptchaAnswer {
+    pub key: String,
+    pub rqtoken: Option<String>,
+    pub session_id: Option<String>,
+}
+impl std::fmt::Debug for CaptchaAnswer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CaptchaAnswer").finish_non_exhaustive()
+    }
+}
+impl CaptchaAnswer {
+    fn is_valid(&self) -> bool {
+        let clean = |value: &str, max: usize| {
+            !value.is_empty() && value.len() <= max && !value.chars().any(char::is_control)
+        };
+        clean(&self.key, 8 * 1024)
+            && self.rqtoken.as_deref().is_none_or(|v| clean(v, 2048))
+            && self.session_id.as_deref().is_none_or(|v| clean(v, 2048))
+    }
+}
+
 /// What one password submit produced.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoginStep {
@@ -105,9 +137,9 @@ pub enum LoginError {
     /// Discord wants an account step first, such as a new password.
     #[error("account step required")]
     RequiredAction,
-    /// Discord asked for a verification this client cannot show.
+    /// Discord asked for a verification the person has to complete; the challenge says which.
     #[error("verification required")]
-    CaptchaRequired,
+    CaptchaRequired(CaptchaChallenge),
     #[error("sign-in restricted")]
     Restricted,
     #[error("request blocked")]
@@ -142,24 +174,50 @@ impl LoginClient {
         Self { http }
     }
 
-    async fn post(&self, path: &str, body: &Value) -> Result<Answer, LoginError> {
+    async fn post(
+        &self,
+        path: &str,
+        body: &Value,
+        captcha: Option<&CaptchaAnswer>,
+    ) -> Result<Answer, LoginError> {
+        let mut headers = vec![
+            HttpHeader {
+                name: "Content-Type".into(),
+                value: "application/json".into(),
+            },
+            HttpHeader {
+                name: "Referer".into(),
+                value: LOGIN_PAGE.into(),
+            },
+            HttpHeader {
+                name: "Origin".into(),
+                value: "https://discord.com".into(),
+            },
+        ];
+        if let Some(answer) = captcha {
+            if !answer.is_valid() {
+                return Err(LoginError::Protocol);
+            }
+            headers.push(HttpHeader {
+                name: "X-Captcha-Key".into(),
+                value: answer.key.clone(),
+            });
+            for (name, value) in [
+                ("X-Captcha-Rqtoken", &answer.rqtoken),
+                ("X-Captcha-Session-Id", &answer.session_id),
+            ] {
+                if let Some(value) = value {
+                    headers.push(HttpHeader {
+                        name: name.into(),
+                        value: value.clone(),
+                    });
+                }
+            }
+        }
         let request = HttpRequest {
             method: "POST".into(),
             url: format!("{API}{path}"),
-            headers: vec![
-                HttpHeader {
-                    name: "Content-Type".into(),
-                    value: "application/json".into(),
-                },
-                HttpHeader {
-                    name: "Referer".into(),
-                    value: LOGIN_PAGE.into(),
-                },
-                HttpHeader {
-                    name: "Origin".into(),
-                    value: "https://discord.com".into(),
-                },
-            ],
+            headers,
             body: Some(body.to_string().into_bytes()),
             timeout_ms: Some(TIMEOUT_MS),
         };
@@ -197,6 +255,16 @@ impl LoginClient {
     /// Submits the login form once. A correct password either returns the token or names the
     /// second step Discord wants.
     pub async fn login(&self, login: &str, password: &str) -> Result<LoginStep, LoginError> {
+        self.login_with_captcha(login, password, None).await
+    }
+
+    /// [`login`](Self::login), replayed with the passcode the person solved for a challenge.
+    pub async fn login_with_captcha(
+        &self,
+        login: &str,
+        password: &str,
+        captcha: Option<&CaptchaAnswer>,
+    ) -> Result<LoginStep, LoginError> {
         if login.is_empty()
             || login.len() > MAX_LOGIN
             || login.chars().any(char::is_control)
@@ -215,10 +283,11 @@ impl LoginClient {
                     "login_source": Value::Null,
                     "gift_code_sku_id": Value::Null,
                 }),
+                captcha,
             )
             .await?;
-        if captcha(&answer) {
-            return Err(LoginError::CaptchaRequired);
+        if let Some(challenge) = captcha_challenge(&answer) {
+            return Err(LoginError::CaptchaRequired(challenge));
         }
         granted(&answer)
     }
@@ -244,6 +313,7 @@ impl LoginClient {
                     "login_source": Value::Null,
                     "gift_code_sku_id": Value::Null,
                 }),
+                None,
             )
             .await?;
         match granted(&answer)? {
@@ -259,22 +329,38 @@ impl LoginClient {
             return Err(LoginError::UnsupportedMfa);
         }
         let answer = self
-            .post("/auth/mfa/sms/send", &json!({ "ticket": challenge.ticket }))
+            .post(
+                "/auth/mfa/sms/send",
+                &json!({ "ticket": challenge.ticket }),
+                None,
+            )
             .await?;
         rejected(&answer)
     }
 }
 
-/// Whether the answer asks for a verification this client cannot show. A rate limit is never
-/// answered with a challenge.
-fn captcha(answer: &Answer) -> bool {
+/// The challenge the answer asks the person to complete. A rate limit is never answered with
+/// one, and an answer without a sitekey cannot be shown, so it falls through to the plain label.
+fn captcha_challenge(answer: &Answer) -> Option<CaptchaChallenge> {
     if (200..300).contains(&answer.status) || answer.page || answer.status == 429 {
-        return false;
+        return None;
     }
-    let Ok(body) = serde_json::from_slice::<Value>(&answer.bytes) else {
-        return false;
+    let body = serde_json::from_slice::<Value>(&answer.bytes).ok()?;
+    let field = |name: &str, max: usize| {
+        body.get(name)
+            .and_then(Value::as_str)
+            .filter(|value| value.len() <= max && !value.chars().any(char::is_control))
+            .map(str::to_owned)
     };
-    body.get("captcha_key").is_some() || body.get("captcha_sitekey").is_some()
+    if body.get("captcha_key").is_none() && body.get("captcha_sitekey").is_none() {
+        return None;
+    }
+    Some(CaptchaChallenge {
+        sitekey: field("captcha_sitekey", 128)?,
+        rqdata: field("captcha_rqdata", 4096),
+        rqtoken: field("captcha_rqtoken", 2048),
+        session_id: field("captcha_session_id", 512),
+    })
 }
 
 /// Maps a refused answer to its fixed label; `Ok` for a 2xx. Only the fields that decide the
@@ -541,8 +627,56 @@ mod tests {
         )]);
         assert_eq!(
             client.login("a@example.com", "hunter2").await.unwrap_err(),
-            LoginError::CaptchaRequired
+            LoginError::CaptchaRequired(CaptchaChallenge {
+                sitekey: "fixture-sitekey".into(),
+                rqdata: None,
+                rqtoken: None,
+                session_id: None,
+            })
         );
+    }
+
+    #[tokio::test]
+    async fn a_solved_challenge_is_replayed_in_the_captcha_headers() {
+        let (client, fake) = fixture(vec![answer(200, json!({"token": "fixture-token"}))]);
+        let solved = CaptchaAnswer {
+            key: "P1_passcode".into(),
+            rqtoken: Some("rq".into()),
+            session_id: Some("session".into()),
+        };
+        client
+            .login_with_captcha("a@example.com", "hunter2", Some(&solved))
+            .await
+            .unwrap();
+        let request = fake.requests.lock().unwrap().remove(0);
+        let header = |name: &str| {
+            request
+                .headers
+                .iter()
+                .find(|h| h.name == name)
+                .map(|h| h.value.as_str())
+        };
+        assert_eq!(header("X-Captcha-Key"), Some("P1_passcode"));
+        assert_eq!(header("X-Captcha-Rqtoken"), Some("rq"));
+        assert_eq!(header("X-Captcha-Session-Id"), Some("session"));
+    }
+
+    #[tokio::test]
+    async fn a_malformed_passcode_never_leaves_the_machine() {
+        let (client, fake) = fixture(vec![]);
+        let bad = CaptchaAnswer {
+            key: "line\nbreak".into(),
+            rqtoken: None,
+            session_id: None,
+        };
+        assert_eq!(
+            client
+                .login_with_captcha("a@example.com", "hunter2", Some(&bad))
+                .await
+                .unwrap_err(),
+            LoginError::Protocol
+        );
+        assert!(fake.requests.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

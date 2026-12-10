@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Creates a group DM from known friends. Discord supports up to nine recipients.
+/// The New Message picker: choose one person for a DM or several for a group DM (up to nine).
 struct NewGroupDMView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -9,26 +9,14 @@ struct NewGroupDMView: View {
     @State private var creating = false
     @State private var error: String?
 
-    private var friends: [User] {
-        model.friends
-            .filter { $0.kind == 1 }
-            .compactMap(\.user)
-            .filter { !$0.isBot }
-            .sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
-    }
-
-    private var filtered: [User] {
-        let value = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !value.isEmpty else { return friends }
-        return friends.filter {
-            $0.displayName.localizedCaseInsensitiveContains(value) || $0.username.localizedCaseInsensitiveContains(value)
-        }
-    }
+    private var friends: [User] { model.newMessageCandidates }
+    private var filtered: [User] { AppModel.filterCandidates(friends, query: query) }
+    private var action: AppModel.NewMessageAction { .init(selected: selected.count) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(LocalizedString.string("sidebar.groupDm.title")).font(.headline)
+                Text(LocalizedString.string("sidebar.newMessage.title")).font(.headline)
                 Spacer()
                 Button(LocalizedString.string("common.cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
@@ -69,12 +57,12 @@ struct NewGroupDMView: View {
                 Text(error).font(.caption).foregroundStyle(.red)
             }
             HStack {
-                Text(selected.count < 2 ? "Select at least 2 friends" : "\(selected.count) selected")
-                    .font(.caption).foregroundStyle(.secondary)
+                Text(hint).font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Button(creating ? "Creating…" : "Create Group") { create() }
+                Button(creating ? LocalizedString.string("sidebar.newMessage.creating")
+                       : LocalizedString.string(action == .group ? "sidebar.newMessage.createGroup" : "sidebar.newMessage.message")) { create() }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(selected.count < 2 || selected.count > 9 || creating)
+                    .disabled(action == .none || action == .tooMany || creating)
             }
         }
         .padding(18)
@@ -82,17 +70,26 @@ struct NewGroupDMView: View {
         .task { await model.refreshFriends() }
     }
 
+    private var hint: String {
+        switch action {
+        case .none: LocalizedString.string("sidebar.newMessage.hintNone")
+        case .direct: LocalizedString.string("sidebar.newMessage.hintDirect")
+        case .group: LocalizedString.string("sidebar.newMessage.hintGroup", selected.count)
+        case .tooMany: LocalizedString.string("sidebar.newMessage.hintTooMany", AppModel.maximumGroupRecipients)
+        }
+    }
+
     private func create() {
-        guard selected.count >= 2, selected.count <= 9, !creating else { return }
+        guard action == .direct || action == .group, !creating else { return }
         creating = true
         error = nil
         Task {
-            let channel = await model.createGroupDM(recipients: Array(selected))
+            let done = await model.startConversation(with: Array(selected))
             creating = false
-            if channel != nil {
+            if done {
                 dismiss()
             } else {
-                self.error = "Could not create the group. Try again."
+                self.error = LocalizedString.string("sidebar.newMessage.failed")
             }
         }
     }

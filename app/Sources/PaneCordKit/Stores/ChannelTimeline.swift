@@ -41,6 +41,14 @@ public final class ChannelTimeline {
     public private(set) var isLoadingOlder = false
     public private(set) var isLoadingNewer = false
     public private(set) var isLoaded = false
+    /// True while the first page is still on its way and nothing is on screen yet, so the
+    /// view can show loading instead of a blank table (or, worse, an empty-channel intro
+    /// for a channel whose messages simply have not arrived). Cached rows already shown,
+    /// a failed load (the error banner speaks for it), and a context jump (its own banner
+    /// and spinner) are not initial loading.
+    public var showsInitialLoading: Bool {
+        !isLoaded && messages.isEmpty && lastError == nil && contextTarget == nil
+    }
     public private(set) var lastChange: TimelineChange = .reload
     /// Increments on every mutation, so views can cheaply detect changes.
     public private(set) var revision = 0
@@ -48,7 +56,7 @@ public final class ChannelTimeline {
 
     @ObservationIgnored private let service: any DiscordClientService
     @ObservationIgnored private let calendar: Calendar
-    @ObservationIgnored private var isLoadingInitial = false
+    public private(set) var isLoadingInitial = false
     @ObservationIgnored private var generation: UInt64 = 0
     @ObservationIgnored private var confirmedNonces: Set<String> = []
     @ObservationIgnored private var pendingUploads: [String: RetainedUpload] = [:]
@@ -538,15 +546,18 @@ public final class ChannelTimeline {
     private var pendingReactions: Set<String> = []
     public var hasPendingReactions: Bool { !pendingReactions.isEmpty }
     public func isReactionPending(message: Snowflake, reaction: Reaction) -> Bool {
-        pendingReactions.contains("\(message):\(reaction.key)")
+        pendingReactions.contains("\(message):\(reaction.key)") || pendingReactions.contains("\(message):\(reaction.key):burst")
     }
-    /// Wait for the gateway or refreshed history to supply authoritative counts.
+    /// Toggles the account's reaction, then waits for the gateway or refreshed history to
+    /// supply authoritative counts. With `burst` it toggles the super reaction instead, which
+    /// Discord tracks separately from the normal one with the same emoji.
     @discardableResult
-    public func toggleReaction(message id: Snowflake, reaction: Reaction) async -> Bool {
-        let key = "\(id):\(reaction.key)"
+    public func toggleReaction(message id: Snowflake, reaction: Reaction, burst: Bool = false) async -> Bool {
+        let key = "\(id):\(reaction.key)" + (burst ? ":burst" : "")
+        let mine: (Reaction?) -> Bool = { burst ? ($0?.meBurst ?? false) : ($0?.me ?? false) }
         guard !isRetired, pendingReactions.count < 100, !pendingReactions.contains(key),
               let message = messages.first(where: { $0.id == id && $0.delivery == .sent }) else { return false }
-        let add = !(message.reactions.first(where: { $0.key == reaction.key })?.me ?? false)
+        let add = !mine(message.reactions.first(where: { $0.key == reaction.key }))
         pendingReactions.insert(key)
         let ticket = generation
         let startingRevision = revision
@@ -554,7 +565,11 @@ public final class ChannelTimeline {
         defer { pendingReactions.remove(key); endSnapshot() }
         lastError = nil
         do {
-            try await service.setReaction(channel: channelID, message: id, reaction: reaction, add: add)
+            if burst {
+                try await service.setBurstReaction(channel: channelID, message: id, reaction: reaction, add: add)
+            } else {
+                try await service.setReaction(channel: channelID, message: id, reaction: reaction, add: add)
+            }
             // Only adding is a use; removing a reaction says nothing about preference.
             if add, let key = reaction.frecencyKey { emojiUsed?(key, true) }
             guard generation == ticket, !Task.isCancelled, !isRetired else { return true }
@@ -569,7 +584,7 @@ public final class ChannelTimeline {
             return true
         } catch {
             if revision != startingRevision, let current = messages.first(where: { $0.id == id }),
-               (current.reactions.first(where: { $0.key == reaction.key })?.me ?? false) == add { return true }
+               mine(current.reactions.first(where: { $0.key == reaction.key })) == add { return true }
             if generation == ticket && !isRetired && !Task.isCancelled { lastError = ServiceErrorMessage.text(error) }
             return false
         }

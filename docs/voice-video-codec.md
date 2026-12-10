@@ -73,6 +73,33 @@ start from.
 codec, because the receiver does not know which codec the call negotiated. The caller
 supplies it.
 
+## Receiving H.265 on a live call
+
+The live path offers H.265 receive-only. When the app reports hardware HEVC decode
+(Swift's `VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC)`, passed through
+`set_voice_hevc_receive` before joining), the voice connection advertises `H265` with
+payload type 103 and RTX 104 ahead of `H264` (101/102) in SelectProtocol, with
+`encode: false`. Without the report the offer is the H.264-only list it always was.
+Sending stays H.264 in every case.
+
+Received packets are routed by their advertised payload type, independently of the
+session's outgoing `video_codec`: songbird tags each packet with its codec (restoring
+RTX packets to the primary stream first) and `pc-voice`'s call assembly reassembles
+the access unit in that codec's RTP layout — H.264 STAP-A/FU-A, or H.265 aggregation
+(48), fragmentation (49) and single NAL units (types 0–47). A forward packet in the
+other codec retires the source's buffered unit. The reassembled Annex-B frame is the
+exact byte string the sender's DAVE encryptor saw, so H.265's unencrypted ranges
+(whole non-VCL units, VCL two-byte headers) decrypt through the same `dave.decrypt`
+call as H.264. Frames cross the FFI with their codec name and Swift decodes them with
+VideoToolbox (`CMVideoFormatDescriptionCreateFromHEVCParameterSets` from VPS+SPS+PPS);
+a codec switch on one participant retires that participant's decode session.
+
+AV1 was checked on the development Mac: `VTIsHardwareDecodeSupported` for AV1 is
+false there, so AV1 is not advertised or routed. Live H.265 reception against a real
+Discord call is unverified; the offline tests cover encrypted reassembly/DAVE
+round-trips (Rust) and a real encoded HEVC keyframe through format-description
+creation and decode (Swift).
+
 ## Not covered
 
 - No AV1 or VP9 inspection. H.264 and H.265 only.

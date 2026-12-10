@@ -88,6 +88,12 @@ protocol MediaDiskStore: Sendable {
     func read(_ key: String) -> Data?
     func write(_ key: String, _ data: Data)
     func purge()
+    /// Brings the store back under its size limit, after the limit changed.
+    func trim()
+}
+
+extension MediaDiskStore {
+    func trim() {}
 }
 
 /// Owns a private playback file independently of the evictable disk cache.
@@ -229,7 +235,7 @@ final class MediaPipeline: @unchecked Sendable {
         downloadSlots = MediaDownloadSlots(limit: downloadLimit)
         memory.totalCostLimit = 64 * 1024 * 1024
         memory.countLimit = 600
-        self.diskFactory = diskFactory ?? { DiskCache(directory: $0, limit: 256 << 20) }
+        self.diskFactory = diskFactory ?? { DiskCache(directory: $0, limit: { MediaCacheLimit.current().bytes }) }
         self.diskOperation = diskOperation
         self.downloader = downloader
         self.beforeCacheWrite = beforeCacheWrite
@@ -249,6 +255,31 @@ final class MediaPipeline: @unchecked Sendable {
         diskQueue.async { files.forEach { try? FileManager.default.removeItem(at: $0) } }
         // Only this instance's currently owned namespace; never scan cache roots.
         if let disk { diskQueue.async { disk.purge() } }
+    }
+
+    /// Empties the memory cache and everything under the disk cache, including folders an
+    /// earlier run left behind. The session keeps running and fills it again as needed.
+    func clearCache() async {
+        await withCheckedContinuation { continuation in
+            lock.withLock {
+                memory.removeAllObjects()
+                let root = diskRoot
+                diskQueue.async {
+                    if let root, let entries = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) {
+                        entries.forEach { try? FileManager.default.removeItem(at: $0) }
+                    }
+                    continuation.resume()
+                }
+            }
+        }
+    }
+
+    /// Applies a changed size limit now rather than at a later write.
+    func trimCache() {
+        lock.withLock {
+            guard let disk else { return }
+            diskQueue.async { disk.trim() }
+        }
     }
 
     /// Completion barrier for already submitted disk work, not a lifecycle invalidation.
@@ -297,6 +328,8 @@ final class MediaPipeline: @unchecked Sendable {
         if url.scheme == mockScheme { return mockSchemeEnabled }
         guard url.scheme?.lowercased() == "https", url.user == nil, url.password == nil, url.port == nil || url.port == 443,
               let host = url.host?.lowercased() else { return false }
+        // Spotify album art, which a Listening to Spotify activity names by hash.
+        if host == "i.scdn.co" { return url.path.hasPrefix("/image/") }
         return host == "cdn.discordapp.com" || host == "media.discordapp.net" || isExternalProxy(host)
     }
     private static func isExternalProxy(_ host: String) -> Bool {
@@ -658,10 +691,10 @@ private actor RefreshBatcher {
 /// Owned session directory under Media-v2; filesystem access is confined to diskQueue.
 private final class DiskCache: MediaDiskStore, @unchecked Sendable {
     private let directory: URL
-    private let limit: Int
+    private let limit: @Sendable () -> Int
     private var writes = 0
 
-    init(directory: URL, limit: Int) {
+    init(directory: URL, limit: @escaping @Sendable () -> Int) {
         self.directory = directory
         self.limit = limit
     }
@@ -697,7 +730,7 @@ private final class DiskCache: MediaDiskStore, @unchecked Sendable {
         if writes % 64 == 1 { trim() }
     }
 
-    private func trim() {
+    func trim() {
         let keys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey, .isSymbolicLinkKey]
         guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: keys) else { return }
         var entries = files.compactMap { url -> (URL, Int, Date)? in
@@ -705,6 +738,7 @@ private final class DiskCache: MediaDiskStore, @unchecked Sendable {
             return (url, values.fileSize ?? 0, values.contentModificationDate ?? .distantPast)
         }
         var total = entries.reduce(0) { $0 + $1.1 }
+        let limit = limit()
         guard total > limit else { return }
         entries.sort { $0.2 < $1.2 }
         for (url, size, _) in entries where total > limit * 3 / 4 {

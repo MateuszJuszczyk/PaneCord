@@ -46,6 +46,43 @@ extension ThemePalette {
     }
 }
 
+/// A custom theme's text colours, already checked for legibility in the current appearance.
+struct ThemeTextColors: Equatable {
+    var primary: UInt32?
+    var muted: UInt32?
+
+    init?(_ palette: ThemePalette?) {
+        guard let palette, palette.text != nil || palette.muted != nil else { return nil }
+        primary = palette.text
+        muted = palette.muted
+    }
+}
+
+extension ThemePalette {
+    /// Whether text of this colour stays readable on the surfaces the appearance allows.
+    static func readable(_ rgb: UInt32?, muted: Bool, for scheme: ColorScheme) -> Color? {
+        guard let rgb, let luminance = luminance(rgb) else { return nil }
+        let ok = scheme == .dark ? luminance >= (muted ? 0.16 : 0.45) : luminance <= (muted ? 0.30 : 0.18)
+        return ok ? Color(rgb: rgb) : nil
+    }
+}
+
+private struct ThemedText: ViewModifier {
+    var colors: ThemeTextColors?
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        let primary = ThemePalette.readable(colors?.primary, muted: false, for: scheme)
+        let muted = ThemePalette.readable(colors?.muted, muted: true, for: scheme)
+        // Hierarchical styles keep `.secondary` descendants on the theme's muted colour.
+        content.foregroundStyle(primary ?? Color.primary, muted ?? Color.secondary)
+    }
+}
+
+extension View {
+    func themedText(_ colors: ThemeTextColors?) -> some View { modifier(ThemedText(colors: colors)) }
+}
+
 extension AccentChoice {
     func tint(palette: ThemePalette?, scheme: ColorScheme) -> Color {
         switch self {

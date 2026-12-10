@@ -62,6 +62,36 @@ public struct SignInForm: Equatable, Sendable {
     }
 }
 
+/// What a failed sign-in lets the person do next, beyond reading the message.
+public enum SignInProblem: Equatable, Sendable {
+    /// Discord emailed a link that approves this location.
+    case newLocation
+    /// Discord wants a step only its own page can finish, such as a new password.
+    case actionRequired
+    /// The account only offers a security key or passkey.
+    case unsupportedSecondFactor
+
+    init?(_ failure: LoginFailure) {
+        switch failure {
+        case .NewLocation: self = .newLocation
+        case .PasswordReset, .RequiredAction: self = .actionRequired
+        case .UnsupportedMfa: self = .unsupportedSecondFactor
+        default: return nil
+        }
+    }
+
+    /// Whether the hosted web login is the way forward.
+    public var offersWebLogin: Bool { self != .newLocation }
+}
+
+/// A session token that came back from Discord's own login page. Only its shape is checked
+/// here; the session validates it by connecting.
+enum WebLoginToken {
+    static func isPlausible(_ value: String) -> Bool {
+        (16...2048).contains(value.utf8.count) && !value.contains(where: \.isWhitespace)
+    }
+}
+
 /// The label a sign-in failure shows. Every case is a fixed sentence: the core never forwards
 /// remote text, so nothing here can echo a credential or a server message.
 enum SignInFailureMessage {
@@ -101,11 +131,11 @@ enum SignInFailureMessage {
 
         let failures: [LoginFailure] = [
             .InvalidLogin, .NewLocation, .PasswordReset, .InvalidCode, .TicketExpired, .UnsupportedMfa,
-            .RequiredAction, .CaptchaRequired, .Restricted, .Blocked, .Network, .UnexpectedResponse, .Cancelled,
+            .RequiredAction, .CaptchaRequired(sitekey: "", rqdata: nil, rqtoken: nil, sessionId: nil), .Restricted, .Blocked, .Network, .UnexpectedResponse, .Cancelled,
         ]
         if let known = failures.lazy.map(text).first(where: { $0 == message }) { return known }
 
-        let sessionKeys = ["session.status.qrFailed", "session.load.gateway", "session.load.authInvalid", "session.load.generic"]
+        let sessionKeys = ["captcha.cancelled", "session.status.qrFailed", "session.load.gateway", "session.load.authInvalid", "session.load.generic"]
         if let known = sessionKeys.lazy.map({ LocalizedString.string($0) }).first(where: { $0 == message }) { return known }
 
         for key in ["signIn.failure.rateLimited", "session.load.rateLimited"] {

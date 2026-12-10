@@ -18,9 +18,17 @@ struct RowContext: Equatable {
     /// Whether the account enables Copy ID actions in the row and its author profile.
     var developerMode = false
     var scope: SidebarScope?
+    /// Imported fonts and theme metrics.
+    var type = TypographyStyle()
+    /// A custom theme's text colours; nil keeps the system label colours.
+    var textColors: ThemeTextColors?
+    /// Messages a JS plugin finished transforming since they were drawn. Like the
+    /// per-person tables below, this reloads only those rows — it is not part of
+    /// `sharesRows` or the layout key.
+    var pluginDisplayLandings: Set<Snowflake> = []
 
     /// Only these fields change row height.
-    var layoutKey: RowLayoutKey { RowLayoutKey(density: density, display: display) }
+    var layoutKey: RowLayoutKey { RowLayoutKey(density: density, display: display, type: type) }
 
     /// What every row draws. The per-person name and colour tables are compared separately
     /// (`peopleChanged`), so a member-list update reloads only the rows of people whose name
@@ -29,6 +37,7 @@ struct RowContext: Equatable {
     func sharesRows(with other: RowContext) -> Bool {
         density == other.density && accent == other.accent && meID == other.meID
             && display == other.display && developerMode == other.developerMode
+            && type == other.type && textColors == other.textColors
     }
 
     /// People whose display name or role colour differs between two contexts.
@@ -47,6 +56,11 @@ struct RowContext: Equatable {
         }
         return changed
     }
+
+    /// Messages whose plugin display transform landed since `old` was built.
+    func pluginLandingsChanged(from old: RowContext) -> Set<Snowflake> {
+        pluginDisplayLandings.subtracting(old.pluginDisplayLandings)
+    }
 }
 
 @MainActor @Observable
@@ -55,6 +69,10 @@ final class RowActions {
     let spoilers = SpoilerRevealState()
     var chooseReaction: ((Message) -> Void)?
     var react: ((Message, Reaction) -> Void)?
+    /// Adds or removes the account's super reaction. Nil hides the super-reaction entries.
+    var reactBurst: ((Message, Reaction) -> Void)?
+    /// Opens the reaction picker in super-reaction mode.
+    var chooseBurstReaction: ((Message) -> Void)?
     var reactionPending: (Message, Reaction) -> Bool = { _, _ in false }
     /// One page of the users behind a reaction, read from `after`. Nil hides the "Who
     /// reacted" entry on the pill.
@@ -70,6 +88,9 @@ final class RowActions {
     var pin: ((Message, Bool) -> Void)?
     /// Whether the current user may pin or unpin messages in this channel.
     var canPin: (Message) -> Bool = { _ in false }
+    /// Marks the message (and everything after it) unread. Nil hides the entry.
+    var markUnread: ((Message) -> Void)?
+    var canMarkUnread: (Message) -> Bool = { _ in false }
     var forward: ((Message) -> Void)?
     var canForward: (Message) -> Bool = { _ in true }
     var publish: ((Message) -> Void)?
@@ -78,6 +99,16 @@ final class RowActions {
     /// Whether the current user may delete another member's message here.
     var canModerate: (Message) -> Bool = { _ in false }
     var loadProfile: ((Snowflake) async -> UserProfile?)?
+    /// The thread a message started, for the card under it. Nil hides thread cards.
+    var threadCard: ((Message) -> ThreadCardInfo?)?
+    var openThread: ((Snowflake) -> Void)?
+    /// Resolves an invite code for its card. Nil hides invite cards.
+    var invitePreview: (@MainActor (String) async -> InvitePreview?)?
+    /// Joins the server an invite names. True when the account is in afterwards.
+    var joinInvite: (@MainActor (String) async -> Bool)?
+    var isGuildMember: (Snowflake) -> Bool = { _ in false }
+    /// Follows a Discord link (channel, message, invite...) inside the app.
+    var openLink: (@MainActor (DeepLink) -> Void)?
     /// The author's current presence. Rows keep the author they were drawn with, so the
     /// profile card reads status and activities here when it opens.
     var liveAuthor: ((Snowflake) -> User?)?
@@ -95,6 +126,10 @@ final class RowActions {
     var loadBadges: ((Snowflake) async -> [UserBadge])?
     /// One author's profile effect artwork. Nil hides the effect in the profile card.
     var loadProfileEffect: ((Snowflake) async -> ProfileEffect?)?
+    /// Frames, boards and server-profile editing for one author's card.
+    var profileExtras: ((Snowflake) -> ProfileCardLoaders)?
+    /// The model a server tag popout reads its server from; hosted rows have no environment.
+    var tagSource: AppModel?
     /// Posts one component interaction. Nil leaves the controls visible but inert.
     var componentInteraction: (@MainActor (ComponentInteraction) async -> Void)?
 }
@@ -263,7 +298,9 @@ struct MessageRowView: View {
         Group {
             switch item {
             case .day(let date): DaySeparator(date: date)
-            case .message(let message, let groupStart):
+            case .message(let stored, let groupStart):
+                // Plugin hook: enabled plugins may rewrite the message for drawing.
+                let message = PluginHost.shared.displayMessage(stored)
                 if message.systemText != nil {
                     SystemMessageRow(message: message, context: context, actions: actions)
                 } else {
@@ -282,7 +319,8 @@ struct MessageRowView: View {
                 }
             }
         }
-        .environment(\.openURL, ExternalURLRouter.shared.action())
+        .environment(\.openURL, ExternalURLRouter.shared.action(inApp: actions?.openLink))
+        .environment(\.openDiscordLink, actions?.openLink)
     }
 }
 
@@ -319,6 +357,7 @@ private struct MessageRow: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var mentionedUser: MentionProfileTarget?
     @State private var hovering = false
+    @State private var inlineEmoji: CustomEmoji?
 
     private var metrics: DensityMetrics { DensityMetrics(context.density) }
     private var nameColor: Color {
@@ -404,6 +443,10 @@ private struct MessageRow: View {
                 // The action bar floats above the whole list (rows clip their own content).
                 if message.delivery == .sent { actions?.hover?(message, inside) }
             }
+            .simultaneousGesture(TapGesture().modifiers(.option).onEnded {
+                // Option-click marks the message unread, like Discord's own client.
+                if actions?.canMarkUnread(message) == true { actions?.markUnread?(message) }
+            })
             .contextMenu {
                 if message.delivery == .sent {
                     if let account = context.meID, let favorite = FavoriteGIF(messageContent: message.content, embeds: message.embeds) {
@@ -421,6 +464,14 @@ private struct MessageRow: View {
                             NSPasteboard.general.setString(url.absoluteString, forType: .string)
                         }
                     }
+                    let emojiInMessage = MessageEmojiList.emoji(in: message)
+                    if !emojiInMessage.isEmpty {
+                        Menu(LocalizedString.string("chat.row.emojiDetails"), systemImage: "info.circle") {
+                            ForEach(emojiInMessage, id: \.id) { emoji in
+                                Button(":\(emoji.name):") { inlineEmoji = emoji }
+                            }
+                        }
+                    }
                     Menu(LocalizedString.string("chat.row.react")) {
                         ForEach(["👍", "❤️", "😂", "🎉", "😮"], id: \.self) { emoji in
                             Button(emoji) { actions?.react?(message, Reaction(emoji: emoji, count: 0, me: false)) }
@@ -430,6 +481,17 @@ private struct MessageRow: View {
                             Button(LocalizedString.string("chat.row.moreReactions")) { choose(message) }
                         }
                     }.disabled(actions?.react == nil)
+                    if let burst = actions?.reactBurst {
+                        Menu(LocalizedString.string("chat.row.superReact"), systemImage: "sparkles") {
+                            ForEach(["👍", "❤️", "😂", "🎉", "😮"], id: \.self) { emoji in
+                                Button(emoji) { burst(message, Reaction(emoji: emoji, count: 0, me: false)) }
+                            }
+                            if let choose = actions?.chooseBurstReaction {
+                                Divider()
+                                Button(LocalizedString.string("chat.row.moreReactions")) { choose(message) }
+                            }
+                        }
+                    }
                     Button(LocalizedString.string("chat.row.createThread"), systemImage: "number.square") { actions?.createThread?(message) }
                         .disabled(actions?.canCreateThread(message) != true)
                     Button(LocalizedString.string("chat.row.reply"), systemImage: "arrowshape.turn.up.left") { actions?.reply(message) }
@@ -440,6 +502,10 @@ private struct MessageRow: View {
                     }
                     .disabled(actions?.pin == nil || actions?.canPin(message) != true)
                     .help(actions?.pin == nil || actions?.canPin(message) != true ? LocalizedString.string("chat.common.notAvailableInThisView") : "")
+                    if actions?.markUnread != nil {
+                        Button(LocalizedString.string("chat.row.markUnread"), systemImage: "envelope.badge") { actions?.markUnread?(message) }
+                            .disabled(actions?.canMarkUnread(message) != true)
+                    }
                     Button(LocalizedString.string("chat.row.forward"), systemImage: "arrowshape.turn.up.right") { actions?.forward?(message) }
                         .disabled(actions == nil || actions?.canForward(message) != true)
                         .help(actions == nil ? LocalizedString.string("chat.common.notAvailableInThisView") : "")
@@ -472,10 +538,31 @@ private struct MessageRow: View {
                     }
                 }
             }
+            .popover(item: $inlineEmoji) { EmojiDetailsCard(emoji: $0, animates: context.display.animatesEmoji) }
             .accessibilityElement(children: .contain)
             .accessibilityLabel(announcement)
             .accessibilityAddTraits(.isButton)
             .accessibilityHint(LocalizedString.string("chat.row.openMenu"))
+            .accessibilityActions { accessibilityRowActions }
+        }
+    }
+
+    /// The everyday context-menu entries, offered directly to the VoiceOver actions rotor.
+    @ViewBuilder private var accessibilityRowActions: some View {
+        if message.delivery == .sent, let actions {
+            Button(LocalizedString.string("chat.row.reply")) { actions.reply(message) }
+            if let choose = actions.chooseReaction {
+                Button(LocalizedString.string("chat.row.moreReactions")) { choose(message) }
+            }
+            if message.author.id == context.meID, message.isEditable(by: context.meID) {
+                Button(LocalizedString.string("chat.row.edit")) { actions.edit(message) }
+            }
+            if !message.content.isEmpty {
+                Button(LocalizedString.string("menu.message.copyText")) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(message.content, forType: .string)
+                }
+            }
         }
     }
 
@@ -497,7 +584,8 @@ private struct MessageRow: View {
                                   loadBadges: actions?.loadBadges.map { load in { await load(message.author.id) } },
                                   loadProfileEffect: actions?.loadProfileEffect,
                                   sendMessage: message.author.id == context.meID ? nil
-                                    : actions?.messageUser.map { send in { await send(message.author.id, $0) } })
+                                    : actions?.messageUser.map { send in { await send(message.author.id, $0) } },
+                                  extras: actions?.profileExtras?(message.author.id))
                     .modifier(AuthorMenu(user: message.author, menu: actions?.userMenu))
             }
         } else {
@@ -519,8 +607,8 @@ private struct MessageRow: View {
     /// No nameplate here: Discord draws those in the member and conversation lists only.
     private var authorName: some View {
         StyledName(text: context.displayNames[message.author.id] ?? message.author.displayName,
-                   style: message.author.nameStyle, fallback: nameColor)
-            .font(.system(size: 14.5, weight: .semibold))
+                   style: message.author.shownNameStyle, fallback: nameColor)
+            .font(context.type.text(size: 14.5, weight: .semibold))
     }
 
     private var header: some View {
@@ -534,6 +622,7 @@ private struct MessageRow: View {
                     .padding(.horizontal, 4).padding(.vertical, 1)
                     .background(RoundedRectangle(cornerRadius: 4).fill(context.accent == .monochrome ? Color.primary.opacity(0.16) : context.accent.color))
             }
+            if let tag = message.author.guildTag { GuildTagChip(tag: tag, interactive: !isMeasuring, source: actions?.tagSource) }
             Text(timestampLabel)
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
@@ -665,6 +754,12 @@ private struct MessageBody: View {
                                     showsInlineMedia: context.display.showsInlineMedia,
                                     playsGIFs: context.display.playsGIFs)
                 }
+                if let info = actions?.threadCard?(message) {
+                    ThreadCard(info: info) { actions?.openThread?(info.id) }
+                }
+                if let actions, actions.invitePreview != nil, !message.hideContent {
+                    ForEach(InviteLinks.codes(in: message.content), id: \.self) { InviteCard(code: $0, actions: actions) }
+                }
                 if !message.stickers.isEmpty { StickersView(stickers: message.stickers, animatesEmoji: context.display.animatesEmoji) }
                 if !message.embeds.isEmpty && context.display.showsEmbeds {
                     EmbedsView(embeds: message.embeds, sourceContent: message.content, mentions: mentions, emoji: message.customEmoji, accent: accent)
@@ -678,7 +773,7 @@ private struct MessageBody: View {
             }
             if let poll = message.poll { PollMessageView(poll: poll, message: message, meID: context.meID, actions: actions) }
             if let forward = message.forward { ForwardedView(forward: forward, mentions: mentions, emoji: message.customEmoji, accent: accent, display: context.display) }
-            if !message.reactions.isEmpty { ReactionsRow(reactions: message.reactions, accent: accent.color, onToggle: actions?.react == nil ? nil : { actions?.react?(message, $0) }, isPending: { actions?.reactionPending(message, $0) == true }, users: actions?.reactionUsers == nil ? nil : { reaction, after in await actions?.reactionUsers?(message, reaction, after) ?? [] }, me: context.meID) }
+            if !message.reactions.isEmpty { ReactionsRow(reactions: message.reactions, accent: accent.color, onToggle: actions?.react == nil ? nil : { actions?.react?(message, $0) }, onToggleBurst: actions?.reactBurst == nil ? nil : { actions?.reactBurst?(message, $0) }, isPending: { actions?.reactionPending(message, $0) == true }, users: actions?.reactionUsers == nil ? nil : { reaction, after in await actions?.reactionUsers?(message, reaction, after) ?? [] }, me: context.meID) }
             if message.delivery == .failed, let nonce = message.nonce {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.circle.fill")
@@ -706,6 +801,23 @@ private struct MessageBody: View {
 }
 
 /// Emoji-only message: 48 pt custom emoji (animated ones play) and large Unicode emoji.
+/// One big custom emoji; clicking it opens its details.
+private struct JumboCustomEmoji: View {
+    var emoji: CustomEmoji
+    var animates: Bool
+    @State private var showing = false
+    var body: some View {
+        RemoteImage(request: emoji.url.map { MediaRequest(url: $0, maxPixel: 96, animated: emoji.animated && animates) }, fill: false, placeholder: .clear)
+            .frame(width: 48, height: 48)
+            .help(emoji.pluginNote.map { ":\(emoji.name): — \($0)" } ?? ":\(emoji.name):")
+            .accessibilityLabel(emoji.name)
+            .accessibilityAddTraits(.isButton)
+            .contentShape(Rectangle())
+            .onTapGesture { showing = true }
+            .popover(isPresented: $showing) { EmojiDetailsCard(emoji: emoji, animates: animates) }
+    }
+}
+
 private struct JumboEmoji: View {
     var items: [MessageContentRenderer.JumboItem]
     var animatesEmoji: Bool = true
@@ -714,10 +826,7 @@ private struct JumboEmoji: View {
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                 switch item {
                 case .custom(let emoji):
-                    RemoteImage(request: emoji.url.map { MediaRequest(url: $0, maxPixel: 96, animated: emoji.animated && animatesEmoji) }, fill: false, placeholder: .clear)
-                        .frame(width: 48, height: 48)
-                        .help(":\(emoji.name):")
-                        .accessibilityLabel(emoji.name)
+                    JumboCustomEmoji(emoji: emoji, animates: animatesEmoji)
                 case .unicode(let text):
                     Text(text).font(.system(size: 40)).frame(height: 48)
                 }

@@ -9,6 +9,8 @@ struct ForumView: View {
     @State private var content = ""
     @State private var tags: Set<UInt64> = []
     @State private var retagging: Channel?
+    @State private var renaming: Channel?
+    @State private var deleting: Channel?
     @State private var managingTags = false
     /// Read once per channel, because the answer needs the core and a view body cannot await.
     @State private var canManageTags = false
@@ -30,10 +32,9 @@ struct ForumView: View {
                     headerActions
                 }
             }
-            if let details = forum.details, !details.tags.isEmpty { tagFilter(details.tags) }
-            if composing { composer }
-            if let error = forum.error ?? forum.list.error { Text(error).foregroundStyle(.secondary).textSelection(.enabled) }
-            if forum.loading && posts.isEmpty { ProgressView(LocalizedString.string("forum.loading")) }
+            if let details = forum.details, !details.tags.isEmpty { tagFilter(details.tags).transition(.paneBanner) }
+            if composing { composer.transition(.opacity.combined(with: .move(edge: .top))).paneMotion(value: forum.created?.id, duration: 0.18) }
+            if let error = forum.error ?? forum.list.error { Text(error).foregroundStyle(.secondary).textSelection(.enabled).transition(.opacity) }
             let display = MessageDisplayPreferences(app.userSettings)
             List(posts) { post in
                 Button {
@@ -44,8 +45,9 @@ struct ForumView: View {
                                   starter: forum.list.starterMessages[post.id], display: display)
                 }.buttonStyle(.plain).accessibilityHint("Open forum discussion")
                     .contextMenu {
-                        Button(LocalizedString.string("forum.tags.open")) { retagging = post }
-                            .disabled(forum.details == nil || forum.creating)
+                        ForumPostMenuItems(forum: forum, post: post, isPinned: forum.list.pinnedThreadIDs.contains(post.id),
+                                           onRetag: { retagging = post }, onRename: { renaming = post },
+                                           onDelete: { deleting = post })
                     }
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
@@ -54,12 +56,18 @@ struct ForumView: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .overlay {
-                if !forum.loading && !forum.list.loading && posts.isEmpty && forum.error == nil && forum.list.error == nil {
+                // Loading lives in the overlay over the (still empty) list, so the list
+                // keeps its full height instead of jumping down and back up around it.
+                if forum.loading && posts.isEmpty {
+                    ProgressView(LocalizedString.string("forum.loading")).transition(.opacity)
+                } else if !forum.list.loading && posts.isEmpty && forum.error == nil && forum.list.error == nil {
                     if forum.isFiltering {
                         ContentUnavailableView(LocalizedString.string("forum.empty.noMatchTitle"), systemImage: "tag.slash",
                                                description: Text(LocalizedString.string(canLoadMore ? "forum.empty.noMatchLoadedBody" : "forum.empty.noMatchBody")))
+                            .transition(.opacity)
                     } else {
                         ContentUnavailableView(LocalizedString.string("forum.empty.noPostsTitle"), systemImage: "text.bubble", description: Text(LocalizedString.string("forum.empty.noPostsBody")))
+                            .transition(.opacity)
                     }
                 }
             }
@@ -67,11 +75,13 @@ struct ForumView: View {
                 HStack {
                     Button(LocalizedString.string("common.loadMore")) { Task { await forum.loadMore(in: kind) } }
                         .disabled(forum.loading || forum.list.loading || forum.creating)
-                    if forum.list.loading { ProgressView().controlSize(.small) }
+                    if forum.list.loading { ProgressView().controlSize(.small).transition(.opacity) }
                 }
+                .transition(.opacity)
             }
-            if let notice = forum.list.paginationNotice { Text(notice).font(.caption).foregroundStyle(.secondary) }
+            if let notice = forum.list.paginationNotice { Text(notice).font(.caption).foregroundStyle(.secondary).transition(.opacity) }
         }
+        .paneMotion(value: "\(composing)|\(forum.error ?? "")|\(forum.list.error ?? "")|\(forum.list.paginationNotice ?? "")|\(canLoadMore)|\(forum.loading && posts.isEmpty)|\(forum.details?.tags.isEmpty == false)|\(attachments.attachments.count)|\(forum.isFiltering)", duration: 0.2)
         .padding(20).surface(.content)
         .task(id: kind) {
             app.attachForum(forum)
@@ -84,6 +94,16 @@ struct ForumView: View {
                 await forum.setTags(post, tags: tags)
             }
         }
+        .sheet(item: $renaming) { post in
+            ForumRenameSheet(post: post) { await forum.moderate(post, .rename($0), app: app) }
+        }
+        .confirmationDialog(LocalizedString.string("forum.post.deleteConfirm"), isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                            titleVisibility: .visible) {
+            if let post = deleting {
+                Button(LocalizedString.string("forum.post.delete"), role: .destructive) { Task { await forum.moderate(post, .delete, app: app) } }
+            }
+            Button(LocalizedString.string("common.cancel"), role: .cancel) {}
+        } message: { Text(LocalizedString.string("forum.post.deleteDetail")) }
         .sheet(isPresented: $managingTags) {
             ForumTagManagementSheet(tags: forum.details?.tags ?? []) { drafts in
                 await forum.replaceTags(drafts)
@@ -133,6 +153,7 @@ struct ForumView: View {
                             .overlay(Capsule().strokeBorder(on ? AnyShapeStyle(.tint) : AnyShapeStyle(.clear), lineWidth: 1))
                     }
                     .buttonStyle(.plain)
+                    .paneMotion(value: on, duration: 0.15)
                     .accessibilityLabel(tag.name)
                     .accessibilityValue(on ? "Selected" : "Not selected")
                     .accessibilityHint("Filters the post list by this tag")
@@ -154,6 +175,7 @@ struct ForumView: View {
                 Button(LocalizedString.string("forum.openPost")) { Task { await app.openThread(post, parent: forum.parent.id, guild: forum.parent.guildID) } }
                 Button(LocalizedString.string("common.done")) { composing = false; title = ""; content = ""; tags = [] }
             }
+            .transition(.opacity)
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 TextField(LocalizedString.string("forum.postTitle"), text: $title).textFieldStyle(.roundedBorder)
@@ -193,10 +215,10 @@ struct ForumView: View {
                                     .accessibilityLabel(LocalizedString.string("forum.removeAttachment", file.filename))
                                 }
                             }
-                        }
+                        }.transition(.opacity)
                     }
                     if let failure = attachments.failure {
-                        Text(Self.failureText(failure)).font(.caption).foregroundStyle(.secondary)
+                        Text(Self.failureText(failure)).font(.caption).foregroundStyle(.secondary).transition(.opacity)
                     }
                     HStack {
                         Button(LocalizedString.string("common.cancel")) { composing = false; attachments.clear() }
@@ -297,6 +319,8 @@ private struct ForumPostCard: View {
             WrapLayout(spacing: 8) {
                 if let reaction {
                     Text("\(reaction.custom.map { ":\($0.name):" } ?? reaction.emoji) \(reaction.count.formatted())")
+                        .contentTransition(.numericText())
+                        .paneMotion(value: reaction.count, duration: 0.15)
                         .monospacedDigit()
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)

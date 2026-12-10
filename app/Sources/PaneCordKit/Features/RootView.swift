@@ -20,9 +20,16 @@ public struct RootView: View {
     @State private var showingThreads = false
     @AppStorage("memberPanelWidth") private var savedPanelWidth: Double = 230
     private let connectionStatus: String?
+    private let onReconnect: (() -> Void)?
 
-    public init(connectionStatus: String? = nil) {
+    public init(connectionStatus: String? = nil, onReconnect: (() -> Void)? = nil) {
         self.connectionStatus = connectionStatus
+        self.onReconnect = onReconnect
+    }
+
+    /// Follows a Discord link in-app: used by every link in messages, embeds and profiles.
+    private var followLink: @MainActor (DeepLink) -> Void {
+        { [model] link in Task { await model.open(link: link) } }
     }
 
     public var body: some View {
@@ -39,7 +46,11 @@ public struct RootView: View {
                 reduceMotion: reduceMotion
             ) {
                 VStack(spacing: 0) {
+                    UpdateBanner()
                     connectionBanners
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: connectionStatus)
+                        .paneMotion(value: model.loadError, duration: 0.2)
+                        .paneMotion(value: model.deepLinkError, duration: 0.2)
                     ChatView()
                 }
             }
@@ -49,7 +60,7 @@ public struct RootView: View {
                         ConversationCallButton(channel: dm)
                     }
                     ChannelActionsMenu(
-                        canShowThreads: model.selectedChannel != nil && model.selectedChannel?.parentID.flatMap { parent in model.channelsByGuild[model.selectedChannel!.guildID]?.first { $0.id == parent && $0.kind != .category } } == nil,
+                        canShowThreads: model.canShowThreads,
                         onShowThreads: { showingThreads = true },
                         onShowNotifications: { showingNotifications = true }
                     )
@@ -66,7 +77,7 @@ public struct RootView: View {
                     }
                     Button(LocalizedString.string("chat.pins.title"), systemImage: "pin") { showingPins = true }
                         .help(LocalizedString.string("chat.pins.title"))
-                        .disabled(model.selectedChannelID == nil || model.selectedChannel?.kind == .forum)
+                        .disabled(!model.canShowPins)
                         .popover(isPresented: $showingPins, arrowEdge: .bottom) {
                             if let channel = model.selectedChannelID {
                                 PinnedMessagesView(channel: channel)
@@ -83,11 +94,13 @@ public struct RootView: View {
                                         .scaleEffect(0.85, anchor: .topTrailing)
                                         .offset(x: 6, y: -5)
                                         .allowsHitTesting(false)
+                                        .transition(.paneBadge)
                                 }
                             }
                             .accessibilityLabel(LocalizedString.string("chat.inbox.title"))
                     }
                     .help(model.inbox.unreadCount > 0 ? LocalizedString.string("root.inboxUnread", model.inbox.unreadCount) : LocalizedString.string("chat.inbox.title"))
+                    .paneMotion(value: model.inbox.unreadCount, duration: 0.15)
                     .popover(isPresented: $showingInbox, arrowEdge: .bottom) { MentionInboxView() }
                 }
                 ToolbarSpacer(.fixed, placement: .primaryAction)
@@ -103,7 +116,9 @@ public struct RootView: View {
         }
         .environment(\.backgroundStylePreference, model.appearance.background)
         .environment(\.windowTransparencyPreference, model.appearance.transparency)
-        .environment(\.openURL, ExternalURLRouter.shared.action())
+        .environment(\.openURL, ExternalURLRouter.shared.action(inApp: followLink))
+        .environment(\.openDiscordLink, followLink)
+        .voiceSwitchConfirmation(model.voice)
         .onChange(of: search.text) { _, text in
             if text.isEmpty {
                 if search.isPanelVisible { search.close() }
@@ -148,7 +163,33 @@ public struct RootView: View {
                     .accessibilityHidden(true)
             }
         }
+        .onChange(of: model.requestedPopover) { _, request in
+            switch request {
+            case .mentionInbox: showingInbox = true
+            case .pinnedMessages: showingPins = model.canShowPins
+            case .threads: showingThreads = model.canShowThreads
+            case nil: return
+            }
+            model.requestedPopover = nil
+        }
         .environment(\.communityThemePalette, palette)
+        // Until bootstrap delivers the account there is nothing to show but an empty
+        // split; cover it with one neutral surface that fades away instead of flashing
+        // empty rail and list columns. A failed bootstrap falls through to the banner.
+        .overlay {
+            if showsBootstrapSurface {
+                ZStack {
+                    Color(nsColor: .windowBackgroundColor)
+                    ProgressView().controlSize(.large)
+                }
+                .transition(.opacity)
+                .allowsHitTesting(false)
+            }
+        }
+        .paneMotion(value: showsBootstrapSurface, duration: 0.2)
+        .overlay(alignment: .bottom) { ToastStack() }
+        .themedText(ThemeTextColors(palette))
+        .environment(\.font, Typography.shared.style.textFont.map { _ in Typography.shared.style.text(size: 13) })
         .sheet(isPresented: $model.isQuickSwitcherPresented) { QuickSwitcher() }
         .sheet(item: Binding(
             get: { model.screeningPromptGuild.map(ScreeningPromptTarget.init) },
@@ -171,8 +212,16 @@ public struct RootView: View {
 
     @ViewBuilder private var connectionBanners: some View {
         if let connectionStatus {
-            Text(connectionStatus).font(.callout).frame(maxWidth: .infinity)
-                .padding(8).background(.bar)
+            HStack(spacing: 10) {
+                Text(connectionStatus).font(.callout)
+                if let onReconnect {
+                    Button(LocalizedString.string("connection.reconnectNow"), action: onReconnect)
+                        .buttonStyle(.link).font(.callout)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(8).background(.bar)
+            .transition(.paneBanner)
         }
         if let error = model.loadError {
             GlassStatusBanner(message: error, isRetryDisabled: model.isBootstrapping) {
@@ -242,6 +291,9 @@ public struct RootView: View {
     }
 
     private var searchAnimation: Animation? { reduceMotion ? nil : .smooth(duration: 0.22) }
+
+    /// True until bootstrap has an account to show (or has failed with a banner to show).
+    private var showsBootstrapSurface: Bool { model.currentUser == nil && model.loadError == nil }
 
     /// The trailing panel shows while either the member list or search results are wanted.
     private var wantsPanel: Bool {

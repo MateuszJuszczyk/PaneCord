@@ -12,6 +12,7 @@ struct ThreadsView: View {
     @State private var leaving: Channel?
     @State private var confirmLeave = false
     @State private var renaming: Channel?
+    @State private var participantsOf: Snowflake?
     @State private var renameDraft = ""
     /// Rosters the gateway has named, keyed by thread id. A thread whose roster never
     /// arrived simply shows no count.
@@ -37,8 +38,10 @@ struct ThreadsView: View {
             Divider()
             if list.loading && list.threads.isEmpty {
                 ProgressView(LocalizedString.string("chat.threads.loading")).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .transition(.opacity)
             } else if list.threads.isEmpty && list.error == nil {
                 ContentUnavailableView(LocalizedString.string("chat.threads.emptyTitle"), systemImage: "number.square", description: Text(kind == .active ? LocalizedString.string("chat.threads.emptyActive") : LocalizedString.string("chat.threads.emptyArchive")))
+                    .transition(.opacity)
             } else {
                 List {
                     ForEach(list.threads) { thread in
@@ -58,9 +61,9 @@ struct ThreadsView: View {
                                     } else {
                                         Button(LocalizedString.string("chat.threads.archiveUnavailable")) {}.disabled(true)
                                     }
-                                    if model.service is any ThreadAdministrationService {
-                                        Button(LocalizedString.string("chat.threads.lock")) { changeThread(thread, action: .lock(true)) }
-                                        Button(LocalizedString.string("chat.threads.unlock")) { changeThread(thread, action: .lock(false)) }
+                                    if model.canModerateThreads(in: thread.guildID) {
+                                        let locked = thread.threadLocked == true
+                                        Button(LocalizedString.string(locked ? "chat.threads.unlock" : "chat.threads.lock")) { changeThread(thread, action: .lock(!locked)) }
                                     }
                                     Divider()
                                     if thread.isThreadMember {
@@ -73,13 +76,23 @@ struct ThreadsView: View {
                                 .accessibilityLabel(LocalizedString.string("chat.threads.actions", thread.name))
                                 .disabled(list.loading || membershipTasks[thread.id] != nil || model.threadActions[thread.id] == .pending || !model.canChangeThreadMembership(thread, parent: list.parent, guild: list.guild))
                             }
-                            if let roster = rosters[thread.id], !roster.isEmpty {
-                                Text(LocalizedString.string("threads.rosterCount", roster.displayCount))
-                                    .font(.caption).foregroundStyle(.secondary)
+                            Button {
+                                participantsOf = thread.id
+                            } label: {
+                                if let roster = rosters[thread.id], !roster.isEmpty {
+                                    Text(LocalizedString.string("threads.rosterCount", roster.displayCount))
+                                } else {
+                                    Text(LocalizedString.string("chat.threads.participants"))
+                                }
+                            }
+                            .buttonStyle(.link).font(.caption)
+                            .popover(isPresented: Binding(get: { participantsOf == thread.id }, set: { if !$0 && participantsOf == thread.id { participantsOf = nil } }),
+                                     arrowEdge: .trailing) {
+                                ThreadParticipantsView(thread: thread.id)
                             }
                             if renaming?.id == thread.id {
                                 TextField(LocalizedString.string("chat.threads.nameField"), text: $renameDraft)
-                                    .textFieldStyle(.roundedBorder).focused($renameFocused)
+                                    .textFieldStyle(.roundedBorder).focused($renameFocused).transition(.opacity)
                                     .accessibilityLabel(LocalizedString.string("chat.threads.newNameField"))
                                     .onSubmit { saveName(thread) }
                                 HStack {
@@ -93,9 +106,9 @@ struct ThreadsView: View {
                                 switch status {
                                 case .pending: EmptyView()
                                 case .accepted:
-                                    Text(LocalizedString.string("chat.threads.requestAccepted")).font(.caption).foregroundStyle(.secondary)
+                                    Text(LocalizedString.string("chat.threads.requestAccepted")).font(.caption).foregroundStyle(.secondary).transition(.opacity)
                                 case .failed(let error):
-                                    Text(error).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                                    Text(error).font(.caption).foregroundStyle(.secondary).textSelection(.enabled).transition(.opacity)
                                 }
                             }
                         }.padding(.vertical, 3)
@@ -112,15 +125,16 @@ struct ThreadsView: View {
                             if list.loading { ProgressView(LocalizedString.string("chat.threads.loading")).controlSize(.small) } else { Text(LocalizedString.string("common.loadMore")) }
                         }.disabled(list.loading)
                     }
-                }
+                }.transition(.opacity)
             }
             if let notice = list.paginationNotice {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(notice).font(.callout).foregroundStyle(.secondary)
                     Button(LocalizedString.string("common.reload")) { reloadID += 1 }
-                }.padding()
+                }.padding().transition(.opacity)
             }
         }
+        .paneMotion(value: "\(list.loading && list.threads.isEmpty)|\(list.threads.isEmpty && list.error == nil)|\(list.paginationNotice ?? "")|\(renaming?.id ?? 0)", duration: 0.18)
         .frame(width: 420, height: 520)
         .task(id: "\(kind.rawValue)-\(reloadID)") { await list.reload(kind) }
         .task(id: retry) { if retry > 0 { await list.load() } }

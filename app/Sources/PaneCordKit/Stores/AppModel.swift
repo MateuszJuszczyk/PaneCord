@@ -12,7 +12,7 @@ public enum SidebarScope: Hashable, Sendable {
 @MainActor @Observable
 public final class AppModel {
     public let service: any DiscordClientService
-    @ObservationIgnored private let readStates = ReadStateStore()
+    @ObservationIgnored let readStates = ReadStateStore()
     @ObservationIgnored private weak var activeForum: ForumModel?
 
     func attachForum(_ forum: ForumModel) {
@@ -88,7 +88,7 @@ public final class AppModel {
             channelReadAction = .failed
         }
     }
-    public private(set) var loadError: String?
+    public internal(set) var loadError: String?
     /// The last deep link that named something this account cannot open, cleared by the next
     /// selection or by dismissing the banner.
     public private(set) var deepLinkError: String?
@@ -101,10 +101,18 @@ public final class AppModel {
     public private(set) var isBootstrapping = false
     public private(set) var currentUser: User? {
         didSet {
-            if currentUser?.id != oldValue?.id { gifFavorites.reset(account: currentUser?.id) }
+            if currentUser?.id != oldValue?.id {
+                gifFavorites.reset(account: currentUser?.id)
+                channelList.activate(account: currentUser?.id)
+                activateAccountLocalState(currentUser?.id)
+            }
+            CosmeticPreferences.shared.ownID = currentUser?.id
+            if currentUser == nil { customPresence?.configure(account: nil) }
         }
     }
     let gifFavorites: AccountGIFFavoriteStore
+    /// Channels this account removed from the sidebar list, kept on this Mac.
+    let channelList: ChannelListPreferences
     public private(set) var guildNodes: [GuildNode] = []
     /// The rail layout as Discord stores it, or nil before the first read. When it is
     /// present it is the rail's source of truth; the account projection is the fallback
@@ -130,7 +138,7 @@ public final class AppModel {
     public private(set) var emojiFrecency: EmojiFrecency?
     /// The folder editor sheet, or nil when it is closed.
     public var folderEditor: GuildFolderEditorRequest?
-    public private(set) var privateChannels: [PrivateChannel] = []
+    public internal(set) var privateChannels: [PrivateChannel] = []
     /// Live direct-message calls, ordered by channel id.
     public private(set) var dmCalls: [DiscordCall] = []
     /// The newest emoji burst per voice channel. A burst is drawn once, so only the latest
@@ -138,7 +146,7 @@ public final class AppModel {
     public private(set) var voiceChannelEffects: [Snowflake: VoiceChannelEffect] = [:]
     /// Why the last emoji burst could not be sent, or nil.
     public private(set) var voiceEffectError: String?
-    public private(set) var channelsByGuild: [Snowflake: [Channel]] = [:]
+    public internal(set) var channelsByGuild: [Snowflake: [Channel]] = [:]
     /// Every voice region Discord offers, as last read.
     public private(set) var voiceRegions: [VoiceRegion] = []
     /// The regions each guild may pick from, as last read.
@@ -150,13 +158,20 @@ public final class AppModel {
     public private(set) var membersByGuild: [Snowflake: [Member]] = [:]
     private var rolesByGuild: [Snowflake: [Role]] = [:]
     public private(set) var memberPresentation: MemberPresentation?
-    public private(set) var memberLoadError: String?
+    public internal(set) var memberLoadError: String?
     /// The last profile or account-settings failure, cleared by the next success.
     public private(set) var accountSettingsError: String?
     /// The account preferences the core projects, or nil before the first read.
     var localGames: LocalGameActivity?
+    /// The user's own Rich Presence.
+    public private(set) var customPresence: CustomPresence?
+    /// Names and artwork looked up for profile board games.
+    var gameInfoByID: [Snowflake: GameInfo] = [:]
     public private(set) var userSettings: UserSettings? {
-        didSet { localGames?.configure(account: currentUser?.id, allowed: userSettings?.showCurrentGame == true) }
+        didSet {
+            localGames?.configure(account: currentUser?.id, allowed: userSettings?.showCurrentGame == true)
+            if userSettings != nil { customPresence?.configure(account: currentUser?.id) }
+        }
     }
     /// Age-restricted channels the reader has opened past the interstitial this session.
     public private(set) var acknowledgedNSFWChannels: Set<Snowflake> = []
@@ -333,6 +348,8 @@ public final class AppModel {
     public private(set) var notificationScopes: [Snowflake: NotificationScope] = [:]
     /// Server-wide permission bits of the signed-in account.
     private(set) var guildPermissionBits: [Snowflake: UInt64] = [:]
+    /// The account's place in each server's role hierarchy (see `AppModel+NavigationAdmin`).
+    private(set) var guildStandings: [Snowflake: GuildStanding] = [:]
     /// The sheet or confirmation a context menu asked for.
     var menuRequest: MenuRequest?
     /// The server order the last account projection reported.
@@ -405,6 +422,8 @@ public final class AppModel {
     public var expandedFolders: Set<Snowflake> = []
     public var isMemberListVisible = true
     public var isQuickSwitcherPresented = false
+    /// A toolbar popover a menu command or shortcut asked the window to open.
+    public var requestedPopover: ToolbarPopover?
     /// Toolbar message search and its results panel.
     public let search: MessageSearchModel
     /// Mentions received while the session is open, newest first.
@@ -417,25 +436,26 @@ public final class AppModel {
         didSet {
             guard persistsAppearance else { return }
             appearance.save()
+            Typography.shared.apply(theme: appearance.communityTheme)
             if appearance.mode != oldValue.mode { applyAppearanceMode() }
         }
     }
 
     @ObservationIgnored private var accountRefreshGeneration: UInt64 = 0
-    @ObservationIgnored private var resetGeneration: UInt64 = 0
-    @ObservationIgnored private var selectionGeneration: UInt64 = 0 {
-        didSet { threadCreations = [:]; threadActions = [:]; channelReadAction = .idle; autoRead.update(nil); visibleReadTarget = nil; clearTyping() }
+    @ObservationIgnored var resetGeneration: UInt64 = 0
+    @ObservationIgnored var selectionGeneration: UInt64 = 0 {
+        didSet { threadCreations = [:]; threadActions = [:]; channelReadAction = .idle; autoRead.update(nil); visibleReadTarget = nil; manualUnreadChannels.removeAll(); clearTyping() }
     }
     @ObservationIgnored private var searchNavigationGeneration: UInt64 = 0
     @ObservationIgnored private var channelReadGeneration: UInt64 = 0
     private var guildReadGenerations: [Snowflake: UInt64] = [:]
-    private var unfilteredChannelsByGuild: [Snowflake: [Channel]] = [:]
+    var unfilteredChannelsByGuild: [Snowflake: [Channel]] = [:]
     private var visibilityByGuild: [Snowflake: [Snowflake: ChannelVisibilityState]] = [:]
     /// Channels where the current user may delete other members' messages.
     private var manageableByGuild: [Snowflake: Set<Snowflake>] = [:]
     private var projectedIDs: [Snowflake: Set<Snowflake>] = [:]
-    private var threads: [Snowflake: Channel] = [:]
-    @ObservationIgnored private var timelines: [Snowflake: ChannelTimeline] = [:]
+    var threads: [Snowflake: Channel] = [:]
+    @ObservationIgnored var timelines: [Snowflake: ChannelTimeline] = [:]
     @ObservationIgnored private var timelineRecency: [Snowflake] = []
     @ObservationIgnored private let persistsAppearance: Bool
     @ObservationIgnored private var lastChannelByScope: [SidebarScope: Snowflake] = [:]
@@ -456,7 +476,13 @@ public final class AppModel {
     @ObservationIgnored private var screeningUnavailable: Set<Snowflake> = []
     @ObservationIgnored private var drafts: [Snowflake: String] = [:]
     @ObservationIgnored private let persistsDrafts: Bool
+    /// Where drafts and the mention inbox persist; nil disables both. Tests inject a suite.
+    @ObservationIgnored private let localStateDefaults: UserDefaults?
+    @ObservationIgnored private var draftsAccount: Snowflake?
     private static let draftsKey = "PaneCordDraftsV1"
+
+    /// The persisted key for one account's drafts.
+    static func draftsStorageKey(_ account: Snowflake) -> String { "\(draftsKey).\(account)" }
     /// The page size the core accepts for a discovery category.
     private static let discoveryPageSize = 24
     @ObservationIgnored private let typingState: TypingStateStore
@@ -464,6 +490,12 @@ public final class AppModel {
     @ObservationIgnored private var typingRevision: UInt64 = 0
 
     @ObservationIgnored private var autoReadLoadingSelection = false
+    @ObservationIgnored let invitePreviews = InvitePreviewCache()
+    /// A formatting command from the menu bar; the focused composer applies it and clears it.
+    var composerFormat: ComposerFormatRequest?
+    /// Channels the user marked unread by hand. Auto-read leaves them alone until the
+    /// selection changes, or the marker would jump straight back to the newest message.
+    @ObservationIgnored var manualUnreadChannels: Set<Snowflake> = []
     @ObservationIgnored private weak var visibleReadWindow: NSWindow?
     @ObservationIgnored private var visibleReadTarget: (channel: Snowflake, message: Snowflake)?
     @ObservationIgnored private lazy var autoRead = AutoReadScheduler { [weak self] target in
@@ -485,7 +517,7 @@ public final class AppModel {
         guard let window = visibleReadWindow, window.isVisible, !window.isMiniaturized,
               window.occlusionState.contains(.visible) else { return nil }
         guard service.supportsReadStates, !autoReadLoadingSelection, let visible = visibleReadTarget,
-              selectedChannelID == visible.channel, let timeline = timelines[visible.channel],
+              selectedChannelID == visible.channel, !manualUnreadChannels.contains(visible.channel), let timeline = timelines[visible.channel],
               timeline.isLoaded, !timeline.isLoadingOlder, !timeline.isLoadingContext, timeline.contextTarget == nil,
               let latest = selectedChannel?.latestMessageID ?? selectedPrivateChannel?.latestMessageID,
               let state = readStates.states[visible.channel],
@@ -501,7 +533,7 @@ public final class AppModel {
     private var friendsGeneration: UInt64 = 0
     public enum FriendActionStatus: Equatable { case pending, waiting, failed(String) }
     public private(set) var friendActions: [Snowflake: FriendActionStatus] = [:]
-    public private(set) var friendActionNotice: String?
+    public internal(set) var friendActionNotice: String?
     private var friendActionTokens: [Snowflake: UUID] = [:]
     private var friendActionKinds: [Snowflake: FriendAction] = [:]
     /// The relationship the service last reported per user, so the sidebar can tell a
@@ -654,6 +686,33 @@ public final class AppModel {
             clearFriendAction(user)
         }
     }
+    /// Gives a friend a private nickname, or clears it with an empty one. Friends-only; it never
+    /// changes a server nickname.
+    @discardableResult
+    public func setFriendNickname(_ user: Snowflake, nickname: String) async -> Bool {
+        let trimmed = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value = trimmed.isEmpty ? nil : trimmed
+        do {
+            try await service.setFriendNickname(user: user, nickname: value)
+        } catch {
+            loadError = ServiceErrorMessage.text(error)
+            return false
+        }
+        friends = friends.map { entry in
+            entry.id != user ? entry : RelationshipEntry(id: entry.id, kind: entry.kind, nickname: value,
+                                                         user: entry.user, ignored: entry.ignored)
+        }
+        if let entry = relationshipsByUser[user] {
+            relationshipsByUser[user] = RelationshipEntry(id: entry.id, kind: entry.kind, nickname: value,
+                                                          user: entry.user, ignored: entry.ignored)
+        }
+        return true
+    }
+
+    public func friendNickname(for user: Snowflake) -> String? {
+        friends.first { $0.id == user }?.nickname ?? relationshipsByUser[user]?.nickname
+    }
+
     public func refreshFriends() async {
         friendsGeneration &+= 1
         await loadFriends(ticket: friendsGeneration)
@@ -820,25 +879,31 @@ public final class AppModel {
         }
     }
 
-    public init(service: any DiscordClientService = MockDiscordClient(), persistsAppearance: Bool = true, persistsDrafts: Bool = true, typingLifetime: Duration = .seconds(9)) {
+    public init(service: any DiscordClientService = MockDiscordClient(), persistsAppearance: Bool = true, persistsDrafts: Bool = true, typingLifetime: Duration = .seconds(9), localStateDefaults: UserDefaults? = nil) {
         self.service = service
         self.gifFavorites = AccountGIFFavoriteStore(service: service as? any AccountGIFFavoritesService)
         self.voice = VoiceController(service: service as? any VoiceClientService)
         self.typingState = TypingStateStore(lifetime: typingLifetime)
         self.search = MessageSearchModel(service: service)
+        self.customPresence = CustomPresence(defaults: persistsAppearance ? .standard : nil) { account, activity in
+            try await service.setCustomActivity(account: account, activity: activity)
+        }
         // `persistsAppearance` is the flag that says this model owns persistent local
         // state; tests set it to false so they never touch the real defaults.
-        self.inbox = MentionInboxStore(defaults: persistsAppearance ? .standard : nil)
+        // `localStateDefaults` overrides where drafts and the inbox persist (tests pass a
+        // suite so account switching can be exercised without the real defaults).
+        self.localStateDefaults = localStateDefaults ?? (persistsDrafts ? UserDefaults.standard : nil)
+        self.inbox = MentionInboxStore(defaults: localStateDefaults ?? (persistsAppearance ? .standard : nil))
+        self.channelList = ChannelListPreferences(defaults: persistsAppearance ? .standard : nil)
         self.persistsAppearance = persistsAppearance
         self.persistsDrafts = persistsDrafts
         self.appearance = persistsAppearance ? .load() : AppearanceSettings()
-        if persistsDrafts,
-           let data = UserDefaults.standard.data(forKey: Self.draftsKey),
-           let decoded = try? JSONDecoder().decode([String: String].self, from: data) {
-            self.drafts = Dictionary(uniqueKeysWithValues: decoded.compactMap { key, value in
-                UInt64(key).map { ($0, value) }
-            })
+        if persistsAppearance {
+            _ = FontLibrary.shared
+            Typography.shared.apply(theme: appearance.communityTheme)
         }
+        // Drafts and the inbox load when `currentUser` names the account (see its didSet);
+        // until then they stay empty rather than showing whatever account ran last.
     }
 
     /// Applies the Light/Dark/System override app-wide. The `-PaneCordAppearance light|dark`
@@ -1183,7 +1248,7 @@ public final class AppModel {
     /// ID, and integration-managed roles. Reads the cache `loadRoles` fills, so opening
     /// the member menu never refetches.
     public func assignableRoles(guild: Snowflake) -> [Role] {
-        (rolesByGuild[guild] ?? []).filter { $0.id != guild && !$0.isManaged }
+        (rolesByGuild[guild] ?? []).filter { $0.id != guild && !$0.isManaged && canAssign($0, in: guild) }
     }
 
     /// Roles an AutoModeration rule can exempt: everything except @everyone, which carries
@@ -3104,9 +3169,15 @@ public final class AppModel {
     /// Categories in order, each with its visible children. Uncategorized channels use a nil category.
     public func sidebarSections(guild: Snowflake) -> [(category: Channel?, channels: [Channel])] {
         let all = (channelsByGuild[guild] ?? []).sorted { $0.position < $1.position }
-        var sections: [(Channel?, [Channel])] = [(nil, all.filter { $0.kind != .category && $0.parentID == nil })]
+        var sections: [(Channel?, [Channel])] = [(nil, all.filter { $0.kind != .category && $0.parentID == nil && isListed($0, category: nil) })]
         for category in all where category.kind == .category {
-            sections.append((category, all.filter { $0.parentID == category.id }))
+            // A category the list leaves out takes its channels with it, but one holding the
+            // open channel stays so the way back to it is visible.
+            let children = all.filter { $0.parentID == category.id }
+            guard isListed(category, category: nil) || children.contains(where: { $0.id == selectedChannelID }) else { continue }
+            let listed = children.filter { isListed($0, category: category) }
+            if listed.isEmpty && !children.isEmpty { continue }
+            sections.append((category, listed))
         }
         return sections.filter { $0.0 != nil || !$0.1.isEmpty }
     }
@@ -3159,6 +3230,7 @@ public final class AppModel {
         scopeReadAction = .idle
         notificationScopes = [:]
         guildPermissionBits = [:]
+        guildStandings = [:]
         menuRequest = nil
         projectedRail = nil
         voice.stop()
@@ -3217,6 +3289,7 @@ public final class AppModel {
         unfollowingWebhooks = []
         profileEffectsBySKU = [:]
         profileFramesBySKU = [:]
+        gameInfoByID = [:]
         announcementError = nil
         autoModRulesByGuild = [:]
         autoModError = nil
@@ -3389,7 +3462,7 @@ public final class AppModel {
             let sections = sidebarSections(guild: id)
             // `-PaneCordInitialChannel <name>` picks another first channel (screenshots, demos).
             let name = UserDefaults.standard.string(forKey: "PaneCordInitialChannel") ?? "general"
-            let preferred = sections.flatMap(\.channels).first { $0.name == name } ?? sections.flatMap(\.channels).first { $0.kind.isMessageable }
+            let preferred = sections.flatMap(\.channels).first { $0.name == name } ?? sections.flatMap(\.channels).first { $0.kind.isMessageable && $0.kind != .voice }
             if let preferred { await select(channel: preferred.id, intent: intent) }
         }
     }
@@ -3521,9 +3594,7 @@ public final class AppModel {
             case .membership(let join): try await service.setThreadMembership(thread, parent: parent, guild: guild, join: join)
             case .rename(let name): _ = try await service.editThread(thread, parent: parent, guild: guild, name: name, archived: nil)
             case .archive(let value): _ = try await service.editThread(thread, parent: parent, guild: guild, name: nil, archived: value)
-            case .lock(let value):
-                guard let admin = service as? any ThreadAdministrationService else { throw DiscordServiceError.unknownChannel }
-                try await admin.setThreadLocked(thread, locked: value)
+            case .lock(let value): try await service.setThreadLocked(thread, locked: value)
             }
             guard resetGeneration == epoch, selectionGeneration == selection else { return false }
             try Task.checkCancellation()
@@ -3622,7 +3693,7 @@ public final class AppModel {
             }
             guard scope == .guild(guild), channelsByGuild[guild] != nil else { deepLinkError = Self.unavailableLink; return }
             guard channelsByGuild[guild]?.contains(where: { $0.id == channel }) == true || threads[channel]?.guildID == guild else {
-                deepLinkError = Self.unavailableLink
+                await openUnloadedThread(channel, guild: guild, message: message)
                 return
             }
             await select(channel: channel)
@@ -3651,6 +3722,24 @@ public final class AppModel {
             // Joining is an explicit step, so the link only opens the sheet with the code.
             presentJoinServer(code: code)
         }
+    }
+
+    /// A link to a thread no listing has carried reads it once. Any navigation made while the
+    /// read is in flight wins over it.
+    private func openUnloadedThread(_ id: Snowflake, guild: Snowflake, message: Snowflake?) async {
+        let generation = selectionGeneration, reset = resetGeneration
+        let thread = try? await service.fetchThread(guild: guild, thread: id)
+        guard generation == selectionGeneration, reset == resetGeneration, scope == .guild(guild) else { return }
+        guard let thread, thread.guildID == guild, thread.threadKind != nil, let parent = thread.parentID,
+              channelsByGuild[guild]?.contains(where: { $0.id == parent }) == true,
+              visibilityByGuild[guild]?[thread.id] != .denied else {
+            deepLinkError = Self.unavailableLink
+            return
+        }
+        threads[thread.id] = thread
+        await select(channel: thread.id)
+        guard selectedChannelID == thread.id else { deepLinkError = Self.unavailableLink; return }
+        if let message { await timeline(for: thread.id).jump(to: message) }
     }
 
     public func dismissDeepLinkError() { deepLinkError = nil }
@@ -3765,11 +3854,49 @@ public final class AppModel {
         }
         saveDrafts()
     }
+    /// Loads this account's drafts and inbox, or clears them while signed out. Drafts and
+    /// mentions are per account: the first account to activate inherits the pre-account
+    /// global blobs, which are then deleted, so one account's words never surface under
+    /// another. Called when `currentUser` changes.
+    func activateAccountLocalState(_ account: Snowflake?) {
+        inbox.activate(account: account)
+        activateDrafts(account: account)
+    }
+
+    private func activateDrafts(account: Snowflake?) {
+        guard account != draftsAccount else { return }
+        draftsAccount = account
+        drafts = [:]
+        guard let account, persistsDrafts, let defaults = localStateDefaults else { return }
+        let key = Self.draftsStorageKey(account)
+        if let data = defaults.data(forKey: key),
+           let decoded = try? JSONDecoder().decode([String: String].self, from: data) {
+            drafts = Self.decodeDrafts(decoded)
+            return
+        }
+        guard let legacy = defaults.data(forKey: Self.draftsKey) else { return }
+        defaults.removeObject(forKey: Self.draftsKey)
+        guard let decoded = try? JSONDecoder().decode([String: String].self, from: legacy) else { return }
+        drafts = Self.decodeDrafts(decoded)
+        saveDrafts()
+    }
+
+    private static func decodeDrafts(_ decoded: [String: String]) -> [Snowflake: String] {
+        Dictionary(uniqueKeysWithValues: decoded.compactMap { key, value in
+            UInt64(key).map { ($0, value) }
+        })
+    }
+
     private func saveDrafts() {
-        guard persistsDrafts else { return }
+        guard persistsDrafts, let account = draftsAccount, let defaults = localStateDefaults else { return }
+        let key = Self.draftsStorageKey(account)
+        if drafts.isEmpty {
+            defaults.removeObject(forKey: key)
+            return
+        }
         let encoded = Dictionary(uniqueKeysWithValues: drafts.map { (String($0.key), $0.value) })
         if let data = try? JSONEncoder().encode(encoded) {
-            UserDefaults.standard.set(data, forKey: Self.draftsKey)
+            defaults.set(data, forKey: key)
         }
     }
     private func clearDrafts() {
@@ -3949,7 +4076,7 @@ public final class AppModel {
     /// removing a role are the same call.
     @discardableResult
     public func setMemberRoles(_ member: Member, roles: [Snowflake]) async -> Bool {
-        guard case .guild(let guild) = scope, member.id != 0, member.id != currentUser?.id else { return false }
+        guard case .guild(let guild) = scope, member.id != 0, canModerate(member, in: guild) else { return false }
         do {
             let updated = try await service.modifyGuildMember(guild: guild, user: member.id,
                                                               nick: nil, clearNick: false, roles: roles)
@@ -4063,7 +4190,7 @@ public final class AppModel {
         let value = (trimmed?.isEmpty ?? true) ? nil : trimmed
         var result = BulkModerationResult()
         for member in members {
-            guard member.id != 0, member.id != currentUser?.id else {
+            guard member.id != 0, canModerate(member, in: guild) else {
                 result.failed.append(member.id)
                 continue
             }
@@ -4088,7 +4215,7 @@ public final class AppModel {
         }
         var result = BulkModerationResult()
         for member in members {
-            guard member.id != 0, member.id != currentUser?.id else {
+            guard member.id != 0, canModerate(member, in: guild) else {
                 result.failed.append(member.id)
                 continue
             }
@@ -4113,7 +4240,7 @@ public final class AppModel {
         }
         var result = BulkModerationResult()
         for member in members {
-            guard member.id != 0, member.id != currentUser?.id else {
+            guard member.id != 0, canModerate(member, in: guild) else {
                 result.failed.append(member.id)
                 continue
             }
@@ -4138,7 +4265,7 @@ public final class AppModel {
         }
         var result = BulkModerationResult()
         for member in members {
-            guard member.id != 0, member.id != currentUser?.id else {
+            guard member.id != 0, canModerate(member, in: guild) else {
                 result.failed.append(member.id)
                 continue
             }
@@ -4156,7 +4283,7 @@ public final class AppModel {
 
     @discardableResult
     public func kickMember(_ member: Member) async -> Bool {
-        guard case .guild(let guild) = scope, member.id != 0, member.id != currentUser?.id else { return false }
+        guard case .guild(let guild) = scope, member.id != 0, canModerate(member, in: guild) else { return false }
         do {
             try await service.kickGuildMember(guild: guild, user: member.id)
             await refreshMembers()
@@ -4169,7 +4296,7 @@ public final class AppModel {
 
     @discardableResult
     public func banMember(_ member: Member) async -> Bool {
-        guard case .guild(let guild) = scope, member.id != 0, member.id != currentUser?.id else { return false }
+        guard case .guild(let guild) = scope, member.id != 0, canModerate(member, in: guild) else { return false }
         do {
             try await service.banGuildMember(guild: guild, user: member.id, deleteMessageSeconds: nil)
             await refreshMembers()
@@ -4183,7 +4310,7 @@ public final class AppModel {
     /// Time a member out until `until`, or clear the timeout with nil.
     @discardableResult
     public func timeoutMember(_ member: Member, until: Date?) async -> Bool {
-        guard case .guild(let guild) = scope, member.id != 0, member.id != currentUser?.id else { return false }
+        guard case .guild(let guild) = scope, member.id != 0, canModerate(member, in: guild) else { return false }
         do {
             _ = try await service.timeoutGuildMember(guild: guild, user: member.id, until: until)
             await refreshMembers()
@@ -4229,6 +4356,11 @@ public final class AppModel {
         (channelsByGuild[guild] ?? [])
             .filter { $0.kind == .voice || $0.kind == .stage }
             .sorted { $0.position < $1.position }
+    }
+
+    /// The preview image of one live stream, or nil when Discord has none to show.
+    public func streamPreview(key: String) async -> URL? {
+        try? await service.streamPreview(key: key)
     }
 
     /// Removes one ban. The caller owns the ban list, so this only reports success.
@@ -4664,7 +4796,7 @@ public final class AppModel {
     public func answerCall(_ channel: Snowflake) async {
         guard channel != 0 else { return }
         let name = privateChannels.first { $0.id == channel }?.displayName ?? ""
-        voice.join(guild: 0, channel: channel, name: name)
+        voice.requestJoin(guild: 0, channel: channel, name: name)
         await stopRinging(channel)
     }
 
@@ -4680,7 +4812,7 @@ public final class AppModel {
         let shouldRing = dmCall(channel: channel.id) == nil
         let session = resetGeneration
         ringError = nil
-        voice.join(guild: 0, channel: channel.id, name: channel.displayName) { [weak self] in
+        voice.requestJoin(guild: 0, channel: channel.id, name: channel.displayName) { [weak self] in
             guard shouldRing else { return }
             Task {
                 guard let self, self.resetGeneration == session, self.voice.channel == channel.id else { return }
@@ -4703,7 +4835,7 @@ public final class AppModel {
     public func joinCall(_ channel: Snowflake) {
         guard channel != 0 else { return }
         let name = privateChannels.first { $0.id == channel }?.displayName ?? ""
-        voice.join(guild: 0, channel: channel, name: name)
+        voice.requestJoin(guild: 0, channel: channel, name: name)
     }
 
     /// Record an emoji burst somebody sent into a voice channel. Only the newest burst per
@@ -5368,9 +5500,11 @@ extension AppModel {
         let reset = resetGeneration
         let scopes = await service.notificationScopes()
         let permissions = await service.guildPermissions()
+        let standings = await service.guildStanding()
         guard reset == resetGeneration else { return }
         if scopes != notificationScopes { notificationScopes = scopes }
         if permissions != guildPermissionBits { guildPermissionBits = permissions }
+        if standings != guildStandings { guildStandings = standings }
     }
 
     /// Whether the account holds `flag` in the server. Unknown reads as no.

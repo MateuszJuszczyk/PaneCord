@@ -11,12 +11,13 @@ public struct LoginView: View {
     let approvalUsername: String?
     let onRetry: () -> Void
     let onUsePassword: () -> Void
+    let onWebLogin: (() -> Void)?
     @State private var hasShownQr = false
     public init(qrCode: NSImage?, status: String, error: String?, isBusy: Bool, approvalUsername: String? = nil,
-                onRetry: @escaping () -> Void, onUsePassword: @escaping () -> Void) {
+                onRetry: @escaping () -> Void, onUsePassword: @escaping () -> Void, onWebLogin: (() -> Void)? = nil) {
         self.qrCode = qrCode; self.status = status; self.error = error; self.isBusy = isBusy
         self.approvalUsername = approvalUsername
-        self.onRetry = onRetry; self.onUsePassword = onUsePassword
+        self.onRetry = onRetry; self.onUsePassword = onUsePassword; self.onWebLogin = onWebLogin
     }
     public var body: some View {
         VStack(spacing: 0) {
@@ -38,31 +39,38 @@ public struct LoginView: View {
                         }
                     }
                     .accessibilityHidden(true)
+                    .transition(.opacity)
                 } else {
                     RoundedRectangle(cornerRadius: 16).fill(.white)
                     if let qrCode {
                         Image(nsImage: qrCode).interpolation(.none).resizable()
                             .scaledToFit().padding(18).accessibilityHidden(true)
+                            .transition(.opacity)
                     } else if isBusy {
                         ProgressView().controlSize(.large).tint(.black)
                             .accessibilityLabel(LocalizedString.string("login.preparingQR"))
+                            .transition(.opacity)
                     } else {
                         Image(systemName: "qrcode").font(.system(size: 80)).foregroundStyle(.gray)
                             .accessibilityHidden(true)
+                            .transition(.opacity)
                     }
                 }
             }
             .frame(width: 240, height: 240)
+            .paneMotion(value: approvalUsername != nil ? "approval" : qrCode != nil ? "qr" : isBusy ? "busy" : "empty", duration: 0.2)
             .padding(.bottom, 20)
             if let error {
-                LoginFailureBanner(error: error)
+                LoginFailureBanner(error: error).transition(.opacity)
             } else {
                 Text(status).font(.headline).multilineTextAlignment(.center)
                     .accessibilityAddTraits(.updatesFrequently)
                     .padding(.bottom, 12)
+                    .transition(.opacity)
                 Text(LocalizedString.string(approvalUsername == nil ? "login.instructions" : "login.approvalInstructions"))
                     .foregroundStyle(.secondary).multilineTextAlignment(.center)
                     .frame(maxWidth: 360).fixedSize(horizontal: false, vertical: true)
+                    .transition(.opacity)
             }
             Button(LocalizedString.string(approvalUsername == nil ? "login.retry" : "login.restartApproval"), systemImage: "arrow.clockwise", action: onRetry)
                 .buttonStyle(.glass).controlSize(.large)
@@ -72,12 +80,18 @@ public struct LoginView: View {
             Button(LocalizedString.string("signIn.usePassword"), action: onUsePassword)
                 .buttonStyle(.link)
                 .padding(.top, 14)
+            if let onWebLogin {
+                Button(LocalizedString.string("signIn.useWeb"), action: onWebLogin)
+                    .buttonStyle(.link)
+                    .padding(.top, 6)
+            }
             Text(LocalizedString.string("login.keychainNote"))
                 .font(.footnote).foregroundStyle(.secondary).padding(.top, 18)
         }
         .onChange(of: qrCode) { if qrCode != nil { hasShownQr = true } }
         .padding(48).frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .windowBackgroundColor))
+        .paneMotion(value: error != nil, duration: 0.2)
         .frame(minWidth: 580, minHeight: 680)
     }
 }

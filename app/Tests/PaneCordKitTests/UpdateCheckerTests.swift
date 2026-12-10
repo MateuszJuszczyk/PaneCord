@@ -1,0 +1,97 @@
+import Foundation
+import Testing
+@testable import PaneCordKit
+
+@Test func releaseVersionsCompareNumerically() {
+    func newer(_ a: String, _ b: String) -> Bool { ReleaseVersion(a)! > ReleaseVersion(b)! }
+    #expect(newer("v0.10.0", "0.9.9"))
+    #expect(newer("1.0", "0.9"))
+    #expect(newer("1.0.0", "1.0.0-beta.1"), "the release is newer than its pre-release")
+    #expect(!newer("1.0", "1.0.0"))
+    #expect(ReleaseVersion("nightly") == nil)
+    #expect(ReleaseVersion("1..2") == nil)
+}
+
+private final class FakeFeed: @unchecked Sendable {
+    private let lock = NSLock()
+    private var responses: [(String, Int)]
+    private(set) var requests: [URLRequest] = []
+    init(_ responses: [(String, Int)]) { self.responses = responses }
+    func fetch(_ request: URLRequest) async throws -> (Data, Int) {
+        let next = lock.withLock { () -> (String, Int) in
+            requests.append(request)
+            return responses.isEmpty ? ("", 500) : responses.removeFirst()
+        }
+        return (Data(next.0.utf8), next.1)
+    }
+}
+
+private func release(_ tag: String, page: String = "https://github.com/MateuszJuszczyk/PaneCord/releases/tag/x",
+                     asset: String = "https://github.com/MateuszJuszczyk/PaneCord/releases/download/x/PaneCord.zip") -> String {
+    #"{"tag_name":"\#(tag)","name":"","body":"- fixes","html_url":"\#(page)","draft":false,"assets":[{"name":"PaneCord.zip","browser_download_url":"\#(asset)"}]}"#
+}
+
+private func scratchDefaults() -> UserDefaults {
+    let name = "PaneCordTests.updates.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: name)!
+    defaults.removePersistentDomain(forName: name)
+    return defaults
+}
+
+@MainActor @Test func aNewerReleaseIsOfferedUntilDismissed() async {
+    let feed = FakeFeed([(release("v1.2.0"), 200)])
+    let defaults = scratchDefaults()
+    let checker = UpdateChecker(currentVersion: "1.1.0", defaults: defaults, fetch: { try await feed.fetch($0) })
+    await checker.checkNow()
+    #expect(checker.isPresented)
+    #expect(checker.banner?.version == "v1.2.0")
+    #expect(checker.banner?.name == "v1.2.0")
+    #expect(checker.banner?.download?.lastPathComponent == "PaneCord.zip")
+    checker.dismissBanner()
+    #expect(checker.banner == nil)
+    #expect(feed.requests.first?.value(forHTTPHeaderField: "Authorization") == nil)
+}
+
+@MainActor @Test func noReleaseAndFailuresAreSaidPlainly() async {
+    let feed = FakeFeed([("{}", 404), ("oops", 500), (release("v1.0.0"), 200)])
+    let checker = UpdateChecker(currentVersion: "1.0.0", defaults: scratchDefaults(), fetch: { try await feed.fetch($0) })
+    await checker.checkNow()
+    #expect(checker.state == .noReleases)
+    await checker.checkNow()
+    #expect(checker.state == .failed)
+    await checker.checkNow()
+    #expect(checker.state == .upToDate)
+}
+
+@MainActor @Test func automaticChecksFollowTheSettingAndRunOnceADay() async {
+    let feed = FakeFeed([(release("v2.0.0"), 200), (release("v2.0.0"), 200)])
+    let defaults = scratchDefaults()
+    let checker = UpdateChecker(currentVersion: "1.0.0", defaults: defaults, fetch: { try await feed.fetch($0) })
+    #expect(checker.checksAutomatically, "on by default")
+    defaults.set(false, forKey: UpdateChecker.automaticKey)
+    await checker.checkIfDue()
+    #expect(feed.requests.isEmpty)
+    defaults.set(true, forKey: UpdateChecker.automaticKey)
+    await checker.checkIfDue()
+    await checker.checkIfDue()
+    #expect(feed.requests.count == 1)
+    #expect(!checker.isPresented, "a launch check only shows the banner")
+}
+
+@MainActor @Test func onlyGitHubLinksAreEverOffered() {
+    #expect(UpdateChecker.release(from: Data(release("v1", page: "https://evil.example/release").utf8)) == nil)
+    #expect(UpdateChecker.release(from: Data(release("v1", page: "http://github.com/x").utf8)) == nil)
+    let value = UpdateChecker.release(from: Data(release("v1", asset: "https://evil.example/PaneCord.zip").utf8))
+    #expect(value?.download == nil)
+}
+
+/// A `swift run` build has no version: it shows what is published and never claims to be current.
+@MainActor @Test func anUnversionedBuildNeverChecksByItself() async {
+    let feed = FakeFeed([(release("v2.0.0"), 200)])
+    let checker = UpdateChecker(currentVersion: nil, defaults: scratchDefaults(), fetch: { try await feed.fetch($0) })
+    await checker.checkIfDue()
+    #expect(feed.requests.isEmpty)
+    await checker.check()
+    #expect(checker.banner?.version == "v2.0.0")
+    #expect(!checker.isPresented)
+}

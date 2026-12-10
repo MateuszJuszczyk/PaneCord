@@ -48,57 +48,23 @@ private struct SidebarMoreMenu: View {
     private enum SidebarSheet: Identifiable {
         case group
         case channel(Snowflake)
-        case bans(Snowflake)
-        case audit(Snowflake)
-        case automod(Snowflake)
+        case admin(ServerAdminSection, Snowflake)
+        case browse(Snowflake)
         case events(Snowflake)
-        case welcome(Snowflake)
-        case roles(Snowflake)
-        case emoji(Snowflake)
-        case stickers(Snowflake)
-        case soundboard(Snowflake)
-        case discovery(Snowflake)
-        case templates(Snowflake)
-        case webhooks(Snowflake)
-        case onboarding(Snowflake)
-        case memberOnboarding(Snowflake)
-        case integrations(Snowflake)
-        case screening(Snowflake)
-        case prune(Snowflake)
-        case widget(Snowflake)
         case invites(Snowflake)
-        case guildInvites(Snowflake)
         case notifications(Snowflake)
         case settings(Snowflake)
-        case joinRequests(Snowflake)
         case profile(Snowflake)
         var id: String {
             switch self {
             case .group: "group"
             case .channel(let id): "channel-\(id)"
-            case .bans(let id): "bans-\(id)"
-            case .audit(let id): "audit-\(id)"
-            case .automod(let id): "automod-\(id)"
+            case .admin(let section, let id): "\(section.rawValue)-\(id)"
+            case .browse(let id): "browse-\(id)"
             case .events(let id): "events-\(id)"
-            case .welcome(let id): "welcome-\(id)"
-            case .roles(let id): "roles-\(id)"
-            case .emoji(let id): "emoji-\(id)"
-            case .stickers(let id): "stickers-\(id)"
-            case .soundboard(let id): "soundboard-\(id)"
-            case .discovery(let id): "discovery-\(id)"
-            case .templates(let id): "templates-\(id)"
-            case .webhooks(let id): "webhooks-\(id)"
-            case .onboarding(let id): "onboarding-\(id)"
-            case .memberOnboarding(let id): "member-onboarding-\(id)"
-            case .integrations(let id): "integrations-\(id)"
-            case .screening(let id): "screening-\(id)"
-            case .prune(let id): "prune-\(id)"
-            case .widget(let id): "widget-\(id)"
             case .invites(let id): "invites-\(id)"
-            case .guildInvites(let id): "guild-invites-\(id)"
             case .notifications(let id): "notifications-\(id)"
             case .settings(let id): "settings-\(id)"
-            case .joinRequests(let id): "join-requests-\(id)"
             case .profile(let id): "profile-\(id)"
             }
         }
@@ -138,7 +104,7 @@ private struct SidebarMoreMenu: View {
                 .disabled(!model.canMarkScopeRead || !model.privateChannels.contains { $0.hasUnread })
                 scopeReadFeedback
                 Divider()
-                Button(LocalizedString.string("sidebar.title.newGroupDM"), systemImage: "person.2.badge.plus") { sheet = .group }
+                Button(LocalizedString.string("sidebar.title.newMessage"), systemImage: "square.and.pencil") { sheet = .group }
             case .guild(let id):
                 if let online = onlineCount(id) {
                     Text(LocalizedString.string("sidebar.title.onlineCount", online))
@@ -149,41 +115,22 @@ private struct SidebarMoreMenu: View {
                 .disabled(!model.canMarkScopeRead || !(model.channelsByGuild[id] ?? []).contains { $0.hasUnread })
                 scopeReadFeedback
                 Divider()
-                Button(LocalizedString.string("sidebar.title.invitePeople"), systemImage: "person.badge.plus") { sheet = .invites(id) }
-                Button(LocalizedString.string("sidebar.title.createChannel"), systemImage: "plus") { sheet = .channel(id) }
+                if model.can(.createInvite, in: id) {
+                    Button(LocalizedString.string("sidebar.title.invitePeople"), systemImage: "person.badge.plus") { sheet = .invites(id) }
+                }
+                if model.can(.manageChannels, in: id) {
+                    Button(LocalizedString.string("sidebar.title.createChannel"), systemImage: "plus") { sheet = .channel(id) }
+                }
                 Button(LocalizedString.string("sidebar.title.events"), systemImage: "calendar") { sheet = .events(id) }
                 Divider()
-                Menu(LocalizedString.string("sidebar.title.moderation"), systemImage: "shield.lefthalf.filled") {
-                    Button(LocalizedString.string("sidebar.title.roles"), systemImage: "shield.lefthalf.filled") { sheet = .roles(id) }
-                    Button(LocalizedString.string("sidebar.title.bannedMembers"), systemImage: "hand.raised") { sheet = .bans(id) }
-                    Button(LocalizedString.string("sidebar.title.auditLog"), systemImage: "list.bullet.rectangle") { sheet = .audit(id) }
-                    Button(LocalizedString.string("sidebar.title.automod"), systemImage: "shield.checkerboard") { sheet = .automod(id) }
-                    Button(LocalizedString.string("sidebar.title.screening"), systemImage: "checkmark.shield") { sheet = .screening(id) }
-                    Button(LocalizedString.string("sidebar.title.joinRequests"), systemImage: "person.crop.circle.badge.questionmark") { sheet = .joinRequests(id) }
-                    Button(LocalizedString.string("sidebar.title.prune"), systemImage: "person.badge.minus") { sheet = .prune(id) }
-                }
-                Menu(LocalizedString.string("sidebar.title.community"), systemImage: "person.3") {
-                    Button(LocalizedString.string("sidebar.title.welcomeScreen"), systemImage: "hand.wave") { sheet = .welcome(id) }
-                    Button(LocalizedString.string("sidebar.title.onboarding"), systemImage: "sparkles") { sheet = .onboarding(id) }
-                    Button(LocalizedString.string("sidebar.title.memberOnboarding"), systemImage: "hand.raised") { sheet = .memberOnboarding(id) }
-                    Button(LocalizedString.string("sidebar.title.discovery"), systemImage: "safari") { sheet = .discovery(id) }
-                }
-                Menu(LocalizedString.string("sidebar.title.serverAssets"), systemImage: "face.smiling") {
-                    Button(LocalizedString.string("sidebar.title.emoji"), systemImage: "face.smiling") { sheet = .emoji(id) }
-                    Button(LocalizedString.string("sidebar.title.stickers"), systemImage: "seal") { sheet = .stickers(id) }
-                    Button(LocalizedString.string("sidebar.title.soundboard"), systemImage: "speaker.wave.2") { sheet = .soundboard(id) }
-                    Button(LocalizedString.string("sidebar.title.templates"), systemImage: "square.grid.2x2") { sheet = .templates(id) }
-                }
-                Menu(LocalizedString.string("sidebar.title.invitesIntegrations"), systemImage: "link") {
-                    Button(LocalizedString.string("sidebar.title.invites"), systemImage: "link") { sheet = .guildInvites(id) }
-                    Button(LocalizedString.string("sidebar.title.integrations"), systemImage: "puzzlepiece.extension") { sheet = .integrations(id) }
-                    Button(LocalizedString.string("sidebar.title.webhooks"), systemImage: "link.badge.plus") { sheet = .webhooks(id) }
-                    Button(LocalizedString.string("sidebar.title.widget"), systemImage: "square.on.square") { sheet = .widget(id) }
-                }
+                ChannelListMenuItems(model: model, guild: id) { sheet = .browse(id) }
+                ServerAdminMenuItems(model: model, guild: id) { sheet = .admin($0, id) }
                 Divider()
                 Button(LocalizedString.string("sidebar.title.notificationSettings"), systemImage: "bell") { sheet = .notifications(id) }
                 Button(LocalizedString.string("sidebar.title.profile"), systemImage: "info.circle") { sheet = .profile(id) }
-                Button(LocalizedString.string("sidebar.title.serverSettings"), systemImage: "gearshape") { sheet = .settings(id) }
+                if model.can(.manageGuild, in: id) {
+                    Button(LocalizedString.string("sidebar.title.serverSettings"), systemImage: "gearshape") { sheet = .settings(id) }
+                }
                 if model.developerMode {
                     Divider()
                     Button(LocalizedString.string("sidebar.title.copyServerID"), systemImage: "number") {
@@ -203,7 +150,7 @@ private struct SidebarMoreMenu: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .contentTransition(.opacity)
-                    .animation(.easeInOut(duration: 0.18), value: title)
+                    .paneMotion(value: title, duration: 0.18)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 9, weight: .bold))
                     .foregroundStyle(.secondary)
@@ -238,52 +185,18 @@ private struct SidebarMoreMenu: View {
                 NewGroupDMView()
             case .channel(let guild):
                 ChannelEditView(mode: .create(guild: guild, parent: nil))
-            case .bans(let guild):
-                BannedMembersView(guild: guild)
-            case .audit(let guild):
-                AuditLogView(guild: guild)
-            case .automod(let guild):
-                AutoModerationView(guild: guild)
+            case .admin(let section, let guild):
+                ServerAdminSheet(section: section, guild: guild)
+            case .browse(let guild):
+                BrowseChannelsSheet(guild: guild)
             case .events(let guild):
                 ScheduledEventsView(guild: guild)
-            case .welcome(let guild):
-                WelcomeScreenView(guild: guild)
-            case .roles(let guild):
-                RolesView(guild: guild)
-            case .emoji(let guild):
-                EmojiManagementView(guild: guild)
-            case .stickers(let guild):
-                StickerManagementView(guild: guild)
-            case .soundboard(let guild):
-                SoundboardManagementView(guild: guild)
-            case .discovery(let guild):
-                DiscoveryBrowserView(guild: guild)
-            case .templates(let guild):
-                GuildTemplatesView(guild: guild)
-            case .webhooks(let guild):
-                GuildWebhooksView(guild: guild)
-            case .onboarding(let guild):
-                OnboardingView(guild: guild)
-            case .memberOnboarding(let guild):
-                MemberOnboardingSheet(guild: guild)
-            case .integrations(let guild):
-                IntegrationsView(guild: guild)
-            case .screening(let guild):
-                MembershipScreeningSheet(guild: guild)
-            case .prune(let guild):
-                GuildPruneSheet(guild: guild)
-            case .widget(let guild):
-                GuildWidgetSheet(guild: guild)
             case .invites(let guild):
                 InvitesView(channel: model.selectedChannelID, guild: guild)
-            case .guildInvites(let guild):
-                InvitesView(channel: nil, guild: guild)
             case .notifications(let guild):
                 GuildNotificationsView(guild: guild)
             case .settings(let guild):
                 GuildSettingsSheet(guild: guild)
-            case .joinRequests(let guild):
-                JoinRequestsView(guild: guild)
             case .profile(let guild):
                 GuildProfileSheet(guild: guild)
             }

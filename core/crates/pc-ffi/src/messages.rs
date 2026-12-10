@@ -21,6 +21,9 @@ pub struct MessageAuthor {
     /// The author's equipped nameplate, so a message row draws the same backdrop the profile
     /// card does. Absent when the author has none, or when the artwork path was unusable.
     pub nameplate: Option<crate::NameplateView>,
+    /// The author's server tag, drawn after the name in a message header.
+    #[uniffi(default = None)]
+    pub guild_tag: Option<crate::GuildTagView>,
     /// The equipped decoration on the message author, if Discord provided a valid preset.
     #[uniffi(default = None)]
     pub avatar_decoration: Option<crate::AvatarDecorationView>,
@@ -88,6 +91,8 @@ pub struct EmbedView {
     pub thumbnail: Option<EmbedMediaView>,
     pub image: Option<EmbedMediaView>,
     pub video: Option<EmbedMediaView>,
+    /// The audio file of an `audio` embed.
+    pub audio: Option<EmbedMediaView>,
     /// All images of embeds sharing this embed's URL (≥ 2 means "show a grid").
     pub images: Vec<EmbedMediaView>,
 }
@@ -531,6 +536,7 @@ impl Projector<'_> {
                 .display_name_styles
                 .as_ref()
                 .and_then(crate::wire_name_style),
+            guild_tag: crate::wire_guild_tag(user),
             nameplate: user
                 .collectibles
                 .as_ref()
@@ -880,6 +886,7 @@ fn project_embeds(source: &[Embed]) -> Vec<EmbedView> {
             images: image.iter().cloned().collect(),
             image,
             video: e.video.as_ref().and_then(media),
+            audio: e.audio.as_ref().and_then(media),
         });
     }
     out
@@ -1128,6 +1135,28 @@ mod tests {
             )
         );
         assert!(v.reply.is_none() && v.forward.is_none());
+    }
+    #[test]
+    fn audio_embed_projects_its_media() {
+        let (navigation, account) = projector();
+        let p = Projector {
+            navigation: &navigation,
+            account: &account,
+        };
+        let mut m = fixture(include_str!(
+            "../../pc-model/tests/fixtures/youtube_embed.json"
+        ));
+        m.embeds[0].audio = Some(EmbedMedia {
+            url: "https://example.com/a.mp3".into(),
+            proxy_url: Some("https://media.discordapp.net/a.mp3".into()),
+            ..Default::default()
+        });
+        let view = p.project(&m);
+        let audio = view.embeds[0].audio.as_ref().unwrap();
+        assert_eq!(
+            audio.proxy_url.as_deref(),
+            Some("https://media.discordapp.net/a.mp3")
+        );
     }
     #[test]
     fn embeds_gifv_youtube_and_suppression() {
@@ -1443,6 +1472,39 @@ mod tests {
         assert_eq!(style.font, 3);
         assert_eq!(style.effect, crate::NameEffectView::Gradient);
         assert_eq!(style.colors, vec![0xff0000, 0x00ff00]);
+    }
+    #[test]
+    fn a_message_author_carries_a_valid_server_tag() {
+        let (navigation, account) = projector();
+        let p = Projector {
+            navigation: &navigation,
+            account: &account,
+        };
+        let v = p.project(&styled(
+            r#"{"id":"1000000000000000001","username":"ali","primary_guild":{"identity_guild_id":"42","identity_enabled":true,"tag":"SRN","badge":"abc123"}}"#,
+        ));
+        let tag = v.author.guild_tag.expect("no tag");
+        assert_eq!((tag.guild_id, tag.tag.as_str()), (42, "SRN"));
+        assert_eq!(
+            tag.badge_url.as_deref(),
+            Some("https://cdn.discordapp.com/clan-badges/42/abc123.png?size=64")
+        );
+        for bad in [
+            r#"{"identity_guild_id":"42","identity_enabled":false,"tag":"SRN"}"#,
+            r#"{"identity_guild_id":"42","identity_enabled":true,"tag":"TOOLONG"}"#,
+            r#"{"identity_enabled":true,"tag":"SRN"}"#,
+            r#""not an object""#,
+        ] {
+            let v = p.project(&styled(&format!(
+                r#"{{"id":"1000000000000000001","username":"ali","primary_guild":{bad}}}"#
+            )));
+            assert_eq!(v.author.guild_tag, None, "for {bad}");
+        }
+        let legacy = p.project(&styled(
+            r#"{"id":"1000000000000000001","username":"ali","clan":{"identity_guild_id":"9","identity_enabled":true,"tag":"OLD","badge":"../x"}}"#,
+        ));
+        let tag = legacy.author.guild_tag.expect("legacy clan");
+        assert_eq!((tag.tag.as_str(), tag.badge_url), ("OLD", None));
     }
     #[test]
     fn a_message_author_carries_the_equipped_nameplate() {

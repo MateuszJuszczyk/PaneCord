@@ -23,6 +23,12 @@ struct LocalizationCatalog {
             "profile.botBadge",
             "sessions.botBadge",
             "chat.embed.gif",
+            // Same word in Polish.
+            "composer.format.spoiler",
+            "composer.format.menu",
+            "app.menu.format",
+            "emoji.details.static",
+            "activity.custom.section",
             "members.audit.missingValue",
             "members.audit.changeArrow",
             "members.audit.actorTarget",
@@ -32,6 +38,10 @@ struct LocalizationCatalog {
             "members.soundboard.volumeValue",
             "chat.reaction.label",
             "members.list.bulkDurationMinutes",
+            "settings.voice.sensitivity.decibels",
+            "settings.voice.ptt.milliseconds",
+            "voice.connection.pingValue",
+            "voice.connection.region",
 
             // Discord syntax and feature names.
             "search.suggestion.date",
@@ -42,6 +52,7 @@ struct LocalizationCatalog {
             "members.audit.change.nsfw",
 
             // Polish words spelled the same as the English ones.
+            "proxy.port",
             "settings.account.statusField",
             "settings.account.statusSection",
             "members.emoji.title",
@@ -75,6 +86,16 @@ struct LocalizationCatalog {
             "profile.botBadge",
             "sessions.botBadge",
             "chat.embed.gif",
+            // Same word in German.
+            "composer.format.spoiler",
+            "composer.format.menu",
+            "app.menu.format",
+            "thread.card.label",
+            "emoji.details.static",
+            "sticker.details.format.unknown",
+            "activity.custom.section", "activity.custom.name", "activity.custom.details",
+            "activity.custom.timer", "activity.custom.start",
+            "profile.tag.server", "serverProfile.avatar", "serverProfile.banner",
             "members.audit.missingValue",
             "members.audit.changeArrow",
             "members.audit.actorTarget",
@@ -83,6 +104,18 @@ struct LocalizationCatalog {
             "members.welcome.counter",
             "members.soundboard.volumeValue",
             "chat.reaction.label",
+            "settings.voice.sensitivity.decibels",
+            "settings.voice.ptt.milliseconds",
+            "voice.connection.pingValue",
+            "settings.voice.noiseSuppression.standard",
+            "voice.connection.region",
+            "voice.connection.server",
+            "voice.live.badge",
+
+            // German words spelled the same as the English ones.
+            "proxy.mode",
+            "proxy.host",
+            "proxy.port",
 
             // Discord syntax and feature names.
             "search.suggestion.date",

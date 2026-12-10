@@ -211,6 +211,17 @@ impl CacheStore {
             .unwrap_or_default()
     }
 
+    /// Drops cached history and snapshots, keeps which account they belong to, and gives
+    /// the space back to the file system.
+    pub fn clear_content(&self) -> Result<(), Error> {
+        let conn = self.conn.lock().map_err(|_| Error::SnapshotTooLarge)?;
+        conn.execute_batch(
+            "DELETE FROM messages; DELETE FROM channels; DELETE FROM snapshots;
+             VACUUM; PRAGMA wal_checkpoint(TRUNCATE);",
+        )?;
+        Ok(())
+    }
+
     pub fn clear(&self) -> Result<(), Error> {
         let conn = self.conn.lock().map_err(|_| Error::SnapshotTooLarge)?;
         conn.execute_batch(
@@ -404,6 +415,27 @@ mod tests {
         assert_eq!(rows.last().unwrap().0, 5_000);
         assert!(rows.iter().all(|(id, _)| *id != 10 && *id != 11));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn clearing_content_keeps_the_owner_and_frees_the_space() {
+        let dir = temp_dir();
+        let cache = CacheStore::open(dir.to_str().unwrap()).unwrap();
+        cache.set_account_hash("owner").unwrap();
+        cache
+            .put_snapshot("account", &"x".repeat(4 * 1024 * 1024))
+            .unwrap();
+        let size = || {
+            std::fs::read_dir(&dir)
+                .unwrap()
+                .map(|entry| entry.unwrap().metadata().unwrap().len())
+                .sum::<u64>()
+        };
+        assert!(size() > 4 * 1024 * 1024);
+        cache.clear_content().unwrap();
+        assert_eq!(cache.get_snapshot("account"), None);
+        assert_eq!(cache.account_hash().as_deref(), Some("owner"));
+        assert!(size() < 1024 * 1024);
     }
 
     #[test]

@@ -29,6 +29,15 @@ import Testing
         #expect(VoiceAttachmentPlayback.Source(attachment: attachment) == nil)
     }
 
+    @Test func embedAudioSourcePrefersProxyAndRejectsThirdPartyHosts() throws {
+        let mp3 = URL(string: "https://media.discordapp.net/attachments/1/2/song.mp3")!
+        let source = try #require(VoiceAttachmentPlayback.Source(embedAudio: EmbedMedia(url: URL(string: "https://example.com/song.mp3"), proxyURL: mp3)))
+        #expect(source.url == mp3)
+        #expect(source.mimeType == "audio/mpeg")
+        // A third-party host is never contacted: no Discord-hosted URL means no player source.
+        #expect(VoiceAttachmentPlayback.Source(embedAudio: EmbedMedia(url: URL(string: "https://example.com/song.mp3"))) == nil)
+    }
+
     @Test func playsAndSeeksRealOggOpusThroughAnAccountFileLease() async throws {
         let sample = try #require(Data(base64Encoded: Self.oggOpus, options: .ignoreUnknownCharacters))
         let pipeline = MediaPipeline(diskCache: false, downloader: { _, _ in sample })
