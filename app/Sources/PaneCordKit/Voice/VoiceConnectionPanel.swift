@@ -171,82 +171,113 @@ struct VoiceConnectionPanel: View {
             }
     }
 
-    @ViewBuilder
+    /// One row when everything fits. In a narrow sidebar the status line moves under the title,
+    /// so the buttons can't squeeze the status and call timer down to a couple of glyphs.
     private func header(_ voice: VoiceController) -> some View {
-        HStack(spacing: 8) {
-            Circle()
-                .fill(phaseColor(voice))
-                .frame(width: 8, height: 8)
-                .voiceMotion(value: voice.phase, duration: 0.2)
-                .accessibilityHidden(true)
-
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                phaseDot(voice)
+                VStack(alignment: .leading, spacing: 1) {
+                    title(voice)
+                    statusLine(voice)
+                }
+                Spacer(minLength: 4)
+                headerButtons(voice)
+            }
             VStack(alignment: .leading, spacing: 1) {
-                Text(voice.isActive ? voice.channelName : "Voice disconnected")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                HStack(spacing: 4) {
-                    Text(status(voice.phase))
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(phaseColor(voice))
+                HStack(spacing: 8) {
+                    phaseDot(voice)
+                    title(voice)
+                    Spacer(minLength: 4)
+                    headerButtons(voice)
+                }
+                statusLine(voice)
+                    .padding(.leading, 16)
+            }
+        }
+    }
+
+    private func phaseDot(_ voice: VoiceController) -> some View {
+        Circle()
+            .fill(phaseColor(voice))
+            .frame(width: 8, height: 8)
+            .voiceMotion(value: voice.phase, duration: 0.2)
+            .accessibilityHidden(true)
+    }
+
+    private func title(_ voice: VoiceController) -> some View {
+        Text(voice.isActive ? voice.channelName : "Voice disconnected")
+            .font(.system(size: 12.5, weight: .semibold))
+            .foregroundStyle(.primary)
+            .lineLimit(1)
+    }
+
+    /// The timer never truncates; the region gives way first, then the status.
+    private func statusLine(_ voice: VoiceController) -> some View {
+        HStack(spacing: 4) {
+            Text(status(voice.phase))
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(phaseColor(voice))
+                .lineLimit(1)
+                .contentTransition(.opacity)
+                .voiceMotion(value: voice.phase, duration: 0.2)
+            if voice.isActive, let start = voice.channelStartTime {
+                Text("·")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    let clock = VoiceCallDuration.clock(since: start, now: context.date)
+                    Text(clock)
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
-                        .contentTransition(.opacity)
-                        .voiceMotion(value: voice.phase, duration: 0.2)
-                    if voice.isActive, let start = voice.channelStartTime {
-                        Text("·")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.tertiary)
-                        TimelineView(.periodic(from: .now, by: 1)) { context in
-                            let clock = VoiceCallDuration.clock(since: start, now: context.date)
-                            Text(clock)
-                                .font(.system(size: 11).monospacedDigit())
-                                .foregroundStyle(.secondary)
-                                .accessibilityLabel(LocalizedString.string("voice.callDuration", clock))
-                        }
-                    }
-                    if voice.isActive, let region = voice.region {
-                        Text("·")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.tertiary)
-                        Text(region)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .help(LocalizedString.string("voice.region", region))
-                    }
+                        .fixedSize()
+                        .accessibilityLabel(LocalizedString.string("voice.callDuration", clock))
                 }
             }
+            if voice.isActive, let region = voice.region {
+                Text("·")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+                Text(region)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .layoutPriority(-1)
+                    .help(LocalizedString.string("voice.region", region))
+            }
+        }
+    }
 
-            Spacer(minLength: 4)
-
-            if voice.isActive {
-                HStack(spacing: 5) {
-                    if voice.phase == "connected" || voice.phase == "ready" {
-                        VoiceConnectionInfoButton(details: voice.connection, region: voice.region)
-                    }
-                    if let channel = voice.channel {
-                        VoiceHeaderIconButton(
-                            symbol: "bubble.left.fill",
-                            label: LocalizedString.string("voice.chat.open"),
-                            fill: nil
-                        ) {
-                            Task { await model.open(channel: channel) }
-                        }
-                    }
+    @ViewBuilder
+    private func headerButtons(_ voice: VoiceController) -> some View {
+        if voice.isActive {
+            HStack(spacing: 5) {
+                if voice.phase == "connected" || voice.phase == "ready" {
+                    VoiceConnectionInfoButton(details: voice.connection, region: voice.region)
+                }
+                if let channel = voice.channel {
                     VoiceHeaderIconButton(
-                        symbol: "arrow.up.left.and.arrow.down.right",
-                        label: LocalizedString.string("voice.call.open"),
+                        symbol: "bubble.left.fill",
+                        label: LocalizedString.string("voice.chat.open"),
                         fill: nil
                     ) {
-                        showsCall = true
+                        Task { await model.open(channel: channel) }
                     }
-                    VoiceHeaderIconButton(
-                        symbol: "phone.down.fill",
-                        label: LocalizedString.string("voice.panel.disconnect"),
-                        fill: .red
-                    ) {
-                        voice.stop()
-                    }
+                }
+                VoiceHeaderIconButton(
+                    symbol: "arrow.up.left.and.arrow.down.right",
+                    label: LocalizedString.string("voice.call.open"),
+                    fill: nil
+                ) {
+                    showsCall = true
+                }
+                VoiceHeaderIconButton(
+                    symbol: "phone.down.fill",
+                    label: LocalizedString.string("voice.panel.disconnect"),
+                    fill: .red
+                ) {
+                    voice.stop()
                 }
             }
         }

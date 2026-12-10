@@ -6,6 +6,8 @@ import SwiftUI
 /// Shared geometry for navigation and reading surfaces (points).
 enum LayoutMetrics {
     static let railWidth: CGFloat = 68
+    /// The narrowest the sidebar column (rail + list) can be dragged.
+    static let sidebarMinWidth: CGFloat = 300
     static let railIcon: CGFloat = 44
     static let sidebarAvatar: CGFloat = 32
     static let sidebarRow: CGFloat = 44

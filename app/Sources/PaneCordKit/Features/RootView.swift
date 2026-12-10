@@ -38,7 +38,7 @@ public struct RootView: View {
         let palette = model.appearance.communityTheme?.palette(for: scheme, contrast: contrast)
         NavigationSplitView(columnVisibility: $splitVisibility) {
             SidebarView()
-                .navigationSplitViewColumnWidth(min: 300, ideal: 316, max: 420)
+                .navigationSplitViewColumnWidth(min: LayoutMetrics.sidebarMinWidth, ideal: 316, max: 420)
         } detail: {
             DetailPanelContainer(
                 wantsPanel: wantsPanel,
