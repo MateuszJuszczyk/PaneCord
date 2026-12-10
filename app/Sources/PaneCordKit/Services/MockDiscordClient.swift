@@ -135,6 +135,13 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     public var spotifyTokenRequests: [String] = []
     public var spotifyActivities: [SpotifyTrack?] = []
     public var profileOverrides: [Snowflake: UserProfile] = [:]
+    // Reporting (MockDiscordClient+Reports.swift).
+    public var reportedMenus: [ReportTargetKind] = []
+    public var submittedReports: [ReportSubmission] = []
+    public var createdReasonReports: [(target: ReportTarget, reason: Int64)] = []
+    public var failReportMenu = false
+    public var failReportSubmit = false
+    public var failReportReasons = false
     func mockSetPrivacyRequests(filtered: Bool?, unfiltered: [Snowflake]) {
         privacyFilterRequests = filtered
         privacyUnfilteredGuilds = unfiltered

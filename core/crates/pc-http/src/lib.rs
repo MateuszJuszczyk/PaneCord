@@ -18,6 +18,7 @@ pub mod poll_actions;
 pub mod privacy_settings;
 pub mod profile_extras;
 pub mod prune;
+pub mod reports;
 pub mod restrictions;
 pub mod screening;
 pub mod thread_actions;

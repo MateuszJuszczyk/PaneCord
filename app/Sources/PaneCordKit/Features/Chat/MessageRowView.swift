@@ -98,6 +98,8 @@ final class RowActions {
     var canPublish: (Message) -> Bool = { _ in false }
     /// Whether the current user may delete another member's message here.
     var canModerate: (Message) -> Bool = { _ in false }
+    /// Reports a message to Discord. Nil hides the entry.
+    var report: ((Message) -> Void)?
     var loadProfile: ((Snowflake) async -> UserProfile?)?
     /// The thread a message started, for the card under it. Nil hides thread cards.
     var threadCard: ((Message) -> ThreadCardInfo?)?
@@ -529,6 +531,9 @@ private struct MessageRow: View {
                 } else if message.delivery == .sent && actions?.canModerate(message) == true {
                     Button(LocalizedString.string("chat.common.deleteMessage"), systemImage: "trash", role: .destructive) { actions?.delete(message) }
                         .help(LocalizedString.string("chat.row.deleteOther"))
+                }
+                if message.delivery == .sent, message.author.id != context.meID, let report = actions?.report {
+                    Button(LocalizedString.string("chat.row.report"), systemImage: "flag") { report(message) }
                 }
                 if context.developerMode {
                     Divider()

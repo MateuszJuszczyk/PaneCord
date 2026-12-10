@@ -25,6 +25,7 @@ enum MenuRequest: Identifiable {
     case block(User)
     case kick(Member)
     case ban(Member)
+    case report(ReportTarget, preview: String?)
 
     var id: String {
         switch self {
@@ -51,6 +52,7 @@ enum MenuRequest: Identifiable {
         case .block(let user): "block-\(user.id)"
         case .kick(let member): "kick-\(member.id)"
         case .ban(let member): "ban-\(member.id)"
+        case .report(let target, _): "report-\(target.id)"
         }
     }
 
@@ -180,6 +182,7 @@ struct MenuPresenter: ViewModifier {
         case .browseChannels(let guild): BrowseChannelsSheet(guild: guild)
         case .serverAdmin(let section, let guild): ServerAdminSheet(section: section, guild: guild)
         case .groupMembers(let channel): GroupDMRecipientsView(channel: channel)
+        case .report(let target, let preview): ReportSheet(target: target, preview: preview)
         default: EmptyView()
         }
     }

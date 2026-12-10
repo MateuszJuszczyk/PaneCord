@@ -183,6 +183,13 @@ struct UserProfileView: View {
                     }
                     .controlSize(.small)
                 }
+                if let report = extras?.report {
+                    Button(LocalizedString.string("menu.user.report"), systemImage: "flag") {
+                        dismiss(); report()
+                    }
+                    .controlSize(.small)
+                    .foregroundStyle(.secondary)
+                }
                 messageField
             }
             .padding(.horizontal, 16)
