@@ -25,9 +25,9 @@ struct ThemeAndFontTests {
         #expect(ThemeDraft(theme: decoded, fallbackName: "") == draft)
     }
 
-    @Test func communityPackagesReadAndNonThemesAreRefused() throws {
-        let community = ##"{"manifest":{"api_version":1,"id":"forest","name":"Forest","version":"2","author":"a","license":"MIT","source":"x","kind":"theme"},"theme":{"dark":{"colors":{"chat":"#102010","hover":"#112211","accent":"#55CBD7FF"}},"style":{"widget_radius":2,"icon_size":20}},"background_image":[1,2,3]}"##
-        let theme = try ThemePackage.decode(Data(community.utf8))
+    @Test func importedPackagesReadAndNonThemesAreRefused() throws {
+        let imported = ##"{"manifest":{"api_version":1,"id":"forest","name":"Forest","version":"2","author":"a","license":"MIT","source":"x","kind":"theme"},"theme":{"dark":{"colors":{"chat":"#102010","hover":"#112211","accent":"#55CBD7FF"}},"style":{"widget_radius":2,"icon_size":20}},"background_image":[1,2,3]}"##
+        let theme = try ThemePackage.decode(Data(imported.utf8))
         #expect(theme.dark?.chat == 0x102010 && theme.dark?.accent == 0x55CBD7)
         #expect(theme.radius == 2 && theme.bodySize == nil && theme.light == nil)
         for refused in ["{}", "not json",

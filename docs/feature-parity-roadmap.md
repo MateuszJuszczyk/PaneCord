@@ -2,11 +2,11 @@
 
 The 2026-12-01 update covers notifications, profiles and onboarding. A feature is complete only when its model, transport, FFI, UI, permissions, cancellation/error handling and appropriate verification are connected. Offline tests cover local behavior. Runtime verification uses test data unless separately authorized.
 
-## Serein comparison for the native macOS client
+## Feature roadmap for the native macOS client
 
-The comparison uses [Serein’s feature matrix at revision 912dba1](https://github.com/ViceVerse-cz/Serein/blob/912dba1f92786338b195879ea7185eefcd020d3e/README.md#feature-matrix). PaneCord keeps SwiftUI/AppKit for presentation and Rust for Discord protocol, transport and account state.
+PaneCord keeps SwiftUI/AppKit for presentation and Rust for Discord protocol, transport and account state.
 
-Use Serein as the reference for screen layout, navigation and interaction flow. Build each screen with native macOS controls, menus, focus and keyboard shortcuts, using PaneCord’s visual style. Verify each flow from its normal entry point through the Rust core. Record reference screenshots and track offline checks and live interoperability separately. Start with a stable channel toolbar and a full call view, then apply the same criteria to chat, server tools and account settings.
+Build each screen with native macOS controls, menus, focus and keyboard shortcuts, using PaneCord’s visual style, and verify each flow against Discord’s official client behaviour. Verify each flow from its normal entry point through the Rust core. Record screenshots and track offline checks and live interoperability separately. Start with a stable channel toolbar and a full call view, then apply the same criteria to chat, server tools and account settings.
 
 | Area | PaneCord path | Open comparison |
 | --- | --- | --- |
@@ -15,7 +15,7 @@ Use Serein as the reference for screen layout, navigation and interaction flow. 
 | Attachments | Voice messages support inline play, pause and seeking. The native picker and Finder drops feed the same bounded staging store. Image drafts have thumbnails. The image menu supports copying and saving. Turning off previews retains a downloadable card. The composer supports individual removal before sending. The pending message shows actual HTTP body bytes. Multipart counts include MIME framing and staged uploads total the file PUTs. A completed upload stays pending until the message is confirmed. | Live Discord verification and VoiceOver interaction. |
 | Interactive messages | Buttons and selects inside Components v2 use the same interaction route as legacy action rows. Application-owned webhooks supply their own application identity. | Live bot and webhook interoperability. |
 | Shortcuts | Help offers a keyboard reference. Up edits the most recent eligible message from an empty composer. Delete on a focused message opens its confirmation dialog. Shift–Escape marks the current server as read. Settings can rebind the macOS navigation shortcuts for the quick switcher, search, member list, marking a server read and opening shortcut help. | Additional configurable chat shortcuts. |
-| Presence and customization | Profiles show gateway activities. An account can opt in to sharing games identified by the public Discord macOS game catalog or an Apple game category, subject to Discord’s activity privacy setting. Appearance settings include an opt-in gallery of compatible Serein palettes. | Discord-compatible Rich Presence IPC, unclassified games without a usable registry entry and an extension host. |
+| Presence and customization | Profiles show gateway activities. An account can opt in to sharing games identified by the public Discord macOS game catalog or an Apple game category, subject to Discord’s activity privacy setting. Appearance settings include an opt-in gallery of palettes bundled with PaneCord. | Discord-compatible Rich Presence IPC, unclassified games without a usable registry entry and an extension host. |
 | Activities | Chat and calls use the embedded Activity Shelf to create an invitation in the current channel. The invite can be opened in Discord. | Running the embedded activities inside PaneCord. |
 | Calls and video | The sidebar opens a larger call view with participant tiles, local previews, remote media and call controls. Both views use the same voice session. H.264 camera runs in the voice session, and screen sharing and viewing use a separate Go Live session. Both network paths require DAVE. Call audio playout is per user. Go Live publishers can opt into sharing system audio. Viewers mix the stream owner's audio into the call output. | Verify the call view, camera and Go Live with two signed-in clients. Other codecs and adaptive video recovery remain open. |
 
@@ -24,9 +24,9 @@ Use Serein as the reference for screen layout, navigation and interaction flow. 
 - **Forum** — Verify activity and access changes on a signed-in Discord account. Add pin and unpin actions, archive starter previews and permission-aware moderator tags.
 - **Calls and Go Live** — Test microphone, camera, screen sharing and system audio with two signed-in clients. Verify reconnect, device switching, permissions and stop behavior. Add adaptive video recovery and verify codec compatibility.
 - **Chat and profiles** — Check account GIF favorites across clients, bot and webhook interactions, uploads, group DM icons and profile cosmetics on live data. Verify keyboard navigation, VoiceOver and IME behavior.
-- **Server administration** — Finish member reporting, verify moderator permissions and audit-log filters live, and compare the Settings, Safety and Engagement workflows with Serein.
+- **Server administration** — Finish member reporting, verify moderator permissions and audit-log filters live, and verify the Settings, Safety and Engagement workflows against Discord’s official client behaviour.
 - **Account and platform** — Finish multi-account isolation, passkey and challenge coverage, authorized app management, Rich Presence IPC and embedded Activities hosting.
-- **Native quality and distribution** — Compare the remaining stored Serein screen states against PaneCord captures, including narrow windows and accessibility settings. Finish long-session profiling, signing, notarization, installation and updates.
+- **Native quality and distribution** — Compare the remaining stored screen states against PaneCord captures, including narrow windows and accessibility settings. Finish long-session profiling, signing, notarization, installation and updates.
 
 ## Current work and next gates
 
