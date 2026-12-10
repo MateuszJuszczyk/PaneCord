@@ -274,6 +274,11 @@ public final class VoiceAudioEngine: @unchecked Sendable {
     private func start(captureDevice: AudioDeviceID?, processing: VoiceProcessingOptions) throws {
         if let captureDevice {
             try setDevice(captureDevice, on: engine.inputNode.audioUnit)
+        } else {
+            // Attach playback and route the chosen devices before reading the input format,
+            // so the tap matches the selected microphone rather than the previous/default one.
+            try attachPlayback()
+            apply(VoiceDeviceSettings.load())
         }
         let input = engine.inputNode
         let inputFormat = input.outputFormat(forBus: 0)
@@ -282,7 +287,6 @@ public final class VoiceAudioEngine: @unchecked Sendable {
               let converter = AVAudioConverter(from: inputFormat, to: outputFormat) else {
             throw VoiceAudioError.unsupportedFormat
         }
-        if captureDevice == nil { try attachPlayback() }
         stateLock.lock()
         generation += 1
         let currentGeneration = generation
@@ -301,8 +305,6 @@ public final class VoiceAudioEngine: @unchecked Sendable {
             engine.prepare()
             if let captureDevice {
                 guard currentInputDevice == captureDevice else { throw VoiceAudioError.deviceUnavailable }
-            } else {
-                apply(VoiceDeviceSettings.load())
             }
             try engine.start()
         } catch {
