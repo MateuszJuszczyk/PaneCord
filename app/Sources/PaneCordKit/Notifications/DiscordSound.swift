@@ -73,9 +73,10 @@ enum DiscordSound: CaseIterable {
             defer { session.finishTasksAndInvalidate() }
             guard let (data, response) = try? await session.data(from: source),
                   (response as? HTTPURLResponse)?.statusCode == 200, data.count < 1_000_000 else { return nil }
-            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try? data.write(to: file, options: .atomic)
+            try? PrivateCacheFile.ensureDirectory(folder)
+            try? PrivateCacheFile.write(data, to: file)
         }
+        PrivateCacheFile.tighten(file)
         let sound = NSSound(contentsOf: file, byReference: false)
         Self.loaded[self] = sound
         return sound
