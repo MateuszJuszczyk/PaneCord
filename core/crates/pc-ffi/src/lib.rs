@@ -17131,16 +17131,6 @@ pub fn client_identity() -> ClientIdentityView {
     pc_identity::Identity::new().into()
 }
 
-#[uniffi::export]
-pub fn init_logging(dir: String) {
-    static GUARD: OnceLock<tracing_appender::non_blocking::WorkerGuard> = OnceLock::new();
-    GUARD.get_or_init(|| {
-        let appender = tracing_appender::rolling::daily(dir, "panecord.log");
-        let (writer, guard) = tracing_appender::non_blocking(appender);
-        let _ = tracing_subscriber::fmt().with_writer(writer).try_init();
-        guard
-    });
-}
 impl From<pc_store::Badge> for Badge {
     fn from(v: pc_store::Badge) -> Self {
         Self {
