@@ -1,9 +1,9 @@
 import Foundation
 
-/// The theme package format community themes use (a JSON file with the catalog's extension): a manifest and
+/// The theme package format PaneCord themes use (a JSON file with the `panecord-theme` extension): a manifest and
 /// a `theme` object with colour tokens for each appearance and optional style metrics.
 enum ThemePackage {
-    static var fileExtension: String { CommunityThemeCatalog.packageExtension }
+    static let fileExtension = "panecord-theme"
     /// Packages may embed background images, which PaneCord ignores.
     static let sizeLimit = 12 * 1024 * 1024
 
