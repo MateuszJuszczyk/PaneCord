@@ -1,5 +1,5 @@
 //! Guild membership screening. See docs/membership-screening.md.
-use crate::{Error, HttpClient};
+use crate::{Error, HttpClient, grapheme_count};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ScreeningError {
@@ -77,9 +77,9 @@ fn valid_submission(submission: &ScreeningSubmission) -> bool {
     submission.answers.iter().all(|answer| {
         let label = answer.label.trim();
         if label.is_empty()
-            || answer.label.chars().count() > MAX_LABEL
+            || grapheme_count(&answer.label) > MAX_LABEL
             || has_control(&answer.label)
-            || answer.value.chars().count() > MAX_ANSWER
+            || grapheme_count(&answer.value) > MAX_ANSWER
             || seen.contains(&label)
         {
             return false;
@@ -102,26 +102,25 @@ fn valid(screening: &MembershipScreening) -> bool {
     if screening
         .description
         .as_ref()
-        .is_some_and(|d| d.chars().count() > MAX_DESCRIPTION || has_control(d))
+        .is_some_and(|d| grapheme_count(d) > MAX_DESCRIPTION || has_control(d))
     {
         return false;
     }
     screening.form_fields.iter().all(|field| {
         let label = field.label.trim();
-        if label.is_empty() || field.label.chars().count() > MAX_LABEL || has_control(&field.label)
-        {
+        if label.is_empty() || grapheme_count(label) > MAX_LABEL || has_control(&field.label) {
             return false;
         }
         if field
             .placeholder
             .as_ref()
-            .is_some_and(|p| p.chars().count() > MAX_PLACEHOLDER || has_control(p))
+            .is_some_and(|p| grapheme_count(p) > MAX_PLACEHOLDER || has_control(p))
         {
             return false;
         }
         if field.choices.len() > MAX_CHOICES
             || field.choices.iter().any(|c| {
-                c.trim().is_empty() || c.chars().count() > MAX_PLACEHOLDER || has_control(c)
+                c.trim().is_empty() || grapheme_count(c) > MAX_PLACEHOLDER || has_control(c)
             })
         {
             return false;
@@ -213,6 +212,71 @@ mod tests {
             required: true,
             placeholder: None,
             choices: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn shared_screening_fixture_matches_rust_validators() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/validation-cases.json");
+        let fixture: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        for case in fixture["cases"].as_array().unwrap() {
+            let rule = case["rule"].as_str().unwrap();
+            if !rule.starts_with("screening_") {
+                continue;
+            }
+            let input = case["input"].as_str().unwrap();
+            let expected = case["valid"].as_bool().unwrap();
+            let text_field = |label: &str| ScreeningField {
+                field_type: ScreeningFieldType::TextInput,
+                label: label.into(),
+                required: true,
+                placeholder: None,
+                choices: Vec::new(),
+            };
+            let form =
+                |description: Option<String>, fields: Vec<ScreeningField>| MembershipScreening {
+                    version: 0,
+                    description,
+                    form_fields: fields,
+                };
+            let actual = match rule {
+                "screening_label" => valid(&form(None, vec![text_field(input)])),
+                "screening_description" => {
+                    valid(&form(Some(input.into()), vec![text_field("Name")]))
+                }
+                "screening_placeholder" => valid(&form(
+                    None,
+                    vec![ScreeningField {
+                        placeholder: Some(input.into()),
+                        ..text_field("Name")
+                    }],
+                )),
+                "screening_choice" => valid(&form(
+                    None,
+                    vec![ScreeningField {
+                        choices: vec![input.into()],
+                        ..text_field("Name")
+                    }],
+                )),
+                "screening_answer_label" => valid_submission(&ScreeningSubmission {
+                    version: 1,
+                    answers: vec![ScreeningAnswer {
+                        label: input.into(),
+                        value: "ok".into(),
+                    }],
+                }),
+                "screening_answer_value" => valid_submission(&ScreeningSubmission {
+                    version: 1,
+                    answers: vec![ScreeningAnswer {
+                        label: "Name".into(),
+                        value: input.into(),
+                    }],
+                }),
+                other => panic!("unknown screening validation rule {other}"),
+            };
+            assert_eq!(actual, expected, "{rule} disagrees");
         }
     }
 
