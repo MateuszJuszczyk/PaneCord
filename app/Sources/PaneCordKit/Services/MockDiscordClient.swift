@@ -135,6 +135,23 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     public var spotifyTokenRequests: [String] = []
     public var spotifyActivities: [SpotifyTrack?] = []
     public var profileOverrides: [Snowflake: UserProfile] = [:]
+    /// When set, privacy saves wait for `mockReleasePrivacySave()` (oldest first),
+    /// so a test can hold an optimistic save in flight. Actor reentrancy lets other
+    /// calls run while one waits.
+    private var privacySaveWaiters: [CheckedContinuation<Void, Never>] = []
+    private var privacySaveFailure = false
+    public func mockGatePrivacySaves() { privacySaveGateArmed = true }
+    private var privacySaveGateArmed = false
+    public func mockFailPrivacySaves(_ value: Bool) { privacySaveFailure = value }
+    public func mockReleasePrivacySave() {
+        privacySaveGateArmed = false
+        guard !privacySaveWaiters.isEmpty else { return }
+        privacySaveWaiters.removeFirst().resume()
+    }
+    public var failVoiceSaves = false
+    public var failFolderSaves = false
+    func mockSetFailVoiceSaves(_ value: Bool) { failVoiceSaves = value }
+    func mockSetFailFolderSaves(_ value: Bool) { failFolderSaves = value }
     // Reporting (MockDiscordClient+Reports.swift).
     public var reportedMenus: [ReportTargetKind] = []
     public var submittedReports: [ReportSubmission] = []
@@ -693,6 +710,7 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     }
     public func saveGuildFolders(base: GuildFolderLayout, folders: [GuildFolderEntry]) async throws -> GuildFolderLayout {
         try await delay()
+        if failFolderSaves { throw DiscordServiceError.unknownChannel }
         let current = folderLayout ?? seededFolderLayout
         // A stale base is refused, exactly as the server refuses one.
         guard current.folders == base.folders else { throw DiscordServiceError.unknownChannel }
@@ -707,6 +725,10 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     }
     public func savePrivacySettings(base: PrivacySettings, filterRequests: Bool?, unfilteredGuilds: [Snowflake]) async throws -> PrivacySettings {
         try await delay()
+        if privacySaveGateArmed {
+            await withCheckedContinuation { privacySaveWaiters.append($0) }
+        }
+        if privacySaveFailure { throw DiscordServiceError.unknownChannel }
         let current = privacy ?? seededPrivacySettings
         // A stale base is refused, exactly as the server refuses one.
         guard current.filterRequests == base.filterRequests,
@@ -729,6 +751,7 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     }
     public func saveVoiceIdleTimeout(base: UInt32?, seconds: UInt32) async throws -> VoiceSettings {
         try await delay()
+        if failVoiceSaves { throw DiscordServiceError.unknownChannel }
         guard VoiceSettings.idleTimeoutRange.contains(seconds) else {
             throw DiscordServiceError.unknownChannel
         }

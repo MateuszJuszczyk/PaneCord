@@ -2804,6 +2804,17 @@
 "diagnostics.copy" = "Копировать диагностику";
 "diagnostics.copied" = "Скопировано";
 "diagnostics.detail" = "Версия, macOS и состояние подключения для отчёта об ошибке. Без токенов и данных аккаунта.";
+"profile.noteTooLong" = "Заметка может содержать не более 256 символов.";
+"friends.action.wait" = "Дождитесь завершения текущей операции, прежде чем начинать другую.";
+"notification.attachmentSent" = "Отправлено вложение";
+"messages.request.noLongerRequest" = "Этот разговор больше не является запросом на сообщение.";
+"messages.request.stillPending" = "Запрос всё ещё ожидает. Проверьте список перед повторной попыткой.";
+"voice.error.microphoneRequired" = "Нужен доступ к микрофону. Разрешите его в настройках системы.";
+"activity.spotify.localDefaultOff" = "Совместный доступ из приложения Spotify на этом Mac по умолчанию выключен. Включите его, чтобы показывать локальное воспроизведение.";
+"plugins.error.manifestTooLarge" = "manifest.json больше 256 КБ.";
+"plugins.error.memoryLimit" = "Скрипт использовал слишком много памяти и был остановлен.";
+"plugins.error.tooManyReenables" = "Отключался слишком часто. Перезапустите PaneCord, чтобы попробовать включить снова.";
+"security.error.randomSource" = "Источник случайности недоступен, поэтому новый секрет двухфакторной аутентификации создать нельзя.";
 
 /* Rich presence, reporting, stage invites, connections and windows */
 "activity.ipc.allowApps" = "Разрешить приложениям показывать активность (Rich Presence)";

@@ -47,7 +47,7 @@ struct FontSettingsSection: View {
                 }
             }
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: face)
+        .animation(reduceMotion ? nil : .paneStandard, value: face)
     }
 }
 

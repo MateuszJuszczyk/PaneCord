@@ -2831,6 +2831,17 @@
 "a11y.voice.muted" = "wyciszony";
 "a11y.voice.deafened" = "dźwięk wyłączony";
 "a11y.voice.mutedForYou" = "wyciszony dla Ciebie";
+"profile.noteTooLong" = "Notatka może mieć maksymalnie 256 znaków.";
+"friends.action.wait" = "Poczekaj, aż bieżąca akcja się zakończy, zanim rozpoczniesz kolejną.";
+"notification.attachmentSent" = "Wysłano załącznik";
+"messages.request.noLongerRequest" = "Ta rozmowa nie jest już prośbą o wiadomość.";
+"messages.request.stillPending" = "Prośba jest nadal oczekująca. Sprawdź listę przed ponowieniem próby.";
+"voice.error.microphoneRequired" = "Wymagany jest dostęp do mikrofonu. Zezwól na niego w Ustawieniach systemowych.";
+"activity.spotify.localDefaultOff" = "Udostępnianie ze Spotify na tym Macu jest domyślnie wyłączone. Włącz to, aby pokazać lokalne odtwarzanie.";
+"plugins.error.manifestTooLarge" = "Plik manifest.json ma więcej niż 256 KB.";
+"plugins.error.memoryLimit" = "Skrypt użył zbyt dużo pamięci i został zatrzymany.";
+"plugins.error.tooManyReenables" = "Wyłączano go zbyt wiele razy. Uruchom ponownie PaneCord, aby spróbować włączyć go jeszcze raz.";
+"security.error.randomSource" = "Brak źródła losowości, więc nie można utworzyć nowego sekretu dwuskładnikowego.";
 
 /* Rich presence, reporting, stage invites, connections and windows */
 "activity.ipc.allowApps" = "Zezwalaj aplikacjom na pokazywanie aktywności (Rich Presence)";

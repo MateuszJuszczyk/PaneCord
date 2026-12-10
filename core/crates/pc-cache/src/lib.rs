@@ -3,6 +3,7 @@
 //! The cache is deliberately small and best-effort: callers may ignore write errors.
 //! It never stores credentials. Snapshots are opaque JSON strings produced by the
 //! bridge; messages are individual `pc_model::Message` payloads.
+use pc_model::locks::LockRecover;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{
     path::{Path, PathBuf},
@@ -41,15 +42,21 @@ pub struct CacheStore {
 
 impl CacheStore {
     /// Opens or creates the cache in `dir`. The directory is created when missing.
+    ///
+    /// The cache holds account snapshots and message payloads, so the directory
+    /// is owner-only (`0700`) and the database with its `-wal`/`-shm` sidecars
+    /// is owner-only too (`0600`). Existing installs are tightened on open.
     pub fn open(dir: &str) -> Result<Self, Error> {
-        std::fs::create_dir_all(dir)?;
+        create_private_dir(dir)?;
         let path = Path::new(dir).join("panecord-cache-v1.sqlite3");
+        tighten_database_files(&path);
         let mut conn = Connection::open(&path)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         // Keep SQLite's page cache compact (2 MiB) since snapshots are read once at startup.
         conn.pragma_update(None, "cache_size", -2000)?;
         migrate(&mut conn)?;
+        tighten_database_files(&path);
         Ok(Self {
             conn: Mutex::new(conn),
             path,
@@ -61,18 +68,14 @@ impl CacheStore {
     }
 
     pub fn schema_version(&self) -> i64 {
-        self.conn
-            .lock()
+        let conn = self.conn.lock_recover();
+        conn.query_row("PRAGMA user_version", [], |row| row.get(0))
             .ok()
-            .and_then(|conn| {
-                conn.query_row("PRAGMA user_version", [], |row| row.get(0))
-                    .ok()
-            })
             .unwrap_or(0)
     }
 
     pub fn get_snapshot(&self, key: &str) -> Option<String> {
-        let conn = self.conn.lock().ok()?;
+        let conn = self.conn.lock_recover();
         conn.query_row(
             "SELECT value FROM snapshots WHERE key = ?1",
             params![key],
@@ -87,7 +90,7 @@ impl CacheStore {
         if value.len() > MAX_SNAPSHOT_BYTES {
             return Err(Error::SnapshotTooLarge);
         }
-        let conn = self.conn.lock().map_err(|_| Error::SnapshotTooLarge)?;
+        let conn = self.conn.lock_recover();
         conn.execute(
             "INSERT INTO snapshots(key, value, updated_at) VALUES(?1, ?2, ?3)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
@@ -97,7 +100,7 @@ impl CacheStore {
     }
 
     pub fn account_hash(&self) -> Option<String> {
-        let conn = self.conn.lock().ok()?;
+        let conn = self.conn.lock_recover();
         conn.query_row(
             "SELECT value FROM meta WHERE key = 'account_hash'",
             [],
@@ -109,7 +112,7 @@ impl CacheStore {
     }
 
     pub fn set_account_hash(&self, hash: &str) -> Result<(), Error> {
-        let conn = self.conn.lock().map_err(|_| Error::SnapshotTooLarge)?;
+        let conn = self.conn.lock_recover();
         conn.execute(
             "INSERT INTO meta(key, value) VALUES('account_hash', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -145,7 +148,7 @@ impl CacheStore {
         upserts: &[(u64, &str)],
         removes: &[u64],
     ) -> Result<(), Error> {
-        let mut conn = self.conn.lock().map_err(|_| Error::SnapshotTooLarge)?;
+        let mut conn = self.conn.lock_recover();
         let tx = conn.transaction()?;
         let mut wrote = false;
         {
@@ -191,9 +194,7 @@ impl CacheStore {
         if limit == 0 {
             return Vec::new();
         }
-        let Ok(conn) = self.conn.lock() else {
-            return Vec::new();
-        };
+        let conn = self.conn.lock_recover();
         let limit = limit.min(MAX_MESSAGES_PER_CHANNEL) as i64;
         let Ok(mut statement) = conn.prepare(
             "SELECT message_id, payload FROM (
@@ -214,7 +215,7 @@ impl CacheStore {
     /// Drops cached history and snapshots, keeps which account they belong to, and gives
     /// the space back to the file system.
     pub fn clear_content(&self) -> Result<(), Error> {
-        let conn = self.conn.lock().map_err(|_| Error::SnapshotTooLarge)?;
+        let conn = self.conn.lock_recover();
         conn.execute_batch(
             "DELETE FROM messages; DELETE FROM channels; DELETE FROM snapshots;
              VACUUM; PRAGMA wal_checkpoint(TRUNCATE);",
@@ -223,11 +224,49 @@ impl CacheStore {
     }
 
     pub fn clear(&self) -> Result<(), Error> {
-        let conn = self.conn.lock().map_err(|_| Error::SnapshotTooLarge)?;
+        let conn = self.conn.lock_recover();
         conn.execute_batch(
             "DELETE FROM messages; DELETE FROM channels; DELETE FROM snapshots; DELETE FROM meta;",
         )?;
         Ok(())
+    }
+}
+
+fn create_private_dir(dir: &str) -> Result<(), Error> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)?;
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::create_dir_all(dir)?;
+    }
+    tighten_permissions(Path::new(dir), 0o700);
+    Ok(())
+}
+
+fn tighten_database_files(path: &Path) {
+    tighten_permissions(path, 0o600);
+    for suffix in ["-wal", "-shm"] {
+        let mut sidecar = path.as_os_str().to_owned();
+        sidecar.push(suffix);
+        tighten_permissions(Path::new(&sidecar), 0o600);
+    }
+}
+
+fn tighten_permissions(path: &Path, mode: u32) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode));
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (path, mode);
     }
 }
 
@@ -384,7 +423,7 @@ mod tests {
         for channel in 2..(MAX_CHANNELS as u64 + 5) {
             cache.upsert_message(channel, 1, r#"{"id":"1"}"#).unwrap();
         }
-        let conn = cache.conn.lock().unwrap();
+        let conn = cache.conn.lock_recover();
         let channels: i64 = conn
             .query_row("SELECT COUNT(*) FROM channels", [], |row| row.get(0))
             .unwrap();
@@ -466,7 +505,7 @@ mod tests {
         let cache = CacheStore::open(dir.to_str().unwrap()).unwrap();
         assert_eq!(cache.schema_version(), SCHEMA_VERSION);
         assert_eq!(cache.get_snapshot("account"), None);
-        let conn = cache.conn.lock().unwrap();
+        let conn = cache.conn.lock_recover();
         let legacy: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='legacy'",
@@ -476,6 +515,42 @@ mod tests {
             .unwrap();
         assert_eq!(legacy, 0);
         drop(conn);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    fn mode_of(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn open_creates_private_dir_and_files_and_tightens_existing_installs() {
+        let dir = temp_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // An existing install with world-readable files must be tightened on open.
+        let existing = dir.join("panecord-cache-v1.sqlite3");
+        {
+            let conn = Connection::open(&existing).unwrap();
+            conn.execute_batch("CREATE TABLE legacy(x);").unwrap();
+        }
+        std::fs::set_permissions(&existing, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let cache = CacheStore::open(dir.to_str().unwrap()).unwrap();
+        cache.put_snapshot("account", "{}").unwrap();
+        assert_eq!(mode_of(&dir), 0o700);
+        assert_eq!(mode_of(&existing), 0o600);
+        for suffix in ["-wal", "-shm"] {
+            let mut sidecar = existing.as_os_str().to_owned();
+            sidecar.push(suffix);
+            let sidecar = Path::new(&sidecar);
+            if sidecar.exists() {
+                assert_eq!(mode_of(sidecar), 0o600, "{suffix}");
+            }
+        }
+        drop(cache);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

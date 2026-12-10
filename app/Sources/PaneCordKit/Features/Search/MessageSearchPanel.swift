@@ -65,7 +65,7 @@ struct MessageSearchPanel: View {
             Spacer(minLength: 4)
             CloseButton { search.close() }
         }
-        .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: search.totalResults)
+        .animation(reduceMotion ? nil : .paneStandard, value: search.totalResults)
         .padding(.leading, 16)
         .padding(.trailing, 8)
         .frame(height: 40)

@@ -184,7 +184,7 @@ struct ServerProfileEditor: View {
         do {
             let profile = try await model.loadServerProfile(guild)
             guard !Task.isCancelled else { return }
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+            withAnimation(reduceMotion ? nil : .paneStandard) {
                 saved = profile
                 draft = ServerProfileDraft(profile)
             }

@@ -15,8 +15,19 @@ struct PaneMotion<Value: Equatable>: ViewModifier {
     let duration: Double
 
     func body(content: Content) -> some View {
-        content.animation(reduceMotion ? nil : .smooth(duration: duration), value: value)
+        content.animation(reduceMotion ? nil : .spring(duration: duration, bounce: 0.08), value: value)
     }
+}
+
+/// Named spring tokens for the app's recurring motion jobs, so the same job feels the
+/// same everywhere: `paneQuick` for hover-adjacent state, `paneStandard` for ordinary
+/// state changes (the old ad-hoc easeOut/snappy/smooth 0.18–0.2 calls), and
+/// `paneEmphasized` for entrances that should announce themselves. Every call site
+/// still gates on Reduce Motion (`reduceMotion ? nil : .paneStandard`).
+extension Animation {
+    static var paneQuick: Animation { .spring(duration: 0.18, bounce: 0.08) }
+    static var paneStandard: Animation { .spring(duration: 0.24, bounce: 0.06) }
+    static var paneEmphasized: Animation { .spring(duration: 0.36, bounce: 0.14) }
 }
 
 extension AnyTransition {

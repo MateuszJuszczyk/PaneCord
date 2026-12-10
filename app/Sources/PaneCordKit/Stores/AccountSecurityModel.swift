@@ -3,6 +3,11 @@ import Observation
 import PaneCordCore
 import Security
 
+/// Why a two-factor secret could not be made.
+enum TOTPSetupError: Error {
+    case randomSourceFailed
+}
+
 /// A new authenticator secret and the link an authenticator app reads from the QR code.
 struct TOTPSetup: Equatable {
     let secret: String
@@ -26,10 +31,12 @@ struct TOTPSetup: Equatable {
     }
 
     /// Ten random bytes, a 16-character secret.
-    static func new() -> TOTPSetup {
+    /// A fresh setup from the system random source. Throws when the source fails,
+    /// so the caller can surface the failure instead of crashing the app.
+    static func new() throws -> TOTPSetup {
         var bytes = [UInt8](repeating: 0, count: 10)
         let status = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
-        precondition(status == errSecSuccess, "no random source for a two-factor secret")
+        guard status == errSecSuccess else { throw TOTPSetupError.randomSourceFailed }
         return TOTPSetup(secret: base32(bytes))
     }
 
@@ -127,7 +134,16 @@ final class AccountSecurityModel {
     func begin(_ task: SecurityTask) {
         error = nil
         backupCodes = []
-        totp = task == .enableTOTP ? TOTPSetup.new() : nil
+        if task == .enableTOTP {
+            do {
+                totp = try TOTPSetup.new()
+            } catch {
+                totp = nil
+                self.error = LocalizedString.string("security.error.randomSource")
+            }
+        } else {
+            totp = nil
+        }
     }
 
     /// Runs the write behind `task`. True when the sheet can close; false keeps it open, for

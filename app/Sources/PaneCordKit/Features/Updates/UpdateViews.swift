@@ -22,7 +22,7 @@ struct UpdateBanner: View {
                 .transition(.paneBanner)
             }
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: checker.banner)
+        .animation(reduceMotion ? nil : .paneStandard, value: checker.banner)
     }
 }
 
@@ -58,7 +58,7 @@ struct UpdateSheet: View {
                 }
             }
             .frame(height: 220)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: checker.state)
+            .animation(reduceMotion ? nil : .paneStandard, value: checker.state)
             HStack {
                 Spacer()
                 Button(LocalizedString.string("common.done")) { dismiss() }.keyboardShortcut(.cancelAction)

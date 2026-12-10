@@ -12,7 +12,7 @@ struct ChannelListMenuItems: View {
             Button(LocalizedString.string("sidebar.browse.menu"), systemImage: "list.bullet.indent", action: browse)
             Toggle(LocalizedString.string("sidebar.browse.hideMuted"), isOn: Binding(
                 get: { model.channelList.hidingMuted.contains(guild) },
-                set: { value in withAnimation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .snappy(duration: 0.2)) { model.channelList.setHidingMuted(value, guild: guild) } }))
+                set: { value in withAnimation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .paneStandard) { model.channelList.setHidingMuted(value, guild: guild) } }))
         }
     }
 }
@@ -25,7 +25,7 @@ struct ChannelListItem: View {
     var body: some View {
         // The open channel stays listed, so it cannot be removed from under the user.
         Button(LocalizedString.string("sidebar.browse.remove"), systemImage: "eye.slash") {
-            withAnimation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .snappy(duration: 0.2)) { model.channelList.setRemoved(channel.id, guild: channel.guildID, true) }
+            withAnimation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .paneStandard) { model.channelList.setRemoved(channel.id, guild: channel.guildID, true) }
         }
         .disabled(channel.id == model.selectedChannelID)
     }
@@ -52,7 +52,7 @@ struct BrowseChannelsSheet: View {
                 Text(LocalizedString.string("sidebar.browse.title")).font(.headline)
                 Spacer()
                 Button(LocalizedString.string("sidebar.browse.showAll")) {
-                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { model.channelList.showAll(guild: guild) }
+                    withAnimation(reduceMotion ? nil : .paneStandard) { model.channelList.showAll(guild: guild) }
                 }
                 .disabled(hiddenCount == 0)
             }
@@ -88,7 +88,7 @@ struct BrowseChannelsSheet: View {
         Toggle(isOn: Binding(
             get: { !model.channelList.isRemoved(channel.id, guild: guild) },
             set: { listed in
-                withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { model.channelList.setRemoved(channel.id, guild: guild, !listed) }
+                withAnimation(reduceMotion ? nil : .paneStandard) { model.channelList.setRemoved(channel.id, guild: guild, !listed) }
             })) {
             Label(channel.name, systemImage: channel.kind.symbol)
                 .font(isHeader ? .subheadline.weight(.semibold) : .body)

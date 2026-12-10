@@ -198,8 +198,8 @@ struct UserProfileView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         // Sections arriving with the profile fade in instead of popping.
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: profile?.user.id)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: loadError)
+        .animation(reduceMotion ? nil : .paneStandard, value: profile?.user.id)
+        .animation(reduceMotion ? nil : .paneStandard, value: loadError)
     }
 
     @ViewBuilder private var notice: some View {
@@ -318,7 +318,7 @@ struct UserProfileView: View {
             || profile?.connectionsAvailable == false
         if hasDetails {
             Button {
-                withAnimation(.smooth(duration: 0.2)) { showsDetails.toggle() }
+                withAnimation(reduceMotion ? nil : .paneStandard) { showsDetails.toggle() }
             } label: {
                 HStack(spacing: 6) {
                     if let mutuals = profile?.mutualFriends.prefix(3), !mutuals.isEmpty {
@@ -551,7 +551,7 @@ struct UserProfileView: View {
         }
         let loaded = await extras.frame(sku)
         guard !Task.isCancelled else { return }
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { profileFrame = loaded }
+        withAnimation(reduceMotion ? nil : .paneStandard) { profileFrame = loaded }
     }
 
     private func load() async {

@@ -36,6 +36,7 @@ use std::{
 };
 use tokio::sync::Mutex;
 use tokio::time::Instant;
+use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -2036,9 +2037,15 @@ fn validate_role_permissions(permissions: &str) -> Result<(), Error> {
     Ok(())
 }
 
+/// Length limits shared with the Swift validators count user-perceived
+/// characters (extended grapheme clusters), matching Swift's `String.count`.
+pub(crate) fn grapheme_count(value: &str) -> usize {
+    value.graphemes(true).count()
+}
+
 /// Event descriptions allow newlines but no other control characters.
 fn validate_event_description(description: &str) -> Result<(), Error> {
-    if description.chars().count() > 1000
+    if grapheme_count(description) > 1000
         || description.chars().any(|c| c != '\n' && c.is_control())
     {
         return Err(Error::InvalidName);
@@ -2048,7 +2055,7 @@ fn validate_event_description(description: &str) -> Result<(), Error> {
 
 /// Welcome screen descriptions allow newlines but no other control characters.
 fn validate_welcome_description(description: &str) -> Result<(), Error> {
-    if description.chars().count() > 140 || description.chars().any(|c| c != '\n' && c.is_control())
+    if grapheme_count(description) > 140 || description.chars().any(|c| c != '\n' && c.is_control())
     {
         return Err(Error::InvalidName);
     }
@@ -2057,7 +2064,7 @@ fn validate_welcome_description(description: &str) -> Result<(), Error> {
 
 /// Welcome channel descriptions are single-line and short.
 fn validate_welcome_channel_description(description: &str) -> Result<(), Error> {
-    if description.chars().count() > 42 || description.chars().any(char::is_control) {
+    if grapheme_count(description) > 42 || description.chars().any(char::is_control) {
         return Err(Error::InvalidName);
     }
     Ok(())
@@ -2323,7 +2330,8 @@ fn exception_body(
 }
 
 fn validate_emoji_name(name: &str) -> Result<(), Error> {
-    if !(2..=32).contains(&name.chars().count())
+    let name = name.trim();
+    if !(2..=32).contains(&grapheme_count(name))
         || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
     {
         return Err(Error::InvalidName);
@@ -2332,55 +2340,34 @@ fn validate_emoji_name(name: &str) -> Result<(), Error> {
 }
 
 fn validate_sticker_name(name: &str) -> Result<(), Error> {
-    if !(2..=30).contains(&name.chars().count()) {
+    if !(2..=30).contains(&grapheme_count(name.trim())) {
         return Err(Error::InvalidName);
     }
     Ok(())
 }
 
 fn validate_sticker_description(description: &str) -> Result<(), Error> {
-    if description.chars().count() > 100 {
+    if grapheme_count(description) > 100 {
         return Err(Error::InvalidName);
     }
     Ok(())
 }
 
-/// Sticker tags are one emoji or one `:shortcode:`; Discord uses them for search.
+/// Sticker tags are Discord's autocomplete/suggestion tags (max 200
+/// characters): a comma-separated list of emoji and words, not one emoji.
 fn validate_sticker_tags(tags: &str) -> Result<(), Error> {
-    if tags.is_empty() || tags.chars().count() > 32 {
+    let tags = tags.trim();
+    if tags.is_empty() || grapheme_count(tags) > 200 {
         return Err(Error::InvalidName);
     }
-    let shortcode = tags.len() > 2
-        && tags.starts_with(':')
-        && tags.ends_with(':')
-        && tags[1..tags.len() - 1]
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_');
-    if shortcode || is_single_emoji(tags) {
-        return Ok(());
-    }
-    Err(Error::InvalidName)
+    Ok(())
 }
 
-/// One emoji, allowing the joiners and modifiers that build a single glyph.
-fn is_single_emoji(tags: &str) -> bool {
-    let mut base = 0;
-    let mut regional = 0;
-    for c in tags.chars() {
-        match c as u32 {
-            0xFE0F | 0x200D | 0x1F3FB..=0x1F3FF => {}
-            0x1F1E6..=0x1F1FF => regional += 1,
-            0x1F000..=0x1FAFF | 0x2600..=0x27BF | 0x2B00..=0x2BFF => base += 1,
-            _ => return false,
-        }
-    }
-    // A flag is one glyph built from a pair of regional indicators.
-    base == 1 || (base == 0 && regional == 2)
-}
-
-/// A soundboard sound name is a single short line.
+/// A soundboard sound name is a single short line: trimmed, 2–32
+/// user-perceived characters, no control characters (mirrors the Swift rule).
 fn validate_soundboard_name(name: &str) -> Result<(), Error> {
-    if name.is_empty() || name.chars().count() > 32 || name.chars().any(char::is_control) {
+    let name = name.trim();
+    if !(2..=32).contains(&grapheme_count(name)) || name.chars().any(char::is_control) {
         return Err(Error::InvalidName);
     }
     Ok(())
@@ -2405,8 +2392,19 @@ fn validate_soundboard_volume(volume: f64) -> Result<(), Error> {
     Ok(())
 }
 
+/// A scheduled event's name is trimmed, 1–100 user-perceived characters with
+/// no control characters, mirroring the Swift editor (which trims and refuses
+/// an empty name) and Discord's own limit.
+fn validate_scheduled_event_name(name: &str) -> Result<(), Error> {
+    let name = name.trim();
+    if name.is_empty() || grapheme_count(name) > 100 || name.chars().any(char::is_control) {
+        return Err(Error::InvalidName);
+    }
+    Ok(())
+}
+
 fn validate_soundboard_emoji_name(name: &str) -> Result<(), Error> {
-    if name.chars().count() > 64 {
+    if grapheme_count(name.trim()) > 64 {
         return Err(Error::InvalidName);
     }
     Ok(())
@@ -5723,7 +5721,7 @@ impl HttpClient {
         validate_id(channel)?;
         let mut body = serde_json::Map::new();
         if let Some(name) = name {
-            validate_name(&name)?;
+            validate_scheduled_event_name(&name)?;
             body.insert("name".into(), name.into());
         }
         if let Some(topic) = topic {
@@ -6159,7 +6157,7 @@ impl HttpClient {
         if let Some(channel) = channel {
             validate_id(channel)?;
         }
-        validate_name(&name)?;
+        validate_scheduled_event_name(&name)?;
         if let Some(rule) = &recurrence_rule {
             validate_recurrence_rule(rule)?;
         }
@@ -13083,13 +13081,13 @@ mod protection_tests {
         ));
         assert!(matches!(
             client
-                .create_guild_sticker(5, "Wave".into(), String::new(), "w".repeat(33), image())
+                .create_guild_sticker(5, "Wave".into(), String::new(), "w".repeat(201), image())
                 .await,
             Err(Error::InvalidName)
         ));
         assert!(matches!(
             client
-                .create_guild_sticker(5, "Wave".into(), String::new(), "wave".into(), image())
+                .create_guild_sticker(5, "Wave".into(), String::new(), "   ".into(), image())
                 .await,
             Err(Error::InvalidName)
         ));
@@ -14696,6 +14694,48 @@ mod protection_tests {
             "available":true,
             "user_id":"1"
         })
+    }
+
+    #[test]
+    fn shared_validation_fixture_matches_rust_validators() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/validation-cases.json");
+        let fixture: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let cases = fixture["cases"].as_array().unwrap();
+        assert!(!cases.is_empty());
+        for case in cases {
+            let rule = case["rule"].as_str().unwrap();
+            let input = case["input"].as_str().unwrap();
+            let expected = case["valid"].as_bool().unwrap();
+            let actual = match rule {
+                "soundboard_name" => validate_soundboard_name(input).is_ok(),
+                "sticker_name" => validate_sticker_name(input).is_ok(),
+                "sticker_tags" => validate_sticker_tags(input).is_ok(),
+                "welcome_description" => validate_welcome_description(input).is_ok(),
+                "welcome_channel_description" => {
+                    validate_welcome_channel_description(input).is_ok()
+                }
+                _ if rule.starts_with("screening_") => continue,
+                other => panic!("unknown validation rule {other}"),
+            };
+            assert_eq!(
+                actual,
+                expected,
+                "{rule} disagrees for input of {} graphemes",
+                grapheme_count(input)
+            );
+        }
+        // Emoji and scheduled-event names have no Swift validator to share the
+        // fixture with (the Swift editor trims before sending); pin the Rust
+        // trim/grapheme semantics directly.
+        assert!(validate_emoji_name(" blob ").is_ok());
+        assert!(validate_emoji_name("a".repeat(33).as_str()).is_err());
+        let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}\u{200d}\u{1f466}";
+        assert!(validate_scheduled_event_name(&family.repeat(100)).is_ok());
+        assert!(validate_scheduled_event_name(&family.repeat(101)).is_err());
+        assert!(validate_scheduled_event_name("   ").is_err());
+        assert!(validate_scheduled_event_name(" Launch ").is_ok());
     }
 
     #[tokio::test]

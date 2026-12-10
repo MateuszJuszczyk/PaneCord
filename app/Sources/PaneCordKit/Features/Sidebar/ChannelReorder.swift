@@ -133,7 +133,7 @@ extension AppModel {
         // Animated here (not only by the drop destination) so keyboard and menu moves
         // glide to their new slot instead of jumping.
         let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        withAnimation(still ? nil : .snappy(duration: 0.2)) {
+        withAnimation(still ? nil : .paneStandard) {
             if channelsByGuild[guild] != nil { apply(&channelsByGuild[guild]!) }
             if unfilteredChannelsByGuild[guild] != nil { apply(&unfilteredChannelsByGuild[guild]!) }
         }
@@ -144,7 +144,7 @@ extension AppModel {
             } catch {
                 guard reset == resetGeneration else { return }
                 let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-                withAnimation(still ? nil : .snappy(duration: 0.2)) {
+                withAnimation(still ? nil : .paneStandard) {
                     channelsByGuild[guild] = before.0
                     unfilteredChannelsByGuild[guild] = before.1
                 }
@@ -183,7 +183,7 @@ struct ChannelReorderRow: ViewModifier {
                     guard let item = items.first, item.guild == channel.guildID else { return false }
                     let dragged = model.channelsByGuild[item.guild]?.first { $0.id == item.channel }
                     let destination = dragged?.kind == .category ? onCategory : onChannel
-                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+                    withAnimation(reduceMotion ? nil : .paneStandard) {
                         model.moveChannel(item.channel, to: destination, guild: item.guild)
                     }
                     return true
@@ -223,7 +223,7 @@ struct ChannelEndDropZone: View {
                 .contentShape(Rectangle())
                 .dropDestination(for: ChannelDragItem.self) { items, _ in
                     guard let item = items.first, item.guild == guild else { return false }
-                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
+                    withAnimation(reduceMotion ? nil : .paneStandard) {
                         model.moveChannel(item.channel, to: .endOf(category: category), guild: guild)
                     }
                     return true

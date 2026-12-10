@@ -321,8 +321,18 @@ public final class SpotifyPresence {
     @ObservationIgnored private var hasPublished = false
     @ObservationIgnored private var nextPublishAt: Date = .distantPast
 
-    /// Whether Spotify sharing is on for the signed-in account (on until turned off).
+    /// Whether Spotify sharing is on for the signed-in account. With no stored choice
+    /// the default follows the connection: on for a linked Spotify account (as the
+    /// official client), off while only the local Spotify app could feed it.
     public private(set) var enabled = false
+    /// Whether the account currently has a linked, sharing-eligible Spotify connection.
+    public private(set) var hasLinkedConnection = false
+    /// Whether the user has ever chosen a value for this account (a stored choice is
+    /// always kept, whatever the connection later does).
+    public var hasStoredChoice: Bool {
+        guard let account else { return false }
+        return storedChoice(for: account) != nil
+    }
     /// The track currently published, for the Activity settings pane.
     public private(set) var currentTrack: SpotifyTrack?
     public private(set) var error: String?
@@ -358,13 +368,36 @@ public final class SpotifyPresence {
         if self.account != account {
             await tearDown(publishingClearFor: self.account)
             self.account = account
-            enabled = account.map { storedEnabled(for: $0) } ?? false
+            enabled = account.flatMap { storedChoice(for: $0) } ?? false
         }
         self.visible = visible && account != nil
         if self.visible {
             reconcile()
+            // No stored choice: the default depends on the connection, so resolve it
+            // against the linked connections before deciding to poll.
+            if account != nil, storedChoice(for: account!) == nil {
+                await resolveLinkedDefault()
+            }
         } else {
             await tearDown(publishingClearFor: account)
+        }
+    }
+
+    /// Applies the no-choice default: on when a linked connection exists, off while
+    /// only the local Spotify app could feed the presence. Nothing is stored, so a
+    /// user who later links or unlinks Spotify gets the matching default, while an
+    /// explicit choice (stored by `setEnabled`) is never overridden.
+    private func resolveLinkedDefault() async {
+        guard let account, storedChoice(for: account) == nil else { return }
+        let generation = self.generation
+        let state = await connection(generation: generation, at: now())
+        guard generation == self.generation, self.account == account,
+              storedChoice(for: account) == nil else { return }
+        if case .linked = state {
+            enabled = true
+            reconcile()
+        } else {
+            enabled = false
         }
     }
 
@@ -379,8 +412,10 @@ public final class SpotifyPresence {
         }
     }
 
-    private func storedEnabled(for account: Snowflake) -> Bool {
-        guard let defaults, defaults.object(forKey: Self.key(account)) != nil else { return true }
+    /// The stored choice for one account, or nil when the user never chose. A stored
+    /// value is kept verbatim: the linked/local default only fills the gap.
+    private func storedChoice(for account: Snowflake) -> Bool? {
+        guard let defaults, defaults.object(forKey: Self.key(account)) != nil else { return nil }
         return defaults.bool(forKey: Self.key(account))
     }
 
@@ -410,6 +445,7 @@ public final class SpotifyPresence {
         accessToken = nil
         tokenUntil = .distantPast
         connectionState = .unknown
+        hasLinkedConnection = false
         connectionsCheckedAt = nil
         retryUntil = nil
         linkedTrack = nil
@@ -568,8 +604,18 @@ public final class SpotifyPresence {
                 // A new (or newly eligible) connection must not reuse another's token.
                 accessToken = nil
                 tokenUntil = .distantPast
+                // A newly linked connection turns the no-choice default on; a stored
+                // choice is never overridden.
+                if let account, storedChoice(for: account) == nil, visible {
+                    enabled = true
+                }
             }
             connectionState = next
+        }
+        if case .linked = connectionState {
+            hasLinkedConnection = true
+        } else if connectionState != .unknown {
+            hasLinkedConnection = false
         }
         return connectionState
     }

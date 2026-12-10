@@ -2804,6 +2804,17 @@
 "diagnostics.copy" = "Kopírovat diagnostiku";
 "diagnostics.copied" = "Zkopírováno";
 "diagnostics.detail" = "Verze, macOS a stav připojení pro hlášení chyby. Žádné tokeny ani údaje o účtu.";
+"profile.noteTooLong" = "Poznámka může mít nejvýše 256 znaků.";
+"friends.action.wait" = "Před spuštěním další akce počkejte, až skončí probíhající akce.";
+"notification.attachmentSent" = "Odeslána příloha";
+"messages.request.noLongerRequest" = "Tato konverzace už není žádostí o zprávu.";
+"messages.request.stillPending" = "Žádost stále čeká. Před dalším pokusem zkontrolujte seznam.";
+"voice.error.microphoneRequired" = "Je potřeba přístup k mikrofonu. Povolte jej v Systémových nastaveních.";
+"activity.spotify.localDefaultOff" = "Sdílení z aplikace Spotify na tomto Macu je ve výchozím nastavení vypnuté. Zapněte je pro zobrazení místního přehrávání.";
+"plugins.error.manifestTooLarge" = "manifest.json má více než 256 KB.";
+"plugins.error.memoryLimit" = "Skript použil příliš mnoho paměti a byl zastaven.";
+"plugins.error.tooManyReenables" = "Vypnul se příliš mnohokrát. Chcete-li to zkusit znovu zapnout, restartujte PaneCord.";
+"security.error.randomSource" = "Není k dispozici zdroj náhodnosti, takže nelze vytvořit nový dvoufázový sekret.";
 
 /* Rich presence, reporting, stage invites, connections and windows */
 "activity.ipc.allowApps" = "Povolit aplikacím zobrazovat aktivitu (Rich Presence)";

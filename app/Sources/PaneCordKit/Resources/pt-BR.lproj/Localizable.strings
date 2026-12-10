@@ -2804,6 +2804,17 @@
 "diagnostics.copy" = "Copiar diagnóstico";
 "diagnostics.copied" = "Copiado";
 "diagnostics.detail" = "Versão, macOS e estado da conexão para um relatório de bug. Sem tokens ou detalhes da conta.";
+"profile.noteTooLong" = "Uma observação pode ter no máximo 256 caracteres.";
+"friends.action.wait" = "Aguarde uma ação em andamento terminar antes de iniciar outra.";
+"notification.attachmentSent" = "Enviou um anexo";
+"messages.request.noLongerRequest" = "Esta conversa não é mais uma solicitação de mensagem.";
+"messages.request.stillPending" = "A solicitação ainda está pendente. Verifique a lista antes de tentar novamente.";
+"voice.error.microphoneRequired" = "É necessário acesso ao microfone. Permita-o nos Ajustes do Sistema.";
+"activity.spotify.localDefaultOff" = "O compartilhamento do app Spotify neste Mac fica desligado por padrão. Ligue para mostrar a reprodução local.";
+"plugins.error.manifestTooLarge" = "manifest.json é maior que 256 KB.";
+"plugins.error.memoryLimit" = "O script usou memória demais e foi interrompido.";
+"plugins.error.tooManyReenables" = "Desativado vezes demais. Reinicie o PaneCord para tentar ativar novamente.";
+"security.error.randomSource" = "Nenhuma fonte aleatória disponível, portanto um novo segredo de dois fatores não pode ser criado.";
 
 /* Rich presence, reporting, stage invites, connections and windows */
 "activity.ipc.allowApps" = "Permitir que apps mostrem atividade (Rich Presence)";

@@ -304,7 +304,7 @@ struct GuildSettingsSheet: View {
 
     private func load() async {
         guard !loaded else { return }
-        let value = await model.guildSettings(for: guild)
+        let value = await model.guildSettings(for: guild, refresh: true)
         loading = false
         guard let value else { return }
         name = value.name

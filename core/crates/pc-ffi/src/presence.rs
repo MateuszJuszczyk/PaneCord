@@ -1,6 +1,7 @@
 //! Compose one opcode 3 from independent account settings, sidebar edits and the local game.
 use pc_account::{AccountState, OwnPresence};
 use pc_gateway::PresenceCommand;
+use pc_model::locks::LockRecover;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
@@ -46,7 +47,7 @@ impl SessionPresence {
         status_edited: bool,
         custom_edited: bool,
     ) {
-        let mut d = self.desired.lock().unwrap();
+        let mut d = self.desired.lock_recover();
         let (id, configured, sharing) = account.presence_preferences();
         if d.account.is_some() && d.account != id {
             *d = Desired::default();
@@ -148,14 +149,14 @@ impl SessionPresence {
     }
 
     pub(crate) fn manual(&self, status: String, custom: Option<Value>) {
-        let mut d = self.desired.lock().unwrap();
+        let mut d = self.desired.lock_recover();
         d.manual_status = Some(status);
         d.manual_custom = Some(custom);
         self.publish(&d);
     }
 
     fn game(&self, account: u64, name: Option<String>) {
-        let mut d = self.desired.lock().unwrap();
+        let mut d = self.desired.lock_recover();
         let id = account.to_string();
         if d.account.as_ref().is_some_and(|connected| connected != &id) {
             return;
@@ -165,7 +166,7 @@ impl SessionPresence {
     }
 
     fn custom_activity(&self, account: u64, activity: Option<Value>) {
-        let mut d = self.desired.lock().unwrap();
+        let mut d = self.desired.lock_recover();
         let id = account.to_string();
         if d.account.as_ref().is_some_and(|connected| connected != &id) {
             return;
@@ -185,7 +186,7 @@ impl SessionPresence {
     }
 
     fn spotify(&self, account: u64, activity: Option<Value>) {
-        let mut d = self.desired.lock().unwrap();
+        let mut d = self.desired.lock_recover();
         let id = account.to_string();
         if d.account.as_ref().is_some_and(|connected| connected != &id) {
             return;
@@ -555,7 +556,7 @@ impl PaneClient {
             }
             None => None,
         };
-        let session = self.lifecycle.lock().unwrap();
+        let session = self.lifecycle.lock_recover();
         let session = session.session.as_ref().ok_or(CoreError::InvalidState {
             message: "Not connected".into(),
         })?;
@@ -575,7 +576,7 @@ impl PaneClient {
                 message: "Invalid game name".into(),
             });
         }
-        let session = self.lifecycle.lock().unwrap();
+        let session = self.lifecycle.lock_recover();
         let session = session.session.as_ref().ok_or(CoreError::InvalidState {
             message: "Not connected".into(),
         })?;
@@ -594,7 +595,7 @@ impl PaneClient {
             .as_ref()
             .map(|view| spotify_activity_json(&account.to_string(), view))
             .transpose()?;
-        let session = self.lifecycle.lock().unwrap();
+        let session = self.lifecycle.lock_recover();
         let session = session.session.as_ref().ok_or(CoreError::InvalidState {
             message: "Not connected".into(),
         })?;

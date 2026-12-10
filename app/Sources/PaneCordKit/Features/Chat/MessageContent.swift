@@ -303,19 +303,30 @@ enum MessageContentRenderer {
         return refs
     }
 
+    /// Maximum spoiler nesting the recursive parse will follow. Past this depth the
+    /// inner text is parsed as ordinary blocks, so adversarial nesting cannot grow
+    /// the call stack (or the block tree) without bound.
+    static let maxSpoilerDepth = 8
+
     static func blocks(_ raw: String, mentions: [MentionRef], emoji: [CustomEmoji], accent: AccentChoice) -> [MessageBlock] {
+        blocks(raw, mentions: mentions, emoji: emoji, accent: accent, spoilerDepth: 0)
+    }
+
+    static func blocks(_ raw: String, mentions: [MentionRef], emoji: [CustomEmoji], accent: AccentChoice, spoilerDepth: Int) -> [MessageBlock] {
         let key = CacheKey(raw: raw, mentions: mentions, emoji: emoji, accent: accent)
         // A relative timestamp is worded against the current time, so a cached parse would
         // keep the first rendering's wording forever. Such a body is re-parsed on each tick.
+        // Depth-capped inner parses are not cached: their result depends on the depth.
         let live = hasRelativeTimestamp(raw)
-        if !live, let hit = cached(key) { return hit }
+        if !live, spoilerDepth == 0, let hit = cached(key) { return hit }
         let spans = SpoilerParser.spans(raw)
-        if spans.contains(where: { $0.concealed && ($0.text.contains("\n") || $0.text.contains("```")) }) {
+        if spoilerDepth < maxSpoilerDepth,
+           spans.contains(where: { $0.concealed && ($0.text.contains("\n") || $0.text.contains("```")) }) {
             let result = spans.flatMap { span -> [MessageBlock] in
-                let inner = blocks(span.text, mentions: mentions, emoji: emoji, accent: accent)
+                let inner = blocks(span.text, mentions: mentions, emoji: emoji, accent: accent, spoilerDepth: spoilerDepth + 1)
                 return span.concealed ? [.spoiler(inner)] : inner
             }
-            if !live { store(key, result) }
+            if !live, spoilerDepth == 0 { store(key, result) }
             return result
         }
         var result: [MessageBlock] = []
@@ -335,7 +346,7 @@ enum MessageContentRenderer {
                 result.append(.listItem(rich(text, mentions, emoji, accent), marker: marker, depth: depth))
             }
         }
-        if !live { store(key, result) }
+        if !live, spoilerDepth == 0 { store(key, result) }
         return result
     }
 

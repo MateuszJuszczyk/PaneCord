@@ -1,3 +1,4 @@
+use pc_model::locks::LockRecover;
 use std::sync::{Arc, Mutex, OnceLock};
 static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 fn rt() -> &'static tokio::runtime::Runtime {
@@ -1485,7 +1486,7 @@ impl PaneClient {
         })
     }
     pub fn start(&self, token: String) -> Result<(), CoreError> {
-        let mut lifecycle = self.lifecycle.lock().unwrap();
+        let mut lifecycle = self.lifecycle.lock_recover();
         if lifecycle.closed || lifecycle.session.is_some() {
             return Err(CoreError::InvalidState {
                 message: "Client already started or shut down".into(),
@@ -1501,10 +1502,10 @@ impl PaneClient {
                 let _ = cache.set_account_hash(&hash);
                 self.navigation.restore(Default::default());
                 self.account.restore(Default::default());
-                self.messages.lock().unwrap().reset();
+                self.messages.lock_recover().reset();
             }
         }
-        *self.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *self.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             self.http.clone(),
             token.clone(),
         )));
@@ -1522,7 +1523,7 @@ impl PaneClient {
         let message_cache = self.messages.clone();
         let narrow_account = self.narrow_account.clone();
         let disk = self.disk.clone();
-        let session_rest = self.rest.lock().unwrap().clone().unwrap();
+        let session_rest = self.rest.lock_recover().clone().unwrap();
         let mut settings_stop = receiver.clone();
         let (voice_commands, voice_receiver) = tokio::sync::mpsc::channel(16);
         let (presence_sender, presence_receiver) = pc_gateway::presence_commands();
@@ -1605,11 +1606,11 @@ impl PaneClient {
                         let ready_disk = disk.clone();
                         match rt()
                             .spawn_blocking(move || {
-                                let _barrier = barrier.lock().unwrap();
+                                let _barrier = barrier.lock_recover();
                                 // Both projections read READY in place; the payload then moves to
                                 // the cache writer instead of being cloned.
                                 projection.apply_ready_ref(&payload.d)?;
-                                let mut messages = ready_messages.lock().unwrap();
+                                let mut messages = ready_messages.lock_recover();
                                 messages.reset();
                                 let snapshot = store
                                     .apply_ready_ref(&payload.d, &changes)
@@ -1776,7 +1777,7 @@ impl PaneClient {
                             }
                         }
                         if let Some(kind) = payload.t.as_deref() {
-                            let open = open_channels.lock().unwrap();
+                            let open = open_channels.lock_recover();
                             if let Some(change) = typing_state_change(kind, &payload.d, navigation.user_id(), &open) {
                                 hub.push(change);
                             }
@@ -1790,19 +1791,18 @@ impl PaneClient {
                             .get("channel_id")
                             .and_then(serde_json::Value::as_str)
                             .and_then(|id| id.parse::<u64>().ok())
-                            .is_some_and(|id| !open_channels.lock().unwrap().contains_key(&id));
+                            .is_some_and(|id| !open_channels.lock_recover().contains_key(&id));
                         if let Some(kind) = payload.t.as_deref()
                             && kind.starts_with("MESSAGE_")
                             && !closed_channel
                             && let Ok(event) =
                                 pc_model::GatewayEvent::from_dispatch(kind, payload.d)
                             && let Some(channel) = event.channel_id().map(|c| c.0)
-                            && open_channels.lock().unwrap().contains_key(&channel)
+                            && open_channels.lock_recover().contains_key(&channel)
                         {
                             let poll_message = match &event { pc_model::GatewayEvent::PollVote {message_id, ..} => Some(message_id.0), _ => None };
                             let ops = message_cache
-                                .lock()
-                                .unwrap()
+                                .lock_recover()
                                 .apply(event, navigation.user_id());
                             if !ops.is_empty() {
                                 if let Some(disk) = &disk {
@@ -1823,7 +1823,7 @@ impl PaneClient {
                                 }
                                 hub.push(pc_store::Change::Messages { channel, ops });
                                 if let Some(message) = poll_message
-                                    && let Some(incarnation) = open_channels.lock().unwrap().get(&channel).copied() {
+                                    && let Some(incarnation) = open_channels.lock_recover().get(&channel).copied() {
                                     poll_refresh.request(channel, message, incarnation);
                                 }
                             }
@@ -1862,7 +1862,7 @@ impl PaneClient {
         Ok(())
     }
     pub fn select_member_list(&self, guild_id: u64, channel_id: u64) {
-        let _guard = self.selection_lock.lock().unwrap();
+        let _guard = self.selection_lock.lock_recover();
         self.account
             .select_member_list(&guild_id.to_string(), &channel_id.to_string());
         self.selection.send_replace(Some((guild_id, channel_id)));
@@ -1870,7 +1870,7 @@ impl PaneClient {
             .push(pc_store::Change::MemberListChanged { guild: guild_id });
     }
     pub fn clear_member_list(&self) {
-        let _guard = self.selection_lock.lock().unwrap();
+        let _guard = self.selection_lock.lock_recover();
         self.account.clear_member_list();
         self.selection.send_replace(None);
         self.hub.push(pc_store::Change::AccountInvalidated);
@@ -1947,7 +1947,7 @@ impl PaneClient {
                 message: "Expected a guild ID".into(),
             });
         }
-        let lifecycle = self.lifecycle.lock().unwrap();
+        let lifecycle = self.lifecycle.lock_recover();
         let session = lifecycle.session.as_ref().ok_or(CoreError::InvalidState {
             message: "Not connected".into(),
         })?;
@@ -2090,17 +2090,17 @@ impl PaneClient {
         let token = self
             .next_channel_generation
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.open_channels.lock().unwrap().insert(channel, token);
+        self.open_channels.lock_recover().insert(channel, token);
     }
     pub fn channel_typing_generation(&self, channel: u64) -> Option<u64> {
-        self.open_channels.lock().unwrap().get(&channel).copied()
+        self.open_channels.lock_recover().get(&channel).copied()
     }
     pub fn close_channel(&self, channel: u64) {
-        let mut open = self.open_channels.lock().unwrap();
+        let mut open = self.open_channels.lock_recover();
         open.remove(&channel);
         self.hub.clear_typing(channel);
         // Closed channels miss events; a stale merge base would show wrong reactions.
-        self.messages.lock().unwrap().forget_channel(channel);
+        self.messages.lock_recover().forget_channel(channel);
     }
     /// At most 256 IDs per call, preserving input order and duplicates.
     pub fn channel_read_states(
@@ -2227,8 +2227,7 @@ impl PaneClient {
         let account = self.account.clone();
         let presence = self
             .lifecycle
-            .lock()
-            .unwrap()
+            .lock_recover()
             .session
             .as_ref()
             .map(|s| s.presence_commands.clone());
@@ -2495,7 +2494,7 @@ impl PaneClient {
         captcha: Option<CaptchaSolution>,
     ) -> Result<AccountChannel, CoreError> {
         let (epoch, own_id) = {
-            let _barrier = self.projection_barrier.lock().unwrap();
+            let _barrier = self.projection_barrier.lock_recover();
             let own_id = self
                 .account
                 .snapshot()
@@ -2523,8 +2522,8 @@ impl PaneClient {
                 message: "The returned conversation does not match this user".into(),
             });
         }
-        let _barrier = self.projection_barrier.lock().unwrap();
-        let lifecycle = self.lifecycle.lock().unwrap();
+        let _barrier = self.projection_barrier.lock_recover();
+        let lifecycle = self.lifecycle.lock_recover();
         if lifecycle.closed || self.navigation.snapshot().epoch != epoch {
             return Err(CoreError::Cancelled);
         }
@@ -3017,8 +3016,8 @@ impl PaneClient {
         })
         .await
         .map_err(|_| CoreError::Cancelled)??;
-        let _barrier = self.projection_barrier.lock().unwrap();
-        let lifecycle = self.lifecycle.lock().unwrap();
+        let _barrier = self.projection_barrier.lock_recover();
+        let lifecycle = self.lifecycle.lock_recover();
         if lifecycle.closed || self.navigation.snapshot().epoch != epoch {
             return Err(CoreError::Cancelled);
         }
@@ -3076,7 +3075,7 @@ impl PaneClient {
     /// Create a group conversation with 1–9 other users.
     pub async fn create_group_dm(&self, recipients: Vec<u64>) -> Result<AccountChannel, CoreError> {
         let (epoch, own_id) = {
-            let _barrier = self.projection_barrier.lock().unwrap();
+            let _barrier = self.projection_barrier.lock_recover();
             let own_id = self
                 .account
                 .snapshot()
@@ -3097,8 +3096,8 @@ impl PaneClient {
             })
             .await
             .map_err(|_| CoreError::Cancelled)??;
-        let _barrier = self.projection_barrier.lock().unwrap();
-        let lifecycle = self.lifecycle.lock().unwrap();
+        let _barrier = self.projection_barrier.lock_recover();
+        let lifecycle = self.lifecycle.lock_recover();
         if lifecycle.closed || self.navigation.snapshot().epoch != epoch {
             return Err(CoreError::Cancelled);
         }
@@ -3151,8 +3150,8 @@ impl PaneClient {
             })
             .await
             .map_err(|_| CoreError::Cancelled)??;
-        let _barrier = self.projection_barrier.lock().unwrap();
-        let lifecycle = self.lifecycle.lock().unwrap();
+        let _barrier = self.projection_barrier.lock_recover();
+        let lifecycle = self.lifecycle.lock_recover();
         if lifecycle.closed || self.navigation.snapshot().epoch != epoch {
             return Err(CoreError::Cancelled);
         }
@@ -3231,8 +3230,8 @@ impl PaneClient {
         })
         .await
         .map_err(|_| CoreError::Cancelled)??;
-        let _barrier = self.projection_barrier.lock().unwrap();
-        let lifecycle = self.lifecycle.lock().unwrap();
+        let _barrier = self.projection_barrier.lock_recover();
+        let lifecycle = self.lifecycle.lock_recover();
         if lifecycle.closed || self.navigation.snapshot().epoch != epoch {
             return Err(CoreError::Cancelled);
         }
@@ -3247,8 +3246,8 @@ impl PaneClient {
     pub async fn accept_message_request(&self, channel: u64) -> Result<(), CoreError> {
         let id = channel.to_string();
         let (epoch, rest) = {
-            let _barrier = self.projection_barrier.lock().unwrap();
-            let lifecycle = self.lifecycle.lock().unwrap();
+            let _barrier = self.projection_barrier.lock_recover();
+            let lifecycle = self.lifecycle.lock_recover();
             if lifecycle.closed {
                 return Err(CoreError::Cancelled);
             }
@@ -3275,8 +3274,8 @@ impl PaneClient {
         })
         .await
         .map_err(|_| CoreError::Cancelled)??;
-        let _barrier = self.projection_barrier.lock().unwrap();
-        let lifecycle = self.lifecycle.lock().unwrap();
+        let _barrier = self.projection_barrier.lock_recover();
+        let lifecycle = self.lifecycle.lock_recover();
         if lifecycle.closed || self.navigation.snapshot().epoch != epoch {
             return Err(CoreError::Cancelled);
         }
@@ -4840,8 +4839,8 @@ impl PaneClient {
             ..channel
         };
         let guild = channel.guild_id.map(|id| id.0);
-        let _barrier = self.projection_barrier.lock().unwrap();
-        let lifecycle = self.lifecycle.lock().unwrap();
+        let _barrier = self.projection_barrier.lock_recover();
+        let lifecycle = self.lifecycle.lock_recover();
         if lifecycle.closed || self.navigation.snapshot().epoch != epoch {
             return Err(CoreError::Cancelled);
         }
@@ -4878,8 +4877,8 @@ impl PaneClient {
             })
             .await
             .map_err(|_| CoreError::Cancelled)??;
-        let _barrier = self.projection_barrier.lock().unwrap();
-        let lifecycle = self.lifecycle.lock().unwrap();
+        let _barrier = self.projection_barrier.lock_recover();
+        let lifecycle = self.lifecycle.lock_recover();
         if lifecycle.closed || self.navigation.snapshot().epoch != epoch {
             return Err(CoreError::Cancelled);
         }
@@ -4909,8 +4908,8 @@ impl PaneClient {
         })
         .await
         .map_err(|_| CoreError::Cancelled)??;
-        let _barrier = self.projection_barrier.lock().unwrap();
-        let lifecycle = self.lifecycle.lock().unwrap();
+        let _barrier = self.projection_barrier.lock_recover();
+        let lifecycle = self.lifecycle.lock_recover();
         if lifecycle.closed || self.navigation.snapshot().epoch != epoch {
             return Err(CoreError::Cancelled);
         }
@@ -5593,15 +5592,15 @@ impl PaneClient {
         .flatten()
     }
     pub fn cancel_requests(&self) {
-        if let Some(rest) = self.rest.lock().unwrap().as_ref() {
+        if let Some(rest) = self.rest.lock_recover().as_ref() {
             rest.cancel();
         }
     }
     pub async fn shutdown(&self, logout: bool) {
         let (session, rest) = {
-            let mut lifecycle = self.lifecycle.lock().unwrap();
+            let mut lifecycle = self.lifecycle.lock_recover();
             lifecycle.closed = true;
-            let rest = self.rest.lock().unwrap().take();
+            let rest = self.rest.lock_recover().take();
             if let Some(rest) = &rest {
                 rest.cancel();
             }
@@ -5660,7 +5659,7 @@ impl PaneClient {
             }
             None => None,
         };
-        let lifecycle = self.lifecycle.lock().unwrap();
+        let lifecycle = self.lifecycle.lock_recover();
         let session = lifecycle.session.as_ref().ok_or(CoreError::InvalidState {
             message: "Not connected".into(),
         })?;
@@ -5996,7 +5995,7 @@ impl PaneClient {
         let navigation = self.navigation.clone();
         let account = self.account.clone();
         let open_channels = self.open_channels.clone();
-        let ticket = cache.lock().unwrap().begin_snapshot(channel);
+        let ticket = cache.lock_recover().begin_snapshot(channel);
         rt().spawn(async move {
             let projector = Projector {
                 navigation: &navigation,
@@ -6038,11 +6037,10 @@ impl PaneClient {
                 });
             }
             // Match close_channel lock order; keep membership stable through merge.
-            let open = open_channels.lock().unwrap();
+            let open = open_channels.lock_recover();
             let page =
                 cache
-                    .lock()
-                    .unwrap()
+                    .lock_recover()
                     .merge_snapshot(ticket, page, open.contains_key(&channel));
             Ok(page.iter().map(|m| projector.project(m)).collect())
         })
@@ -6050,8 +6048,8 @@ impl PaneClient {
         .map_err(|_| CoreError::Cancelled)?
     }
     fn apply_recipient_change(&self, channel: u64, user: u64, added: bool, epoch: u32) -> bool {
-        let _barrier = self.projection_barrier.lock().unwrap();
-        let lifecycle = self.lifecycle.lock().unwrap();
+        let _barrier = self.projection_barrier.lock_recover();
+        let lifecycle = self.lifecycle.lock_recover();
         if lifecycle.closed || self.navigation.snapshot().epoch != epoch {
             return false;
         }
@@ -6085,8 +6083,7 @@ impl PaneClient {
     }
     fn rest_client(&self) -> Result<Arc<pc_http::HttpClient>, CoreError> {
         self.rest
-            .lock()
-            .unwrap()
+            .lock_recover()
             .clone()
             .ok_or(CoreError::InvalidState {
                 message: "Not signed in".into(),
@@ -9115,7 +9112,7 @@ mod tests {
                     body: b"{}".to_vec(),
                 });
             }
-            *self.request.lock().unwrap() = Some(request);
+            *self.request.lock_recover() = Some(request);
             let response = self.response.lock().await.take().unwrap();
             self.entered.notify_one();
             Ok(HttpResponse {
@@ -9176,16 +9173,16 @@ mod tests {
         let initial: pc_model::Message = serde_json::from_slice(&fixture_page())
             .map(|v: Vec<pc_model::Message>| v.into_iter().next().unwrap())
             .unwrap();
-        client.messages.lock().unwrap().insert(initial.clone());
+        client.messages.lock_recover().insert(initial.clone());
         let mut second = initial;
         second.id = pc_model::Snowflake(11);
-        client.messages.lock().unwrap().insert(second);
+        client.messages.lock_recover().insert(second);
         let request_client = client.clone();
         let request =
             tokio::spawn(async move { request_client.channel_messages_around(3, 10, 100).await });
         http.entered.notified().await;
         {
-            let request = http.request.lock().unwrap();
+            let request = http.request.lock_recover();
             let request = request.as_ref().unwrap();
             assert!(request.url.contains("limit=100"));
             assert!(request.url.contains("around=10"));
@@ -9212,7 +9209,7 @@ mod tests {
         let page = request.await.unwrap().unwrap();
         assert_eq!(page.len(), 1);
         assert_eq!(page[0].content, "fresh");
-        assert!(client.messages.lock().unwrap().get(3, 10).is_none());
+        assert!(client.messages.lock_recover().get(3, 10).is_none());
         let (release, response) = tokio::sync::oneshot::channel();
         *http.response.lock().await = Some(response);
         let request_client = client.clone();
@@ -9260,7 +9257,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -9293,7 +9290,7 @@ mod tests {
                     Err(CoreError::InvalidState { .. })
                 ));
             }
-            assert!(http.request.lock().unwrap().is_none());
+            assert!(http.request.lock_recover().is_none());
             let caller = client.clone();
             let request = tokio::spawn(async move { caller.accept_message_request(20).await });
             tokio::time::timeout(std::time::Duration::from_secs(2), http.entered.notified())
@@ -9307,7 +9304,7 @@ mod tests {
                     .is_message_request
             );
             {
-                let held = http.request.lock().unwrap();
+                let held = http.request.lock_recover();
                 let request = held.as_ref().unwrap();
                 assert_eq!(request.method, "PUT");
                 assert!(request.url.ends_with("/channels/20/recipients/@me"));
@@ -9379,7 +9376,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -9470,7 +9467,7 @@ mod tests {
                 .await
                 .unwrap();
             if reset {
-                let _barrier = client.projection_barrier.lock().unwrap();
+                let _barrier = client.projection_barrier.lock_recover();
                 let ready = serde_json::json!({"user":{"id":"1","username":"me"},"guilds":[]});
                 client.account.apply_ready(ready.clone()).unwrap();
                 client.navigation.apply_ready(ready, &client.hub).unwrap();
@@ -9507,8 +9504,7 @@ mod tests {
         http.entered.notified().await;
         assert!(
             http.request
-                .lock()
-                .unwrap()
+                .lock_recover()
                 .as_ref()
                 .unwrap()
                 .url
@@ -9539,7 +9535,7 @@ mod tests {
                 .and_then(|v| v.as_str())
                 .unwrap_or_default()
                 .to_owned();
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status: 200,
                 headers: vec![],
@@ -9560,7 +9556,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -9588,7 +9584,7 @@ mod tests {
         );
         assert_eq!(client.set_user_note(2, String::new()).await.unwrap(), "");
         assert_eq!(client.account.snapshot().note("2"), None);
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(requests.len(), 2);
         assert_eq!(requests[0].method, "PUT");
         assert!(requests[0].url.ends_with("/users/@me/notes/2"));
@@ -9611,7 +9607,7 @@ mod tests {
         async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
             let body: serde_json::Value =
                 serde_json::from_slice(request.body.as_ref().unwrap()).unwrap();
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status: 200,
                 headers: vec![],
@@ -9638,7 +9634,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -9646,7 +9642,7 @@ mod tests {
         assert_eq!(moved.user.as_ref().unwrap().id, 2);
         let disconnected = client.move_member_voice(5, 2, None).await.unwrap();
         assert_eq!(disconnected.user.as_ref().unwrap().id, 2);
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(requests.len(), 2);
         assert_eq!(requests[0].method, "PATCH");
         assert!(requests[0].url.ends_with("/guilds/5/members/2"));
@@ -9677,7 +9673,7 @@ mod tests {
                 .get("archived")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse { status: 200, headers: vec![], body: serde_json::to_vec(&serde_json::json!({"id":"3","parent_id":"1","guild_id":"2","type":11,"name":name,"thread_metadata":{"archived":archived}})).unwrap() })
         }
     }
@@ -9694,7 +9690,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -9707,7 +9703,7 @@ mod tests {
         ] {
             assert!(client.edit_thread(id, kind, name, archived).await.is_err());
         }
-        assert!(http.requests.lock().unwrap().is_empty());
+        assert!(http.requests.lock_recover().is_empty());
         let result = client
             .edit_thread(3, 11, Some("renamed".into()), None)
             .await
@@ -9731,7 +9727,7 @@ mod tests {
             Some(false)
         );
         {
-            let requests = http.requests.lock().unwrap();
+            let requests = http.requests.lock_recover();
             assert_eq!(requests.len(), 3);
             for (request, expected) in requests.iter().zip([
                 serde_json::json!({"name":"renamed"}),
@@ -9770,7 +9766,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -9798,13 +9794,13 @@ mod tests {
                     .is_err()
             );
         }
-        assert!(http.requests.lock().unwrap().is_empty());
+        assert!(http.requests.lock_recover().is_empty());
         let result = client
             .create_thread_from_message(1, 5, 2, "hello".into(), Some(60), None)
             .await
             .unwrap();
         assert_eq!(result.id, 3);
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].method, "POST");
         assert!(requests[0].url.ends_with("/channels/1/messages/2/threads"));
@@ -9852,7 +9848,7 @@ mod tests {
                 http.clone(),
                 Arc::new(Ws),
             );
-            *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
                 client.http.clone(),
                 "fixture-token".into(),
             )));
@@ -9918,7 +9914,7 @@ mod tests {
                 http.clone(),
                 Arc::new(Ws),
             );
-            *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
                 client.http.clone(),
                 "fixture-token".into(),
             )));
@@ -9959,7 +9955,7 @@ mod tests {
                 .await
                 .unwrap();
             {
-                let held = http.request.lock().unwrap();
+                let held = http.request.lock_recover();
                 let req = held.as_ref().unwrap();
                 assert!(req.url.ends_with("/channels/3/thread-members/@me"));
                 assert_eq!(req.method, if join { "PUT" } else { "DELETE" });
@@ -9988,7 +9984,7 @@ mod tests {
                 Err(CoreError::InvalidState { .. })
             ));
         }
-        assert!(http.request.lock().unwrap().is_none());
+        assert!(http.request.lock_recover().is_none());
 
         let caller = client.clone();
         let request = tokio::spawn(async move { caller.active_forum_posts(10, 20, 4).await });
@@ -9996,7 +9992,7 @@ mod tests {
             .await
             .unwrap();
         {
-            let held = http.request.lock().unwrap();
+            let held = http.request.lock_recover();
             let request = held.as_ref().unwrap();
             assert_eq!(request.method, "GET");
             assert!(request.url.ends_with("/channels/20/threads/search?archived=false&sort_by=last_message_time&sort_order=desc&limit=25&offset=4"));
@@ -10039,7 +10035,7 @@ mod tests {
                 http.clone(),
                 Arc::new(Ws),
             );
-            *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
                 client.http.clone(),
                 "fixture-token".into(),
             )));
@@ -10071,7 +10067,7 @@ mod tests {
                 .await
                 .unwrap();
             {
-                let held = http.request.lock().unwrap();
+                let held = http.request.lock_recover();
                 let req = held.as_ref().unwrap();
                 assert!(req.url.contains(if private {
                     "/users/@me/threads/archived/private"
@@ -10129,14 +10125,14 @@ mod tests {
                 );
             http.entered.notified().await;
             if reset {
-                client.messages.lock().unwrap().reset();
+                client.messages.lock_recover().reset();
             } else {
                 client.close_channel(3);
                 client.open_channel(3);
             }
             release.send(fixture_page()).unwrap();
             assert!(request.await.unwrap().unwrap().is_empty());
-            assert!(client.messages.lock().unwrap().get(3, 10).is_none());
+            assert!(client.messages.lock_recover().get(3, 10).is_none());
         }
     }
     #[tokio::test]
@@ -10155,7 +10151,7 @@ mod tests {
     #[async_trait::async_trait]
     impl HttpTransport for MessagePageHttp {
         async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status: 200,
                 headers: vec![],
@@ -10172,7 +10168,7 @@ mod tests {
             http,
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -10190,7 +10186,7 @@ mod tests {
         assert_eq!(page[1].content, "later");
         assert_eq!(page[0].channel_id, 10);
         assert_eq!(page[0].author.id, 2);
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].method, "GET");
         assert_eq!(
@@ -10217,7 +10213,7 @@ mod tests {
         assert_eq!(page[1].content, "later");
         assert_eq!(page[0].channel_id, 10);
         assert_eq!(page[0].author.id, 2);
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].method, "GET");
         assert_eq!(
@@ -10258,7 +10254,7 @@ mod tests {
         });
         http.entered.notified().await;
         {
-            let guard = http.request.lock().unwrap();
+            let guard = http.request.lock_recover();
             let sent = guard.as_ref().unwrap();
             assert!(sent.url.ends_with("/channels/3/messages"));
             assert!(sent.headers.iter().any(
@@ -10690,7 +10686,7 @@ mod tests {
         let request = tokio::spawn(async move { request_client.acknowledge_message(3, 10).await });
         http.entered.notified().await;
         {
-            let guard = http.request.lock().unwrap();
+            let guard = http.request.lock_recover();
             let sent = guard.as_ref().unwrap();
             assert!(sent.url.ends_with("/channels/3/messages/10/ack"));
             assert!(sent.headers.iter().any(
@@ -10719,7 +10715,7 @@ mod tests {
             client.acknowledge_message(3, 10).await,
             Err(CoreError::InvalidState { .. })
         ));
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -10750,7 +10746,7 @@ mod tests {
             http,
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -10790,7 +10786,7 @@ mod tests {
             } else {
                 r#"{"id":"100","channel_id":"10","author":{"id":"1","username":"me"},"content":"","timestamp":"2026-01-01T00:00:00Z","sticker_items":[{"id":"77","name":"Wave","format_type":4}]}"#
             };
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status: 200,
                 headers: vec![],
@@ -10811,7 +10807,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -10833,7 +10829,7 @@ mod tests {
         let message = client.send_sticker(10, 77, "n1".into()).await.unwrap();
         assert_eq!(message.stickers.len(), 1);
         assert_eq!(message.stickers[0].id, 77);
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(requests[2].method, "POST");
         assert_eq!(
             requests[2].url,
@@ -10851,7 +10847,7 @@ mod tests {
     #[async_trait::async_trait]
     impl HttpTransport for StickerPackHttp {
         async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status: 200,
                 headers: vec![],
@@ -10873,7 +10869,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -10888,7 +10884,7 @@ mod tests {
             packs[0].stickers[0].url.as_deref(),
             Some("https://cdn.discordapp.com/stickers/4.png?size=320")
         );
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(requests[0].url, "https://discord.com/api/v9/sticker-packs");
     }
     struct StickerLookupHttp {
@@ -10898,8 +10894,8 @@ mod tests {
     #[async_trait::async_trait]
     impl HttpTransport for StickerLookupHttp {
         async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
-            self.requests.lock().unwrap().push(request);
-            let mut answers = self.answers.lock().unwrap();
+            self.requests.lock_recover().push(request);
+            let mut answers = self.answers.lock_recover();
             let (status, body) = answers.remove(0);
             Ok(HttpResponse {
                 status,
@@ -10921,7 +10917,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -10942,7 +10938,7 @@ mod tests {
             sticker.url.as_deref(),
             Some("https://cdn.discordapp.com/stickers/77.png?size=320")
         );
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(requests[0].method, "GET");
         assert_eq!(requests[0].url, "https://discord.com/api/v9/stickers/77");
     }
@@ -10969,7 +10965,7 @@ mod tests {
         );
         let rejected = client.stream_preview("guild:1:2:3".into()).await.unwrap();
         assert_eq!(rejected, None, "a foreign host is not a preview we accept");
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests[0].url,
             "https://discord.com/api/v9/streams/guild:1:2:3/preview"
@@ -10982,8 +10978,8 @@ mod tests {
     #[async_trait::async_trait]
     impl HttpTransport for SignInHttp {
         async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
-            self.requests.lock().unwrap().push(request);
-            let mut answers = self.answers.lock().unwrap();
+            self.requests.lock_recover().push(request);
+            let mut answers = self.answers.lock_recover();
             if answers.is_empty() {
                 return Err(TransportError::Cancelled);
             }
@@ -11035,7 +11031,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(token, "fixture-token");
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(requests[0].url, "https://discord.com/api/v9/auth/login");
         assert_eq!(requests[1].url, "https://discord.com/api/v9/auth/mfa/totp");
         // The sign-in routes are anonymous: no session token is ever attached.
@@ -11118,7 +11114,7 @@ mod tests {
             Arc::new(DecorationHttp),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -11184,7 +11180,7 @@ mod tests {
             Arc::new(NameplateHttp),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -11315,7 +11311,7 @@ mod tests {
             Arc::new(NameStyleHttp),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -11381,7 +11377,7 @@ mod tests {
             } else {
                 b"{}"
             };
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status: 200,
                 headers: vec![],
@@ -11402,7 +11398,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -11421,7 +11417,7 @@ mod tests {
         // A layer that omits its size reports 0 rather than a guessed canvas.
         assert_eq!((effect.layers[0].width, effect.layers[0].height), (0, 0));
         assert_eq!(
-            http.requests.lock().unwrap()[0].url,
+            http.requests.lock_recover()[0].url,
             "https://discord.com/api/v9/collectibles-products/20"
         );
     }
@@ -11440,7 +11436,7 @@ mod tests {
             } else {
                 b"{}"
             };
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status: 200,
                 headers: vec![],
@@ -11461,7 +11457,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -11488,7 +11484,7 @@ mod tests {
         assert_eq!(frame.layers[2].kind, FrameLayerKindView::Border);
         assert_eq!(frame.layers[2].anchor, FrameAnchorView::Center);
         assert_eq!(
-            http.requests.lock().unwrap()[0].url,
+            http.requests.lock_recover()[0].url,
             "https://discord.com/api/v9/collectibles-products/30"
         );
     }
@@ -11504,7 +11500,7 @@ mod tests {
                 r#"{"id":"55","name":"blob","animated":true,"available":true,"managed":false}"#
                     .to_string()
             };
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status: 200,
                 headers: vec![],
@@ -11525,7 +11521,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -11559,7 +11555,7 @@ mod tests {
                 .await,
             Err(CoreError::InvalidState { .. })
         ));
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests.len(),
             3,
@@ -11603,7 +11599,7 @@ mod tests {
                 r#"{"id":"77","name":"Wave","description":"a wave","tags":"👋","format_type":4,"available":true,"guild_id":"5"}"#
                     .to_string()
             };
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status: 200,
                 headers: vec![],
@@ -11624,7 +11620,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -11665,7 +11661,7 @@ mod tests {
                 .await,
             Err(CoreError::InvalidState { .. })
         ));
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests.len(),
             3,
@@ -11716,7 +11712,7 @@ mod tests {
             } else {
                 r#"{"id":"77","name":"Build bot","channel_id":"10","token":"abc123"}"#.to_string()
             };
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status: 200,
                 headers: vec![],
@@ -11737,7 +11733,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -11773,7 +11769,7 @@ mod tests {
             client.delete_webhook(0).await,
             Err(CoreError::InvalidState { .. })
         ));
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests.len(),
             3,
@@ -11810,7 +11806,7 @@ mod tests {
                 r#"{"id":"77","name":"Build bot 2","channel_id":"11","guild_id":"5","token":"abc123"}"#
                     .to_string()
             };
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status: 200,
                 headers: vec![],
@@ -11831,7 +11827,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -11860,7 +11856,7 @@ mod tests {
             client.modify_webhook(77, None, None, None).await,
             Err(CoreError::InvalidState { .. })
         ));
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests.len(),
             2,
@@ -11885,7 +11881,7 @@ mod tests {
     #[async_trait::async_trait]
     impl HttpTransport for RoleWriteHttp {
         async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status: 200,
                 headers: vec![],
@@ -11908,7 +11904,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -11936,7 +11932,7 @@ mod tests {
                 .await,
             Err(CoreError::InvalidState { .. })
         ));
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests.len(),
             2,
@@ -11976,7 +11972,7 @@ mod tests {
                 r#"{"id":"1","username":"new_name","global_name":"New Name","avatar":"abc"}"#
                     .to_string()
             };
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status: 200,
                 headers: vec![],
@@ -11996,7 +11992,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -12033,7 +12029,7 @@ mod tests {
                 .await,
             Err(CoreError::InvalidState { .. })
         ));
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests.len(),
             1,
@@ -12071,7 +12067,7 @@ mod tests {
                 .await,
             Err(CoreError::InvalidState { .. })
         ));
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests.len(),
             1,
@@ -12160,7 +12156,7 @@ mod tests {
             http,
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -12226,8 +12222,7 @@ mod tests {
     impl WsConnection for Script {
         async fn receive(&self) -> Result<WsFrame, TransportError> {
             self.0
-                .lock()
-                .unwrap()
+                .lock_recover()
                 .pop_front()
                 .ok_or(TransportError::Cancelled)
         }
@@ -12279,7 +12274,7 @@ mod tests {
     #[async_trait::async_trait]
     impl WsConnection for ReadyConnection {
         async fn receive(&self) -> Result<WsFrame, TransportError> {
-            let next = self.0.lock().unwrap().pop_front();
+            let next = self.0.lock_recover().pop_front();
             match next {
                 Some(frame) => Ok(frame),
                 None => std::future::pending().await,
@@ -12384,8 +12379,8 @@ mod tests {
             Err(CoreError::AuthInvalid)
         ));
         let stale: pc_model::Message = serde_json::from_value(serde_json::json!({"id":"10","channel_id":"3","author":{"id":"1","username":"fixture"},"content":"stale","timestamp":"2026-11-09T10:00:00Z"})).unwrap();
-        client.messages.lock().unwrap().insert(stale);
-        let ticket = client.messages.lock().unwrap().begin_snapshot(3);
+        client.messages.lock_recover().insert(stale);
+        let ticket = client.messages.lock_recover().begin_snapshot(3);
         client.start("fixture-token".into()).unwrap();
         assert!(matches!(
             client.start("again".into()),
@@ -12403,7 +12398,7 @@ mod tests {
         .unwrap();
         let snapshot = client.navigation_snapshot();
         {
-            let mut messages = client.messages.lock().unwrap();
+            let mut messages = client.messages.lock_recover();
             assert!(messages.is_empty());
             assert!(messages.merge_snapshot(ticket, vec![], true).is_empty());
         }
@@ -13447,7 +13442,7 @@ mod tests {
     #[async_trait::async_trait]
     impl HttpTransport for PinHttp {
         async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             if self.fail {
                 return Err(TransportError::Timeout);
             }
@@ -13467,7 +13462,7 @@ mod tests {
             http,
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -13491,7 +13486,7 @@ mod tests {
             Err(CoreError::InvalidState { .. })
         ));
         {
-            let requests = http.requests.lock().unwrap();
+            let requests = http.requests.lock_recover();
             assert_eq!(requests.len(), 2, "rejected ids never reach the transport");
             assert_eq!(requests[0].method, "PUT");
             assert_eq!(
@@ -13536,7 +13531,7 @@ mod tests {
             } else {
                 r#"{"id":"30","channel_id":"10","author":{"id":"2","username":"news"},"content":"news","timestamp":"2026-01-01T00:00:00Z","flags":1}"#.to_string()
             };
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status: 200,
                 headers: vec![],
@@ -13556,7 +13551,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -13588,7 +13583,7 @@ mod tests {
         );
         client.unfollow_channel(10, 40).await.unwrap();
         {
-            let requests = http.requests.lock().unwrap();
+            let requests = http.requests.lock_recover();
             assert_eq!(requests.len(), 2);
             assert_eq!(requests[0].method, "GET");
             assert_eq!(
@@ -13629,7 +13624,7 @@ mod tests {
             }
         );
         {
-            let requests = http.requests.lock().unwrap();
+            let requests = http.requests.lock_recover();
             assert_eq!(requests.len(), 2);
             assert_eq!(requests[0].method, "POST");
             assert_eq!(
@@ -13669,7 +13664,7 @@ mod tests {
             Err(CoreError::InvalidState { .. })
         ));
         assert_eq!(
-            http.requests.lock().unwrap().len(),
+            http.requests.lock_recover().len(),
             2,
             "rejected ids never reach the transport"
         );
@@ -13687,7 +13682,7 @@ mod tests {
                 "DELETE" => "{}".to_string(),
                 _ => AUTOMOD_RULE.to_string(),
             };
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status: 200,
                 headers: vec![],
@@ -13707,7 +13702,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -13758,7 +13753,7 @@ mod tests {
         assert!(rule.enabled);
         assert_eq!(rule.exempt_roles, vec![8]);
         assert_eq!(rule.exempt_channels, vec![9]);
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].method, "GET");
         assert_eq!(
@@ -13851,7 +13846,7 @@ mod tests {
                 .await,
             Err(CoreError::InvalidState { .. })
         ));
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests.len(),
             1,
@@ -13901,7 +13896,7 @@ mod tests {
             client.modify_automod_rule(5, 7, None, None).await,
             Err(CoreError::InvalidState { .. })
         ));
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests.len(),
             1,
@@ -13926,7 +13921,7 @@ mod tests {
             client.delete_automod_rule(5, 0).await,
             Err(CoreError::InvalidState { .. })
         ));
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests.len(),
             1,
@@ -13953,7 +13948,7 @@ mod tests {
                 url if url.ends_with("/oauth2/tokens") => format!("[{AUTHORIZED_APP}]"),
                 _ => "{}".to_string(),
             };
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status: 200,
                 headers: vec![],
@@ -13973,7 +13968,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -13995,7 +13990,7 @@ mod tests {
             })
         );
         assert!(!sessions[0].current);
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].method, "GET");
         assert_eq!(
@@ -14012,7 +14007,7 @@ mod tests {
             client.revoke_session(String::new()).await,
             Err(CoreError::InvalidState { .. })
         ));
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests.len(),
             1,
@@ -14041,7 +14036,7 @@ mod tests {
                 is_bot: true,
             }
         );
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].method, "GET");
         assert_eq!(requests[0].url, "https://discord.com/api/v9/oauth2/tokens");
@@ -14055,7 +14050,7 @@ mod tests {
             client.revoke_authorized_application(0).await,
             Err(CoreError::InvalidState { .. })
         ));
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests.len(),
             1,
@@ -14084,7 +14079,7 @@ mod tests {
                 url if url.ends_with("/channels/10/invites") => ACTIVITY_INVITE.to_string(),
                 _ => "{}".to_string(),
             };
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status: 200,
                 headers: vec![],
@@ -14104,7 +14099,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -14144,7 +14139,7 @@ mod tests {
             client.create_activity_invite(10, 42, 604_801, 5).await,
             Err(CoreError::InvalidState { .. })
         ));
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests.len(),
             2,
@@ -14191,7 +14186,7 @@ mod tests {
             } else {
                 SCHEDULED_EVENT.to_string()
             };
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status: 200,
                 headers: vec![],
@@ -14211,7 +14206,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -14246,7 +14241,7 @@ mod tests {
             client.guild_scheduled_events(0).await,
             Err(CoreError::InvalidState { .. })
         ));
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests.len(),
             1,
@@ -14295,7 +14290,7 @@ mod tests {
                 .await,
             Err(CoreError::InvalidState { .. })
         ));
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests.len(),
             1,
@@ -14344,7 +14339,7 @@ mod tests {
             )
             .await
             .unwrap();
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(requests[0].body.as_ref().unwrap())
                 .unwrap()["image"],
@@ -14385,7 +14380,7 @@ mod tests {
                 .await,
             Err(CoreError::InvalidState { .. })
         ));
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests.len(),
             1,
@@ -14410,7 +14405,7 @@ mod tests {
             client.delete_guild_scheduled_event(5, 0).await,
             Err(CoreError::InvalidState { .. })
         ));
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests.len(),
             1,
@@ -14443,7 +14438,7 @@ mod tests {
             client.guild_scheduled_event_users(5, 0).await,
             Err(CoreError::InvalidState { .. })
         ));
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests.len(),
             1,
@@ -14464,7 +14459,7 @@ mod tests {
     #[async_trait::async_trait]
     impl HttpTransport for WelcomeScreenHttp {
         async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status: 200,
                 headers: vec![],
@@ -14484,7 +14479,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -14519,7 +14514,7 @@ mod tests {
             client.guild_welcome_screen(0).await,
             Err(CoreError::InvalidState { .. })
         ));
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests.len(),
             1,
@@ -14564,7 +14559,7 @@ mod tests {
                 .await,
             Err(CoreError::InvalidState { .. })
         ));
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests.len(),
             1,
@@ -14595,7 +14590,7 @@ mod tests {
     #[async_trait::async_trait]
     impl HttpTransport for AuditLogHttp {
         async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status: 200,
                 headers: vec![],
@@ -14615,7 +14610,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -14627,7 +14622,7 @@ mod tests {
     #[async_trait::async_trait]
     impl HttpTransport for MemberSearchHttp {
         async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status: 200,
                 headers: vec![],
@@ -14649,7 +14644,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -14673,7 +14668,7 @@ mod tests {
         assert_eq!(user.id, 7);
         assert_eq!(user.username, "maya");
         assert_eq!(page.next_user_id, None, "a short page has no cursor");
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(requests[0].method, "POST");
         assert_eq!(
             requests[0].url,
@@ -14717,7 +14712,7 @@ mod tests {
     #[async_trait::async_trait]
     impl HttpTransport for IntegrationDeleteHttp {
         async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status: 204,
                 headers: vec![],
@@ -14738,12 +14733,12 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
         client.delete_guild_integration(5, 7).await.unwrap();
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(requests[0].method, "DELETE");
         assert_eq!(
             requests[0].url,
@@ -14756,7 +14751,7 @@ mod tests {
     #[async_trait::async_trait]
     impl HttpTransport for BulkAckHttp {
         async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status: 200,
                 headers: vec![],
@@ -14777,7 +14772,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -14795,7 +14790,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(acked, 2);
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests[0].url,
             "https://discord.com/api/v9/read-states/ack-bulk"
@@ -14815,7 +14810,7 @@ mod tests {
     #[async_trait::async_trait]
     impl HttpTransport for RoleCountHttp {
         async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status: 200,
                 headers: vec![],
@@ -14836,7 +14831,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -14854,7 +14849,7 @@ mod tests {
                 },
             ]
         );
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests[0].url,
             "https://discord.com/api/v9/guilds/5/roles/member-counts"
@@ -14930,7 +14925,7 @@ mod tests {
             )
             .await
             .unwrap();
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests[0].url,
             "https://discord.com/api/v9/guilds/5/audit-logs?limit=25&user_id=2&action_type=72&before=900&after=800"
@@ -14984,7 +14979,7 @@ mod tests {
             entry.options.as_deref(),
             Some("{\"channel_id\":\"3\",\"count\":\"5\"}")
         );
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].method, "GET");
         assert_eq!(
@@ -15012,7 +15007,7 @@ mod tests {
             } else {
                 (200, STAGE_INSTANCE.to_string())
             };
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status,
                 headers: vec![],
@@ -15032,7 +15027,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -15059,7 +15054,7 @@ mod tests {
             client.stage_instance(0).await,
             Err(CoreError::InvalidState { .. })
         ));
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests.len(),
             2,
@@ -15081,7 +15076,7 @@ mod tests {
             client.set_voice_suppressed(0, 2, false).await,
             Err(CoreError::InvalidState { .. })
         ));
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests.len(),
             2,
@@ -15113,7 +15108,7 @@ mod tests {
             client.create_stage_instance(3, "".into(), None, None).await,
             Err(CoreError::InvalidState { .. })
         ));
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests.len(),
             1,
@@ -15147,7 +15142,7 @@ mod tests {
             client.modify_stage_instance(3, None, None).await,
             Err(CoreError::InvalidState { .. })
         ));
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests.len(),
             1,
@@ -15172,7 +15167,7 @@ mod tests {
             client.delete_stage_instance(0).await,
             Err(CoreError::InvalidState { .. })
         ));
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests.len(),
             1,
@@ -15200,7 +15195,7 @@ mod tests {
                 r#"{"id":"7","guild_id":"5","name":"Airhorn","volume":0.5,"emoji_id":"8","emoji_name":"📣","available":true,"user_id":"1"}"#
                     .to_string()
             };
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status: 200,
                 headers: vec![],
@@ -15220,7 +15215,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -15243,7 +15238,7 @@ mod tests {
         let (client, http) = soundboard_client();
         let sounds = client.default_soundboard_sounds().await.unwrap();
         assert_eq!(sounds, vec![soundboard_view()]);
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].method, "GET");
         assert_eq!(
@@ -15257,7 +15252,7 @@ mod tests {
         let (client, http) = soundboard_client();
         let sounds = client.guild_soundboard_sounds(5).await.unwrap();
         assert_eq!(sounds, vec![soundboard_view()]);
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].method, "GET");
         assert_eq!(
@@ -15281,7 +15276,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(created, soundboard_view());
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].method, "POST");
         assert_eq!(
@@ -15308,7 +15303,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(modified, soundboard_view());
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].method, "PATCH");
         assert_eq!(
@@ -15325,7 +15320,7 @@ mod tests {
     async fn delete_guild_soundboard_sound_uses_the_sound_route() {
         let (client, http) = soundboard_client();
         client.delete_guild_soundboard_sound(5, 7).await.unwrap();
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].method, "DELETE");
         assert_eq!(
@@ -15338,7 +15333,7 @@ mod tests {
     async fn send_soundboard_sound_uses_the_send_route() {
         let (client, http) = soundboard_client();
         client.send_soundboard_sound(10, 7).await.unwrap();
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].method, "POST");
         assert_eq!(
@@ -15386,7 +15381,7 @@ mod tests {
             Err(CoreError::InvalidState { .. })
         ));
         assert!(
-            http.requests.lock().unwrap().is_empty(),
+            http.requests.lock_recover().is_empty(),
             "rejected input never reaches the transport"
         );
     }
@@ -15397,7 +15392,7 @@ mod tests {
     #[async_trait::async_trait]
     impl HttpTransport for UserBadgesHttp {
         async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status: 200,
                 headers: vec![],
@@ -15419,7 +15414,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -15433,14 +15428,14 @@ mod tests {
         assert!(badges[1].is_earnable);
         assert_eq!(badges[1].current_tier.as_deref(), Some("gold"));
         assert_eq!(
-            http.requests.lock().unwrap()[0].url,
+            http.requests.lock_recover()[0].url,
             "https://discord.com/api/v9/users/@me/badges"
         );
         // Another user resolves by id.
         let other = client.user_badges(Some(7)).await.unwrap();
         assert_eq!(other.len(), 2);
         assert_eq!(
-            http.requests.lock().unwrap()[1].url,
+            http.requests.lock_recover()[1].url,
             "https://discord.com/api/v9/users/7/badges"
         );
     }
@@ -15455,7 +15450,7 @@ mod tests {
             let storage = request
                 .url
                 .starts_with("https://discord-attachments-uploads-prd");
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             let body = if staged {
                 br#"{"attachments":[{"id":"0","upload_url":"https://discord-attachments-uploads-prd.storage.googleapis.com/a","upload_filename":"0/a.txt"}]}"#.to_vec()
             } else if storage {
@@ -15483,7 +15478,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -15503,7 +15498,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(message.id, 9);
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(requests.len(), 3, "stage, upload, send");
         assert_eq!(
             requests[0].url,
@@ -15525,7 +15520,7 @@ mod tests {
     #[async_trait::async_trait]
     impl HttpTransport for RingHttp {
         async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status: 200,
                 headers: vec![],
@@ -15546,13 +15541,13 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
         client.ring_call(5, Some(9)).await.unwrap();
         client.stop_ringing(5).await.unwrap();
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests[0].url,
             "https://discord.com/api/v9/channels/5/call/ring"
@@ -15575,7 +15570,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -15587,7 +15582,7 @@ mod tests {
             .send_voice_channel_effect(5, Some(9), None, 0)
             .await
             .unwrap();
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(requests.len(), 2);
         for (index, body) in [
             serde_json::json!({"emoji_name":"🎉","animation_type":1,"animation_id":2}),
@@ -15616,7 +15611,7 @@ mod tests {
     #[async_trait::async_trait]
     impl HttpTransport for BadgeSettingsHttp {
         async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status: 200,
                 headers: vec![],
@@ -15637,7 +15632,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -15648,7 +15643,7 @@ mod tests {
         let saved = client.save_badge_settings(settings.clone()).await.unwrap();
         assert_eq!(saved, settings);
         {
-            let requests = http.requests.lock().unwrap();
+            let requests = http.requests.lock_recover();
             assert_eq!(requests[0].method, "PATCH");
             assert_eq!(
                 requests[0].url,
@@ -15667,7 +15662,7 @@ mod tests {
             })
             .await;
         assert!(rejected.is_err());
-        assert_eq!(http.requests.lock().unwrap().len(), 1);
+        assert_eq!(http.requests.lock_recover().len(), 1);
     }
     struct GuildProfileHttp {
         requests: std::sync::Mutex<Vec<HttpRequest>>,
@@ -15675,7 +15670,7 @@ mod tests {
     #[async_trait::async_trait]
     impl HttpTransport for GuildProfileHttp {
         async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status: 200,
                 headers: vec![],
@@ -15697,7 +15692,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -15712,7 +15707,7 @@ mod tests {
         assert_eq!(profile.traits[0].label, "Community");
         assert_eq!(profile.traits[0].emoji_name.as_deref(), Some("globe"));
         assert_eq!(
-            http.requests.lock().unwrap()[0].url,
+            http.requests.lock_recover()[0].url,
             "https://discord.com/api/v9/guilds/3/profile"
         );
     }
@@ -15722,7 +15717,7 @@ mod tests {
     #[async_trait::async_trait]
     impl HttpTransport for CommandIndexHttp {
         async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             // Discord sends each index entry as a JSON string, not an object.
             let entry = serde_json::Value::String(
                 r#"{"id":"7","application_id":"5","name":"ban","description":"Ban someone","type":1}"#
@@ -15750,7 +15745,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -15760,14 +15755,14 @@ mod tests {
         assert_eq!(commands[0].application_id, Some(5));
         assert_eq!(commands[0].kind, 1);
         assert_eq!(
-            http.requests.lock().unwrap()[0].url,
+            http.requests.lock_recover()[0].url,
             "https://discord.com/api/v9/guilds/3/application-command-index"
         );
         // A direct message resolves by channel alone.
         let dm = client.application_command_index(11, None).await.unwrap();
         assert_eq!(dm.len(), 1);
         assert_eq!(
-            http.requests.lock().unwrap()[1].url,
+            http.requests.lock_recover()[1].url,
             "https://discord.com/api/v9/channels/11/application-command-index"
         );
     }
@@ -15782,7 +15777,7 @@ mod tests {
             } else {
                 format!("[{APPLICATION_COMMAND}]")
             };
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status: 200,
                 headers: vec![],
@@ -15802,7 +15797,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -15851,7 +15846,7 @@ mod tests {
         let (client, http) = application_command_client();
         let commands = client.global_application_commands(5).await.unwrap();
         assert_eq!(commands, vec![expected_application_command()]);
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].method, "GET");
         assert_eq!(
@@ -15865,7 +15860,7 @@ mod tests {
         let (client, http) = application_command_client();
         let commands = client.guild_application_commands(5, 3).await.unwrap();
         assert_eq!(commands, vec![expected_application_command()]);
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].method, "GET");
         assert_eq!(
@@ -15897,7 +15892,7 @@ mod tests {
             .invoke_application_command(5, None, 10, 7, "[]".into())
             .await
             .unwrap();
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(requests.len(), 2);
         for request in requests.iter() {
             assert_eq!(request.method, "POST");
@@ -15933,7 +15928,7 @@ mod tests {
         #[async_trait::async_trait]
         impl HttpTransport for AutocompleteHttp {
             async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
-                self.requests.lock().unwrap().push(request);
+                self.requests.lock_recover().push(request);
                 Ok(HttpResponse {
                     status: 200,
                     headers: vec![],
@@ -15958,7 +15953,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -15993,7 +15988,7 @@ mod tests {
             ]
         );
 
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].url, "https://discord.com/api/v9/interactions");
         assert_eq!(
@@ -16044,7 +16039,7 @@ mod tests {
                 .await,
             Err(CoreError::InvalidState { .. })
         ));
-        assert!(http.requests.lock().unwrap().is_empty());
+        assert!(http.requests.lock_recover().is_empty());
     }
     #[tokio::test]
     async fn application_command_rejections_never_reach_the_transport() {
@@ -16075,7 +16070,7 @@ mod tests {
             );
         }
         assert!(
-            http.requests.lock().unwrap().is_empty(),
+            http.requests.lock_recover().is_empty(),
             "rejected input never reaches the transport"
         );
     }
@@ -16105,7 +16100,7 @@ mod tests {
             } else {
                 (200, "true".to_string())
             };
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status,
                 headers: vec![],
@@ -16125,7 +16120,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -16158,7 +16153,7 @@ mod tests {
             client.guild_discovery(0).await,
             Err(CoreError::InvalidState { .. })
         ));
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests.len(),
             2,
@@ -16194,7 +16189,7 @@ mod tests {
             client.guild_discovery_categories(0).await,
             Err(CoreError::InvalidState { .. })
         ));
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests.len(),
             1,
@@ -16236,7 +16231,7 @@ mod tests {
             client.discovery_guilds(1, None, Some(25)).await,
             Err(CoreError::InvalidState { .. })
         ));
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests.len(),
             1,
@@ -16257,7 +16252,7 @@ mod tests {
             client.guild_discovery_valid(0).await,
             Err(CoreError::InvalidState { .. })
         ));
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests.len(),
             1,
@@ -16290,7 +16285,7 @@ mod tests {
             } else {
                 (200, GUILD_ONBOARDING.to_string())
             };
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status,
                 headers: vec![],
@@ -16310,7 +16305,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -16353,7 +16348,7 @@ mod tests {
             client.guild_onboarding(0).await,
             Err(CoreError::InvalidState { .. })
         ));
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests.len(),
             2,
@@ -16409,7 +16404,7 @@ mod tests {
                 .await,
             Err(CoreError::InvalidState { .. })
         ));
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests.len(),
             1,
@@ -16461,7 +16456,7 @@ mod tests {
                 .await,
             Err(CoreError::InvalidState { .. })
         ));
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         // Two form reads and one POST; the refused answer never posted.
         assert_eq!(requests.len(), 3);
         assert_eq!(requests[0].method, "GET");
@@ -16508,7 +16503,7 @@ mod tests {
             client.guild_integrations(0).await,
             Err(CoreError::InvalidState { .. })
         ));
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests.len(),
             1,
@@ -16540,7 +16535,7 @@ mod tests {
             } else {
                 (200, JOIN_REQUESTS.to_string())
             };
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status,
                 headers: vec![],
@@ -16560,7 +16555,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -16597,7 +16592,7 @@ mod tests {
         assert_eq!(requests[1].user_id, None);
         assert!(requests[1].form_responses.is_empty());
         assert!(requests[1].user.is_none());
-        let sent = http.requests.lock().unwrap();
+        let sent = http.requests.lock_recover();
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0].method, "GET");
         assert_eq!(
@@ -16637,7 +16632,7 @@ mod tests {
             .await
             .unwrap();
 
-        let sent = http.requests.lock().unwrap();
+        let sent = http.requests.lock_recover();
         assert_eq!(sent.len(), 4);
         assert_eq!(sent[0].method, "GET");
         assert_eq!(sent[1].method, "PATCH");
@@ -16682,7 +16677,7 @@ mod tests {
             client.delete_guild_join_request(5, "req/1".into()).await,
             Err(CoreError::InvalidState { .. })
         ));
-        assert!(http.requests.lock().unwrap().is_empty());
+        assert!(http.requests.lock_recover().is_empty());
     }
 
     struct VanityHttp {
@@ -16699,7 +16694,7 @@ mod tests {
             } else {
                 r#"{"code":"panecord","uses":42}"#.to_string()
             };
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status: 200,
                 headers: vec![],
@@ -16719,7 +16714,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -16754,7 +16749,7 @@ mod tests {
                 uses: 0,
             }
         );
-        let sent = http.requests.lock().unwrap();
+        let sent = http.requests.lock_recover();
         assert_eq!(sent.len(), 3);
         assert_eq!(sent[0].method, "GET");
         assert_eq!(
@@ -16792,7 +16787,7 @@ mod tests {
                 "{bad} should be rejected"
             );
         }
-        assert!(http.requests.lock().unwrap().is_empty());
+        assert!(http.requests.lock_recover().is_empty());
     }
 
     struct MemberRoleHttp {
@@ -16801,7 +16796,7 @@ mod tests {
     #[async_trait::async_trait]
     impl HttpTransport for MemberRoleHttp {
         async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status: 204,
                 headers: vec![],
@@ -16821,7 +16816,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -16834,7 +16829,7 @@ mod tests {
         client.add_guild_member_role(5, 2, 7).await.unwrap();
         client.remove_guild_member_role(5, 2, 7).await.unwrap();
         {
-            let sent = http.requests.lock().unwrap();
+            let sent = http.requests.lock_recover();
             assert_eq!(sent.len(), 2);
             assert_eq!(sent[0].method, "PUT");
             assert_eq!(
@@ -16858,7 +16853,7 @@ mod tests {
                 Err(CoreError::InvalidState { .. })
             ));
         }
-        assert_eq!(http.requests.lock().unwrap().len(), 2);
+        assert_eq!(http.requests.lock_recover().len(), 2);
     }
 
     const GUILD_TEMPLATE: &str = r#"{"code":"hgM48av5Q69A","name":"Friends & Family","description":"A cozy server","usage_count":49605,"creator_id":"132837293881950208","created_at":"2020-04-02T21:10:38+00:00","source_guild_id":"197038834917228544","is_dirty":false,"serialized_source_guild":{"name":"Friends & Family","roles":[{"id":"1","name":"@everyone"}],"channels":[{"id":"2","name":"general","type":0}]}}"#;
@@ -16875,7 +16870,7 @@ mod tests {
             } else {
                 (200, GUILD_TEMPLATE.to_string())
             };
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status,
                 headers: vec![],
@@ -16895,7 +16890,7 @@ mod tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -16926,7 +16921,7 @@ mod tests {
             client.guild_template("bad code".into()).await,
             Err(CoreError::InvalidState { .. })
         ));
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests.len(),
             1,
@@ -16950,7 +16945,7 @@ mod tests {
             client.guild_templates(0).await,
             Err(CoreError::InvalidState { .. })
         ));
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests.len(),
             1,
@@ -16983,7 +16978,7 @@ mod tests {
                 .await,
             Err(CoreError::InvalidState { .. })
         ));
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests.len(),
             1,
@@ -17031,7 +17026,7 @@ mod tests {
                 .await,
             Err(CoreError::InvalidState { .. })
         ));
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests.len(),
             1,
@@ -17163,16 +17158,6 @@ pub fn client_identity() -> ClientIdentityView {
     pc_identity::Identity::new().into()
 }
 
-#[uniffi::export]
-pub fn init_logging(dir: String) {
-    static GUARD: OnceLock<tracing_appender::non_blocking::WorkerGuard> = OnceLock::new();
-    GUARD.get_or_init(|| {
-        let appender = tracing_appender::rolling::daily(dir, "panecord.log");
-        let (writer, guard) = tracing_appender::non_blocking(appender);
-        let _ = tracing_subscriber::fmt().with_writer(writer).try_init();
-        guard
-    });
-}
 impl From<pc_store::Badge> for Badge {
     fn from(v: pc_store::Badge) -> Self {
         Self {
@@ -17600,7 +17585,7 @@ mod bulk_delete_bridge_tests {
     #[async_trait::async_trait]
     impl HttpTransport for DeleteHttp {
         async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status: 204,
                 headers: vec![],
@@ -17632,7 +17617,7 @@ mod bulk_delete_bridge_tests {
             http,
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -17650,7 +17635,7 @@ mod bulk_delete_bridge_tests {
             .await
             .unwrap();
         assert_eq!(count, 3);
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].method, "POST");
         assert!(
@@ -17683,7 +17668,7 @@ mod bulk_delete_bridge_tests {
             client.bulk_delete_messages(0, vec![11, 12]).await,
             Err(CoreError::InvalidState { .. })
         ));
-        assert!(http.requests.lock().unwrap().is_empty());
+        assert!(http.requests.lock_recover().is_empty());
     }
 }
 
@@ -17696,7 +17681,7 @@ mod reaction_user_tests {
     #[async_trait::async_trait]
     impl HttpTransport for ReactionHttp {
         async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status: 200,
                 headers: vec![],
@@ -17731,7 +17716,7 @@ mod reaction_user_tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -17756,7 +17741,7 @@ mod reaction_user_tests {
             client.reaction_users(0, 12, "👍".into(), None, 25).await,
             Err(CoreError::InvalidState { .. })
         ));
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(
             requests.len(),
             1,
@@ -17971,7 +17956,7 @@ mod voice_status_projection_tests {
     #[async_trait::async_trait]
     impl HttpTransport for StatusHttp {
         async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status: 200,
                 headers: vec![],
@@ -17993,7 +17978,7 @@ mod voice_status_projection_tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -18009,7 +17994,7 @@ mod voice_status_projection_tests {
                 .await,
             Err(CoreError::InvalidState { .. })
         ));
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(requests.len(), 2, "rejected input never reaches the wire");
         for (index, body) in [
             json!({"status":"Playing something loud"}),
@@ -18162,7 +18147,7 @@ mod scheduled_event_recurrence_tests {
             } else {
                 EXCEPTION.to_string()
             };
-            self.requests.lock().unwrap().push(request);
+            self.requests.lock_recover().push(request);
             Ok(HttpResponse {
                 status: 200,
                 headers: vec![],
@@ -18183,7 +18168,7 @@ mod scheduled_event_recurrence_tests {
             http.clone(),
             Arc::new(Ws),
         );
-        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
         )));
@@ -18277,7 +18262,7 @@ mod scheduled_event_recurrence_tests {
             .delete_guild_scheduled_event_exception(5, 7, 11)
             .await
             .unwrap();
-        let requests = http.requests.lock().unwrap();
+        let requests = http.requests.lock_recover();
         assert_eq!(requests.len(), 4);
         assert_eq!(
             requests[0].url,

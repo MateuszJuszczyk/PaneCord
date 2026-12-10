@@ -197,6 +197,7 @@ struct StickersView: View {
                 .frame(width: MediaMetrics.sticker, height: MediaMetrics.sticker)
                 .help(sticker.pluginNote.map { "\(sticker.name) — \($0)" } ?? sticker.name)
                 .accessibilityLabel(LocalizedString.string("chat.attachment.sticker", sticker.name))
+                .accessibilityAction { detail = sticker }
                 .contentShape(Rectangle())
                 .onTapGesture { detail = sticker }
                 .accessibilityAddTraits(.isButton)

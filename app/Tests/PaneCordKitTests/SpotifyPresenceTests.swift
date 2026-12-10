@@ -270,6 +270,8 @@ struct SpotifyPresenceTests {
         box.connectionRows = []
         let presence = makePresence(box)
         await presence.configure(account: 7, visible: true)
+        // Local-only sharing defaults off; the fallback applies once the user enables it.
+        await presence.setEnabled(true)
 
         await presence.localChanged(track())
         #expect(box.published == [track()])
@@ -284,6 +286,7 @@ struct SpotifyPresenceTests {
         box.connectionRows = []
         let presence = makePresence(box, minimumPublishInterval: 5)
         await presence.configure(account: 7, visible: true)
+        await presence.setEnabled(true)
 
         await presence.localChanged(track())
         await presence.localChanged(track(startOffset: 60_000))
@@ -292,5 +295,59 @@ struct SpotifyPresenceTests {
         box.now = epoch.addingTimeInterval(6)
         await presence.localChanged(track(startOffset: 60_000))
         #expect(box.published == [track(), track(startOffset: 60_000)])
+    }
+
+    // MARK: - Defaults by connection
+
+    @Test func localOnlySharingDefaultsOffUntilEnabled() async {
+        let box = Box(now: epoch)
+        box.connectionRows = []
+        let presence = makePresence(box)
+        await presence.configure(account: 7, visible: true)
+        #expect(!presence.enabled)
+        #expect(!presence.hasStoredChoice)
+
+        await presence.localChanged(track())
+        #expect(box.published.isEmpty)
+
+        await presence.setEnabled(true)
+        await presence.localChanged(track())
+        #expect(box.published == [track()])
+    }
+
+    @Test func linkedSharingDefaultsOnWithoutAStoredChoice() async {
+        let box = Box(now: epoch)
+        box.connectionRows = [linkedConnection()]
+        box.outcomes = [.playing(track())]
+        let presence = makePresence(box)
+        await presence.configure(account: 7, visible: true)
+        #expect(presence.enabled)
+        #expect(presence.hasLinkedConnection)
+
+        _ = await presence.pollOnce()
+        #expect(box.published == [track()])
+    }
+
+    @Test func storedChoiceIsKeptWhenLinked() async {
+        let suite = "spotify-defaults-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        defaults.set(false, forKey: "spotifyAsStatus.7")
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let box = Box(now: epoch)
+        box.connectionRows = [linkedConnection()]
+        box.outcomes = [.playing(track())]
+        let presence = SpotifyPresence(defaults: defaults, minimumPublishInterval: 0,
+            connections: { box.connectionRows },
+            accessToken: { _ in "token" },
+            player: { _ in .playing(track()) },
+            observeLocal: { _ in {} },
+            publish: { _, track in box.published.append(track) },
+            now: { box.now },
+            autostarts: false)
+        await presence.configure(account: 7, visible: true)
+        #expect(!presence.enabled)
+        _ = await presence.pollOnce()
+        #expect(box.published.isEmpty)
     }
 }

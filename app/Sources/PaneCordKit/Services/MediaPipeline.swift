@@ -525,7 +525,7 @@ final class MediaPipeline: @unchecked Sendable {
                     }
                     guard reserved else { continuation.resume(returning: false); return }
                     do {
-                        try bytes.write(to: file, options: .atomic)
+                        try PrivateCacheFile.write(bytes, to: file)
                         let accepted = isCurrent(owner)
                         if !accepted { try? FileManager.default.removeItem(at: file) }
                         continuation.resume(returning: accepted)
@@ -688,11 +688,42 @@ private actor RefreshBatcher {
     }
 }
 
+/// Owner-only permissions for app-private cache and staging files. Media and
+/// account-derived bytes must not be world-readable in a shared temp or Caches
+/// directory, and installs created before this was enforced are tightened.
+enum PrivateCacheFile {
+    static func ensureDirectory(_ directory: URL) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+    }
+
+    static func write(_ data: Data, to url: URL, options: Data.WritingOptions = [.atomic]) throws {
+        try data.write(to: url, options: options)
+        tighten(url)
+    }
+
+    static func tighten(_ url: URL) {
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    }
+
+    /// Tightens a directory and the regular files already inside it.
+    static func tightenContents(of directory: URL) {
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+        guard let items = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return }
+        for item in items {
+            let url = directory.appendingPathComponent(item)
+            if (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true { tighten(url) }
+        }
+    }
+}
+
 /// Owned session directory under Media-v2; filesystem access is confined to diskQueue.
 private final class DiskCache: MediaDiskStore, @unchecked Sendable {
     private let directory: URL
     private let limit: @Sendable () -> Int
     private var writes = 0
+    private var tightened = false
 
     init(directory: URL, limit: @escaping @Sendable () -> Int) {
         self.directory = directory
@@ -703,7 +734,11 @@ private final class DiskCache: MediaDiskStore, @unchecked Sendable {
         do {
             let root = directory.deletingLastPathComponent()
             if (try? root.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true { return false }
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try PrivateCacheFile.ensureDirectory(directory)
+            if !tightened {
+                PrivateCacheFile.tightenContents(of: directory)
+                tightened = true
+            }
             return true
         } catch { return false }
     }
@@ -725,7 +760,7 @@ private final class DiskCache: MediaDiskStore, @unchecked Sendable {
 
     func write(_ key: String, _ data: Data) {
         guard prepare() else { return }
-        try? data.write(to: file(key), options: .atomic)
+        try? PrivateCacheFile.write(data, to: file(key))
         writes += 1
         if writes % 64 == 1 { trim() }
     }

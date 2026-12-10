@@ -35,9 +35,9 @@ enum ComposerPaste {
     /// returned file's folder once it has been read.
     static func temporaryFile(_ data: Data, fileExtension: String) throws -> URL {
         let folder = FileManager.default.temporaryDirectory.appending(path: "app.panecord.paste-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try PrivateCacheFile.ensureDirectory(folder)
         let file = folder.appending(path: "image.\(fileExtension)")
-        try data.write(to: file)
+        try PrivateCacheFile.write(data, to: file, options: [])
         return file
     }
 }

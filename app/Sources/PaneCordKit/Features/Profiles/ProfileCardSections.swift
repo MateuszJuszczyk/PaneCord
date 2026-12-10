@@ -97,7 +97,7 @@ struct ProfileBoardsView: View {
             let ids = boards.flatMap { $0.games.prefix(Self.visible).map(\.gameID) }
             let loaded = await load(ids)
             guard !Task.isCancelled else { return }
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { games = loaded }
+            withAnimation(reduceMotion ? nil : .paneStandard) { games = loaded }
         }
     }
 

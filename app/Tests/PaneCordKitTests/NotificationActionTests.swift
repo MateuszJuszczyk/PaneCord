@@ -47,6 +47,28 @@ struct NotificationActionTests {
                 == .reply(channel: fixtureRandom, text: "hi"))
     }
 
+    @Test func payloadCarriesTheOwningAccount() {
+        let info = NotificationAction.userInfo(guild: fixtureGuild, channel: fixtureGeneral,
+                                               message: fixtureMessage, account: 7)
+        #expect(info["account"] == "7")
+        #expect(NotificationAction.account(userInfo: info) == 7)
+        #expect(NotificationAction.account(userInfo: payload()) == nil)
+        #expect(NotificationAction.requestIdentifier(account: 7, channel: fixtureGeneral, message: fixtureMessage)
+                == "7-\(fixtureGeneral)-\(fixtureMessage)")
+        #expect(NotificationAction.requestIdentifier(account: nil, channel: fixtureGeneral, message: fixtureMessage)
+                == "0-\(fixtureGeneral)-\(fixtureMessage)")
+    }
+
+    @MainActor @Test func postedRequestIsStampedWithItsAccount() {
+        var event = IncomingNotification(channel: fixtureGeneral, message: fixtureMessage,
+                                         guild: fixtureGuild, authorID: 2, authorName: "Ada",
+                                         content: "Hi", mentionsMe: true, isDM: false)
+        event.account = 7
+        let request = NotificationService.request(for: event)
+        #expect(request.identifier.hasPrefix("7-"))
+        #expect(request.content.userInfo["account"] as? String == "7")
+    }
+
     @Test func payloadWithoutAnIDIsRejected() {
         #expect(NotificationAction.intent(userInfo: ["message": String(fixtureMessage)],
                                           action: NotificationAction.open) == .ignore)
@@ -203,5 +225,29 @@ private actor NotificationFixture: DiscordClientService {
         #expect(model.deepLinkError != nil)
         #expect(model.selectedChannelID == NotificationFixture.general)
         #expect(await service.jumped().isEmpty)
+    }
+
+    @Test func actionForAnotherAccountRoutesInsteadOfActing() async {
+        let service = NotificationFixture()
+        let model = AppModel(service: service, persistsAppearance: false)
+        await model.bootstrap()
+        let me = model.currentUser?.id
+        var routed: [(Snowflake, NotificationIntent)] = []
+        model.notificationAccountRouter = { account, intent in routed.append((account, intent)) }
+
+        await model.performNotificationAction(.open(channel: NotificationFixture.random,
+                                                    message: NotificationFixture.message),
+                                              account: 999)
+        #expect(routed.count == 1)
+        #expect(routed.first?.0 == 999)
+        #expect(model.selectedChannelID == NotificationFixture.general,
+                "another account's intent is never opened as the active account")
+
+        routed = []
+        await model.performNotificationAction(.open(channel: NotificationFixture.random,
+                                                    message: NotificationFixture.message),
+                                              account: me)
+        #expect(routed.isEmpty)
+        #expect(model.selectedChannelID == NotificationFixture.random)
     }
 }

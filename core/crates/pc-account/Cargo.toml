@@ -8,6 +8,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+pc-model = { path = "../pc-model" }
 serde_json = "1"
 prost = "0.13"
 base64 = "0.22"
