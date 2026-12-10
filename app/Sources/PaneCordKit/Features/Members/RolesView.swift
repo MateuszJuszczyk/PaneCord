@@ -258,6 +258,7 @@ struct RolesView: View {
                 let role = try await model.service.createGuildRole(guild: guild, name: name, color: nil,
                                                                    hoist: false, mentionable: false)
                 roles.append(role)
+                await model.refreshRoles(guild: guild)
                 creating = false
                 newName = ""
             } catch {
@@ -298,6 +299,7 @@ struct RolesView: View {
                                                                       color: color, hoist: hoist, mentionable: mentionable,
                                                                       permissions: permissions)
                 replace(updated)
+                await model.refreshRoles(guild: guild)
             } catch {
                 if !Task.isCancelled { self.error = ServiceErrorMessage.text(error) }
             }
@@ -313,6 +315,7 @@ struct RolesView: View {
             do {
                 try await model.service.deleteGuildRole(guild: guild, role: role.id)
                 roles.removeAll { $0.id == role.id }
+                await model.refreshRoles(guild: guild)
             } catch {
                 if !Task.isCancelled { self.error = ServiceErrorMessage.text(error) }
             }
@@ -335,6 +338,7 @@ struct RolesView: View {
                     guild: guild,
                     positions: [(role: role.id, position: other.position), (role: other.id, position: role.position)])
                 roles = updated.isEmpty ? try await model.service.guildRoles(guild: guild) : updated
+                await model.refreshRoles(guild: guild)
             } catch {
                 if !Task.isCancelled { self.error = ServiceErrorMessage.text(error) }
             }

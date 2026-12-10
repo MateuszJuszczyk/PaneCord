@@ -475,6 +475,9 @@ public final class AppModel {
     @ObservationIgnored public var restoredSelection: ChannelSelection?
     /// Called after a selection settles, so the session can persist it.
     @ObservationIgnored public var selectionDidChange: ((ChannelSelection) -> Void)?
+    /// Routes a notification action stamped for another account through the session,
+    /// which owns the account roster. Set by `AppSession` on install.
+    @ObservationIgnored var notificationAccountRouter: (@MainActor (Snowflake, NotificationIntent) async -> Void)?
     @ObservationIgnored private var typingTask: Task<Void, Never>?
     @ObservationIgnored private var typingLookup: Task<Void, Never>?
     @ObservationIgnored private var typingSentAt: [Snowflake: Date] = [:]
@@ -482,11 +485,14 @@ public final class AppModel {
     @ObservationIgnored private var memberSearchGeneration: UInt64 = 0
     @ObservationIgnored private var memberSyncRequests: Set<Snowflake> = []
     @ObservationIgnored private var liveAuthors: [Snowflake: User] = [:]
+    @ObservationIgnored private var knownUserIndex: [Snowflake: User] = [:]
     @ObservationIgnored private var memberListRefreshRunning = false
     @ObservationIgnored private var memberListRefreshPending = false
     /// Guilds whose screening read failed this session; a failure means no prompt.
     @ObservationIgnored private var screeningUnavailable: Set<Snowflake> = []
     @ObservationIgnored private var drafts: [Snowflake: String] = [:]
+    @ObservationIgnored private var draftRecency: [Snowflake] = []
+    @ObservationIgnored private var draftsSaveTask: Task<Void, Never>?
     @ObservationIgnored private let persistsDrafts: Bool
     /// Where drafts and the mention inbox persist; nil disables both. Tests inject a suite.
     @ObservationIgnored private let localStateDefaults: UserDefaults?
@@ -920,6 +926,12 @@ public final class AppModel {
         }
         // Drafts and the inbox load when `currentUser` names the account (see its didSet);
         // until then they stay empty rather than showing whatever account ran last.
+        // A pending debounced draft save must not lose the last keystrokes at quit.
+        if persistsDrafts {
+            NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { [weak self] _ in
+                Task { @MainActor in self?.flushDrafts() }
+            }
+        }
     }
 
     /// Applies the Light/Dark/System override app-wide. The `-PaneCordAppearance light|dark`
@@ -1070,34 +1082,61 @@ public final class AppModel {
     }
 
     /// Coalesce each batch into one local read per projection.
-    public func refreshAccountChanges(ids: Set<Snowflake>, all: Bool, privateChanged: Bool, broad: Bool) async {
-        if broad { await refreshAccount(); return }
+    public func refreshAccountChanges(ids: Set<Snowflake>, all: Bool, privateChanged: Bool, broad: Bool, callsChanged: Bool = false) async {
+        if broad {
+            // Gateway guild updates (account/guild invalidation) can carry role and
+            // server-settings changes, so those caches reload on next read.
+            rolesByGuild = [:]
+            guildSettingsByGuild = [:]
+            await refreshAccount()
+            if callsChanged { await refreshDMCalls() }
+            return
+        }
         accountRefreshGeneration += 1
         let generation = accountRefreshGeneration
-        var visible = Set(timelines.values.flatMap { $0.messages.map { $0.author.id } })
-        visible.formUnion(privateChannels.flatMap { $0.recipients.map(\.id) })
-        visible.formUnion(membersByGuild.values.flatMap { $0.map(\.user.id) })
-        if let id = currentUser?.id { visible.insert(id) }
-        let requested = all ? visible : visible.intersection(ids)
-        let users = requested.isEmpty ? [] : await service.knownUsers(ids: Array(requested))
+        // Intersect the changed ids first: only those users are refetched, so a
+        // presence tick for one author never rescans every timeline and member list.
+        let changed: Set<Snowflake>
+        if all {
+            var candidates = Set(knownUserIndex.keys)
+            candidates.formUnion(liveAuthors.keys)
+            if let id = currentUser?.id { candidates.insert(id) }
+            changed = candidates
+        } else {
+            changed = ids
+        }
+        let users = changed.isEmpty ? [] : await service.knownUsers(ids: Array(changed))
         guard generation == accountRefreshGeneration else { return }
         let byID = Dictionary(users.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
         if let id = currentUser?.id, let user = byID[id], user != currentUser { currentUser = user }
         liveAuthors.merge(byID) { _, new in new }
-        for timeline in timelines.values { timeline.updateUsers(byID) }
+        for timeline in timelines.values where timeline.messages.contains(where: { byID[$0.author.id] != nil }) {
+            timeline.updateUsers(byID)
+        }
         for guild in Array(membersByGuild.keys) {
-            for index in membersByGuild[guild, default: []].indices {
-                if let user = byID[membersByGuild[guild]![index].id] { membersByGuild[guild]![index].user = user }
+            guard var members = membersByGuild[guild] else { continue }
+            var touched = false
+            for index in members.indices {
+                if let user = byID[members[index].user.id], members[index].user != user {
+                    members[index].user = user
+                    touched = true
+                }
             }
+            if touched { membersByGuild[guild] = members }
         }
         if var presentation = memberPresentation {
+            var presentationChanged = false
             for index in presentation.members.indices {
-                if let user = byID[presentation.members[index].id] { presentation.members[index].user = user }
+                if let user = byID[presentation.members[index].id], presentation.members[index].user != user {
+                    presentation.members[index].user = user
+                    presentationChanged = true
+                }
             }
-            memberPresentation = presentation
+            if presentationChanged { memberPresentation = presentation }
         }
         for index in privateChannels.indices {
-            privateChannels[index].recipients = privateChannels[index].recipients.map { byID[$0.id] ?? $0 }
+            let updated = privateChannels[index].recipients.map { byID[$0.id] ?? $0 }
+            if updated != privateChannels[index].recipients { privateChannels[index].recipients = updated }
         }
         if privateChanged {
             let channels = try? await service.privateChannels()
@@ -1105,13 +1144,16 @@ public final class AppModel {
             if let channels { privateChannels = channels; await refreshReadStates(ids: Set(channels.map(\.id))) }
             await refreshRelationships()
         }
-        await refreshDMCalls()
+        rebuildKnownUserIndex()
+        // DM calls are refetched only when the gateway said they changed.
+        if callsChanged { await refreshDMCalls() }
     }
 
     /// Reads the live direct-message calls. A private call has no guild, so its roster and
     /// its ringing list arrive only through the call event.
     public func refreshDMCalls() async {
-        dmCalls = await service.dmCalls()
+        let calls = await service.dmCalls()
+        if calls != dmCalls { dmCalls = calls }
     }
 
     /// The newest projected presence for a message author. Rows keep the author they were
@@ -1146,6 +1188,7 @@ public final class AppModel {
             guard selectionGeneration == generation, selectedChannelID == channel else { return }
             memberPresentation = presentation
             membersByGuild[guild] = presentation.members
+            rebuildKnownUserIndex()
             memberLoadError = nil
         } catch {
             guard selectionGeneration == generation else { return }
@@ -1210,13 +1253,24 @@ public final class AppModel {
     /// where the author may belong to another guild or a DM.
     public func knownUser(_ userID: Snowflake) -> User? {
         if let own = currentUser, own.id == userID { return own }
+        if let user = knownUserIndex[userID] { return user }
+        return liveAuthors[userID]
+    }
+
+    /// Rebuilds the `[Snowflake: User]` index from the member lists, DM recipients and
+    /// live authors, so `knownUser` is a dictionary hit instead of a scan per row.
+    /// Called wherever members or users are refreshed.
+    func rebuildKnownUserIndex() {
+        var index: [Snowflake: User] = [:]
         for members in membersByGuild.values {
-            if let user = members.first(where: { $0.user.id == userID })?.user { return user }
+            for member in members { index[member.user.id] = member.user }
         }
         for channel in privateChannels {
-            if let user = channel.recipients.first(where: { $0.id == userID }) { return user }
+            for recipient in channel.recipients { index[recipient.id] = recipient }
         }
-        return nil
+        for (id, user) in liveAuthors { index[id] = user }
+        if let currentUser { index[currentUser.id] = currentUser }
+        knownUserIndex = index
     }
 
     /// Channels the composer can mention: the selected guild's channels plus its loaded threads.
@@ -1254,11 +1308,26 @@ public final class AppModel {
 
     /// Loads one guild's role list once. A failure leaves it unloaded so the next
     /// selection retries instead of caching an empty list.
-    public func loadRoles(guild: Snowflake) async {
-        guard rolesByGuild[guild] == nil else { return }
+    public func loadRoles(guild: Snowflake, forceReload: Bool = false) async {
+        if !forceReload, rolesByGuild[guild] != nil { return }
         guard let roles = try? await service.guildRoles(guild: guild) else { return }
         rolesByGuild[guild] = roles.sorted { $0.position > $1.position }
     }
+
+    /// Drops one guild's cached roles, so the next read refetches. Called after every
+    /// role mutation and when gateway guild updates invalidate the list.
+    public func invalidateRoles(guild: Snowflake) {
+        rolesByGuild[guild] = nil
+    }
+
+    /// Refetches one guild's roles into the cache. The Roles sheet calls this after a
+    /// create, edit, delete or reorder so the cache never serves the pre-edit list.
+    public func refreshRoles(guild: Snowflake) async {
+        await loadRoles(guild: guild, forceReload: true)
+    }
+
+    /// The cached roles for one guild, or nil when never loaded.
+    public func cachedRoles(guild: Snowflake) -> [Role]? { rolesByGuild[guild] }
 
     /// Roles a member can be given: everything except @everyone, which carries the guild
     /// ID, and integration-managed roles. Reads the cache `loadRoles` fills, so opening
@@ -1330,7 +1399,8 @@ public final class AppModel {
             apply(folderLayout: saved)
         } catch {
             folderError = ServiceErrorMessage.text(error)
-            apply(folderLayout: previous)
+            // Restore only when nothing newer replaced the optimistic layout meanwhile.
+            if folderLayout == layout { apply(folderLayout: previous) }
         }
     }
 
@@ -1355,9 +1425,10 @@ public final class AppModel {
             return
         }
         let previous = base
-        privacySettings = PrivacySettings(filterRequests: filterRequests,
-                                          unfilteredGuilds: unfilteredGuilds,
-                                          version: base.version)
+        let optimistic = PrivacySettings(filterRequests: filterRequests,
+                                         unfilteredGuilds: unfilteredGuilds,
+                                         version: base.version)
+        privacySettings = optimistic
         isSavingPrivacy = true
         defer { isSavingPrivacy = false }
         do {
@@ -1367,7 +1438,7 @@ public final class AppModel {
             privacySettings = saved
         } catch {
             privacyError = ServiceErrorMessage.text(error)
-            privacySettings = previous
+            if privacySettings == optimistic { privacySettings = previous }
         }
     }
 
@@ -1391,7 +1462,8 @@ public final class AppModel {
             return
         }
         let previous = base
-        voiceSettings = VoiceSettings(idleTimeout: seconds, version: base.version)
+        let optimistic = VoiceSettings(idleTimeout: seconds, version: base.version)
+        voiceSettings = optimistic
         isSavingVoiceSettings = true
         defer { isSavingVoiceSettings = false }
         do {
@@ -1401,7 +1473,7 @@ public final class AppModel {
             voiceSettings = saved
         } catch {
             voiceSettingsError = ServiceErrorMessage.text(error)
-            voiceSettings = previous
+            if voiceSettings == optimistic { voiceSettings = previous }
         }
     }
 
@@ -1934,8 +2006,8 @@ public final class AppModel {
     }
 
     /// The server settings the service already knows, or nil for a guild it has never seen.
-    public func guildSettings(for guild: Snowflake) async -> GuildSettings? {
-        if let cached = guildSettingsByGuild[guild] { return cached }
+    public func guildSettings(for guild: Snowflake, refresh: Bool = false) async -> GuildSettings? {
+        if !refresh, let cached = guildSettingsByGuild[guild] { return cached }
         let settings = await service.guildSettings(guild: guild)
         if let settings { guildSettingsByGuild[guild] = settings }
         return settings
@@ -3338,6 +3410,76 @@ public final class AppModel {
         interactionNotice = nil
         modalForm = nil
         threads = [:]
+        // Every per-account cache not cleared above: roles, server settings, templates,
+        // webhooks, application commands, discovery, previews and the rest. A reset must
+        // never let one account's cached answer surface under the next account.
+        rolesByGuild = [:]
+        guildSettingsByGuild = [:]
+        guildSettingsError = nil
+        isSavingGuildSettings = false
+        guildTemplatesByGuild = [:]
+        templateError = nil
+        webhooksByChannel = [:]
+        guildWebhooksByGuild = [:]
+        webhookError = nil
+        isLoadingWebhooks = false
+        applicationCommandsByGuild = [:]
+        applicationCommandsByChannel = [:]
+        commandError = nil
+        discoveryCategoriesByGuild = [:]
+        discoveryGuildsByCategory = [:]
+        guildDiscoveryByGuild = [:]
+        guildDiscoveryEligibility = [:]
+        discoveryOffsets = [:]
+        discoveryExhausted = []
+        discoveryError = nil
+        guildPreviews = [:]
+        guildPreviewUnavailable = []
+        guildPreviewLoading = nil
+        screeningByGuild = [:]
+        screeningError = nil
+        isLoadingScreening = false
+        isLoadingMoreJoinRequests = false
+        exhaustedJoinRequests = [:]
+        pruneCountByGuild = [:]
+        pruneError = nil
+        isLoadingPrune = false
+        connections = []
+        connectionError = nil
+        isLoadingConnections = false
+        isLoadingInvites = false
+        isLoadingGuildNotifications = false
+        guildProfiles = [:]
+        guildProfileError = nil
+        activeSessions = []
+        authorizedApplications = []
+        sessionsError = nil
+        isLoadingSessions = false
+        voiceRegions = []
+        guildVoiceRegionsByGuild = [:]
+        voiceRegionError = nil
+        voiceStatusError = nil
+        folderError = nil
+        isSavingFolders = false
+        privacySettings = nil
+        privacyError = nil
+        isSavingPrivacy = false
+        voiceSettings = nil
+        voiceSettingsError = nil
+        isSavingVoiceSettings = false
+        emojiFrecency = nil
+        folderEditor = nil
+        voiceChannelEffects = [:]
+        voiceEffectError = nil
+        acknowledgedNSFWChannels = []
+        spokenMessages = SpokenMessage()
+        memberLoadError = nil
+        accountSettingsError = nil
+        loadError = nil
+        deepLinkError = nil
+        typingUsers = [:]
+        guildReadGenerations = [:]
+        knownUserIndex = [:]
         let resetScope = scope
         Task { await self.refreshChannelsAfterReset(scope: resetScope) }
 
@@ -3459,6 +3601,7 @@ public final class AppModel {
             let members = try? await service.members(guild: id)
             guard selectionGeneration == generation, navigationIntent == intent else { return }
             membersByGuild[id] = members
+            rebuildKnownUserIndex()
         }
         if let preferredChannel,
            case .guild(let id) = newScope,
@@ -3490,6 +3633,7 @@ public final class AppModel {
     }
 
     private func selectChannel(_ id: Snowflake, loadHistory: Bool = true) async {
+        flushDrafts()
         showingFriends = false
         deepLinkError = nil
         if selectedChannelID != id { interactionNotice = nil; modalForm = nil }
@@ -3857,17 +4001,47 @@ public final class AppModel {
     }
 
     /// Per-channel composer draft. Bounded to 200 channels and 4000 characters each.
-    public func draft(for channel: Snowflake) -> String { drafts[channel] ?? "" }
+    public func draft(for channel: Snowflake) -> String {
+        if drafts[channel] != nil { touchDraftRecency(channel) }
+        return drafts[channel] ?? ""
+    }
     public func setDraft(_ text: String, for channel: Snowflake) {
         guard channel != 0 else { return }
         if text.isEmpty {
             drafts.removeValue(forKey: channel)
+            draftRecency.removeAll { $0 == channel }
         } else {
-            if drafts[channel] == nil, drafts.count >= 200, let oldest = drafts.keys.first {
+            drafts[channel] = String(text.prefix(4000))
+            touchDraftRecency(channel)
+            // Real LRU: evict least-recently-used channels, never an arbitrary key.
+            while drafts.count > 200, let oldest = draftRecency.first {
+                draftRecency.removeFirst()
                 drafts.removeValue(forKey: oldest)
             }
-            drafts[channel] = String(text.prefix(4000))
         }
+        scheduleDraftSave()
+    }
+
+    private func touchDraftRecency(_ channel: Snowflake) {
+        draftRecency.removeAll { $0 == channel }
+        draftRecency.append(channel)
+    }
+
+    /// Persists drafts after a short pause instead of JSON-encoding on every keystroke.
+    private func scheduleDraftSave() {
+        draftsSaveTask?.cancel()
+        draftsSaveTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            self?.saveDrafts()
+        }
+    }
+
+    /// Writes pending drafts now. Called on account switch, channel change and quit,
+    /// so the debounce never loses the last keystrokes.
+    public func flushDrafts() {
+        draftsSaveTask?.cancel()
+        draftsSaveTask = nil
         saveDrafts()
     }
     /// Loads this account's drafts and inbox, or clears them while signed out. Drafts and
@@ -3881,19 +4055,24 @@ public final class AppModel {
 
     private func activateDrafts(account: Snowflake?) {
         guard account != draftsAccount else { return }
+        // Persist the departing account's drafts before its in-memory copy is dropped.
+        flushDrafts()
         draftsAccount = account
         drafts = [:]
+        draftRecency = []
         guard let account, persistsDrafts, let defaults = localStateDefaults else { return }
         let key = Self.draftsStorageKey(account)
         if let data = defaults.data(forKey: key),
            let decoded = try? JSONDecoder().decode([String: String].self, from: data) {
             drafts = Self.decodeDrafts(decoded)
+            draftRecency = Array(drafts.keys)
             return
         }
         guard let legacy = defaults.data(forKey: Self.draftsKey) else { return }
         defaults.removeObject(forKey: Self.draftsKey)
         guard let decoded = try? JSONDecoder().decode([String: String].self, from: legacy) else { return }
         drafts = Self.decodeDrafts(decoded)
+        draftRecency = Array(drafts.keys)
         saveDrafts()
     }
 
@@ -5135,8 +5314,10 @@ public final class AppModel {
     /// Records inbox entries independently of server settings and the local desktop switches.
     public func handleNotification(_ event: IncomingNotification) {
         inbox.record(event)
+        var stamped = event
+        stamped.account = currentUser?.id
         NotificationDelivery.live.deliver(
-            event,
+            stamped,
             selectedChannel: selectedChannelID,
             presence: currentUser?.status ?? .offline,
             preferences: NotificationPreferencesStore().load()
@@ -5146,6 +5327,17 @@ public final class AppModel {
     /// Applies one notification response through the existing selection, send and read
     /// paths. A channel this account can no longer see sets `deepLinkError`.
     public func performNotificationAction(_ intent: NotificationIntent) async {
+        await performNotificationAction(intent, account: currentUser?.id)
+    }
+
+    /// Applies one notification response. An intent stamped for another account is
+    /// never opened or answered as the active account: the session router switches
+    /// to that account first (or ignores it when the account is gone).
+    public func performNotificationAction(_ intent: NotificationIntent, account: Snowflake?) async {
+        if let account, account != currentUser?.id {
+            if let router = notificationAccountRouter { await router(account, intent) }
+            return
+        }
         switch intent {
         case .ignore:
             return
