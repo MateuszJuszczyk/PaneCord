@@ -21,7 +21,7 @@ pub const SCHEMA_VERSION: i64 = 1;
 pub const MAX_SNAPSHOT_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 pub const MAX_MESSAGES_PER_CHANNEL: usize = 1_500;
-pub const MAX_CHANNELS: usize = 16;
+pub const MAX_CHANNELS: usize = 64;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

@@ -36,6 +36,7 @@ public final class ChannelTimeline {
         precondition(!preventsEviction)
         isRetired = true
         generation += 1
+        unconfirmedCachedIDs.removeAll()
         retentionDidChange = nil
     }
     public private(set) var messages: [Message] = []
@@ -67,6 +68,10 @@ public final class ChannelTimeline {
     @ObservationIgnored private let calendar: Calendar
     public private(set) var isLoadingInitial = false
     @ObservationIgnored private var generation: UInt64 = 0
+    /// Cached preview row IDs not yet confirmed by a live page or live gateway mutation.
+    /// Retained across `resync()` retries until `isLoaded` becomes true so rows deleted
+    /// while offline never survive as ghosts.
+    @ObservationIgnored private var unconfirmedCachedIDs: Set<Snowflake> = []
     @ObservationIgnored private var confirmedNonces: Set<String> = []
     @ObservationIgnored private var pendingUploads: [String: RetainedUpload] = [:]
     @ObservationIgnored private let uploadBudget: UploadRetentionBudget
@@ -141,6 +146,7 @@ public final class ChannelTimeline {
             messages = messages.filter { $0.delivery != .sent || ids.contains($0.id) }
             let merged = merge(page: page, baseline: baseline)
             isLoaded = true
+            unconfirmedCachedIDs.removeAll()
             hasMoreOlder = !page.isEmpty // Around-page size cannot establish the older boundary.
             commit(merged, change: .reload)
             guard messages.contains(where: { $0.id == target && $0.delivery == .sent }) else {
@@ -183,6 +189,15 @@ public final class ChannelTimeline {
         await refreshLatest(reconcile: false, restrictToLatest: true)
     }
 
+    /// Seeds the newest cached page synchronously before the first frame renders, so
+    /// revisiting a previously opened conversation shows its messages immediately with no
+    /// loading spinner while `loadInitial()` reconciles with live history in the background.
+    public func seedCachedMessages(_ cached: [Message]) {
+        guard !isRetired, !isLoaded, messages.isEmpty, !cached.isEmpty else { return }
+        unconfirmedCachedIDs = Set(cached.map(\.id))
+        commit(cached, change: .reload)
+    }
+
     public func loadInitial() async {
         guard !isRetired, !isLoaded, !isLoadingInitial else { return }
         lastError = nil
@@ -191,21 +206,17 @@ public final class ChannelTimeline {
         defer { if ticket == generation { isLoadingInitial = false } }
         beginSnapshot()
         defer { endSnapshot() }
-        // Cache first: show the page kept on disk at once, then replace it with the live one.
-        var shownFromCache: Set<Snowflake> = []
+        // Cache first: show the page kept in memory or on disk at once, then replace it
+        // with the live one.
         if messages.isEmpty {
             let cached = await service.cachedMessages(channel: channelID, limit: min(pageSize, messageLimit))
-            // Only the newest rows paint first, so only they hold up the first frame; the
-            // older cached rows warm in the background.
-            let firstPaint = 25
-            await prewarm?(Array(cached.suffix(firstPaint)))
-            if cached.count > firstPaint, let prewarm {
-                let older = Array(cached.dropLast(firstPaint))
-                Task.detached(priority: .utility) { await prewarm(older) }
-            }
             if ticket == generation, messages.isEmpty, !cached.isEmpty {
-                shownFromCache = Set(cached.map(\.id))
+                unconfirmedCachedIDs.formUnion(cached.map(\.id))
                 commit(cached, change: .reload)
+                if let prewarm {
+                    let warm = cached
+                    Task.detached(priority: .utility) { await prewarm(warm) }
+                }
             }
         }
         let baseline = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
@@ -217,9 +228,11 @@ public final class ChannelTimeline {
             hasMoreOlder = page.count == min(pageSize, messageLimit)
             // Cached rows the gateway has not touched since give way to the live page, so a
             // row deleted while away does not survive and no gap is left below the page.
+            let unconfirmed = unconfirmedCachedIDs
+            unconfirmedCachedIDs.removeAll()
             let shown = messages
-            if !shownFromCache.isEmpty {
-                messages = messages.filter { !shownFromCache.contains($0.id) || baseline[$0.id] != $0 }
+            if !unconfirmed.isEmpty {
+                messages = messages.filter { !unconfirmed.contains($0.id) || baseline[$0.id] != $0 }
             }
             let merged = merge(page: page, baseline: baseline)
             // The live page matched what the cache already painted: keep the rows on screen
@@ -287,6 +300,7 @@ public final class ChannelTimeline {
                 commit(merged, change: reconcile ? .update : .reload)
             }
             isLoaded = true
+            unconfirmedCachedIDs.removeAll()
             if restrictToLatest { contextTarget = nil; contextMutations.removeAll() }
         } catch { if ticket == generation { lastError = ServiceErrorMessage.text(error) } }
     }
@@ -508,6 +522,7 @@ public final class ChannelTimeline {
                 // The response may omit cached media or nonce. Only the edited fields change.
                 updated[index].content = result.content
                 updated[index].editedAt = result.editedAt
+                unconfirmedCachedIDs.remove(id)
                 commit(updated, change: .update)
             }
             return true
@@ -606,6 +621,7 @@ public final class ChannelTimeline {
                let index = messages.firstIndex(where: { $0.id == id }) {
                 var updated = messages
                 updated[index].reactions = refreshed.reactions
+                unconfirmedCachedIDs.remove(id)
                 commit(updated, change: .update)
             }
             return true
@@ -646,6 +662,14 @@ public final class ChannelTimeline {
     /// Indices are batch-local: removals leave holes so later operations need no reindexing.
     public func apply(_ operations: [Mutation]) {
         guard !operations.isEmpty else { return }
+        if !unconfirmedCachedIDs.isEmpty {
+            for operation in operations {
+                switch operation {
+                case .upsert(let message): unconfirmedCachedIDs.remove(message.id)
+                case .remove(let id): unconfirmedCachedIDs.remove(id)
+                }
+            }
+        }
         // Fast path: pure in-place updates on existing unique sent messages without nonces,
         // context windows, or active snapshot tombstones. Runs in O(|operations|) instead of O(N log N).
         if let indexMap = idIndex, !isLoadingContext, contextTarget == nil, deletedDuringSnapshots.isEmpty {
@@ -875,6 +899,7 @@ public final class ChannelTimeline {
         guard let index = updated.firstIndex(where: { $0.id == id }),
               updated[index].pinned != pinned else { return }
         updated[index].pinned = pinned
+        unconfirmedCachedIDs.remove(id)
         commit(updated, change: .update)
     }
 

@@ -1073,6 +1073,33 @@ public final class AppModel {
     /// Releases memory the hidden app does not need: decoded images and render caches,
     /// every member list but the selected guild's, and timelines other than the selected
     /// one and those that must not be evicted (pending sends, uploads).
+    /// Lightweight in-memory page cache for recently opened channels (newest 50 sent rows
+    /// per channel, LRU capped at 64). Survives full-timeline eviction and background trims
+    /// so revisiting an already-opened conversation paints synchronously with zero spinner;
+    /// cleared on account switch / sign-out.
+    @ObservationIgnored private var recentPages: [Snowflake: [Message]] = [:]
+    @ObservationIgnored private var recentPageOrder: [Snowflake] = []
+    private static let maxRecentPageChannels = 64
+    private static let recentPageMessageLimit = 50
+
+    private func rememberRecentPage(for id: Snowflake, from timeline: ChannelTimeline) {
+        let sent = timeline.messages.filter { $0.delivery == .sent }
+        if sent.isEmpty {
+            if timeline.isLoaded {
+                recentPages.removeValue(forKey: id)
+                recentPageOrder.removeAll { $0 == id }
+            }
+            return
+        }
+        recentPages[id] = Array(sent.suffix(Self.recentPageMessageLimit))
+        recentPageOrder.removeAll { $0 == id }
+        recentPageOrder.append(id)
+        while recentPageOrder.count > Self.maxRecentPageChannels {
+            let oldest = recentPageOrder.removeFirst()
+            recentPages.removeValue(forKey: oldest)
+        }
+    }
+
     public func trimForBackground() {
         MediaPipeline.shared.trimForBackground()
         ChatRenderCaches.trimForBackground()
@@ -1080,6 +1107,7 @@ public final class AppModel {
         Twemoji.clearCache()
         trimMembers(keeping: selectedGuildID.map { membersByGuild[$0] == nil ? 0 : 1 } ?? 0)
         for (id, timeline) in timelines where id != selectedChannelID && !timeline.preventsEviction {
+            rememberRecentPage(for: id, from: timeline)
             timeline.retire()
             timelines.removeValue(forKey: id)
         }
@@ -3500,6 +3528,9 @@ public final class AppModel {
         if MockStress.enabled, service is MockDiscordClient, channel == MockStress.channelID { pageSize = 10_000 }
         #endif
         let timeline = ChannelTimeline(channelID: channel, service: service, pageSize: pageSize, messageLimit: pageSize == 10_000 ? 10_000 : 1_500)
+        if let cached = recentPages[channel], !cached.isEmpty {
+            timeline.seedCachedMessages(cached)
+        }
         timelines[channel] = timeline
         timeline.retentionDidChange = { [weak self] in self?.trimTimelines() }
         timeline.emojiUsed = { [weak self] key, reaction in
@@ -3518,6 +3549,7 @@ public final class AppModel {
     private func trimTimelines() {
         for id in timelineRecency where timelines.count > 8 {
             guard id != selectedChannelID, let timeline = timelines[id], !timeline.preventsEviction else { continue }
+            rememberRecentPage(for: id, from: timeline)
             timeline.retire()
             timelines.removeValue(forKey: id)
         }
@@ -3562,6 +3594,8 @@ public final class AppModel {
         ringError = nil
         dmCalls = []
         if !reconcilingSameAccount {
+            recentPages.removeAll()
+            recentPageOrder.removeAll()
             accountRefreshGeneration += 1
             searchNavigationGeneration += 1
             currentUser = nil
@@ -3722,6 +3756,7 @@ public final class AppModel {
         Task { await self.refreshChannelsAfterReset(scope: resetScope) }
 
         for (id, timeline) in timelines where id != selectedChannelID && !timeline.preventsEviction {
+            if reconcilingSameAccount { rememberRecentPage(for: id, from: timeline) }
             timeline.retire()
             timelines.removeValue(forKey: id)
         }
@@ -3813,21 +3848,37 @@ public final class AppModel {
                 let guildRead = guildReadGenerations[id]
                 let policy = await service.channelVisibilities(guild: id)
                 let local = await service.projectedChannels(guild: id)
+                let manageable = await service.manageableChannels(guild: id)
                 guard selectionGeneration == generation, navigationIntent == intent, channelReadGeneration == read else { return }
+                if let local, !local.guildExists {
+                    visibilityByGuild[id] = policy
+                    manageableByGuild.removeValue(forKey: id)
+                    projectedIDs[id] = local.knownIDs
+                    channelsByGuild.removeValue(forKey: id)
+                    unfilteredChannelsByGuild.removeValue(forKey: id)
+                    for (tid, thread) in threads where thread.guildID == id { threads.removeValue(forKey: tid) }
+                    staleGuildProjections.remove(id)
+                }
                 let channels: [Channel]
                 if let local, local.guildExists, local.received, local.usable {
                     channels = local.channels
-                } else if let known = unfilteredChannelsByGuild[id] {
-                    // Revalidating a list already held: the fresh policy is what matters.
+                } else if local?.guildExists != false,
+                          !staleGuildProjections.contains(id),
+                          !(local == nil && projectedIDs[id] != nil),
+                          let known = unfilteredChannelsByGuild[id] {
+                    // Revalidating a non-stale list already held: the fresh policy is what matters.
                     channels = known
                 } else { channels = try await service.channels(guild: id) }
                 guard channelReadGeneration == read, guildReadGenerations[id] == guildRead else { return }
                 guard selectionGeneration == generation, navigationIntent == intent else { return }
+                for (tid, thread) in threads where thread.guildID == id && policy[tid] == .denied { threads.removeValue(forKey: tid) }
                 if let local {
                     projectedIDs[id] = local.knownIDs
+                    for (tid, thread) in threads where thread.guildID == id && !local.knownIDs.contains(tid) { threads.removeValue(forKey: tid) }
                     for thread in service.visibleChannels(local.threads, policy: policy) { threads[thread.id] = thread }
                 }
                 visibilityByGuild[id] = policy
+                manageableByGuild[id] = manageable
                 unfilteredChannelsByGuild[id] = channels
                 channelsByGuild[id] = service.visibleChannels(channels, policy: policy)
                 staleGuildProjections.remove(id)
@@ -3898,6 +3949,9 @@ public final class AppModel {
                 autoReadLoadingSelection = false
                 reevaluateAutoRead()
             }
+        }
+        if let previous = selectedChannelID, previous != id, let previousTimeline = timelines[previous] {
+            rememberRecentPage(for: previous, from: previousTimeline)
         }
         selectedChannelID = id
         channelHistory.record(id)
@@ -4104,21 +4158,25 @@ public final class AppModel {
         switch link {
         case .channel(let guild, let channel, let message):
             guard self.guild(guild) != nil else { deepLinkError = Self.unavailableLink; return }
+            let intent = beginNavigationIntent()
             var openedByScope = false
             if scope != .guild(guild) || channelsByGuild[guild] == nil {
                 // Go straight to the linked channel instead of opening #general first.
-                let intent = beginNavigationIntent()
                 await select(scope: .guild(guild), preferredChannel: channel, intent: intent)
+                guard navigationIntent == intent else { return }
                 // Already on the target under this same intent: a second select would fetch
                 // history again and could override a newer click.
-                openedByScope = navigationIntent == intent && selectedChannelID == channel
+                openedByScope = selectedChannelID == channel
             }
             guard scope == .guild(guild), channelsByGuild[guild] != nil else { deepLinkError = Self.unavailableLink; return }
             guard channelsByGuild[guild]?.contains(where: { $0.id == channel }) == true || threads[channel]?.guildID == guild else {
                 await openUnloadedThread(channel, guild: guild, message: message)
                 return
             }
-            if !openedByScope { await select(channel: channel) }
+            if !openedByScope {
+                await select(channel: channel, intent: intent)
+                guard navigationIntent == intent else { return }
+            }
             guard selectedChannelID == channel else { deepLinkError = Self.unavailableLink; return }
             if let message { await timeline(for: channel).jump(to: message) }
         case .directMessageChannel(let channel, let message):

@@ -11,14 +11,27 @@ private actor FixFixture: DiscordClientService {
     var fetched: [Snowflake] = []
     var denied: Set<Snowflake> = []
     var missingGuilds: Set<Snowflake> = []
+    var nonexistentGuilds: Set<Snowflake> = []
+    var manageable: [Snowflake: Set<Snowflake>] = [:]
+    var guildThreads: [Snowflake: [Channel]] = [:]
+    var pauseProjectionGuild: Snowflake?
+    var projectionWaiting: CheckedContinuation<Void, Never>?
+    var projectionEntered: CheckedContinuation<Void, Never>?
     var held: Snowflake?
+    var heldReturnsEmpty = true
     var heldReads: [CheckedContinuation<Void, Never>] = []
     var cached: [Snowflake: [Message]] = [:]
     var live: [Snowflake: [Message]] = [:]
 
     func deny(_ id: Snowflake) { denied.insert(id) }
     func drop(guild: Snowflake) { missingGuilds.insert(guild) }
-    func hold(_ id: Snowflake?) { held = id }
+    func markGuildGone(_ guild: Snowflake) { nonexistentGuilds.insert(guild) }
+    func setManageable(guild: Snowflake, channels: Set<Snowflake>) { manageable[guild] = channels }
+    func setThreads(guild: Snowflake, _ list: [Channel]) { guildThreads[guild] = list }
+    func pauseProjection(guild: Snowflake) { pauseProjectionGuild = guild }
+    func waitForProjection() async { if projectionWaiting != nil { return }; await withCheckedContinuation { projectionEntered = $0 } }
+    func releaseProjection() { projectionWaiting?.resume(); projectionWaiting = nil }
+    func hold(_ id: Snowflake?, returnsEmpty: Bool = true) { held = id; heldReturnsEmpty = returnsEmpty }
     func setCached(_ id: Snowflake, _ rows: [Message]) { cached[id] = rows }
     func setLive(_ id: Snowflake, _ rows: [Message]) { live[id] = rows }
     func releaseHeld() { heldReads.forEach { $0.resume() }; heldReads = [] }
@@ -28,10 +41,20 @@ private actor FixFixture: DiscordClientService {
     func guilds() async throws -> [GuildNode] { (1...5).map { .guild(Guild(id: UInt64($0), name: "Guild \($0)", iconHue: 0)) } }
     func privateChannels() async throws -> [PrivateChannel] { [PrivateChannel(id: 3, recipients: [])] }
     func projectedChannels(guild: Snowflake) async -> ChannelNavigationListing? {
+        if guild == pauseProjectionGuild {
+            pauseProjectionGuild = nil
+            await withCheckedContinuation { projectionWaiting = $0; projectionEntered?.resume(); projectionEntered = nil }
+        }
+        if nonexistentGuilds.contains(guild) {
+            return ChannelNavigationListing(guildExists: false, received: false, channels: [], knownIDs: [], usable: false)
+        }
         guard !missingGuilds.contains(guild) else { return nil }
         let channels = [1, 2].map { n in Channel(id: guild * 10 + UInt64(n), guildID: guild, name: n == 1 ? "general" : "target", kind: .text, position: n) }
-        return ChannelNavigationListing(received: true, channels: channels, knownIDs: Set(channels.map(\.id)))
+        let threads = guildThreads[guild] ?? []
+        return ChannelNavigationListing(received: true, channels: channels, threads: threads,
+                                        knownIDs: Set(channels.map(\.id) + threads.map(\.id)))
     }
+    func manageableChannels(guild: Snowflake) async -> Set<Snowflake> { manageable[guild] ?? [] }
     func channelVisibilities(guild: Snowflake) async -> [Snowflake: ChannelVisibilityState] {
         Dictionary(uniqueKeysWithValues: denied.map { ($0, .denied) })
     }
@@ -48,7 +71,7 @@ private actor FixFixture: DiscordClientService {
             held = nil
             // A read issued before READY: the core's cache epoch reset makes it come back empty.
             await withCheckedContinuation { heldReads.append($0) }
-            return []
+            if heldReturnsEmpty { return [] }
         }
         return live[channel] ?? []
     }
@@ -68,14 +91,16 @@ private func row(_ id: Snowflake, channel: Snowflake) -> Message {
 }
 
 @Suite(.serialized) @MainActor struct StartupSwitchingWave3FixTests {
-    /// S1: a first read started before READY is retried, not reused; cached rows stay up.
+    /// S1: a first read started before READY is retried, not reused; cached rows stay up
+    /// during the retry and rows deleted while offline are evicted once live history arrives.
     @Test func sameAccountReadyRetriesAnInitialReadInFlight() async {
         let service = FixFixture()
         let model = AppModel(service: service, persistsAppearance: false)
         await model.bootstrap()
         let cached = [row(100, channel: 12), row(101, channel: 12)]
         await service.setCached(12, cached)
-        await service.setLive(12, cached + [row(102, channel: 12)])
+        // Row 100 was deleted while offline; row 102 arrived.
+        await service.setLive(12, [row(101, channel: 12), row(102, channel: 12)])
         await service.hold(12)
         let selecting = Task { await model.select(channel: 12) }
         await settle { await service.heldCount == 1 }
@@ -85,8 +110,8 @@ private func row(_ id: Snowflake, channel: Snowflake) -> Message {
         model.handleSessionReset(reconcilingSameAccount: true)
         await service.releaseHeld()
         await selecting.value
-        await settle { timeline.isLoaded && timeline.messages.count == 3 }
-        #expect(timeline.messages.map(\.id) == [100, 101, 102])
+        await settle { timeline.isLoaded && timeline.messages.map(\.id) == [101, 102] }
+        #expect(timeline.messages.map(\.id) == [101, 102])
         #expect(timeline.isLoaded)
     }
 
@@ -242,5 +267,89 @@ private func row(_ id: Snowflake, channel: Snowflake) -> Message {
         let beforeStop = games.scanGeneration
         games.stop()
         #expect(games.scanGeneration == beforeStop + 1)
+    }
+
+    /// S2 & S4: a removed guild (guildExists == false) clears stale channels/threads instead
+    /// of reusing them, and QuickSwitcher never activates or fetches its channels.
+    @Test func removedGuildNeverReusesStaleChannelsOrThreads() async {
+        let service = FixFixture()
+        var thread = Channel(id: 29, guildID: 2, name: "old-thread", kind: .text, parentID: 21, position: 1)
+        thread.threadKind = .public
+        await service.setThreads(guild: 2, [thread])
+        await service.setManageable(guild: 2, channels: [21])
+        let model = AppModel(service: service, persistsAppearance: false)
+        await model.bootstrap()
+        await model.select(scope: .guild(2))
+        await model.select(channel: 29)
+        await model.select(scope: .guild(1))
+        #expect(model.threads[29] != nil)
+        model.handleSessionReset(reconcilingSameAccount: true)
+        // First verify a surviving guild prunes deleted threads and refreshes manageableChannels.
+        await service.setThreads(guild: 2, [])
+        await service.setManageable(guild: 2, channels: [22])
+        await model.select(scope: .guild(2))
+        #expect(model.threads[29] == nil)
+        #expect(model.selectedChannelID == 21)
+        #expect(model.canModerateMessages(in: 22))
+        #expect(!model.canModerateMessages(in: 21))
+        // Now guild 2 disappears completely on READY.
+        await model.select(scope: .guild(1))
+        model.handleSessionReset(reconcilingSameAccount: true)
+        await service.markGuildGone(2)
+        let activatedBefore = (await service.activated).count
+        let fetchedBefore = (await service.fetched).count
+        let entry = QuickSwitcherIndex.Entry(id: 22, guildID: 2, title: "target", subtitle: "Guild 2", kind: .text, hasUnread: false)
+        let intent = model.beginNavigationIntent()
+        let outcome = await QuickSwitcherNavigation.open(entry, model: model, intent: intent)
+        #expect(outcome != .opened)
+        #expect(model.channelsByGuild[2] == nil)
+        #expect(model.selectedChannelID != 22)
+        #expect(!(await service.activated).dropFirst(activatedBefore).contains(22))
+        #expect(!(await service.fetched).dropFirst(fetchedBefore).contains(22))
+    }
+
+    /// S6: a user click while a cross-guild deep link is in flight wins without being
+    /// overridden or raising a spurious deep-link error.
+    @Test func supersededCrossGuildDeepLinkDoesNotOverrideOrError() async {
+        let service = FixFixture()
+        let model = AppModel(service: service, persistsAppearance: false)
+        await model.bootstrap()
+        await service.pauseProjection(guild: 5)
+        let linking = Task { await model.open(link: .channel(guild: 5, channel: 52, message: nil)) }
+        await service.waitForProjection()
+        // User switches to guild 3 while guild 5's deep link is waiting.
+        await model.select(scope: .guild(3))
+        await service.releaseProjection()
+        await linking.value
+        #expect(model.scope == .guild(3))
+        #expect(model.selectedChannelID == 31)
+        #expect(model.deepLinkError == nil)
+    }
+
+    /// Instant cached conversation: revisiting a previously opened channel whose timeline was
+    /// evicted paints its cached messages synchronously with no spinner, then reconciles live.
+    @Test func revisitingEvictedConversationPaintsSynchronouslyThenReconciles() async {
+        let service = FixFixture()
+        let model = AppModel(service: service, persistsAppearance: false)
+        await model.bootstrap()
+        await service.setLive(12, [row(200, channel: 12), row(201, channel: 12)])
+        await model.select(channel: 12)
+        #expect(model.timeline(for: 12).messages.map(\.id) == [200, 201])
+        // Switch away and evict background timelines.
+        await model.select(scope: .guild(2))
+        model.trimForBackground()
+        #expect(model.timelines[12] == nil)
+        // Revisit channel 12 while live history is held (200 deleted while away, 202 added).
+        await service.setLive(12, [row(201, channel: 12), row(202, channel: 12)])
+        await service.hold(12, returnsEmpty: false)
+        let reopening = Task { await model.select(scope: .guild(1), preferredChannel: 12, intent: model.beginNavigationIntent()) }
+        await settle { await service.heldCount == 1 }
+        let reopened = model.timeline(for: 12)
+        #expect(!reopened.showsInitialLoading)
+        #expect(reopened.messages.map(\.id) == [200, 201])
+        await service.releaseHeld()
+        await reopening.value
+        #expect(reopened.isLoaded)
+        #expect(reopened.messages.map(\.id) == [201, 202])
     }
 }
