@@ -16,6 +16,13 @@ all = "warn"
 
 [patch.crates-io]
 songbird = { path = "vendor/songbird" }
+# The Chromium transport (pc-transport's `chromium` feature) follows Serein's pinned
+# revisions: wreq-util's Chromium profiles are built against wreq's git main at this
+# revision, with the BoringSSL its btls pins. The crates.io `=0.16.1` requirement is
+# what makes the patch unify into one wreq instead of two.
+wreq = { git = "https://github.com/0x676e67/wreq", rev = "cd76bcdf1307153de289d34e072528bdf0510a3b" }
+btls = { git = "https://github.com/0x676e67/btls", rev = "129887582a538b8f4dcf371d15c953335312ca37" }
+btls-sys = { git = "https://github.com/0x676e67/btls", rev = "129887582a538b8f4dcf371d15c953335312ca37" }
 
 [profile.release]
 opt-level = "s"

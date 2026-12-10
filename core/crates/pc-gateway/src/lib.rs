@@ -1,11 +1,16 @@
 //! Gateway session ownership, heartbeat supervision and bounded dispatch delivery.
 use pc_model::GatewayPayload;
 use pc_model::locks::LockRecover;
-use pc_transport::{GatewaySender, GatewaySocket, TransportError, WsConnector, WsFrame};
+use pc_transport::{
+    GatewaySender, GatewaySocket, HttpHeader, TransportError, WsConnector, WsFrame,
+};
 use serde_json::{Value, json};
 use std::{
     num::NonZeroU64,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 use tokio::{
     sync::{mpsc, watch},
@@ -15,6 +20,37 @@ use tokio::{
 const MAX_PAYLOAD: usize = 64 * 1024 * 1024;
 const MAX_RESUME_ATTEMPTS: u8 = 3;
 const GATEWAY: &str = "wss://gateway.discord.gg/?v=9&encoding=json&compress=zstd-stream";
+/// The `capabilities` bitfield the recorded desktop identify carried (2026-11-19; see
+/// `pc_identity`). What the service derives from it is unverified.
+const IDENTIFY_CAPABILITIES: u32 = 1_734_653;
+
+/// Activity counters for the Diagnostics report: how this process presented itself to
+/// the Gateway since launch. Process-lifetime only, never persisted.
+static CONNECTS: AtomicU64 = AtomicU64::new(0);
+static VOICE_STATE_UPDATES: AtomicU64 = AtomicU64::new(0);
+static STREAM_STARTS: AtomicU64 = AtomicU64::new(0);
+static STREAM_STOPS: AtomicU64 = AtomicU64::new(0);
+
+/// A snapshot of [`gateway_activity`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GatewayActivityCounters {
+    /// Fresh identifies sent (resumes excluded).
+    pub connects: u64,
+    /// Voice-state updates actually written (-paced duplicates excluded).
+    pub voice_state_updates: u64,
+    pub stream_starts: u64,
+    pub stream_stops: u64,
+}
+
+/// This process's Gateway activity since launch.
+pub fn gateway_activity() -> GatewayActivityCounters {
+    GatewayActivityCounters {
+        connects: CONNECTS.load(Ordering::Relaxed),
+        voice_state_updates: VOICE_STATE_UPDATES.load(Ordering::Relaxed),
+        stream_starts: STREAM_STARTS.load(Ordering::Relaxed),
+        stream_stops: STREAM_STOPS.load(Ordering::Relaxed),
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -50,6 +86,12 @@ pub enum Event {
 struct HeartbeatState {
     seq: Option<u64>,
     awaiting_ack: bool,
+    /// QoS reasons (foregrounded | rtc_connected) accumulated since the last packet.
+    reported: u8,
+    /// Reasons observed at the last observation, reported by the next packet.
+    next: Option<u8>,
+    /// The heartbeat session this connection has already announced in opcode 41.
+    announced: Option<String>,
 }
 #[derive(Default)]
 struct Resume {
@@ -144,6 +186,71 @@ async fn send_voice_command(sender: &GatewaySender, command: VoiceCommand) -> Re
     timeout(Duration::from_secs(5), send(sender, voice_payload(command)))
         .await
         .map_err(|_| Error::Reconnect)?
+}
+
+/// How long a stream start is suppressed after an earlier start of the same stream was
+/// stopped again inside the window: a start/stop flap never reaches the wire twice over.
+const STREAM_RESTART_COOLDOWN: Duration = Duration::from_secs(2);
+
+/// Pacing for outbound voice updates, applied where they are written. Callers above this
+/// layer re-announce their full state on every UI sync, so the same voice-state update
+/// can arrive repeatedly, and a failing stream can be started and stopped in a tight
+/// loop. Exact repeats and flap cycles are dropped here; a genuine change — joining a
+/// different channel, toggling mute — always passes at once.
+#[derive(Default)]
+struct VoicePacer {
+    last_voice_state: Option<VoiceCommand>,
+    active_streams: Vec<String>,
+    last_stream_start: std::collections::HashMap<String, tokio::time::Instant>,
+    last_watch: Option<(String, tokio::time::Instant)>,
+}
+
+impl VoicePacer {
+    /// Whether `command` may be sent at `now`.
+    fn allows(&mut self, command: &VoiceCommand, now: tokio::time::Instant) -> bool {
+        match command.stream {
+            Some(StreamCommand::Start(target)) => {
+                let key = target.key();
+                if self.active_streams.contains(&key) {
+                    return false;
+                }
+                if let Some(started) = self.last_stream_start.get(&key)
+                    && now.duration_since(*started) < STREAM_RESTART_COOLDOWN
+                {
+                    return false;
+                }
+                self.active_streams.push(key.clone());
+                self.last_stream_start.insert(key, now);
+                true
+            }
+            Some(StreamCommand::Stop(target)) => {
+                let key = target.key();
+                let Some(position) = self.active_streams.iter().position(|u| *u == key) else {
+                    return false;
+                };
+                self.active_streams.remove(position);
+                true
+            }
+            Some(StreamCommand::Watch(target)) => {
+                let key = target.key();
+                if let Some((last, at)) = &self.last_watch
+                    && *last == key
+                    && now.duration_since(*at) < STREAM_RESTART_COOLDOWN
+                {
+                    return false;
+                }
+                self.last_watch = Some((key, now));
+                true
+            }
+            None => {
+                if self.last_voice_state == Some(*command) {
+                    return false;
+                }
+                self.last_voice_state = Some(*command);
+                true
+            }
+        }
+    }
 }
 
 /// One explicit presence update. `status` is validated by the caller.
@@ -512,11 +619,20 @@ async fn connection(
     presence: &mut watch::Receiver<Option<PresenceCommand>>,
     members: &mut watch::Receiver<Option<MemberRequest>>,
 ) -> Result<(), Error> {
+    // The upgrade carries the same desktop identity as REST and the remote-auth socket:
+    // user agent, page origin, language, no cache.
+    let ws_headers: Vec<HttpHeader> = pc_identity::websocket_headers()
+        .into_iter()
+        .map(|(name, value)| HttpHeader {
+            name: name.to_owned(),
+            value,
+        })
+        .collect();
     let conn = timeout(
         Duration::from_secs(30),
         connector.connect(
             resume.url.as_deref().unwrap_or(GATEWAY),
-            &[],
+            &ws_headers,
             MAX_PAYLOAD as u32,
         ),
     )
@@ -541,20 +657,31 @@ async fn connection(
     let state = Arc::new(Mutex::new(HeartbeatState {
         seq: resume.seq,
         awaiting_ack: false,
+        ..HeartbeatState::default()
     }));
     let sender = inbound.socket.sender();
     let heartbeat_state = state.clone();
     let mut heartbeat = AbortOnDrop(tokio::runtime::Handle::current().spawn(async move {
         heartbeat(sender, heartbeat_state, Duration::from_millis(interval)).await
     }));
-    let identify = match (&resume.id, resume.seq) {
-        (Some(id), Some(seq)) => json!({"op":6,"d":{"token":token,"session_id":id,"seq":seq}}),
-        _ => json!({"op":2,"d":{"token":token,"properties":properties,"compress":false}}),
+    let (identify, fresh) = match (&resume.id, resume.seq) {
+        (Some(id), Some(seq)) => (
+            json!({"op":6,"d":{"token":token,"session_id":id,"seq":seq}}),
+            false,
+        ),
+        _ => (
+            json!({"op":2,"d":{"token":token,"capabilities":IDENTIFY_CAPABILITIES,"properties":properties,"compress":false}}),
+            true,
+        ),
     };
     send(&inbound.socket.sender(), identify).await?;
+    if fresh {
+        CONNECTS.fetch_add(1, Ordering::Relaxed);
+    }
     subscription.wake.borrow_and_update();
     let mut probe_deadline = None;
     let mut ready = false;
+    let mut voice_pacer = VoicePacer::default();
     let mut projection: Option<tokio::sync::oneshot::Receiver<()>> = None;
     let mut commands_open = true;
     loop {
@@ -593,7 +720,23 @@ async fn connection(
             },
             batch = commands.next(), if ready && commands_open => {
                 if let Some(batch) = batch {
-                    for command in batch { send_voice_command(&inbound.socket.sender(), command).await?; }
+                    for command in batch {
+                        if voice_pacer.allows(&command, tokio::time::Instant::now()) {
+                            send_voice_command(&inbound.socket.sender(), command).await?;
+                            match command.stream {
+                                Some(StreamCommand::Start(_)) => {
+                                    STREAM_STARTS.fetch_add(1, Ordering::Relaxed);
+                                }
+                                Some(StreamCommand::Stop(_)) => {
+                                    STREAM_STOPS.fetch_add(1, Ordering::Relaxed);
+                                }
+                                Some(StreamCommand::Watch(_)) => {}
+                                None => {
+                                    VOICE_STATE_UPDATES.fetch_add(1, Ordering::Relaxed);
+                                }
+                            }
+                        }
+                    }
                 } else { commands_open = false; }
                 continue;
             },
@@ -664,6 +807,9 @@ async fn connection(
                     // the existing bounded output queue still provides backpressure.
                     ready = false;
                     projection = Some(wait);
+                    // The desktop client announces its heartbeat session and first beat
+                    // right after READY, not a full interval later.
+                    send_heartbeats(&inbound.socket.sender(), &state).await?;
                 }
             }
             1 => {
@@ -764,12 +910,76 @@ impl<T> Drop for AbortOnDrop<T> {
     }
 }
 
+/// QoS reason bits, as the desktop client reports them in opcode 40 (unofficial,
+/// recorded 2026-11-20): a heartbeat reports every reason seen since the previous one.
+const QOS_FOREGROUNDED: u8 = 1;
+const QOS_RTC_CONNECTED: u8 = 2;
+
+fn qos_reasons(state: &mut HeartbeatState) -> u8 {
+    let (focused, rtc_connected) = pc_identity::activity();
+    let reasons =
+        u8::from(focused) * QOS_FOREGROUNDED + u8::from(rtc_connected) * QOS_RTC_CONNECTED;
+    state.reported |= reasons;
+    state.next = Some(reasons);
+    reasons
+}
+
+fn qos_heartbeat(state: &mut HeartbeatState) -> Value {
+    let reported = state.reported;
+    if let Some(next) = state.next.take() {
+        state.reported = next;
+    }
+    let mut reasons = Vec::new();
+    if reported & QOS_FOREGROUNDED != 0 {
+        reasons.push("foregrounded");
+    }
+    if reported & QOS_RTC_CONNECTED != 0 {
+        reasons.push("rtc_connected");
+    }
+    json!({"op":40,"d":{"seq":state.seq,"qos":{"active":reported != 0,"ver":31,"reasons":reasons}}})
+}
+
+/// The opcode 41 announcement of the current heartbeat session, unless this connection
+/// already announced it or there is none.
+fn qos_session(state: &mut HeartbeatState) -> Option<Value> {
+    let (session, started_ms) = pc_identity::heartbeat_session()?;
+    if state.announced.as_deref() == Some(session.as_str()) {
+        return None;
+    }
+    let packet = json!({"op":41,"d":{
+        "initialization_timestamp":started_ms,
+        "session_id":session,
+        "client_launch_id":pc_identity::launch_id(),
+    }});
+    state.announced = Some(session);
+    Some(packet)
+}
+
+/// Sends the desktop heartbeat pair: opcode 41 when a session is current and unannounced
+/// on this connection, then opcode 40 with the QoS reasons observed since the last beat.
+/// The service acknowledges each beat with opcode 11, exactly as it did the bare beat.
+async fn send_heartbeats(
+    sender: &GatewaySender,
+    state: &Mutex<HeartbeatState>,
+) -> Result<(), Error> {
+    let (session, beat) = {
+        let mut s = state.lock_recover();
+        qos_reasons(&mut s);
+        let session = qos_session(&mut s);
+        let beat = qos_heartbeat(&mut s);
+        (session, beat)
+    };
+    if let Some(packet) = session {
+        send(sender, packet).await?;
+    }
+    send(sender, beat).await
+}
+
 async fn requested_heartbeat(
     sender: &GatewaySender,
     state: &Mutex<HeartbeatState>,
 ) -> Result<(), Error> {
-    let seq = state.lock_recover().seq;
-    send(sender, json!({"op":1,"d":seq})).await
+    send_heartbeats(sender, state).await
 }
 
 async fn heartbeat(
@@ -780,15 +990,14 @@ async fn heartbeat(
     let jitter = Duration::from_secs_f64(interval.as_secs_f64() * rand::random::<f64>());
     tokio::time::sleep(jitter).await;
     loop {
-        let seq = {
+        {
             let mut s = state.lock_recover();
             if s.awaiting_ack {
                 return Err(Error::Heartbeat);
             }
             s.awaiting_ack = true;
-            s.seq
-        };
-        send(&sender, json!({"op":1,"d":seq})).await?;
+        }
+        send_heartbeats(&sender, &state).await?;
         tokio::time::sleep(interval).await;
     }
 }
@@ -1214,6 +1423,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn queued_voice_commands_are_ordered_and_discarded_on_reconnect() {
+        let before = gateway_activity();
         let (conn, tx, mut sent) = fake();
         let (events, mut received) = mpsc::channel(32);
         let (stop, stop_rx) = watch::channel(false);
@@ -1275,6 +1485,8 @@ mod tests {
                 break;
             }
         }
+        // The READY beat precedes the queued voice commands.
+        while sent.recv().await.unwrap()["op"] != 40 {}
         for expected in [
             json!({"op":4,"d":{"guild_id":"1","channel_id":"2","self_mute":false,"self_deaf":false,"self_stream":false,"self_video":true}}),
             json!({"op":18,"d":{"type":"guild","guild_id":"1","channel_id":"2","preferred_region":null}}),
@@ -1288,6 +1500,11 @@ mod tests {
             let frame = sent.recv().await.unwrap();
             assert_eq!(frame, expected);
         }
+        let after = gateway_activity();
+        assert!(after.connects > before.connects);
+        assert!(after.voice_state_updates >= before.voice_state_updates + 3);
+        assert!(after.stream_starts >= before.stream_starts + 2);
+        assert!(after.stream_stops > before.stream_stops);
         input(&tx, json!({"op":7})).await;
         while !matches!(received.recv().await, Some(Event::Disconnected)) {}
         commands
@@ -1313,7 +1530,9 @@ mod tests {
             }
         }
         input(&tx, json!({"op":1})).await;
-        assert_eq!(sent.recv().await.unwrap()["op"], 1);
+        // The RESUMED beat arrives first, then the requested one.
+        assert_eq!(sent.recv().await.unwrap()["op"], 40);
+        assert_eq!(sent.recv().await.unwrap()["op"], 40);
         assert!(sent.try_recv().is_err());
         stop.send(true).unwrap();
         task.await.unwrap().unwrap();
@@ -1334,6 +1553,48 @@ mod tests {
         assert_eq!(started.elapsed(), Duration::from_secs(5));
         drop(socket);
         assert_eq!(conn.closes.lock_recover().len(), 1);
+    }
+
+    #[test]
+    fn voice_pacer_drops_repeats_and_stream_flaps_only() {
+        use std::num::NonZeroU64;
+        let at = tokio::time::Instant::now();
+        let mut pacer = VoicePacer::default();
+        let joined = voice(1, Some(2), false, false);
+        assert!(pacer.allows(&joined, at));
+        assert!(
+            !pacer.allows(&joined, at),
+            "an exact repeat never reaches the wire"
+        );
+        let muted = voice(1, Some(2), true, false);
+        assert!(pacer.allows(&muted, at), "a real change passes at once");
+        let target = StreamTarget {
+            guild: NonZeroU64::new(1),
+            channel: NonZeroU64::new(2).unwrap(),
+            owner: NonZeroU64::new(5).unwrap(),
+        };
+        let start: VoiceCommand = StreamCommand::Start(target).into();
+        let stop: VoiceCommand = StreamCommand::Stop(target).into();
+        let watch: VoiceCommand = StreamCommand::Watch(target).into();
+        assert!(
+            !pacer.allows(&stop, at),
+            "stopping a stream never started is dropped"
+        );
+        assert!(pacer.allows(&start, at));
+        assert!(!pacer.allows(&start, at), "a duplicate start is dropped");
+        assert!(pacer.allows(&stop, at));
+        let soon = at + Duration::from_millis(500);
+        assert!(
+            !pacer.allows(&start, soon),
+            "a restart inside the cooldown is dropped"
+        );
+        let later = at + STREAM_RESTART_COOLDOWN + Duration::from_millis(1);
+        assert!(pacer.allows(&start, later));
+        assert!(pacer.allows(&watch, later));
+        assert!(
+            !pacer.allows(&watch, later),
+            "a duplicate watch in the window is dropped"
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -1371,8 +1632,10 @@ mod tests {
             }
         };
         // Requested heartbeat and a marker prove the decoder remains live at the barrier.
+        // The READY beat arrives first, then the requested one.
         input(&tx, json!({"op":1})).await;
-        while sent.recv().await.unwrap()["op"] != 1 {}
+        assert_eq!(sent.recv().await.unwrap()["op"], 40);
+        assert_eq!(sent.recv().await.unwrap()["op"], 40);
         input(&tx, json!({"op":0,"t":"MARKER","s":2,"d":{}})).await;
         while !matches!(received.recv().await, Some(Event::Dispatch(p)) if p.t.as_deref() == Some("MARKER"))
         {
@@ -1419,7 +1682,9 @@ mod tests {
             }
         }
         input(&tx, json!({"op":1})).await;
-        while sent.recv().await.unwrap()["op"] != 1 {}
+        // The READY beat arrives first, then the requested one.
+        assert_eq!(sent.recv().await.unwrap()["op"], 40);
+        assert_eq!(sent.recv().await.unwrap()["op"], 40);
         assert!(sent.try_recv().is_err());
         stop.send(true).unwrap();
         task.await.unwrap().unwrap();
@@ -1458,7 +1723,9 @@ mod tests {
             }
         };
         input(&tx, json!({"op":1})).await;
-        while sent.recv().await.unwrap()["op"] != 1 {}
+        // The READY beat arrives first, then the requested one.
+        assert_eq!(sent.recv().await.unwrap()["op"], 40);
+        assert_eq!(sent.recv().await.unwrap()["op"], 40);
         assert!(sent.try_recv().is_err());
         commands.send_replace(Some(voice(1, Some(2), false, false)));
         stop.send(true).unwrap();
@@ -1586,7 +1853,7 @@ mod tests {
             input(tx, json!({"op":10,"d":{"heartbeat_interval":300000}})).await;
             loop {
                 let payload = sent.recv().await.unwrap();
-                if payload["op"] != 1 {
+                if !matches!(payload["op"].as_u64(), Some(1 | 40 | 41)) {
                     return payload;
                 }
             }
@@ -1966,7 +2233,7 @@ mod tests {
         };
         timeout(Duration::from_secs(2), async {
             for _ in 0..3 {
-                while sent.recv().await.unwrap()["op"] != 1 {}
+                while sent.recv().await.unwrap()["op"] != 40 {}
                 input(&tx, json!({"op":11})).await;
             }
             // FIFO dispatch after the third ACK proves the ACK was actually read.
@@ -1993,9 +2260,13 @@ mod tests {
         let state = Arc::new(Mutex::new(HeartbeatState {
             seq: Some(7),
             awaiting_ack: false,
+            ..HeartbeatState::default()
         }));
         requested_heartbeat(&socket.sender(), &state).await.unwrap();
-        assert_eq!(sent.recv().await.unwrap(), json!({"op":1,"d":7}));
+        assert_eq!(
+            sent.recv().await.unwrap(),
+            json!({"op":40,"d":{"seq":7,"qos":{"active":false,"ver":31,"reasons":[]}}})
+        );
         let task = tokio::spawn(heartbeat(
             socket.sender(),
             state.clone(),
@@ -2007,7 +2278,7 @@ mod tests {
                 .await
                 .unwrap()
                 .unwrap(),
-            json!({"op":1,"d":7})
+            json!({"op":40,"d":{"seq":7,"qos":{"active":false,"ver":31,"reasons":[]}}})
         );
         assert!(state.lock_recover().awaiting_ack);
         assert!(matches!(task.await.unwrap(), Err(Error::Heartbeat)));
@@ -2020,18 +2291,25 @@ mod tests {
         let state = Arc::new(Mutex::new(HeartbeatState {
             seq: Some(7),
             awaiting_ack: false,
+            ..HeartbeatState::default()
         }));
         let state2 = state.clone();
         let sender = socket.sender();
         let task =
             tokio::spawn(async move { heartbeat(sender, state2, Duration::from_secs(1)).await });
-        assert_eq!(sent.recv().await.unwrap(), json!({"op":1,"d":7}));
+        assert_eq!(
+            sent.recv().await.unwrap(),
+            json!({"op":40,"d":{"seq":7,"qos":{"active":false,"ver":31,"reasons":[]}}})
+        );
         {
             let mut state = state.lock_recover();
             state.seq = Some(8);
             state.awaiting_ack = false;
         }
-        assert_eq!(sent.recv().await.unwrap(), json!({"op":1,"d":8}));
+        assert_eq!(
+            sent.recv().await.unwrap(),
+            json!({"op":40,"d":{"seq":8,"qos":{"active":false,"ver":31,"reasons":[]}}})
+        );
         assert!(matches!(task.await.unwrap(), Err(Error::Heartbeat)));
     }
     #[tokio::test]
@@ -2089,7 +2367,7 @@ mod tests {
         }
         while sent.recv().await.unwrap()["op"] != 37 {}
         wake.send(1).unwrap();
-        while sent.recv().await.unwrap()["op"] != 1 {}
+        while sent.recv().await.unwrap()["op"] != 40 {}
         input(&tx, json!({"op":11})).await;
         // FIFO dispatch is a barrier proving ACK was consumed before advancing time.
         input(&tx, json!({"op":0,"t":"FIXTURE","s":43,"d":{}})).await;
@@ -2098,7 +2376,7 @@ mod tests {
         tokio::task::yield_now().await;
         assert!(!task.is_finished());
         wake.send(2).unwrap();
-        while sent.recv().await.unwrap()["op"] != 1 {}
+        while sent.recv().await.unwrap()["op"] != 40 {}
         tokio::time::advance(Duration::from_secs(4)).await;
         wake.send(3).unwrap(); // Coalescing must not postpone the original deadline.
         tokio::time::advance(Duration::from_secs(1)).await;
@@ -2110,7 +2388,7 @@ mod tests {
         input(&tx, json!({"op":10,"d":{"heartbeat_interval":300000}})).await;
         while sent.recv().await.unwrap()["op"] != 6 {}
         wake.send(4).unwrap();
-        while sent.recv().await.unwrap()["op"] != 1 {}
+        while sent.recv().await.unwrap()["op"] != 40 {}
         stop.send(true).unwrap();
         task.await.unwrap().unwrap();
         assert!(!conn.closes.lock_recover().is_empty());

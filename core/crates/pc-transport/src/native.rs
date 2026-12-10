@@ -5,14 +5,10 @@ use futures_util::{
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::Mutex;
-use tokio_tungstenite::{
-    MaybeTlsStream, WebSocketStream,
-    tungstenite::{
-        client::IntoClientRequest,
-        protocol::{CloseFrame, Message, WebSocketConfig, frame::coding::CloseCode},
-    },
+use tokio_tungstenite::tungstenite::{
+    client::IntoClientRequest,
+    protocol::{CloseFrame, Message, WebSocketConfig, frame::coding::CloseCode},
 };
-type Socket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
 fn err(e: impl std::fmt::Display) -> TransportError {
     TransportError::Network {
         message: e.to_string(),
@@ -64,14 +60,39 @@ impl Http for NativeHttp {
     }
 }
 pub struct NativeWs;
-struct Conn {
-    sink: Arc<Mutex<SplitSink<Socket, Message>>>,
-    stream: Mutex<SplitStream<Socket>>,
+/// One WebSocket connection over any tungstenite stream (the rustls dialer here, the
+/// Chromium dialer in `chromium.rs`), split so reads and writes never block each other.
+pub(crate) struct Conn<S> {
+    sink: Arc<Mutex<SplitSink<S, Message>>>,
+    stream: Mutex<SplitStream<S>>,
     handle: tokio::runtime::Handle,
     closed: AtomicBool,
 }
+impl<S> Conn<S>
+where
+    S: futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>>
+        + futures_util::Sink<Message, Error = tokio_tungstenite::tungstenite::Error>
+        + Unpin,
+{
+    pub(crate) fn new(socket: S) -> Self {
+        let (sink, stream) = socket.split();
+        Self {
+            sink: Arc::new(Mutex::new(sink)),
+            stream: Mutex::new(stream),
+            handle: tokio::runtime::Handle::current(),
+            closed: AtomicBool::new(false),
+        }
+    }
+}
 #[async_trait::async_trait]
-impl WsConn for Conn {
+impl<S> WsConn for Conn<S>
+where
+    S: futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>>
+        + futures_util::Sink<Message, Error = tokio_tungstenite::tungstenite::Error>
+        + Unpin
+        + Send
+        + 'static,
+{
     async fn receive(&self) -> Result<WsFrame, TransportError> {
         loop {
             match self.stream.lock().await.next().await {
@@ -146,13 +167,7 @@ impl WsConnector for NativeWs {
         let (socket, _) = tokio_tungstenite::connect_async_with_config(req, Some(config), false)
             .await
             .map_err(ws_err)?;
-        let (sink, stream) = socket.split();
-        Ok(Arc::new(Conn {
-            sink: Arc::new(Mutex::new(sink)),
-            stream: Mutex::new(stream),
-            handle: tokio::runtime::Handle::current(),
-            closed: AtomicBool::new(false),
-        }))
+        Ok(Arc::new(Conn::new(socket)))
     }
 }
 #[cfg(test)]

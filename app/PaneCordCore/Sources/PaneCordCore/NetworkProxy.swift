@@ -40,6 +40,21 @@ public struct NetworkProxy: Equatable, Sendable {
         if let value = networkConfiguration { configuration.proxyConfigurations = [value] }
     }
 
+    /// The proxy as a URL for transports that take one (the Chromium factory): scheme,
+    /// host, port and any credentials, encoded. Nil when the proxy is not usable.
+    public var urlString: String? {
+        guard isValid else { return nil }
+        var components = URLComponents()
+        components.scheme = kind == .http ? "http" : "socks5"
+        components.host = host
+        components.port = Int(port)
+        if let username, !username.isEmpty {
+            components.user = username
+            components.password = password ?? ""
+        }
+        return components.url?.absoluteString
+    }
+
     /// The proxy configurations for a `WKWebsiteDataStore`, empty without a proxy.
     public static var currentConfigurations: [Network.ProxyConfiguration] {
         current?.networkConfiguration.map { [$0] } ?? []

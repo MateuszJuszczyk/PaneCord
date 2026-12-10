@@ -190,16 +190,36 @@ private final class AlwaysFailingWs: WsTransport, @unchecked Sendable {
     })
     session.mediaPipeline = MediaPipeline(diskCache: false)
     session.restore()
-    var deadline = Date().addingTimeInterval(5)
+    // The offline error arrives after the Gateway's reconnect backoff, which stretches
+    // well past the usual window when the suite runs under load (ci-local).
+    var deadline = Date().addingTimeInterval(15)
     while session.error == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
     #expect(session.error != nil)
     #expect(try credentials.load() != nil)
     session.retry()
-    deadline = Date().addingTimeInterval(5)
+    deadline = Date().addingTimeInterval(15)
     while session.model == nil && session.error == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
     #expect(session.model != nil)
     #expect(session.qrCode == nil)
     session.signOut()
+}
+
+@MainActor @Test func aTokenIssuedUnderAnOlderProfileIsDiscardedNotPresented() async throws {
+    let suite = "PaneCordTests.staleIdentityProfile"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defaults.removePersistentDomain(forName: suite)
+    defaults.set(1, forKey: "panecord.identityProfileVersion")
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let credentials = MemoryCredentials()
+    let session = AppSession(credentials: credentials, clientFactory: {
+        PaneClient(config: ClientConfig(locale: "en", cacheDir: ""), http: AccountHttp(), ws: AccountWs())
+    }, identityDefaults: defaults)
+    session.mediaPipeline = MediaPipeline(diskCache: false)
+    session.restore()
+    let deadline = Date().addingTimeInterval(5)
+    while (try? credentials.load()) != nil && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(try credentials.load() == nil)
+    #expect(session.model == nil)
 }
 
 @MainActor @Test func desktopSuppressedMentionStillReachesInboxThroughSession() {

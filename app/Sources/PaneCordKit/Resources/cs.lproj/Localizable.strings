@@ -2688,6 +2688,7 @@
 "signIn.problem.unsupportedSecondFactor" = "Tento účet používá bezpečnostní klíč nebo přístupový klíč. Přihlas se místo toho na stránce Discordu.";
 "webLogin.title" = "Přihlásit se na webu Discordu";
 "webLogin.detail" = "Přihlas se jako v prohlížeči. PaneCord převezme relaci až po dokončení.";
+"webLogin.riskWarning" = "Upozornění: Relace z této stránky je vázána na přihlášení v tomto prohlížeči. Její používání v PaneCord může vypadat jako neznámý klient a ohrozit účet.";
 "webLogin.loading" = "Načítání Discordu";
 "webLogin.privacy" = "Z této stránky se na tomto Macu nic neukládá.";
 "security.section" = "Zabezpečení účtu";

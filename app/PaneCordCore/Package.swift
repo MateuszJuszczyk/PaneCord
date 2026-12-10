@@ -8,8 +8,10 @@ let package = Package(
     platforms: [.macOS(.v26)],
     products: [.library(name: "PaneCordCore", targets: ["PaneCordCore"])],
     targets: [
+        // The Chromium transport links BoringSSL's C++ objects into libpc_ffi.a, so the
+        // final link needs the C++ runtime alongside it.
         .target(name: "PaneCordFFI", publicHeadersPath: "include"),
-        .target(name: "PaneCordCore", dependencies: ["PaneCordFFI"], swiftSettings: [.swiftLanguageMode(.v5)], linkerSettings: [.unsafeFlags(["-L", libDir]), .linkedLibrary("pc_ffi"), .linkedLibrary("sqlite3")]),
+        .target(name: "PaneCordCore", dependencies: ["PaneCordFFI"], swiftSettings: [.swiftLanguageMode(.v5)], linkerSettings: [.unsafeFlags(["-L", libDir]), .linkedLibrary("pc_ffi"), .linkedLibrary("sqlite3"), .linkedLibrary("c++")]),
         .testTarget(name: "PaneCordCoreTests", dependencies: ["PaneCordCore"]),
     ],
     swiftLanguageModes: [.v6]

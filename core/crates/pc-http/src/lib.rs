@@ -31,7 +31,10 @@ use pc_transport::{Http, HttpHeader, HttpRequest, HttpResponse};
 use serde::de::DeserializeOwned;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 use tokio::sync::Mutex;
@@ -3107,6 +3110,28 @@ enum ResponsePolicy {
     BoundedOnce(usize),
 }
 
+/// Activity counters for the Diagnostics report: requests this process presented since
+/// launch. Process-lifetime only, never persisted.
+static REST_REQUESTS: AtomicU64 = AtomicU64::new(0);
+static TYPING_SIGNALS: AtomicU64 = AtomicU64::new(0);
+
+/// A snapshot of [`http_activity`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HttpActivityCounters {
+    /// Wire attempts sent, retries included.
+    pub rest_requests: u64,
+    /// Typing signals successfully sent.
+    pub typing_signals: u64,
+}
+
+/// This process's HTTP activity since launch.
+pub fn http_activity() -> HttpActivityCounters {
+    HttpActivityCounters {
+        rest_requests: REST_REQUESTS.load(Ordering::Relaxed),
+        typing_signals: TYPING_SIGNALS.load(Ordering::Relaxed),
+    }
+}
+
 pub struct HttpClient {
     transport: Arc<dyn Http>,
     token: String,
@@ -3139,30 +3164,97 @@ impl HttpClient {
     pub fn cancel(&self) {
         self.cancelled.send_replace(true);
     }
+    /// The headers every signed-in request carries, so all of them describe the same
+    /// client (see `pc_identity`). Writes also carry the page `Origin`, as the desktop
+    /// client's own writes do; reads do not.
+    fn account_headers(&self, method: &str, content_type: &str) -> Vec<HttpHeader> {
+        let mut headers = vec![
+            HttpHeader {
+                name: "Authorization".into(),
+                value: self.token.clone(),
+            },
+            HttpHeader {
+                name: "Content-Type".into(),
+                value: content_type.into(),
+            },
+            HttpHeader {
+                name: "User-Agent".into(),
+                value: pc_identity::user_agent(),
+            },
+            HttpHeader {
+                name: "X-Super-Properties".into(),
+                value: self.identity.super_properties(),
+            },
+            HttpHeader {
+                name: "X-Discord-Locale".into(),
+                value: pc_identity::discord_locale().into(),
+            },
+            HttpHeader {
+                name: "X-Discord-Timezone".into(),
+                value: pc_identity::timezone().into(),
+            },
+            HttpHeader {
+                name: "Accept-Language".into(),
+                value: pc_identity::accept_language(),
+            },
+            HttpHeader {
+                name: "Referer".into(),
+                value: "https://discord.com/channels/@me".into(),
+            },
+            HttpHeader {
+                name: "Accept".into(),
+                value: "*/*".into(),
+            },
+            HttpHeader {
+                name: "X-Debug-Options".into(),
+                value: "bugReporterEnabled".into(),
+            },
+            HttpHeader {
+                name: "sec-fetch-dest".into(),
+                value: "empty".into(),
+            },
+            HttpHeader {
+                name: "sec-fetch-mode".into(),
+                value: "cors".into(),
+            },
+            HttpHeader {
+                name: "sec-fetch-site".into(),
+                value: "same-origin".into(),
+            },
+        ];
+        headers.extend(
+            pc_identity::client_hints()
+                .into_iter()
+                .map(|(name, value)| HttpHeader {
+                    name: name.into(),
+                    value,
+                }),
+        );
+        headers.push(HttpHeader {
+            name: "priority".into(),
+            value: "u=1, i".into(),
+        });
+        if let Some(installation) = pc_identity::installation_id() {
+            headers.push(HttpHeader {
+                name: "X-Installation-ID".into(),
+                value: installation,
+            });
+        }
+        if !matches!(method, "GET" | "HEAD") {
+            headers.push(HttpHeader {
+                name: "Origin".into(),
+                value: "https://discord.com".into(),
+            });
+        }
+        headers
+    }
     pub async fn logout(&self) {
         let _ = tokio::time::timeout(
             Duration::from_secs(5),
             self.transport.send(HttpRequest {
                 method: "POST".into(),
                 url: "https://discord.com/api/v9/auth/logout".into(),
-                headers: vec![
-                    HttpHeader {
-                        name: "Authorization".into(),
-                        value: self.token.clone(),
-                    },
-                    HttpHeader {
-                        name: "Content-Type".into(),
-                        value: "application/json".into(),
-                    },
-                    HttpHeader {
-                        name: "User-Agent".into(),
-                        value: pc_identity::USER_AGENT.into(),
-                    },
-                    HttpHeader {
-                        name: "X-Super-Properties".into(),
-                        value: self.identity.super_properties(),
-                    },
-                ],
+                headers: self.account_headers("POST", "application/json"),
                 body: Some(b"{}".to_vec()),
                 timeout_ms: Some(5000),
             }),
@@ -4560,6 +4652,7 @@ impl HttpClient {
         let _: serde_json::Value = self
             .request("POST", format!("/channels/{channel}/typing"), None)
             .await?;
+        TYPING_SIGNALS.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
 
@@ -7145,32 +7238,17 @@ impl HttpClient {
             };
             let headers = match identity {
                 RequestIdentity::Anonymous => Vec::new(),
-                RequestIdentity::Account(context) => vec![
-                    HttpHeader {
-                        name: "Authorization".into(),
-                        value: self.token.clone(),
-                    },
-                    HttpHeader {
-                        name: "Content-Type".into(),
-                        value: content_type.into(),
-                    },
-                    HttpHeader {
-                        name: "User-Agent".into(),
-                        value: pc_identity::USER_AGENT.into(),
-                    },
-                    HttpHeader {
-                        name: "X-Super-Properties".into(),
-                        value: self.identity.super_properties(),
-                    },
-                ]
-                .into_iter()
-                .chain(context.map(|context| HttpHeader {
-                    name: "X-Context-Properties".into(),
-                    value: context.header(),
-                }))
-                .chain(captcha::headers())
-                .collect(),
+                RequestIdentity::Account(context) => self
+                    .account_headers(method, content_type)
+                    .into_iter()
+                    .chain(context.map(|context| HttpHeader {
+                        name: "X-Context-Properties".into(),
+                        value: context.header(),
+                    }))
+                    .chain(captcha::headers())
+                    .collect(),
             };
+            REST_REQUESTS.fetch_add(1, Ordering::Relaxed);
             let req = HttpRequest {
                 method: method.into(),
                 url: format!("https://discord.com/api/v9{path}"),
@@ -11215,6 +11293,7 @@ mod protection_tests {
 
     #[tokio::test]
     async fn typing_and_pin_actions_use_expected_routes() {
+        let before = http_activity();
         let (client, fake) = client(vec![
             response(204, json!(null), &[]),
             response(204, json!(null), &[]),
@@ -11250,6 +11329,9 @@ mod protection_tests {
             client.set_pin(1, 0, true).await,
             Err(Error::InvalidId)
         ));
+        let after = http_activity();
+        assert_eq!(after.typing_signals, before.typing_signals + 1);
+        assert!(after.rest_requests >= before.rest_requests + 3);
     }
 
     #[tokio::test]
@@ -17879,8 +17961,18 @@ mod protection_tests {
         };
         assert_eq!(
             header("User-Agent").as_deref(),
-            Some(pc_identity::USER_AGENT)
+            Some(pc_identity::user_agent().as_str())
         );
+        assert_eq!(
+            header("X-Discord-Locale").as_deref(),
+            Some(pc_identity::discord_locale())
+        );
+        assert_eq!(
+            header("X-Discord-Timezone").as_deref(),
+            Some(pc_identity::timezone())
+        );
+        assert!(header("sec-ch-ua").is_some());
+        assert!(header("Origin").is_none(), "a read carries no Origin");
         let encoded = header("X-Super-Properties").expect("no super properties");
         use base64::Engine;
         let decoded = base64::engine::general_purpose::STANDARD
@@ -17888,7 +17980,7 @@ mod protection_tests {
             .expect("not base64");
         let properties: serde_json::Value = serde_json::from_slice(&decoded).expect("not json");
         assert_eq!(properties, client.identity().properties());
-        assert_eq!(properties["browser"], "PaneCord");
+        assert_eq!(properties["browser"], "Discord Client");
     }
 
     #[tokio::test]
@@ -17900,9 +17992,6 @@ mod protection_tests {
         )]);
         let identity = pc_identity::Identity {
             os: "Linux",
-            browser: "PaneCord",
-            device: "PaneCord",
-            client_version: "9.9.9",
             os_arch: "arm64",
             system_locale: "de-DE".into(),
             launch_id: "00000000-0000-4000-8000-000000000000".into(),
@@ -17923,8 +18012,12 @@ mod protection_tests {
             .expect("not base64");
         let properties: serde_json::Value = serde_json::from_slice(&decoded).expect("not json");
         assert_eq!(properties, identity.properties());
-        assert_eq!(properties["client_version"], "9.9.9");
+        assert_eq!(properties["client_version"], pc_identity::desktop_version());
         assert_eq!(properties["system_locale"], "de-DE");
+        assert_eq!(
+            properties["client_launch_id"],
+            "00000000-0000-4000-8000-000000000000"
+        );
     }
 
     #[tokio::test]

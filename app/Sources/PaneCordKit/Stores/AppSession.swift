@@ -97,9 +97,15 @@ public final class AppSession {
     /// A token Discord issued in place of the running one, not yet used for a connection.
     @ObservationIgnored private var rotatedToken: String?
 
+    /// Where the presented-profile version a stored token was issued under is recorded.
+    /// Injected so tests never touch the real defaults.
+    @ObservationIgnored private let identityDefaults: UserDefaults
+    private static let identityProfileKey = "panecord.identityProfileVersion"
+
     public init(credentials: any SessionCredentialStore = SessionKeychain(), clientFactory: (@Sendable () -> PaneClient)? = nil,
-                accounts: AccountRoster? = nil, toasts: ToastCenter = .shared) {
+                accounts: AccountRoster? = nil, toasts: ToastCenter = .shared, identityDefaults: UserDefaults = .standard) {
         self.credentials = credentials
+        self.identityDefaults = identityDefaults
         self.clientFactory = clientFactory
         self.lifecycle = SessionLifecycle()
         self.lastSelection = Self.loadLegacySelection()
@@ -115,6 +121,20 @@ public final class AppSession {
         if usesSystemKeychain { proxyNeedsKeychain = ProxySettingsStore.system.activateWithoutKeychain() }
     }
     @ObservationIgnored private var proxyNeedsKeychain = false
+
+    /// Whether a stored token was issued under an older presented profile than this
+    /// launch's. A token is bound to the identity in force at sign-in, so presenting a
+    /// stale one as the new client reproduces exactly the mismatch the profile exists
+    /// to avoid. No marker recorded predates the marker itself: that launch connects
+    /// once and records the current version on success (the migration path).
+    private func identityProfileStale() -> Bool {
+        guard let stored = identityDefaults.object(forKey: Self.identityProfileKey) as? Int else { return false }
+        return stored != Int(clientIdentity().profileVersion)
+    }
+
+    private func recordIdentityProfile() {
+        identityDefaults.set(Int(clientIdentity().profileVersion), forKey: Self.identityProfileKey)
+    }
 
     public func restore() {
         guard !restored else { return }
@@ -141,7 +161,20 @@ public final class AppSession {
             }
             switch loaded {
             case .success(let token?):
-                await self.connect(token: token, generation: generation, prewarmed: prewarmClient)
+                if self.identityProfileStale() {
+                    // Issued under an older presented profile: discard it and sign in
+                    // fresh under this one rather than connecting with it.
+                    try? credentials.remove()
+                    if let prewarmClient {
+                        let core = await prewarmClient.value
+                        guard self.attempt == generation, !Task.isCancelled else { await core.shutdown(logout: false); return }
+                        self.signIn(existingClient: core)
+                    } else {
+                        self.signIn()
+                    }
+                } else {
+                    await self.connect(token: token, generation: generation, prewarmed: prewarmClient)
+                }
             case .success(nil):
                 if let prewarmClient {
                     let core = await prewarmClient.value
@@ -580,6 +613,7 @@ public final class AppSession {
             lifecycle.start { [weak core] event in core?.systemEvent(event: event) }
             // A validated cache can render the account before the gateway reaches READY.
             if cachedStartup {
+                recordIdentityProfile()
                 startMedia(core: core)
                 install(core: core, generation: generation, offline: true)
                 return
@@ -606,6 +640,7 @@ public final class AppSession {
             guard attempt == generation, !Task.isCancelled else { await core.shutdown(logout: false); return }
             do { try credentials.save(token) }
             catch { sessionWarning = Self.persistenceWarning }
+            recordIdentityProfile()
             if credentials.requiresLoginAfterRestart { sessionWarning = Self.persistenceWarning }
             startMedia(core: core)
             install(core: core, generation: generation, offline: false)
@@ -919,8 +954,17 @@ public final class AppSession {
     nonisolated private static func makeClient() -> PaneClient {
         let cacheDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
             .appendingPathComponent("app.panecord.PaneCord/Core-v1", isDirectory: true).path ?? ""
-        return PaneClient(config: ClientConfig(locale: Locale.current.identifier, cacheDir: cacheDir),
-                          http: URLSessionHttpTransport(), ws: URLSessionWsTransport())
+        let config = ClientConfig(locale: Locale.current.identifier, cacheDir: cacheDir)
+        let http = URLSessionHttpTransport()
+        let ws = URLSessionWsTransport()
+        // Discord traffic rides the Chromium handshake via the factory; the URLSession
+        // transports stay as upload/fallback carriage. A configured manual proxy
+        // travels as a URL; when it cannot be expressed as one, keep the old
+        // transports whole rather than silently dropping the proxy.
+        if NetworkProxy.current == nil || NetworkProxy.current?.urlString != nil {
+            return createPaneClient(config: config, http: http, ws: ws, proxyUrl: NetworkProxy.current?.urlString)
+        }
+        return PaneClient(config: config, http: http, ws: ws)
     }
     private static func qrImage(_ url: String) -> NSImage? {
         let filter = CIFilter.qrCodeGenerator()

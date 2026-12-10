@@ -75,10 +75,15 @@ pub async fn run(
         .to_public_key_der()
         .map_err(|_| AuthError::Protocol)?;
     let fingerprint = URL_SAFE_NO_PAD.encode(Sha256::digest(public.as_bytes()));
-    let headers = [HttpHeader {
-        name: "Origin".into(),
-        value: "https://discord.com".into(),
-    }];
+    // The socket upgrade carries the desktop identity, as the Gateway's does.
+    let headers: Vec<HttpHeader> = pc_identity::websocket_headers()
+        .into_iter()
+        .map(|(name, value)| HttpHeader {
+            name: name.to_owned(),
+            value,
+        })
+        .collect();
+    let sign_in = login::LoginClient::new(http.clone());
     let conn = tokio::select! { c = ws.connect("wss://remote-auth-gateway.discord.gg/?v=2", &headers, 65536) => c.map_err(|_| AuthError::Transport)?, _ = stop.changed() => return Err(AuthError::Cancelled) };
     let mut socket = GatewaySocket::spawn(conn, &tokio::runtime::Handle::current());
     let session = async {
@@ -113,7 +118,15 @@ pub async fn run(
                         "pending_ticket" if stage == 3 => { let data = decrypt(&key,field(&v,"encrypted_user_payload")?)?; let data = String::from_utf8(data).map_err(|_| AuthError::Protocol)?; let username = data.splitn(4, ':').nth(3).filter(|s| !s.is_empty()).ok_or(AuthError::Protocol)?.to_owned(); events.send(AuthEvent::PendingApproval { username }).await.map_err(|_| AuthError::Cancelled)?; stage = 4; },
                         "pending_login" if stage == 4 => {
                             let ticket = field(&v,"ticket")?;
-                            let req = HttpRequest { method: "POST".into(), url: "https://discord.com/api/v9/users/@me/remote-auth/login".into(), headers: vec![HttpHeader { name: "Content-Type".into(), value: "application/json".into() }], body: Some(json!({"ticket":ticket}).to_string().into_bytes()), timeout_ms: Some(30000) };
+                            // The ticket is traded under the identity the session will be
+                            // used with, as a password sign-in is issued under it.
+                            let pre_login = sign_in.prepare_fingerprint().await;
+                            let mut exchange_headers = login::identity_headers();
+                            exchange_headers.push(HttpHeader { name: "Content-Type".into(), value: "application/json".into() });
+                            exchange_headers.push(HttpHeader { name: "Referer".into(), value: "https://discord.com/login".into() });
+                            exchange_headers.push(HttpHeader { name: "Origin".into(), value: "https://discord.com".into() });
+                            if let Some(pre_login) = pre_login { exchange_headers.push(HttpHeader { name: "X-Fingerprint".into(), value: pre_login }); }
+                            let req = HttpRequest { method: "POST".into(), url: "https://discord.com/api/v9/users/@me/remote-auth/login".into(), headers: exchange_headers, body: Some(json!({"ticket":ticket}).to_string().into_bytes()), timeout_ms: Some(30000) };
                             let response = tokio::select! { r = http.send(req) => r.map_err(|_| AuthError::Transport)?, _ = stop.changed() => return Err(AuthError::Cancelled), _ = sleep_until(deadline) => return Err(AuthError::Timeout) };
                             if response.body.len() > 65536 { return Err(AuthError::Protocol); }
                             let body: Value = serde_json::from_slice(&response.body).map_err(|_| AuthError::Exchange(response.status))?;
@@ -257,11 +270,35 @@ mod protocol_tests {
     #[async_trait::async_trait]
     impl Http for Exchange {
         async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            // The login page's opening requests, before the ticket exchange.
+            if request.url.contains("/experiments?") {
+                assert_eq!(request.method, "GET");
+                return Ok(HttpResponse {
+                    status: 200,
+                    headers: vec![],
+                    body: serde_json::to_vec(&json!({"fingerprint": "fixture-fingerprint"}))
+                        .unwrap(),
+                });
+            }
+            if request.url.ends_with("/auth/location-metadata") {
+                return Ok(HttpResponse {
+                    status: 204,
+                    headers: vec![],
+                    body: vec![],
+                });
+            }
             assert_eq!(
                 request.url,
                 "https://discord.com/api/v9/users/@me/remote-auth/login"
             );
             assert_eq!(request.method, "POST");
+            assert!(
+                request
+                    .headers
+                    .iter()
+                    .any(|h| h.name == "User-Agent" && h.value.contains("discord/")),
+                "the exchange carries the identity the session is used with"
+            );
             let body: Value = serde_json::from_slice(request.body.as_ref().unwrap()).unwrap();
             assert_eq!(body["ticket"], "fixture-ticket");
             let (status, body) = if self.captcha {

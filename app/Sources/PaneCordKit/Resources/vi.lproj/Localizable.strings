@@ -2688,6 +2688,7 @@
 "signIn.problem.unsupportedSecondFactor" = "Tài khoản này dùng khóa bảo mật hoặc khóa truy cập. Hãy đăng nhập trên trang của Discord.";
 "webLogin.title" = "Đăng nhập trên trang web Discord";
 "webLogin.detail" = "Đăng nhập như trong trình duyệt. PaneCord chỉ lấy phiên khi bạn hoàn thành.";
+"webLogin.riskWarning" = "Cảnh báo: phiên từ trang này gắn với đăng nhập của trình duyệt này. Sử dụng từ PaneCord có thể trông như một ứng dụng lạ và gây nguy hiểm cho tài khoản.";
 "webLogin.loading" = "Đang tải Discord";
 "webLogin.privacy" = "Không có gì từ trang này được giữ trên máy Mac này.";
 "security.section" = "Bảo mật tài khoản";

@@ -2688,6 +2688,7 @@
 "signIn.problem.unsupportedSecondFactor" = "Esta cuenta usa una llave de seguridad o una llave de acceso. Inicia sesión en la página propia de Discord.";
 "webLogin.title" = "Iniciar sesión en el sitio web de Discord";
 "webLogin.detail" = "Inicia sesión como en un navegador. PaneCord solo recoge la sesión cuando terminas.";
+"webLogin.riskWarning" = "Advertencia: la sesión de esta página está vinculada al inicio de sesión de este navegador. Usarla en PaneCord puede parecer un cliente desconocido y poner la cuenta en riesgo.";
 "webLogin.loading" = "Cargando Discord";
 "webLogin.privacy" = "Nada de esta página se guarda en este Mac.";
 "security.section" = "Seguridad de la cuenta";

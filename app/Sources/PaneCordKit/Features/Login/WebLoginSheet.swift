@@ -146,6 +146,8 @@ struct WebLoginSheet: View {
             Text(LocalizedString.string("webLogin.title")).font(.headline)
             Text(LocalizedString.string("webLogin.detail"))
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text(LocalizedString.string("webLogin.riskWarning"))
+                .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             ZStack {
                 WebLoginView(onToken: onToken, onLoaded: { loaded = true })
                     .opacity(loaded ? 1 : 0)

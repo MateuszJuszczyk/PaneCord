@@ -19,6 +19,24 @@ private final class SignInHttp: HttpTransport, @unchecked Sendable {
     func send(request: HttpRequest) async throws -> HttpResponse {
         let answer: (status: UInt16, body: String)? = lock.withLock {
             requests.append(request)
+            // The login page's opening asks before a submit: the `/app` page, the
+            // experiments answer and the location metadata. Answered by route, not from
+            // the script, which holds only the sign-in steps themselves.
+            if request.url.contains("/api/updates/") {
+                return (200, #"{"name":"0.0.423"}"#)
+            }
+            if request.url.hasSuffix("discord.com/app") {
+                return (200, "<html>fixture</html>")
+            }
+            if request.url.contains("/apex/") {
+                return (200, #"{"installation":"fixture-installation"}"#)
+            }
+            if request.url.contains("/experiments?") {
+                return (200, #"{"fingerprint":"fixture-fingerprint"}"#)
+            }
+            if request.url.hasSuffix("/auth/location-metadata") {
+                return (204, "")
+            }
             guard request.url.contains("/auth/") else { return nil }
             return answers.isEmpty ? nil : answers.removeFirst()
         }

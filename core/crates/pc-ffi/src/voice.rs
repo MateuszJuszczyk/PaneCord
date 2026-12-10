@@ -208,6 +208,7 @@ fn video_state(video: Option<pc_voice::VideoState>) -> VoiceVideoState {
 }
 impl VoiceCoordinator {
     fn clear(s: &mut State) {
+        pc_identity::set_rtc_connected(false);
         if let Some(task) = s.task.take() {
             task.abort();
         }
@@ -248,6 +249,7 @@ impl VoiceCoordinator {
     }
     fn join_locked(self: &Arc<Self>, s: &mut State, guild: Option<u64>, channel: u64, user: u64) {
         Self::clear(s);
+        pc_identity::set_rtc_connected(true);
         s.target = Some((guild, channel, user));
         let generation = s.generation;
         let owner = Arc::downgrade(self);

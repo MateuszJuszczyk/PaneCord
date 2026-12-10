@@ -43,6 +43,14 @@ struct PaneCordApp: App {
             NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
                 MainActor.assumeIsolated { session.stop() }
             }
+            // The presented profile reports window focus per request.
+            setClientFocused(NSApp.isActive)
+            NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+                setClientFocused(true)
+            }
+            NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { _ in
+                setClientFocused(false)
+            }
         }
         _session = State(initialValue: session)
         _mockModel = State(initialValue: mock)

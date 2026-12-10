@@ -7,6 +7,9 @@ license.workspace = true
 [features]
 default = []
 native = ["dep:reqwest", "dep:tokio-tungstenite", "dep:futures-util"]
+# Chromium TLS/HTTP2 handshake (wreq + BoringSSL) matching the advertised desktop
+# identity, for Discord hosts. Needs a C++ toolchain to build BoringSSL.
+chromium = ["native", "dep:wreq", "dep:wreq-util", "dep:serde", "dep:serde_json"]
 
 [dependencies]
 pc-model = { path = "../pc-model" }
@@ -14,6 +17,10 @@ async-trait = "0.1"
 thiserror = "2"
 tokio = { version = "1", features = ["sync", "rt", "macros"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2"], optional = true }
+wreq = { version = "=0.16.1", features = ["ws", "gzip", "deflate", "brotli", "zstd", "socks", "cookies", "stream"], optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
+wreq-util = { git = "https://github.com/0x676e67/wreq-util", rev = "917d2581d6761a94db66466caa6c2eb4d4cdbd43", default-features = false, features = ["emulation"], optional = true }
 tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"], optional = true }
 futures-util = { version = "0.3", features = ["sink"], optional = true }
 

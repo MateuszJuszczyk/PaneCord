@@ -72,3 +72,7 @@ pub use socket::{GatewaySender, GatewaySocket};
 mod native;
 #[cfg(feature = "native")]
 pub use native::{NativeHttp, NativeWs};
+#[cfg(feature = "chromium")]
+mod chromium;
+#[cfg(feature = "chromium")]
+pub use chromium::{ChromiumHttp, ChromiumWs, chromium_clients};
