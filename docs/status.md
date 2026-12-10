@@ -10,6 +10,14 @@ Updated: **2026-12-01**. Older sections describe earlier integration stages. Det
 - **macOS notifications:** levels are resolved from the channel through the known category to the server. The gate matches role mentions to the current account's membership and takes mutes into account. Mentions still go to the inbox. The sound toggle controls a single signal. [Notifications](notifications.md).
 - **Developer mode:** the option to copy the user ID on the profile card and the server ID in its menu is enabled by the same toggle as the other ID-copy actions. [Developer mode](developer-mode.md).
 
+## Missing-features batch (2026-12-10)
+
+- **Rich Presence IPC:** a local RPC server on the official `discord-ipc-0…9` Unix sockets (first free wins, stale sockets reclaimed): HANDSHAKE/FRAME/CLOSE/PING/PONG, READY with the current user, SET_ACTIVITY with asset-name and external-URL resolution, cleared on disconnect. It publishes below the settings-pane custom activity and above the detected game, beside Spotify. Settings → Activity has "Allow apps to show activity (Rich Presence)", on by default per account. [Rich Presence IPC](rich-presence-ipc.md).
+- **Reporting:** "Report…" in the member menu, the profile card and the message menu opens the node-based questionnaire (`GET/POST /reporting/{type}`) in a native sheet, with the documented V1 reasons API (`GET/POST /report`) as the fallback when no menu loads. [Reporting](reporting.md).
+- **Stage channels:** speakers, pending invitations, raised hands and audience are shown separately; hands raise and lower, moderators invite (unsuppress alone — the member accepts by clearing their timestamp), dismiss requests and move speakers to the audience, and invited members accept or decline. Topic and privacy editing is moderator-gated; everyone reads the topic.
+- **Adding connections:** "Add Connection" in My Account opens the provider's browser authorization (`GET /connections/{type}/authorize`) in the default browser and refreshes the list on return; the flow finishes on a `discord.com` browser callback this client cannot capture, documented in [Account connections](account-connections.md).
+- **Second main window:** File → New Window (⌘N) opens another window for the same account (native `WindowGroup`, per-window model and selection, shared voice). A different account per window needs per-window sessions and is documented as not implemented. [Windows](windows.md).
+
 ## Current integration batch
 
 - **Navigation, forum and server administration:** permission and role-hierarchy gating, channel drag reorder, local channel browsing and favourites, forum post moderation and forum settings, thread participants, search date filters, opening unlisted threads from links and the member-list return visit. Mock coverage only. [Details](navigation-admin.md).
