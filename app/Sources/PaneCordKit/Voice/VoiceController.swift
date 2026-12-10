@@ -3,7 +3,10 @@ import CoreMedia
 import CoreVideo
 import Foundation
 import Observation
+import OSLog
 import Synchronization
+
+private let voiceControllerLog = Logger(subsystem: "app.panecord", category: "voice")
 
 @MainActor protocol VoiceAudioDevice: AnyObject {
     func start() throws
@@ -578,6 +581,7 @@ extension VideoDecoder: VideoFrameDecoding {}
                     try await Task.sleep(for: .milliseconds(200))
                 }
             } catch is CancellationError { } catch {
+                voiceControllerLog.error("voice join/audio error: \(String(describing: error), privacy: .public)")
                 guard ticket == id else { return }
                 fail("Voice connection failed. Disconnect and try again.")
             }
