@@ -23,7 +23,7 @@ lipo -verify_arch arm64 "$binary"
 if [[ "$(read_key PaneCordBuildConfiguration)" == release ]]; then
   signature="$(codesign -dv --verbose=4 "$app" 2>&1)"
   [[ "$signature" == *"runtime)"* ]]
-  codesign -d --entitlements - "$app" 2>/dev/null | python3 -c '
+  codesign -d --entitlements - --xml "$app" 2>/dev/null | python3 -c '
 import plistlib, sys
 with open(sys.argv[1], "rb") as f:
     if plistlib.load(f) != plistlib.loads(sys.stdin.buffer.read()):

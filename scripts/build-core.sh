@@ -23,7 +23,13 @@ core_build_target="${CARGO_TARGET_DIR:-target}"
     CARGO_ENCODED_RUSTFLAGS="$(IFS=$'\x1f'; echo "${flags[*]}")"
   fi
   cargo_home="${CARGO_HOME:-$HOME/.cargo}"
-  export CARGO_ENCODED_RUSTFLAGS="${CARGO_ENCODED_RUSTFLAGS:+$CARGO_ENCODED_RUSTFLAGS$'\x1f'}--remap-path-prefix=$cargo_home=/cargo"
+  mkdir -p "$core_build_target"
+  target_path="$(cd "$core_build_target" && pwd -P)"
+  # Vendored C++ sources are compiled inside Cargo's output tree. Clang
+  # expands __FILE__ independently of Rust's source-path remapping.
+  export CXXFLAGS="${CXXFLAGS:+$CXXFLAGS }-ffile-prefix-map=$target_path=/cargo-target"
+  flags=("--remap-path-prefix=$cargo_home=/cargo" "--remap-path-prefix=$target_path=/cargo-target")
+  export CARGO_ENCODED_RUSTFLAGS="${CARGO_ENCODED_RUSTFLAGS:+$CARGO_ENCODED_RUSTFLAGS$'\x1f'}$(IFS=$'\x1f'; echo "${flags[*]}")"
   cargo rustc --locked -p pc-ffi --release --lib --crate-type=staticlib
 )
 cargo run --locked -p uniffi-bindgen -- "$core_build_target/release/libpc_ffi.a" "$tmp" --swift-sources --headers --modulemap --module-name PaneCordFFI --modulemap-filename module.modulemap
