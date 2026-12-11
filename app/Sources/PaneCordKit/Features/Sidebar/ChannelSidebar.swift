@@ -21,6 +21,11 @@ struct SidebarView: View {
                 VoiceConnectionPanel()
                 UserPanel().padding(8)
             }
+            // The split view sizes this column's minimum height from a zero-width proposal.
+            // Measured that narrow, the call panel's wrapping text stacks one glyph per line
+            // and the column grows far past the window. Never measure narrower than the
+            // column can actually be, so the list above gives up its height instead.
+            .frame(minWidth: LayoutMetrics.sidebarMinWidth - LayoutMetrics.railWidth - 1)
         }
         .coordinateSpace(.named(RailTooltipModel.coordinateSpace))
         .overlay { RailTooltipOverlay(tooltip: tooltip) }

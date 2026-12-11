@@ -140,6 +140,31 @@ impl VideoTransport {
 #[derive(Default)]
 pub(crate) struct VoiceCoordinator {
     state: Mutex<State>,
+    /// Handshake milestones for the app log, drained by `take_voice_diagnostics`. They
+    /// name which step happened, never a token, session id or endpoint.
+    diagnostics: Mutex<std::collections::VecDeque<String>>,
+}
+/// How many unread diagnostic lines are kept; older ones are dropped.
+const DIAGNOSTIC_LIMIT: usize = 64;
+/// Whether a payload carries a non-empty string under `key`, without exposing it.
+fn present(v: &serde_json::Value, key: &str) -> &'static str {
+    if v.get(key)
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|value| !value.is_empty())
+    {
+        "present"
+    } else {
+        "missing"
+    }
+}
+/// The reason a join gave up: which half of the handshake never arrived.
+fn timeout_message(s: &State) -> &'static str {
+    match (s.session.is_some(), s.server.is_some()) {
+        (false, false) => "Voice connection timed out (no voice session or server from Discord)",
+        (false, true) => "Voice connection timed out (no voice session from Discord)",
+        (true, false) => "Voice connection timed out (no voice server from Discord)",
+        (true, true) => "Voice connection timed out",
+    }
 }
 fn id(v: &serde_json::Value, key: &str) -> Option<u64> {
     v.get(key)?.as_str()?.parse().ok()
@@ -207,6 +232,16 @@ fn video_state(video: Option<pc_voice::VideoState>) -> VoiceVideoState {
     })
 }
 impl VoiceCoordinator {
+    fn note(&self, line: String) {
+        let mut lines = self.diagnostics.lock_recover();
+        if lines.len() == DIAGNOSTIC_LIMIT {
+            lines.pop_front();
+        }
+        lines.push_back(line);
+    }
+    fn take_diagnostics(&self) -> Vec<String> {
+        self.diagnostics.lock_recover().drain(..).collect()
+    }
     fn clear(s: &mut State) {
         pc_identity::set_rtc_connected(false);
         if let Some(task) = s.task.take() {
@@ -258,10 +293,13 @@ impl VoiceCoordinator {
             if let Some(owner) = owner.upgrade() {
                 let mut s = owner.state.lock_recover();
                 if s.generation == generation && s.runtime.is_none() {
+                    let message = timeout_message(&s);
                     s.connecting = false;
                     s.session = None;
                     s.server = None;
-                    s.error = Some("Voice connection timed out".into());
+                    // Noted under the state lock, so a reader that sees the error also sees why.
+                    owner.note(format!("join timed out: {message}"));
+                    s.error = Some(message.into());
                 }
             }
         }));
@@ -274,6 +312,54 @@ impl VoiceCoordinator {
         let Some((guild, channel, user)) = s.target else {
             return;
         };
+        match kind {
+            "VOICE_STATE_UPDATE" if id(d, "user_id") == Some(user) => self.note(format!(
+                "own VOICE_STATE_UPDATE: guild {}, channel {}, session {}",
+                if id(d, "guild_id") == guild {
+                    "matches"
+                } else {
+                    "differs"
+                },
+                if id(d, "channel_id") == Some(channel) {
+                    "matches"
+                } else {
+                    "differs"
+                },
+                present(d, "session_id"),
+            )),
+            "VOICE_SERVER_UPDATE" => self.note(format!(
+                "VOICE_SERVER_UPDATE: guild {}, channel {}, endpoint {}, token {}",
+                if id(d, "guild_id") == guild {
+                    "matches"
+                } else {
+                    "differs"
+                },
+                match d.get("channel_id") {
+                    None | Some(serde_json::Value::Null) => "absent",
+                    _ if id(d, "channel_id") == Some(channel) => "matches",
+                    _ => "differs",
+                },
+                present(d, "endpoint"),
+                present(d, "token"),
+            )),
+            "CALL_CREATE" | "CALL_UPDATE" | "CALL_DELETE"
+                if id(d, "channel_id") == Some(channel) =>
+            {
+                // Field names and booleans only; ids, regions and tokens stay out of the log.
+                let fields = d.as_object().map_or_else(String::new, |fields| {
+                    fields
+                        .iter()
+                        .map(|(key, value)| match value {
+                            serde_json::Value::Bool(flag) => format!("{key}={flag}"),
+                            _ => key.clone(),
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                });
+                self.note(format!("{kind} for the call channel: {fields}"));
+            }
+            _ => {}
+        }
         if matches!(
             kind,
             "STREAM_CREATE" | "STREAM_SERVER_UPDATE" | "STREAM_DELETE"
@@ -282,12 +368,19 @@ impl VoiceCoordinator {
             return;
         }
         let has_session = s.session.is_some() || s.connecting || s.runtime.is_some();
-        if kind == "CALL_DELETE"
-            && guild.is_none()
-            && id(d, "channel_id") == Some(channel)
-            && has_session
-        {
-            Self::clear(&mut s);
+        if kind == "CALL_DELETE" && guild.is_none() && id(d, "channel_id") == Some(channel) {
+            if has_session {
+                Self::clear(&mut s);
+            } else if s.error.is_none() {
+                if let Some(task) = s.task.take() {
+                    task.abort();
+                }
+                s.session = None;
+                s.server = None;
+                let message = "Call could not be started";
+                self.note(format!("join failed: {message}"));
+                s.error = Some(message.into());
+            }
             return;
         }
         if kind == "VOICE_STATE_UPDATE"
@@ -365,6 +458,7 @@ impl VoiceCoordinator {
         if let Some(task) = s.task.take() {
             task.abort();
         }
+        self.note("voice connect started".into());
         let generation = s.generation;
         let hevc_receive = s.hevc_receive;
         let coordinator = Arc::downgrade(self);
@@ -392,13 +486,21 @@ impl VoiceCoordinator {
                     return;
                 }
                 s.connecting = false;
-                let Ok(Ok(mut runtime)) = result else {
-                    s.error = Some("Voice connection failed".into());
-                    return;
+                let mut runtime = match result {
+                    Ok(Ok(runtime)) => runtime,
+                    failed => {
+                        s.error = Some("Voice connection failed".into());
+                        owner.note(match failed {
+                            Ok(Err(error)) => format!("voice connect failed: {error:?}"),
+                            _ => "voice connect failed: timed out after 20 s".into(),
+                        });
+                        return;
+                    }
                 };
                 runtime.mute(s.muted || s.deafened);
                 let status = runtime.subscribe_status();
                 s.runtime = Some(runtime);
+                owner.note("voice connect succeeded".into());
                 status
             };
             while !matches!(
@@ -572,15 +674,23 @@ impl PaneClient {
             batch.push(command(old_guild, None, state.muted, state.deafened, false));
         }
         // A call starts with no screen share, whatever the previous one was doing.
-        batch.push(command(
-            guild,
-            Some(channel),
-            state.muted,
-            state.deafened,
-            false,
-        ));
+        // Direct-message joins also request Call Connect (op 13) right before op 4.
+        batch.push(pc_gateway::VoiceCommand {
+            self_video: Some(false),
+            call_connect: guild.is_none(),
+            ..command(guild, Some(channel), state.muted, state.deafened, false)
+        });
         self.voice.join_locked(&mut state, guild, channel, user);
         permit.send(batch);
+        drop(state);
+        self.voice.note(format!(
+            "join: voice state update queued for a {} call",
+            if guild.is_some() {
+                "guild"
+            } else {
+                "direct-message"
+            }
+        ));
         Ok(())
     }
     pub async fn leave_voice(&self) -> Result<(), CoreError> {
@@ -881,6 +991,11 @@ impl PaneClient {
 
     pub fn voice_snapshot(&self) -> VoiceSnapshot {
         self.voice.snapshot()
+    }
+    /// Handshake milestones since the last call, oldest first, for the app log. They hold
+    /// no token, session id or endpoint.
+    pub fn take_voice_diagnostics(&self) -> Vec<String> {
+        self.voice.take_diagnostics()
     }
     pub fn submit_voice_pcm(&self, generation: u64, samples: Vec<i16>) -> Result<(), CoreError> {
         if samples.len() != 1920 {
@@ -1826,6 +1941,95 @@ mod tests {
                     .receive_voice_video_frames(generation.wrapping_add(1))
                     .is_empty()
             );
+            client.voice.reset();
+        });
+    }
+    #[test]
+    fn direct_message_join_requests_call_connect_and_fails_fast_on_call_delete() {
+        rt().block_on(async {
+            let (client, mut commands) = client_with_session();
+            // Guild join sets self_video: Some(false) without op 13 call_connect.
+            client.join_voice(1, 2).unwrap();
+            let guild_batch = commands.try_recv().unwrap();
+            assert_eq!(guild_batch.len(), 1);
+            assert_eq!(guild_batch[0].self_video, Some(false));
+            assert!(!guild_batch[0].call_connect);
+            client.voice.reset();
+
+            // Direct-message join requests op 13 call_connect + self_video: Some(false).
+            client.join_voice(0, 7).unwrap();
+            let dm_batch = commands.try_recv().unwrap();
+            let join = dm_batch.last().unwrap();
+            assert_eq!(join.guild_id, None);
+            assert_eq!(join.channel_id, NonZeroU64::new(7));
+            assert_eq!(join.self_video, Some(false));
+            assert!(join.call_connect);
+
+            // CALL_DELETE before any voice session fails immediately instead of waiting 20 s.
+            client.voice.dispatch_inner(
+                "CALL_DELETE",
+                &serde_json::json!({"channel_id":"7"}),
+                false,
+            );
+            let snapshot = client.voice_snapshot();
+            assert_eq!(snapshot.phase, "failed");
+            assert_eq!(snapshot.error.as_deref(), Some("Call could not be started"));
+
+            // Diagnostics report the milestones without exposing secrets.
+            let lines = client.take_voice_diagnostics();
+            assert!(lines.iter().any(|l| l.contains("direct-message call")));
+            assert!(lines.iter().any(|l| l.contains("CALL_DELETE")));
+            assert!(
+                lines
+                    .iter()
+                    .any(|l| l.contains("Call could not be started"))
+            );
+            assert!(client.take_voice_diagnostics().is_empty());
+            client.voice.reset();
+        });
+    }
+    #[test]
+    fn voice_diagnostics_omit_secrets_and_name_missing_handshake_half() {
+        let mut s = State::default();
+        assert_eq!(
+            timeout_message(&s),
+            "Voice connection timed out (no voice session or server from Discord)"
+        );
+        s.session = Some(pc_voice::Secret::new("secret-session-token"));
+        assert_eq!(
+            timeout_message(&s),
+            "Voice connection timed out (no voice server from Discord)"
+        );
+        s.session = None;
+        s.server = Some((
+            "rotterdam123.discord.media:443".into(),
+            pc_voice::Secret::new("secret-voice-token"),
+        ));
+        assert_eq!(
+            timeout_message(&s),
+            "Voice connection timed out (no voice session from Discord)"
+        );
+
+        rt().block_on(async {
+            let (client, mut commands) = client_with_session();
+            client.join_voice(1, 2).unwrap();
+            commands.try_recv().unwrap();
+            client.voice.dispatch_inner(
+                "VOICE_STATE_UPDATE",
+                &serde_json::json!({"guild_id":"1","channel_id":"2","user_id":"3","session_id":"super-secret-sess"}),
+                false,
+            );
+            client.voice.dispatch_inner(
+                "VOICE_SERVER_UPDATE",
+                &serde_json::json!({"guild_id":"1","endpoint":"secret-host.discord.media:443","token":"super-secret-tok"}),
+                false,
+            );
+            let joined = client.take_voice_diagnostics().join("\n");
+            assert!(joined.contains("own VOICE_STATE_UPDATE"));
+            assert!(joined.contains("VOICE_SERVER_UPDATE"));
+            assert!(!joined.contains("super-secret-sess"));
+            assert!(!joined.contains("super-secret-tok"));
+            assert!(!joined.contains("secret-host.discord.media"));
             client.voice.reset();
         });
     }

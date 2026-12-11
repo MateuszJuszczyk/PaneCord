@@ -216,12 +216,116 @@ struct VideoEncoderStateMachine: Equatable, Sendable {
     }
 }
 
-/// One encoded frame. The data is the codec's own bitstream for that frame, length-prefixed the
-/// way VideoToolbox emits it. The caller hands it to the core, which packetizes and encrypts it.
+/// One encoded frame. The data is an H.264 Annex-B access unit (`00 00 00 01` start codes), with
+/// SPS and PPS prepended on keyframes so the core's SPS normalizer, DAVE encryptor and packetizer
+/// receive a self-contained stream.
 public struct VideoEncodedFrame: Equatable, Sendable {
     public let data: Data
     public let presentationTime: CMTime
     public let isKeyframe: Bool
+}
+
+/// Converts VideoToolbox's length-prefixed H.264 output (AVCC) into an Annex-B access unit with
+/// four-byte start codes (`00 00 00 01`). Keyframes prepend the SPS and PPS parameter sets from
+/// the sample buffer's format description ahead of the picture NAL units.
+enum VideoAnnexB {
+    static let startCode: [UInt8] = [0x00, 0x00, 0x00, 0x01]
+
+    static func encode(sampleBuffer: CMSampleBuffer, isKeyframe: Bool) -> Data? {
+        guard let format = CMSampleBufferGetFormatDescription(sampleBuffer),
+              let block = CMSampleBufferGetDataBuffer(sampleBuffer) else { return nil }
+        var parameterSetCount = 0
+        var nalUnitHeaderLength: Int32 = 0
+        guard CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
+            format,
+            parameterSetIndex: 0,
+            parameterSetPointerOut: nil,
+            parameterSetSizeOut: nil,
+            parameterSetCountOut: &parameterSetCount,
+            nalUnitHeaderLengthOut: &nalUnitHeaderLength
+        ) == noErr else { return nil }
+
+        var parameterSets: [Data] = []
+        if isKeyframe && parameterSetCount > 0 {
+            parameterSets.reserveCapacity(parameterSetCount)
+            for index in 0..<parameterSetCount {
+                var pointer: UnsafePointer<UInt8>?
+                var size = 0
+                let status = CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
+                    format,
+                    parameterSetIndex: index,
+                    parameterSetPointerOut: &pointer,
+                    parameterSetSizeOut: &size,
+                    parameterSetCountOut: nil,
+                    nalUnitHeaderLengthOut: nil
+                )
+                guard status == noErr, let pointer, size > 0 else { return nil }
+                parameterSets.append(Data(bytes: pointer, count: size))
+            }
+        }
+
+        let totalLength = CMBlockBufferGetDataLength(block)
+        guard totalLength > 0 else { return nil }
+        var avcc = Data(count: totalLength)
+        let copied = avcc.withUnsafeMutableBytes { raw -> OSStatus in
+            guard let base = raw.baseAddress else { return kCMBlockBufferBadPointerParameterErr }
+            return CMBlockBufferCopyDataBytes(block,
+                                              atOffset: 0,
+                                              dataLength: totalLength,
+                                              destination: base)
+        }
+        guard copied == kCMBlockBufferNoErr else { return nil }
+        return convert(avcc: avcc,
+                       nalUnitHeaderLength: Int(nalUnitHeaderLength),
+                       parameterSets: parameterSets)
+    }
+
+    static func convert(avcc: Data,
+                        nalUnitHeaderLength: Int,
+                        parameterSets: [Data]) -> Data? {
+        guard nalUnitHeaderLength == 1 || nalUnitHeaderLength == 2 || nalUnitHeaderLength == 4,
+              !avcc.isEmpty else { return nil }
+        let bytes = [UInt8](avcc)
+        var nals: [Range<Int>] = []
+        var hasInlineSps = false
+        var hasInlinePps = false
+        var offset = 0
+        while offset + nalUnitHeaderLength <= bytes.count {
+            var length = 0
+            for index in 0..<nalUnitHeaderLength {
+                length = (length << 8) | Int(bytes[offset + index])
+            }
+            offset += nalUnitHeaderLength
+            guard length > 0, offset + length <= bytes.count else { return nil }
+            let nalType = bytes[offset] & 0x1F
+            if nalType == 7 { hasInlineSps = true }
+            if nalType == 8 { hasInlinePps = true }
+            nals.append(offset..<(offset + length))
+            offset += length
+        }
+        guard offset == bytes.count, !nals.isEmpty else { return nil }
+
+        let extraSets = parameterSets.filter { set in
+            guard let first = set.first else { return false }
+            let nalType = first & 0x1F
+            if nalType == 7 && hasInlineSps { return false }
+            if nalType == 8 && hasInlinePps { return false }
+            return true
+        }
+        let capacity = extraSets.reduce(0) { $0 + startCode.count + $1.count }
+            + nals.reduce(0) { $0 + startCode.count + $1.count }
+        var output = Data()
+        output.reserveCapacity(capacity)
+        for set in extraSets {
+            output.append(contentsOf: startCode)
+            output.append(set)
+        }
+        for range in nals {
+            output.append(contentsOf: startCode)
+            output.append(contentsOf: bytes[range])
+        }
+        return output
+    }
 }
 
 /// A pixel buffer crossing onto the encode queue. CoreVideo buffers are not marked Sendable.
@@ -241,27 +345,14 @@ private final class VideoEncoderOutput: @unchecked Sendable {
 
     func receive(status: OSStatus, flags: VTEncodeInfoFlags, sampleBuffer: CMSampleBuffer?) {
         guard status == noErr, !flags.contains(.frameDropped), let sampleBuffer else { return }
-        guard let data = Self.data(from: sampleBuffer) else { return }
         let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer,
                                                                   createIfNecessary: false) as? [[String: Any]]
         let notSync = attachments?.first?[kCMSampleAttachmentKey_NotSync as String] as? Bool ?? false
+        let isKeyframe = !notSync
+        guard let data = VideoAnnexB.encode(sampleBuffer: sampleBuffer, isKeyframe: isKeyframe) else { return }
         onFrame(VideoEncodedFrame(data: data,
                                   presentationTime: CMSampleBufferGetPresentationTimeStamp(sampleBuffer),
-                                  isKeyframe: !notSync))
-    }
-
-    /// The frame's bytes, copied out of the block buffer the session owns.
-    private static func data(from sampleBuffer: CMSampleBuffer) -> Data? {
-        guard let block = CMSampleBufferGetDataBuffer(sampleBuffer) else { return nil }
-        var length = 0
-        var pointer: UnsafeMutablePointer<Int8>?
-        guard CMBlockBufferGetDataPointer(block,
-                                          atOffset: 0,
-                                          lengthAtOffsetOut: nil,
-                                          totalLengthOut: &length,
-                                          dataPointerOut: &pointer) == noErr,
-              let pointer, length > 0 else { return nil }
-        return Data(bytes: pointer, count: length)
+                                  isKeyframe: isKeyframe))
     }
 }
 
@@ -287,6 +378,7 @@ public final class VideoEncoder: @unchecked Sendable {
     private var session: VTCompressionSession?
     private var output: VideoEncoderOutput?
     private var pacing: VideoFramePacing?
+    private var forceNextKeyframe = false
 
     public init(onFrame: @escaping @Sendable (VideoEncodedFrame) -> Void) {
         self.onFrame = onFrame
@@ -333,6 +425,7 @@ public final class VideoEncoder: @unchecked Sendable {
         self.session = session
         self.output = output
         self.pacing = VideoFramePacing(frameRate: configuration.frameRate)
+        self.forceNextKeyframe = false
         _ = machine.finishConfiguration()
         lock.unlock()
         return nil
@@ -349,12 +442,24 @@ public final class VideoEncoder: @unchecked Sendable {
         self.session = nil
         self.output = nil
         self.pacing = nil
+        self.forceNextKeyframe = false
         _ = machine.stop()
         lock.unlock()
         withExtendedLifetime(output) {
             guard let session else { return }
             VTCompressionSessionCompleteFrames(session, untilPresentationTimeStamp: .invalid)
             VTCompressionSessionInvalidate(session)
+        }
+    }
+
+    /// Forces the next encoded frame to be an IDR keyframe with inline SPS/PPS.
+    public func requestKeyframe() {
+        queue.async {
+            self.lock.lock()
+            if self.machine.state == .running {
+                self.forceNextKeyframe = true
+            }
+            self.lock.unlock()
         }
     }
 
@@ -372,12 +477,17 @@ public final class VideoEncoder: @unchecked Sendable {
         guard machine.state == .running, let session, var pacing else { lock.unlock(); return }
         guard pacing.shouldEncode(at: timestamp) else { lock.unlock(); return }
         self.pacing = pacing
+        let forceKeyframe = forceNextKeyframe
+        forceNextKeyframe = false
         lock.unlock()
+        let frameProperties: CFDictionary? = forceKeyframe
+            ? ([kVTEncodeFrameOptionKey_ForceKeyFrame: kCFBooleanTrue as Any] as CFDictionary)
+            : nil
         let status = VTCompressionSessionEncodeFrame(session,
                                                      imageBuffer: buffer,
                                                      presentationTimeStamp: timestamp,
                                                      duration: .invalid,
-                                                     frameProperties: nil,
+                                                     frameProperties: frameProperties,
                                                      sourceFrameRefcon: nil,
                                                      infoFlagsOut: nil)
         guard status != noErr else { return }
@@ -423,6 +533,7 @@ public final class VideoEncoder: @unchecked Sendable {
                                                 compressionSessionOut: &created)
         }
         guard status == noErr, let session = created else { return (nil, status) }
+        let maxKeyframeDuration = Double(configuration.keyframeInterval) / Double(configuration.frameRate)
         let properties: [CFString: Any] = [
             kVTCompressionPropertyKey_RealTime: NSNumber(value: true),
             kVTCompressionPropertyKey_ProfileLevel: kVTProfileLevel_H264_Main_AutoLevel,
@@ -430,12 +541,19 @@ public final class VideoEncoder: @unchecked Sendable {
             kVTCompressionPropertyKey_AverageBitRate: NSNumber(value: configuration.bitrate),
             kVTCompressionPropertyKey_ExpectedFrameRate: NSNumber(value: configuration.frameRate),
             kVTCompressionPropertyKey_MaxKeyFrameInterval: NSNumber(value: configuration.keyframeInterval),
+            kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration: NSNumber(value: maxKeyframeDuration),
         ]
         let applied = VTSessionSetProperties(session, propertyDictionary: properties as CFDictionary)
         guard applied == noErr else {
             VTCompressionSessionInvalidate(session)
             return (nil, applied)
         }
+        // Best-effort peak-rate cap so detailed 1080p keyframes stay bounded for RTP packetization.
+        let bytesPerSecond = max(configuration.bitrate / 8, 64_000)
+        let dataRateLimits: [NSNumber] = [NSNumber(value: bytesPerSecond), NSNumber(value: 1.0)]
+        _ = VTSessionSetProperty(session,
+                                 key: kVTCompressionPropertyKey_DataRateLimits,
+                                 value: dataRateLimits as CFArray)
         return (session, noErr)
     }
 }

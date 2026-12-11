@@ -31,22 +31,31 @@ private struct UpdatesSection: View {
 
     var body: some View {
         Section(LocalizedString.string("updates.title")) {
-            Toggle(LocalizedString.string("updates.automatic"), isOn: $automatic)
-            LabeledContent {
-                if case .available(let release) = checker.state {
-                    Button(LocalizedString.string("updates.download")) {
-                        NSWorkspace.shared.open(release.download ?? release.page)
-                    }
-                }
-                Button(LocalizedString.string("updates.checkNow")) { Task { await checker.check() } }
-                    .disabled(checker.state == .checking)
-            } label: {
-                Text(status).contentTransition(.opacity)
+            if checker.updatesEnabled {
+                checks
+            } else {
+                // A build packaged without update checks never contacts GitHub.
+                Text(LocalizedString.string("updates.unavailable")).foregroundStyle(.secondary)
             }
-            .animation(reduceMotion ? nil : .paneStandard, value: checker.state)
-            Text(LocalizedString.string("updates.privacy"))
-                .font(.caption).foregroundStyle(.secondary)
         }
+    }
+
+    @ViewBuilder private var checks: some View {
+        Toggle(LocalizedString.string("updates.automatic"), isOn: $automatic)
+        LabeledContent {
+            if case .available(let release) = checker.state {
+                Button(LocalizedString.string("updates.download")) {
+                    NSWorkspace.shared.open(release.download ?? release.page)
+                }
+            }
+            Button(LocalizedString.string("updates.checkNow")) { Task { await checker.check() } }
+                .disabled(checker.state == .checking)
+        } label: {
+            Text(status).contentTransition(.opacity)
+        }
+        .animation(reduceMotion ? nil : .paneStandard, value: checker.state)
+        Text(LocalizedString.string("updates.privacy"))
+            .font(.caption).foregroundStyle(.secondary)
     }
 
     private var status: String {
@@ -56,6 +65,7 @@ private struct UpdatesSection: View {
         case .checking: LocalizedString.string("updates.checking")
         case .upToDate: LocalizedString.string("updates.upToDate", version)
         case .noReleases: LocalizedString.string("updates.noReleases")
+        case .unavailable: LocalizedString.string("updates.unavailable")
         case .failed: LocalizedString.string("updates.failed")
         case .available(let release): LocalizedString.string("updates.banner", release.version)
         }

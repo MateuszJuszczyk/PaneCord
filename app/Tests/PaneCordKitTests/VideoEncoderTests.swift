@@ -1,4 +1,5 @@
 import CoreMedia
+import CoreVideo
 import Foundation
 import Testing
 @testable import PaneCordKit
@@ -274,5 +275,114 @@ import Testing
         #expect(rejection == .dimensionOutOfRange(width: 0, height: 0))
         #expect(encoder.state == .idle)
         #expect(!encoder.isRunning)
+    }
+
+    @Test func annexBConversionPrependsParameterSetsAndReplacesLengthPrefixes() throws {
+        let sps = Data([0x67, 0x4D, 0x00, 0x1F])
+        let pps = Data([0x68, 0xEE, 0x3C, 0x80])
+        let sei = Data([0x06, 0x05, 0x01])
+        let idr = Data([0x65, 0x88, 0x84, 0x21])
+        var avcc = Data()
+        for nal in [sei, idr] {
+            var length = UInt32(nal.count).bigEndian
+            avcc.append(Data(bytes: &length, count: 4))
+            avcc.append(nal)
+        }
+
+        let keyframe = try #require(VideoAnnexB.convert(avcc: avcc,
+                                                        nalUnitHeaderLength: 4,
+                                                        parameterSets: [sps, pps]))
+        #expect(keyframe.starts(with: Data([0x00, 0x00, 0x00, 0x01])))
+        let units = VideoNALUnits.parse(keyframe)
+        #expect(units == [sps, pps, sei, idr])
+
+        // If SPS and PPS are already inline, they are not duplicated.
+        var inlineAvcc = Data()
+        for nal in [sps, pps, idr] {
+            var length = UInt16(nal.count).bigEndian
+            inlineAvcc.append(Data(bytes: &length, count: 2))
+            inlineAvcc.append(nal)
+        }
+        let deduped = try #require(VideoAnnexB.convert(avcc: inlineAvcc,
+                                                       nalUnitHeaderLength: 2,
+                                                       parameterSets: [sps, pps]))
+        #expect(VideoNALUnits.parse(deduped) == [sps, pps, idr])
+
+        // Delta frames carry no parameter sets and still get start codes.
+        var deltaAvcc = Data([UInt8(idr.count)])
+        deltaAvcc.append(Data([0x41, 0x9A, 0x01, 0x02]))
+        let delta = try #require(VideoAnnexB.convert(avcc: deltaAvcc,
+                                                     nalUnitHeaderLength: 1,
+                                                     parameterSets: []))
+        #expect(delta == Data([0x00, 0x00, 0x00, 0x01, 0x41, 0x9A, 0x01, 0x02]))
+
+        // Corrupt or truncated length prefixes are rejected.
+        #expect(VideoAnnexB.convert(avcc: Data(), nalUnitHeaderLength: 4, parameterSets: []) == nil)
+        #expect(VideoAnnexB.convert(avcc: Data([0, 0, 0, 5, 0x65]), nalUnitHeaderLength: 4, parameterSets: []) == nil)
+        #expect(VideoAnnexB.convert(avcc: Data([0, 0, 0, 0]), nalUnitHeaderLength: 4, parameterSets: []) == nil)
+        #expect(VideoAnnexB.convert(avcc: avcc, nalUnitHeaderLength: 3, parameterSets: []) == nil)
+    }
+
+    @Test func encoderEmitsAnnexBWithInlineParameterSetsAndDecodesBack() throws {
+        final class FrameBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var storage: [VideoEncodedFrame] = []
+            func append(_ frame: VideoEncodedFrame) {
+                lock.lock(); storage.append(frame); lock.unlock()
+            }
+            var frames: [VideoEncodedFrame] {
+                lock.lock(); defer { lock.unlock() }; return storage
+            }
+        }
+        let collected = FrameBox()
+        let encoder = VideoEncoder { collected.append($0) }
+        let config = configuration(width: 640, height: 360, frameRate: 30, bitrate: 1_000_000, keyframeInterval: 60)
+        #expect(encoder.start(config) == nil)
+        #expect(encoder.isRunning)
+
+        var buffer: CVPixelBuffer?
+        #expect(CVPixelBufferCreate(kCFAllocatorDefault, 640, 360, kCVPixelFormatType_32BGRA, nil, &buffer) == kCVReturnSuccess)
+        let pixelBuffer = try #require(buffer)
+
+        encoder.encode(pixelBuffer, at: CMTime(value: 0, timescale: 90_000))
+        encoder.encode(pixelBuffer, at: CMTime(value: 3_000, timescale: 90_000))
+        // Wait for the first two frames to drain through the encode queue before requesting a keyframe.
+        encoder.requestKeyframe()
+        encoder.encode(pixelBuffer, at: CMTime(value: 6_000, timescale: 90_000))
+        encoder.stop()
+
+        let frames = collected.frames
+        #expect(frames.count == 3)
+
+        let first = try #require(frames.first)
+        #expect(first.isKeyframe)
+        #expect(first.data.starts(with: Data([0x00, 0x00, 0x00, 0x01])))
+        let firstTypes = VideoNALUnits.parse(first.data).compactMap(VideoNALUnits.type)
+        #expect(firstTypes.contains(7))
+        #expect(firstTypes.contains(8))
+        #expect(firstTypes.contains(5))
+
+        let second = frames[1]
+        #expect(!second.isKeyframe)
+        #expect(second.data.starts(with: Data([0x00, 0x00, 0x00, 0x01])))
+        let secondTypes = VideoNALUnits.parse(second.data).compactMap(VideoNALUnits.type)
+        #expect(!secondTypes.contains(7))
+        #expect(!secondTypes.contains(8))
+        #expect(secondTypes.contains(1))
+
+        let third = frames[2]
+        #expect(third.isKeyframe)
+        let thirdTypes = VideoNALUnits.parse(third.data).compactMap(VideoNALUnits.type)
+        #expect(thirdTypes.contains(7))
+        #expect(thirdTypes.contains(8))
+        #expect(thirdTypes.contains(5))
+
+        let decoder = VideoDecoder()
+        defer { decoder.stop() }
+        for frame in frames {
+            let decoded = try #require(decoder.decode(frame.data, at: frame.presentationTime))
+            #expect(CVPixelBufferGetWidth(decoded) == 640)
+            #expect(CVPixelBufferGetHeight(decoded) == 360)
+        }
     }
 }

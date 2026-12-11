@@ -461,10 +461,10 @@ returns.
 
 Saving posts `.voiceDeviceSettingsChanged`. `VoiceController` observes it and re-applies the
 selection to the running engine, and `VoiceAudioEngine.start()` applies the saved settings
-before starting. `VoiceAudioEngine.apply` sets `kAudioOutputUnitProperty_CurrentDevice` on the
-input and output audio units, sets `inputNode.volume` and `mainMixerNode.outputVolume`, and
-returns a message on failure while keeping the previous device; that message reaches the
-existing voice error path. Push-to-talk is enforced; see
+before starting. `VoiceAudioEngine.apply` applies the volumes in software and restarts the audio
+engines only when the resolved devices or the Voice Processing request changed; it returns a
+message when a device is missing or fails, and that message reaches the existing voice error
+path. Push-to-talk is enforced; see
 [push-to-talk and device recovery](#push-to-talk-and-device-recovery-2026-11-18).
 
 ### Push-to-talk and device recovery (2026-11-18)
@@ -487,8 +487,8 @@ the monitors for the configured key. A level change alone leaves the monitors in
 `stop()` closes the gate and stops the monitors.
 
 A device that disappears falls back to the system default through `VoiceAudioEngine.apply`,
-which keeps the previous device and returns a message on failure, and a hot-plug observer
-re-applies the saved selection mid-call. `PushToTalkTests` and `VoiceControllerTests` cover the
+which returns a message, and a hot-plug observer re-applies the saved selection mid-call, so a
+replugged device is picked up again. `PushToTalkTests` and `VoiceControllerTests` cover the
 gate, the key mapping and the controller transitions; the key, the accessibility prompt and
 real device removal were not exercised, and nothing here was verified against a live account.
 

@@ -34,6 +34,56 @@ import Testing
         #expect(frames.flatMap { $0 }.contains { $0 != 0 })
     }
 
+    @Test func stereoChannelMapCoversMonoStereoAndMultiChannel() {
+        #expect(CaptureProcessor.stereoChannelMap(forInputChannels: 1) == [0, 0])
+        #expect(CaptureProcessor.stereoChannelMap(forInputChannels: 2) == [0, 1])
+        #expect(CaptureProcessor.stereoChannelMap(forInputChannels: 3) == [0, 0])
+        #expect(CaptureProcessor.stereoChannelMap(forInputChannels: 9) == [0, 0])
+    }
+
+    @Test func converterMapsMultiChannelDiscreteVoiceProcessingInputToNonZeroStereo() throws {
+        // Apple Silicon MacBook Pro VPIO exposes a 7-9 channel discrete layout where
+        // AVAudioConverter's default channelMap is [-1, -1] (pure silence).
+        let layout = try #require(AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | 9))
+        let inputFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, interleaved: false, channelLayout: layout)
+        let outputFormat = try #require(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48_000, channels: 2, interleaved: true))
+        let received = CapturedVoiceFrames()
+        let processor = try #require(CaptureProcessor(inputFormat: inputFormat, outputFormat: outputFormat) { received.append($0) })
+        let input = try #require(AVAudioPCMBuffer(pcmFormat: inputFormat, frameCapacity: 960))
+        input.frameLength = 960
+        let ch0 = try #require(input.floatChannelData?[0])
+        for i in 0..<960 { ch0[i] = 0.5 }
+        processor.process(input)
+        let frames = received.snapshot()
+        #expect(frames.count == 1)
+        #expect(frames[0].count == 1_920)
+        #expect(frames[0].allSatisfy { $0 > 15_000 })
+    }
+
+    @Test func restartIsNeededOnlyWhenTheResolvedDevicesOrProcessingChange() {
+        var settings = VoiceDeviceSettings()
+        settings.inputUID = "headset"
+        var devices: [String: AudioDeviceID] = ["headset": 7]
+        func resolve() -> (config: VoiceEngineConfig, missing: String?) {
+            VoiceEngineConfig.resolve(settings, deviceID: { devices[$0] }, defaultInput: 1, defaultOutput: 2)
+        }
+
+        let plugged = resolve()
+        #expect(plugged.config.input == 7)
+        #expect(plugged.missing == nil)
+        settings.outputVolume = 0.5
+        #expect(resolve().config == plugged.config)
+
+        devices = [:]
+        let unplugged = resolve()
+        #expect(unplugged.config.input == 1)
+        #expect(unplugged.missing != nil)
+        #expect(unplugged.config != plugged.config)
+
+        devices = ["headset": 7]
+        #expect(resolve().config != unplugged.config)
+    }
+
     @Test func playbackDropsOldestFramesAndPadsSilence() {
         let queue = VoiceSampleQueue(capacity: 4)
         queue.append([1, 2, 3, 4])

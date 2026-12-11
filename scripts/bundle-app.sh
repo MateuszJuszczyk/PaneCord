@@ -1,6 +1,13 @@
 #!/bin/bash
 # Usage: scripts/bundle-app.sh [debug|release] [output-dir]
 # Writes <output-dir>/PaneCord.app (default: build/PaneCord.app).
+# Environment:
+#   PANECORD_VERSION          Bundle version, e.g. 0.2.0 or v0.2.0-beta.1. Default: the git tag
+#                             (scripts/resolve-version.sh).
+#   PANECORD_UPDATES_ENABLED  true|false: whether the app checks GitHub for newer releases.
+#                             Default: false while the repository is private (GitHub answers 404
+#                             to the unauthenticated check). Set true once releases are public.
+#   PANECORD_CODESIGN_IDENTITY  Signing identity (default: ad-hoc).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 configuration="${1:-release}"
@@ -10,6 +17,13 @@ case "$configuration" in
   *) echo "Usage: $0 [debug|release] [output-dir]" >&2; exit 2 ;;
 esac
 bundle_id="app.panecord.PaneCord"
+version="$(scripts/resolve-version.sh)"
+updates_enabled="${PANECORD_UPDATES_ENABLED:-false}"
+case "$(printf '%s' "$updates_enabled" | tr '[:upper:]' '[:lower:]')" in
+  true|1|yes) updates_enabled=true ;;
+  false|0|no) updates_enabled=false ;;
+  *) echo "PANECORD_UPDATES_ENABLED must be true or false, not '$updates_enabled'" >&2; exit 2 ;;
+esac
 # Capture both ends of the build. A concurrent commit must not relabel an older
 # executable as a clean build of the new HEAD.
 revision="$(git rev-parse --verify HEAD)"
@@ -45,7 +59,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>LSMinimumSystemVersion</key><string>26.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>LSApplicationCategoryType</key><string>public.app-category.social-networking</string>
-<key>CFBundleShortVersionString</key><string>0.0.1</string>
+<key>CFBundleShortVersionString</key><string>$version</string>
+<key>PaneCordUpdatesEnabled</key><$updates_enabled/>
 <key>PaneCordGitRevision</key><string>$revision</string>
 <key>PaneCordGitDirty</key><$dirty/>
 <key>PaneCordBuildConfiguration</key><string>$configuration</string>

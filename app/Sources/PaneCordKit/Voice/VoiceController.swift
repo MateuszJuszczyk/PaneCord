@@ -3,7 +3,10 @@ import CoreMedia
 import CoreVideo
 import Foundation
 import Observation
+import OSLog
 import Synchronization
+
+private let voiceControllerLog = Logger(subsystem: "app.panecord", category: "voice")
 
 @MainActor protocol VoiceAudioDevice: AnyObject {
     func start() throws
@@ -117,6 +120,10 @@ protocol VideoFrameEncoding: AnyObject, Sendable {
     func start(_ configuration: VideoEncoderConfiguration) -> VideoEncoderConfigurationRejection?
     func stop()
     func encode(_ buffer: CVPixelBuffer, at timestamp: CMTime)
+    func requestKeyframe()
+}
+extension VideoFrameEncoding {
+    func requestKeyframe() {}
 }
 extension VideoEncoder: VideoFrameEncoding {}
 
@@ -242,6 +249,7 @@ final class VideoSendPath {
             guard try await send(generation, frame.data) > 0 else { return }
         } catch {
             guard self.ticket == id else { return }
+            voiceControllerLog.error("video send failed: \(String(describing: error), privacy: .public)")
             stop()
             onFailure?(profile.sendFailure)
             return
@@ -257,9 +265,15 @@ final class VideoSendPath {
         flagChange = change
         do {
             try await change.value
-            if self.ticket == id { isAnnounced = true }
+            if self.ticket == id {
+                isAnnounced = true
+                // Discord drops packets sent before the video SSRC is announced via OP 12;
+                // force an immediate keyframe so remote decoders can start right away.
+                encoder?.requestKeyframe()
+            }
         } catch {
             guard self.ticket == id else { return }
+            voiceControllerLog.error("video flag failed: \(String(describing: error), privacy: .public)")
             stop(clearFlag: false)
             onFailure?(profile.flagFailure)
         }
@@ -578,6 +592,7 @@ extension VideoDecoder: VideoFrameDecoding {}
                     try await Task.sleep(for: .milliseconds(200))
                 }
             } catch is CancellationError { } catch {
+                voiceControllerLog.error("voice join/audio error: \(String(describing: error), privacy: .public)")
                 guard ticket == id else { return }
                 fail("Voice connection failed. Disconnect and try again.")
             }

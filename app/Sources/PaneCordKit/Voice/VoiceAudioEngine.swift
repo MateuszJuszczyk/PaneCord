@@ -119,10 +119,46 @@ final class VoiceCaptureGate: @unchecked Sendable {
     var isOpen: Bool { open.load(ordering: .relaxed) }
 }
 
+/// What a call was asked to run on: the devices the saved selection resolves to right now and
+/// whether Voice Processing is wanted. A restart is needed only when this changes, whatever
+/// the engine had to fall back to.
+struct VoiceEngineConfig: Equatable {
+    var input: AudioDeviceID?
+    var output: AudioDeviceID?
+    /// Both are the current system defaults, so Voice Processing leaves the devices untouched.
+    var followsSystem: Bool
+    var voiceProcessing: Bool
+
+    /// A saved device that is unplugged resolves to the system default and is reported in `missing`.
+    static func resolve(_ settings: VoiceDeviceSettings,
+                        deviceID: (String) -> AudioDeviceID?,
+                        defaultInput: AudioDeviceID?,
+                        defaultOutput: AudioDeviceID?) -> (config: VoiceEngineConfig, missing: String?) {
+        let savedInput = settings.inputUID.flatMap(deviceID)
+        let savedOutput = settings.outputUID.flatMap(deviceID)
+        var missing: String?
+        if settings.inputUID != nil, savedInput == nil {
+            missing = "The selected input device is unavailable. Using the system default."
+        } else if settings.outputUID != nil, savedOutput == nil {
+            missing = "The selected output device is unavailable. Using the system default."
+        }
+        let input = savedInput ?? defaultInput
+        let output = savedOutput ?? defaultOutput
+        let config = VoiceEngineConfig(input: input, output: output,
+                                       followsSystem: input == defaultInput && output == defaultOutput,
+                                       voiceProcessing: settings.processing.enabled)
+        return (config, missing)
+    }
+}
+
 /// Bridges native devices to 48 kHz, interleaved stereo signed 16-bit PCM.
 /// The caller is responsible for microphone permission before starting the engine.
 public final class VoiceAudioEngine: @unchecked Sendable {
-    private let engine = AVAudioEngine()
+    private var engine = AVAudioEngine()
+    /// Separate output engine used when Voice Processing is off (or when input and output
+    /// are distinct non-default devices), so half-duplex input/output devices never fight
+    /// over a shared AUHAL unit.
+    private var playbackEngine: AVAudioEngine?
     private let playback = VoicePlayback()
     private let captureQueue = DispatchQueue(label: "PaneCord.voice.capture")
     private let stateLock = NSLock()
@@ -130,12 +166,11 @@ public final class VoiceAudioEngine: @unchecked Sendable {
     private var generation = 0
     private var pendingBuffers = 0
     private var source: AVAudioSourceNode?
-    private var devices = VoiceDeviceApplier()
-    /// Voice processing the running engine was started with.
-    private var activeProcessing = VoiceProcessingOptions.off
+    private var runningCall = false
+    private var activeConfig: VoiceEngineConfig?
     /// Gain and the voice-activity gate, applied on the capture worker.
     let conditioner = VoiceInputConditioner()
-    /// The last device switch failure. A failed switch keeps the previous device.
+    /// The last device or voice processing failure.
     public private(set) var deviceError: String?
     private let onCapture: @Sendable ([Int16]) -> Void
 
@@ -143,68 +178,45 @@ public final class VoiceAudioEngine: @unchecked Sendable {
         self.onCapture = onCapture
     }
 
-    /// Applies device and volume settings to the audio units. A device that cannot be switched
-    /// keeps the previous one and the failure is reported through `deviceError`.
+    /// Applies device and volume settings to the audio units, restarting them only when the
+    /// devices or the Voice Processing request changed. Failures are reported through `deviceError`.
     /// Call from the same control context as start and stop.
     @discardableResult
     public func apply(_ settings: VoiceDeviceSettings) -> String? {
-        let message = devices.apply(settings,
-            setInput: { uid in
-                try self.setDevice(uid, on: self.engine.inputNode.audioUnit,
-                                   defaultSelector: kAudioHardwarePropertyDefaultInputDevice)
-            },
-            setOutput: { uid in
-                try self.setDevice(uid, on: self.engine.outputNode.audioUnit,
-                                   defaultSelector: kAudioHardwarePropertyDefaultOutputDevice)
-            })
         // Levels are applied in software so 100...200 % can pass the limiter; the tap would not
         // see the input node's mixing volume anyway.
-        playback.gain.value.store(Float(devices.applied.outputVolume), ordering: .relaxed)
-        conditioner.configure(gain: devices.applied.inputVolume,
-                              activity: source == nil ? .passThrough : settings.voiceActivity)
-        deviceError = message
-        let processing = settings.processing
-        if engine.isRunning, source != nil, processing != activeProcessing {
-            if processing.enabled == activeProcessing.enabled {
-                // Gain control can change while the unit runs.
-                engine.inputNode.isVoiceProcessingAGCEnabled = processing.automaticGainControl
-                activeProcessing = processing
-            } else {
-                // Turning the unit on or off needs a stopped engine and a new tap format.
-                stop()
-                do { try start() } catch { deviceError = Self.processingFailure }
-                return deviceError
+        playback.gain.value.store(Float(settings.outputVolume), ordering: .relaxed)
+        conditioner.configure(gain: settings.inputVolume,
+                              activity: runningCall ? settings.voiceActivity : .passThrough)
+        guard runningCall, engine.isRunning else { return deviceError }
+
+        let (config, missing) = Self.resolve(settings)
+        if config == activeConfig {
+            // Gain control can change while the Voice Processing unit runs.
+            if engine.inputNode.isVoiceProcessingEnabled {
+                engine.inputNode.isVoiceProcessingAGCEnabled = settings.processing.automaticGainControl
             }
+            if deviceError != Self.processingFailure { deviceError = missing }
+            return deviceError
         }
-        return message
+        // Changing devices or toggling Voice Processing needs fresh audio units and tap format.
+        stop()
+        do {
+            try start(with: settings)
+        } catch {
+            deviceError = Self.processingFailure
+        }
+        return deviceError
     }
 
     static let processingFailure = "Voice processing could not start on this device. Using the microphone without it."
 
-    /// Enables or bypasses Apple voice processing. Requires a stopped engine. Ducking of other
-    /// audio is kept at its minimum, so a call does not quieten music or a shared screen.
-    private func configureProcessing(_ options: VoiceProcessingOptions) throws {
-        let input = engine.inputNode
-        if input.isVoiceProcessingEnabled != options.enabled {
-            try input.setVoiceProcessingEnabled(options.enabled)
-            // The I/O units are rebuilt, so the selected devices must be applied again.
-            devices = VoiceDeviceApplier()
-        }
-        if options.enabled {
-            input.isVoiceProcessingAGCEnabled = options.automaticGainControl
-            input.voiceProcessingOtherAudioDuckingConfiguration =
-                AVAudioVoiceProcessingOtherAudioDuckingConfiguration(enableAdvancedDucking: false, duckingLevel: .min)
-        }
-        activeProcessing = options
-    }
-
-    private func setDevice(_ uid: String?,
-                           on unit: AudioUnit?,
-                           defaultSelector: AudioObjectPropertySelector) throws {
-        guard let device = Self.deviceID(for: uid, defaultSelector: defaultSelector) else {
-            throw VoiceAudioError.deviceUnavailable
-        }
-        try setDevice(device, on: unit)
+    private static func resolve(_ settings: VoiceDeviceSettings) -> (config: VoiceEngineConfig, missing: String?) {
+        VoiceEngineConfig.resolve(
+            settings,
+            deviceID: CoreAudioDevices.deviceID(forUID:),
+            defaultInput: CoreAudioDevices.defaultDeviceID(kAudioHardwarePropertyDefaultInputDevice),
+            defaultOutput: CoreAudioDevices.defaultDeviceID(kAudioHardwarePropertyDefaultOutputDevice))
     }
 
     private static func deviceID(for uid: String?, defaultSelector: AudioObjectPropertySelector) -> AudioDeviceID? {
@@ -229,7 +241,7 @@ public final class VoiceAudioEngine: @unchecked Sendable {
 
     /// Call start and stop from the same control context.
     public func start() throws {
-        try start(captureDevice: nil)
+        try start(with: VoiceDeviceSettings.load())
     }
 
     /// Routes a local test before building its input tap, so its format matches the chosen device.
@@ -239,7 +251,13 @@ public final class VoiceAudioEngine: @unchecked Sendable {
               !CoreAudioDevices.streams(device, kAudioObjectPropertyScopeInput).isEmpty else {
             throw VoiceAudioError.deviceUnavailable
         }
-        try start(captureDevice: device)
+        let settings = VoiceDeviceSettings.load()
+        playback.gain.value.store(Float(settings.outputVolume), ordering: .relaxed)
+        conditioner.configure(gain: settings.inputVolume, activity: .passThrough)
+        deviceError = nil
+        runningCall = false
+        engine = AVAudioEngine()
+        try startInputOnlyEngine(engine, device: device, tapFormat: .explicit)
         return device
     }
 
@@ -256,53 +274,103 @@ public final class VoiceAudioEngine: @unchecked Sendable {
         return status == noErr ? current : nil
     }
 
-    private func start(captureDevice: AudioDeviceID?) throws {
+    private func start(with settings: VoiceDeviceSettings) throws {
         guard !engine.isRunning else { return }
-        let processing = VoiceDeviceSettings.load().processing
+        playback.gain.value.store(Float(settings.outputVolume), ordering: .relaxed)
+        conditioner.configure(gain: settings.inputVolume, activity: settings.voiceActivity)
+
+        let (config, missing) = Self.resolve(settings)
+        let singleDuplexDevice = config.input != nil && config.input == config.output
+        deviceError = missing
+
+        if config.voiceProcessing, config.followsSystem || singleDuplexDevice {
+            do {
+                try startVoiceProcessingEngine(
+                    options: settings.processing,
+                    duplexDevice: config.followsSystem ? nil : config.input
+                )
+                runningCall = true
+                activeConfig = config
+                return
+            } catch {
+                // Some devices refuse the Voice Processing unit; fall back to separate
+                // capture and playback engines on fresh AVAudioEngine instances.
+                stop()
+                try startSplitEngines(inputID: config.input, outputID: config.output)
+                runningCall = true
+                activeConfig = config
+                deviceError = Self.processingFailure
+                return
+            }
+        }
+
+        try startSplitEngines(inputID: config.input, outputID: config.output)
+        runningCall = true
+        activeConfig = config
+    }
+
+    /// Starts a single duplex engine with Apple Voice Processing (AEC / noise suppression / AGC).
+    /// Playback is attached to `mainMixerNode` *before* enabling Voice Processing so macOS
+    /// builds the duplex VPIO graph cleanly instead of failing `outputNode` init with -10875.
+    /// For system default devices, `CurrentDevice` is left untouched so AVAudioEngine keeps
+    /// its own `CADefaultDeviceAggregate`.
+    private func startVoiceProcessingEngine(options: VoiceProcessingOptions,
+                                            duplexDevice: AudioDeviceID?) throws {
+        let engine = AVAudioEngine()
+        self.engine = engine
         do {
-            try configureProcessing(processing)
-            try start(captureDevice: captureDevice, processing: processing)
-        } catch where processing.enabled {
-            // Some devices refuse the processing unit; capture without it rather than not at all.
+            if let duplexDevice {
+                try setDevice(duplexDevice, on: engine.inputNode.audioUnit)
+            }
+            try attachPlayback(to: engine)
+            let input = engine.inputNode
+            try input.setVoiceProcessingEnabled(true)
+            input.isVoiceProcessingAGCEnabled = options.automaticGainControl
+            input.voiceProcessingOtherAudioDuckingConfiguration =
+                AVAudioVoiceProcessingOtherAudioDuckingConfiguration(enableAdvancedDucking: false, duckingLevel: .min)
+            try installCaptureTap(on: engine, tapFormat: .busNative)
+            engine.prepare()
+            try engine.start()
+        } catch {
             stop()
-            try configureProcessing(.off)
-            try start(captureDevice: captureDevice, processing: .off)
-            deviceError = Self.processingFailure
+            throw error
         }
     }
 
-    private func start(captureDevice: AudioDeviceID?, processing: VoiceProcessingOptions) throws {
-        if let captureDevice {
-            try setDevice(captureDevice, on: engine.inputNode.audioUnit)
-        }
-        let input = engine.inputNode
-        let inputFormat = input.outputFormat(forBus: 0)
-        guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0,
-              let outputFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48_000, channels: 2, interleaved: true),
-              let converter = AVAudioConverter(from: inputFormat, to: outputFormat) else {
-            throw VoiceAudioError.unsupportedFormat
-        }
-        if captureDevice == nil { try attachPlayback() }
-        stateLock.lock()
-        generation += 1
-        let currentGeneration = generation
-        stateLock.unlock()
-        let conditioner = self.conditioner
-        let onCapture = self.onCapture
-        let processor = CaptureProcessor(converter: converter, outputFormat: outputFormat) { frame in
-            if let admitted = conditioner.process(frame) { onCapture(admitted) }
-        }
-        let gate = captureGate
-        input.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { [weak self] buffer, _ in
-            guard gate.isOpen else { return }
-            self?.accept(buffer, generation: currentGeneration, processor: processor)
-        }
+    /// Runs capture and playback on two separate AVAudioEngines so selecting an input-only
+    /// microphone and an output-only speaker can never invalidate the opposite stream.
+    private func startSplitEngines(inputID: AudioDeviceID?, outputID: AudioDeviceID?) throws {
+        let capture = AVAudioEngine()
+        let play = AVAudioEngine()
+        engine = capture
+        playbackEngine = play
         do {
+            try startInputOnlyEngine(capture, device: inputID, tapFormat: .explicit)
+            if let outputID {
+                try setDevice(outputID, on: play.outputNode.audioUnit)
+            }
+            try attachPlayback(to: play)
+            play.prepare()
+            try play.start()
+        } catch {
+            stop()
+            throw error
+        }
+    }
+
+    private enum TapFormatMode { case explicit, busNative }
+
+    private func startInputOnlyEngine(_ engine: AVAudioEngine,
+                                      device: AudioDeviceID?,
+                                      tapFormat: TapFormatMode) throws {
+        do {
+            if let device {
+                try setDevice(device, on: engine.inputNode.audioUnit)
+            }
+            try installCaptureTap(on: engine, tapFormat: tapFormat)
             engine.prepare()
-            if let captureDevice {
-                guard currentInputDevice == captureDevice else { throw VoiceAudioError.deviceUnavailable }
-            } else {
-                apply(VoiceDeviceSettings.load())
+            if let device {
+                guard currentInputDevice == device else { throw VoiceAudioError.deviceUnavailable }
             }
             try engine.start()
         } catch {
@@ -311,7 +379,28 @@ public final class VoiceAudioEngine: @unchecked Sendable {
         }
     }
 
-    private func attachPlayback() throws {
+    private func installCaptureTap(on engine: AVAudioEngine, tapFormat: TapFormatMode) throws {
+        let input = engine.inputNode
+        let inputFormat = input.outputFormat(forBus: 0)
+        guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0,
+              let outputFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48_000, channels: 2, interleaved: true),
+              let processor = CaptureProcessor(inputFormat: inputFormat, outputFormat: outputFormat, callback: { [conditioner, onCapture] frame in
+                  if let admitted = conditioner.process(frame) { onCapture(admitted) }
+              }) else {
+            throw VoiceAudioError.unsupportedFormat
+        }
+        stateLock.lock()
+        generation += 1
+        let currentGeneration = generation
+        stateLock.unlock()
+        let gate = captureGate
+        input.installTap(onBus: 0, bufferSize: 1024, format: tapFormat == .explicit ? inputFormat : nil) { [weak self] buffer, _ in
+            guard gate.isOpen else { return }
+            self?.accept(buffer, generation: currentGeneration, processor: processor)
+        }
+    }
+
+    private func attachPlayback(to targetEngine: AVAudioEngine) throws {
         guard let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2) else {
             throw VoiceAudioError.unsupportedFormat
         }
@@ -325,17 +414,27 @@ public final class VoiceAudioEngine: @unchecked Sendable {
             return noErr
         }
         source = node
-        engine.attach(node)
-        engine.connect(node, to: engine.mainMixerNode, format: format)
+        targetEngine.attach(node)
+        targetEngine.connect(node, to: targetEngine.mainMixerNode, format: format)
     }
 
     public func stop() {
         stateLock.lock()
         generation += 1
         stateLock.unlock()
+        runningCall = false
+        activeConfig = nil
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
-        if let source { engine.detach(source); self.source = nil }
+        if let playbackEngine {
+            playbackEngine.stop()
+            if let source { playbackEngine.detach(source); self.source = nil }
+            self.playbackEngine = nil
+        } else if let source {
+            engine.detach(source)
+            self.source = nil
+        }
+        engine = AVAudioEngine()
         clearPlayback()
     }
 
@@ -382,18 +481,43 @@ public final class VoiceAudioEngine: @unchecked Sendable {
 public enum VoiceAudioError: Error { case unsupportedFormat, deviceUnavailable }
 
 final class CaptureProcessor: @unchecked Sendable {
-    private let converter: AVAudioConverter
+    private var converter: AVAudioConverter
     private let outputFormat: AVAudioFormat
     private let callback: @Sendable ([Int16]) -> Void
     private var assembler = VoiceFrameAssembler()
 
+    /// Maps mono or multi-channel discrete hardware formats (such as Apple Silicon VPIO's
+    /// 7-9 channel bus, whose default AVAudioConverter channelMap is [-1, -1] silence) onto
+    /// stereo channel 0; true stereo inputs preserve [0, 1].
+    static func stereoChannelMap(forInputChannels channels: AVAudioChannelCount) -> [NSNumber] {
+        channels == 2 ? [0, 1] : [0, 0]
+    }
+
+    static func makeConverter(from inputFormat: AVAudioFormat, to outputFormat: AVAudioFormat) -> AVAudioConverter? {
+        guard let converter = AVAudioConverter(from: inputFormat, to: outputFormat) else { return nil }
+        converter.channelMap = stereoChannelMap(forInputChannels: inputFormat.channelCount)
+        return converter
+    }
+
+    init?(inputFormat: AVAudioFormat, outputFormat: AVAudioFormat, callback: @escaping @Sendable ([Int16]) -> Void) {
+        guard let converter = Self.makeConverter(from: inputFormat, to: outputFormat) else { return nil }
+        self.converter = converter
+        self.outputFormat = outputFormat
+        self.callback = callback
+    }
+
     init(converter: AVAudioConverter, outputFormat: AVAudioFormat, callback: @escaping @Sendable ([Int16]) -> Void) {
+        converter.channelMap = Self.stereoChannelMap(forInputChannels: converter.inputFormat.channelCount)
         self.converter = converter
         self.outputFormat = outputFormat
         self.callback = callback
     }
 
     func process(_ input: AVAudioPCMBuffer) {
+        if input.format != converter.inputFormat,
+           let rebuilt = Self.makeConverter(from: input.format, to: outputFormat) {
+            converter = rebuilt
+        }
         let capacity = AVAudioFrameCount(ceil(Double(input.frameLength) * 48_000 / input.format.sampleRate)) + 32
         guard let output = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: capacity) else { return }
         let source = VoiceConversionInput(input)

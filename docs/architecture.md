@@ -29,13 +29,13 @@ Reconciled against committed `main` at `6d9eeb7` (2026-11-18).
 └───────────────────────────────────────────────────────────────────────────────┘
 ```
 
-Swift owns all networking I/O (`URLSession`), the Keychain and the UI. Rust owns protocol logic: QR remote auth, the gateway session, REST requests with rate limiting, and a small navigation snapshot.
+Swift owns the Keychain and the UI. Discord hosts are reached through the Rust Chromium transport (`pc-transport`, `chromium` feature); the Swift `URLSession` transports remain the fallback and serve other hosts. Rust owns protocol logic: QR remote auth, the gateway session, REST requests with rate limiting, and a small navigation snapshot.
 
 ## Rust workspace (`core/`)
 
 | Crate | Role | Used by the app today |
 |---|---|---|
-| `pc-transport` | `Http`, `WsConnector`, `WsConn` traits; `GatewaySocket` pump; optional `native` feature (reqwest + tokio-tungstenite) | yes (traits); `native` only in `pc-cli` |
+| `pc-transport` | `Http`, `WsConnector`, `WsConn` traits; `GatewaySocket` pump; optional `native` (reqwest + tokio-tungstenite) and `chromium` (wreq + BoringSSL) features | yes (traits and `chromium`) |
 | `pc-auth` | Discord remote-auth (QR) handshake | yes |
 | `pc-gateway` | Gateway connection, zstd-stream decoding, heartbeat, resume, reconnect | yes |
 | `pc-http` | REST client: auth header, per-route/bucket/global rate limits, cancellation, logout | yes |
@@ -70,7 +70,7 @@ Swift implements three UniFFI foreign traits: `HttpTransport`, `WsTransport` and
 - Heartbeat: first beat after a random jitter, then every `heartbeat_interval`; a missing ACK forces a reconnect. Handles op 1 (heartbeat request), op 7 (reconnect), op 9 (invalid session), op 11 (ACK).
 - Resume (op 6) uses `resume_gateway_url` only after validating it is `wss://` on `discord.gg` or a subdomain, without credentials or a custom port.
 - Close codes: 4004 → `AuthInvalid` (terminal); 4007/4009 → drop resume state and re-identify; 4010–4014 → terminal configuration error. Other failures reconnect with exponential backoff (1 s doubling up to 32 s, plus up to 1 s jitter); invalid session waits 1–5 s. Backoff resets only after a connection stayed up for 60 s.
-- **IDENTIFY is minimal and honest:** `token`, `properties` `{"os":"Mac OS X","browser":"PaneCord","device":"PaneCord"}` and `compress: false`. It does **not** send capabilities, intents, presence or `client_state`. REST uses a `PaneCord (…)` `User-Agent` and no `X-Super-Properties`. The Safari web-client identity described in `plan.md` (D4/D5) is not implemented.
+- **IDENTIFY presents the official desktop client:** it carries `capabilities` and the same properties REST sends as `X-Super-Properties`, and the heartbeat is the desktop pair (opcodes 41 and 40) rather than a bare opcode 1. See [client identity](client-identity.md).
 
 ### REST (`pc-http`)
 

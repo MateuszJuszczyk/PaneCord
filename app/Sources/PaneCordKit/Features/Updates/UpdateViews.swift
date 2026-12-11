@@ -45,6 +45,8 @@ struct UpdateSheet: View {
                     message(LocalizedString.string("updates.upToDate", checker.currentVersion ?? LocalizedString.string("settings.about.developmentBuild")))
                 case .noReleases:
                     message(LocalizedString.string("updates.noReleases"))
+                case .unavailable:
+                    message(LocalizedString.string("updates.unavailable"))
                 case .failed:
                     message(LocalizedString.string("updates.failed"))
                 case .available(let release):

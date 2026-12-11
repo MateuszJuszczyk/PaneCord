@@ -10,7 +10,7 @@
 
 ---
 
-PaneCord pairs a native SwiftUI/AppKit interface for macOS 26+ with a Rust core (`pc-ffi`) bridged through UniFFI. Swift owns networking (`URLSession`), macOS Keychain storage, media capture, and the UI; Rust owns Discord protocol logic, rate limiting, gateway state, voice transport, and local caching. There is no paywall and no telemetry.
+PaneCord pairs a native SwiftUI/AppKit interface for macOS 26+ with a Rust core (`pc-ffi`) bridged through UniFFI. Swift owns macOS Keychain storage, media capture, and the UI; Rust owns Discord networking (a Chromium TLS transport for Discord hosts), protocol logic, rate limiting, gateway state, voice transport, and local caching. There is no paywall and no telemetry.
 
 ## Features
 
@@ -43,6 +43,10 @@ open build/release/PaneCord.app
 ```
 
 `scripts/bundle-app.sh [debug|release] [output-dir]` (defaults: `release` and `build`) builds the static Opus library and Rust core (`scripts/build-core.sh`), regenerates the UniFFI Swift bindings, compiles the app with `scripts/swiftw`, packages `PaneCord.app`, and applies a local ad-hoc code signature. To sign with an existing local certificate instead of ad-hoc signing, set `PANECORD_CODESIGN_IDENTITY`.
+
+The bundle version comes from `PANECORD_VERSION` (for example `PANECORD_VERSION=0.2.0 ./scripts/bundle-app.sh`; a leading `v` is dropped) or, when unset, from the git tag on `HEAD` or the latest tag before it (`0.0.0` if the repository has no tags). It never gets a `-dev` suffix: the update check sorts that before the tagged release and would offer the release you already have. `scripts/test-resolve-version.sh` tests the resolution.
+
+`PANECORD_UPDATES_ENABLED` (`true` or `false`) sets `PaneCordUpdatesEnabled` in `Info.plist`. It defaults to `false` while the repository is private, because GitHub answers the app's unauthenticated release lookup with 404 and no token is ever embedded. Such builds make no update requests and say so under **Check for Updates…**. Once releases are public, build with `PANECORD_UPDATES_ENABLED=true`; the app reads the key at runtime and treats a missing key as enabled.
 
 ### Step-by-step build
 
@@ -121,7 +125,7 @@ All default Swift and Rust test suites run offline using mock/fake transports an
 │   │   ├── pc-markdown/              # Bounded Discord markdown parser
 │   │   ├── pc-model/                 # Protocol models and dispatch parsing
 │   │   ├── pc-store/                 # Change stream and navigation state
-│   │   ├── pc-transport/             # HTTP/WebSocket transport traits and socket pump
+│   │   ├── pc-transport/             # Transport traits, socket pump, and the Chromium transport
 │   │   ├── pc-voice/                 # Voice/video session, RTCP/NACK, AEAD, DAVE integration
 │   │   └── uniffi-bindgen/           # Swift binding generator
 │   └── vendor/songbird/              # Vendored Songbird voice crate
@@ -145,10 +149,10 @@ Additional documentation:
 
 ## Disclaimer
 
-PaneCord is an unofficial third-party client and is not affiliated with, endorsed by, or supported by Discord Inc. Using third-party clients may violate Discord's Terms of Service and could put your account at risk. PaneCord identifies itself honestly as PaneCord rather than spoofing the official client. Use at your own risk.
+PaneCord is an unofficial third-party client and is not affiliated with, endorsed by, or supported by Discord Inc. Using third-party clients may violate Discord's Terms of Service and could put your account at risk. PaneCord presents itself to Discord as the official desktop client rather than as PaneCord (see [`docs/client-identity.md`](docs/client-identity.md)). This is not a safety measure: Discord can still restrict or ban the account, and none of it has been verified against the live service. Use at your own risk.
 
 ## License
 
-PaneCord is licensed under the [GNU General Public License v3.0](LICENSE). Third-party voice library notices are in [`THIRD_PARTY_VOICE_NOTICES.txt`](THIRD_PARTY_VOICE_NOTICES.txt).
+PaneCord is licensed under the [GNU General Public License v3.0](LICENSE). Third-party library notices are in [`THIRD_PARTY_VOICE_NOTICES.txt`](THIRD_PARTY_VOICE_NOTICES.txt) and [`THIRD_PARTY_TRANSPORT_NOTICES.txt`](THIRD_PARTY_TRANSPORT_NOTICES.txt).
 
 Emoji artwork is [Twemoji](https://github.com/jdecked/twemoji) by Twitter, Inc. and other contributors, licensed under [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/). `scripts/build-twemoji-pack.py` builds `Twemoji.pack` from it.

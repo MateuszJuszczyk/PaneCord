@@ -2566,7 +2566,8 @@
 "updates.later" = "Później";
 "updates.download" = "Pobierz";
 "updates.upToDate" = "Masz najnowszą wersję. To PaneCord %@.";
-"updates.noReleases" = "Nie opublikowano jeszcze żadnej wersji.";
+"updates.noReleases" = "Nie znaleziono publicznej wersji. Prywatne kompilacje nie mogą sprawdzać aktualizacji.";
+"updates.unavailable" = "Ta kompilacja nie sprawdza aktualizacji. Nowsze wersje dostaniesz od osoby, która ci ją udostępniła.";
 "updates.failed" = "Nie udało się sprawdzić aktualizacji. Spróbuj później.";
 
 /* Network proxy */

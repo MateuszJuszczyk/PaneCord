@@ -2751,7 +2751,8 @@
 "updates.later" = "Để sau";
 "updates.download" = "Tải xuống";
 "updates.upToDate" = "Bạn đã cập nhật. Đây là PaneCord %@.";
-"updates.noReleases" = "Chưa có bản phát hành nào.";
+"updates.noReleases" = "Không tìm thấy bản phát hành công khai nào. Bản dựng riêng tư không thể kiểm tra cập nhật.";
+"updates.unavailable" = "Bản dựng này không kiểm tra cập nhật. Hãy hỏi người đã chia sẻ để có phiên bản mới hơn.";
 "updates.failed" = "Không thể kiểm tra cập nhật. Hãy thử lại sau.";
 "settings.tab.advanced" = "Nâng cao";
 "proxy.section" = "Mạng";

@@ -2751,7 +2751,8 @@
 "updates.later" = "稍後";
 "updates.download" = "下載";
 "updates.upToDate" = "你已是最新版本。這是 PaneCord %@。";
-"updates.noReleases" = "尚未發布任何版本。";
+"updates.noReleases" = "找不到公開發布的版本。私有版本無法檢查更新。";
+"updates.unavailable" = "此版本不會檢查更新。請向分享給你的人索取新版本。";
 "updates.failed" = "無法檢查更新。請稍後再試一次。";
 "settings.tab.advanced" = "進階";
 "proxy.section" = "網路";

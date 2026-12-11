@@ -743,4 +743,29 @@ mod tests {
         assert_eq!(normalize(&frame).unwrap_err(), SpsError::FrameSize);
         assert_eq!(normalize_nal(&frame).unwrap_err(), SpsError::FrameSize);
     }
+
+    #[test]
+    fn real_videotoolbox_main_profile_sps_normalizes_and_is_idempotent() {
+        // Captured from macOS VideoToolbox H.264 Main real-time encoder:
+        // 1280x720 (no cropping) and 1920x1080 (bottom frame cropping for 1088 -> 1080).
+        let sps_720p: &[u8] = &[0x27, 0x4d, 0x00, 0x1f, 0xab, 0x40, 0x28, 0x02, 0xdc, 0x80];
+        let sps_1080p: &[u8] = &[
+            0x27, 0x4d, 0x00, 0x28, 0xab, 0x40, 0x3c, 0x01, 0x13, 0xf2, 0xa0,
+        ];
+        let pps: &[u8] = &[0x28, 0xee, 0x3c, 0x80];
+        let idr: &[u8] = &[0x25, 0x88, 0x84, 0x21];
+
+        for sps in [sps_720p, sps_1080p] {
+            let mut frame = Vec::new();
+            for nal in [sps, pps, idr] {
+                frame.extend_from_slice(&[0, 0, 0, 1]);
+                frame.extend_from_slice(nal);
+            }
+            let normalized =
+                normalize(&frame).expect("VideoToolbox Annex-B keyframe must normalize");
+            assert!(normalized.starts_with(&[0, 0, 0, 1, 0x27]));
+            // Re-normalizing an already normalized SPS is a borrowed no-op.
+            assert!(matches!(normalize(&normalized), Ok(Cow::Borrowed(_))));
+        }
+    }
 }

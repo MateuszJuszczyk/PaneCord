@@ -1,5 +1,9 @@
 import Foundation
+import OSLog
 import PaneCordCore
+
+/// Voice handshake milestones from the core. The lines carry no tokens or session ids.
+private let voiceLog = Logger(subsystem: "app.panecord", category: "voice")
 
 struct VoiceSessionState: Sendable, Equatable {
     var generation: UInt64
@@ -148,6 +152,8 @@ extension CoreDiscordClient: VoiceClientService {
     }
     func voiceState() async -> VoiceSessionState {
         let state = client.voiceSnapshot()
+        // Drained after the snapshot: a failure the snapshot shows has already noted its cause.
+        for line in client.takeVoiceDiagnostics() { voiceLog.notice("\(line, privacy: .public)") }
         return VoiceSessionState(generation: state.generation, guild: state.guild, channel: state.channel,
                                  phase: state.phase, muted: state.muted, deafened: state.deafened,
                                  error: state.error, region: state.region, canSendCamera: state.video.ready,

@@ -2751,7 +2751,8 @@
 "updates.later" = "Più tardi";
 "updates.download" = "Scarica";
 "updates.upToDate" = "Sei aggiornato. Questo è PaneCord %@.";
-"updates.noReleases" = "Nessuna versione è stata ancora pubblicata.";
+"updates.noReleases" = "Non è stata trovata nessuna versione pubblica. Le build private non possono cercare aggiornamenti.";
+"updates.unavailable" = "Questa build non cerca aggiornamenti. Chiedi le versioni più recenti a chi te l’ha condivisa.";
 "updates.failed" = "Impossibile verificare gli aggiornamenti. Riprova più tardi.";
 "settings.tab.advanced" = "Avanzate";
 "proxy.section" = "Rete";
