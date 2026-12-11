@@ -119,6 +119,38 @@ final class VoiceCaptureGate: @unchecked Sendable {
     var isOpen: Bool { open.load(ordering: .relaxed) }
 }
 
+/// What a call was asked to run on: the devices the saved selection resolves to right now and
+/// whether Voice Processing is wanted. A restart is needed only when this changes, whatever
+/// the engine had to fall back to.
+struct VoiceEngineConfig: Equatable {
+    var input: AudioDeviceID?
+    var output: AudioDeviceID?
+    /// Both are the current system defaults, so Voice Processing leaves the devices untouched.
+    var followsSystem: Bool
+    var voiceProcessing: Bool
+
+    /// A saved device that is unplugged resolves to the system default and is reported in `missing`.
+    static func resolve(_ settings: VoiceDeviceSettings,
+                        deviceID: (String) -> AudioDeviceID?,
+                        defaultInput: AudioDeviceID?,
+                        defaultOutput: AudioDeviceID?) -> (config: VoiceEngineConfig, missing: String?) {
+        let savedInput = settings.inputUID.flatMap(deviceID)
+        let savedOutput = settings.outputUID.flatMap(deviceID)
+        var missing: String?
+        if settings.inputUID != nil, savedInput == nil {
+            missing = "The selected input device is unavailable. Using the system default."
+        } else if settings.outputUID != nil, savedOutput == nil {
+            missing = "The selected output device is unavailable. Using the system default."
+        }
+        let input = savedInput ?? defaultInput
+        let output = savedOutput ?? defaultOutput
+        let config = VoiceEngineConfig(input: input, output: output,
+                                       followsSystem: input == defaultInput && output == defaultOutput,
+                                       voiceProcessing: settings.processing.enabled)
+        return (config, missing)
+    }
+}
+
 /// Bridges native devices to 48 kHz, interleaved stereo signed 16-bit PCM.
 /// The caller is responsible for microphone permission before starting the engine.
 public final class VoiceAudioEngine: @unchecked Sendable {
@@ -135,13 +167,10 @@ public final class VoiceAudioEngine: @unchecked Sendable {
     private var pendingBuffers = 0
     private var source: AVAudioSourceNode?
     private var runningCall = false
-    private var activeInputUID: String?
-    private var activeOutputUID: String?
-    /// Voice processing the running engine was started with.
-    private var activeProcessing = VoiceProcessingOptions.off
+    private var activeConfig: VoiceEngineConfig?
     /// Gain and the voice-activity gate, applied on the capture worker.
     let conditioner = VoiceInputConditioner()
-    /// The last device switch failure. A failed switch keeps the previous device.
+    /// The last device or voice processing failure.
     public private(set) var deviceError: String?
     private let onCapture: @Sendable ([Int16]) -> Void
 
@@ -149,8 +178,8 @@ public final class VoiceAudioEngine: @unchecked Sendable {
         self.onCapture = onCapture
     }
 
-    /// Applies device and volume settings to the audio units. A device that cannot be switched
-    /// keeps the previous one and the failure is reported through `deviceError`.
+    /// Applies device and volume settings to the audio units, restarting them only when the
+    /// devices or the Voice Processing request changed. Failures are reported through `deviceError`.
     /// Call from the same control context as start and stop.
     @discardableResult
     public func apply(_ settings: VoiceDeviceSettings) -> String? {
@@ -161,17 +190,13 @@ public final class VoiceAudioEngine: @unchecked Sendable {
                               activity: runningCall ? settings.voiceActivity : .passThrough)
         guard runningCall, engine.isRunning else { return deviceError }
 
-        let devicesChanged = settings.inputUID != activeInputUID || settings.outputUID != activeOutputUID
-        let processing = settings.processing
-        if !devicesChanged, processing == activeProcessing {
-            return deviceError
-        }
-        if !devicesChanged, processing.enabled == activeProcessing.enabled {
+        let (config, missing) = Self.resolve(settings)
+        if config == activeConfig {
             // Gain control can change while the Voice Processing unit runs.
-            if activeProcessing.enabled {
-                engine.inputNode.isVoiceProcessingAGCEnabled = processing.automaticGainControl
+            if engine.inputNode.isVoiceProcessingEnabled {
+                engine.inputNode.isVoiceProcessingAGCEnabled = settings.processing.automaticGainControl
             }
-            activeProcessing = processing
+            if deviceError != Self.processingFailure { deviceError = missing }
             return deviceError
         }
         // Changing devices or toggling Voice Processing needs fresh audio units and tap format.
@@ -186,18 +211,12 @@ public final class VoiceAudioEngine: @unchecked Sendable {
 
     static let processingFailure = "Voice processing could not start on this device. Using the microphone without it."
 
-    /// Resolves a saved UID to a CoreAudio device ID, falling back to the system default if
-    /// the saved device was unplugged.
-    private static func resolveDevice(uid: String?,
-                                      defaultSelector: AudioObjectPropertySelector,
-                                      missingMessage: String) -> (id: AudioDeviceID?, fallbackError: String?) {
-        if let uid {
-            if let explicit = CoreAudioDevices.deviceID(forUID: uid) {
-                return (explicit, nil)
-            }
-            return (CoreAudioDevices.defaultDeviceID(defaultSelector), missingMessage)
-        }
-        return (CoreAudioDevices.defaultDeviceID(defaultSelector), nil)
+    private static func resolve(_ settings: VoiceDeviceSettings) -> (config: VoiceEngineConfig, missing: String?) {
+        VoiceEngineConfig.resolve(
+            settings,
+            deviceID: CoreAudioDevices.deviceID(forUID:),
+            defaultInput: CoreAudioDevices.defaultDeviceID(kAudioHardwarePropertyDefaultInputDevice),
+            defaultOutput: CoreAudioDevices.defaultDeviceID(kAudioHardwarePropertyDefaultOutputDevice))
     }
 
     private static func deviceID(for uid: String?, defaultSelector: AudioObjectPropertySelector) -> AudioDeviceID? {
@@ -237,7 +256,6 @@ public final class VoiceAudioEngine: @unchecked Sendable {
         conditioner.configure(gain: settings.inputVolume, activity: .passThrough)
         deviceError = nil
         runningCall = false
-        activeProcessing = .off
         engine = AVAudioEngine()
         try startInputOnlyEngine(engine, device: device, tapFormat: .explicit)
         return device
@@ -261,54 +279,34 @@ public final class VoiceAudioEngine: @unchecked Sendable {
         playback.gain.value.store(Float(settings.outputVolume), ordering: .relaxed)
         conditioner.configure(gain: settings.inputVolume, activity: settings.voiceActivity)
 
-        let defaultInput = CoreAudioDevices.defaultDeviceID(kAudioHardwarePropertyDefaultInputDevice)
-        let defaultOutput = CoreAudioDevices.defaultDeviceID(kAudioHardwarePropertyDefaultOutputDevice)
-        let resolvedInput = Self.resolveDevice(
-            uid: settings.inputUID,
-            defaultSelector: kAudioHardwarePropertyDefaultInputDevice,
-            missingMessage: "The selected input device is unavailable. Using the system default."
-        )
-        let resolvedOutput = Self.resolveDevice(
-            uid: settings.outputUID,
-            defaultSelector: kAudioHardwarePropertyDefaultOutputDevice,
-            missingMessage: "The selected output device is unavailable. Using the system default."
-        )
-        let missingError = resolvedInput.fallbackError ?? resolvedOutput.fallbackError
-        let inputID = resolvedInput.id
-        let outputID = resolvedOutput.id
-        let usingSystemDefaults = inputID == defaultInput && outputID == defaultOutput
-        let singleDuplexDevice = inputID != nil && inputID == outputID
+        let (config, missing) = Self.resolve(settings)
+        let singleDuplexDevice = config.input != nil && config.input == config.output
+        deviceError = missing
 
-        activeInputUID = settings.inputUID
-        activeOutputUID = settings.outputUID
-        deviceError = missingError
-
-        if settings.processing.enabled, usingSystemDefaults || singleDuplexDevice {
+        if config.voiceProcessing, config.followsSystem || singleDuplexDevice {
             do {
                 try startVoiceProcessingEngine(
                     options: settings.processing,
-                    duplexDevice: usingSystemDefaults ? nil : inputID
+                    duplexDevice: config.followsSystem ? nil : config.input
                 )
                 runningCall = true
-                activeProcessing = settings.processing
+                activeConfig = config
                 return
             } catch {
                 // Some devices refuse the Voice Processing unit; fall back to separate
                 // capture and playback engines on fresh AVAudioEngine instances.
                 stop()
-                activeInputUID = settings.inputUID
-                activeOutputUID = settings.outputUID
-                try startSplitEngines(inputID: inputID, outputID: outputID)
+                try startSplitEngines(inputID: config.input, outputID: config.output)
                 runningCall = true
-                activeProcessing = .off
+                activeConfig = config
                 deviceError = Self.processingFailure
                 return
             }
         }
 
-        try startSplitEngines(inputID: inputID, outputID: outputID)
+        try startSplitEngines(inputID: config.input, outputID: config.output)
         runningCall = true
-        activeProcessing = .off
+        activeConfig = config
     }
 
     /// Starts a single duplex engine with Apple Voice Processing (AEC / noise suppression / AGC).
@@ -425,7 +423,7 @@ public final class VoiceAudioEngine: @unchecked Sendable {
         generation += 1
         stateLock.unlock()
         runningCall = false
-        activeProcessing = .off
+        activeConfig = nil
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         if let playbackEngine {

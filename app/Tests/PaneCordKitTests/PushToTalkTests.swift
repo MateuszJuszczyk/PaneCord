@@ -208,39 +208,6 @@ private actor GateVoiceService: VoiceClientService {
         #expect(replacement.lastGate?.forwards == false)
     }
 
-    @Test func missingInputDeviceFallsBackToTheSystemDefault() {
-        var applier = VoiceDeviceApplier()
-        var settings = VoiceDeviceSettings()
-        settings.inputUID = "headset"
-        var attempts: [String?] = []
-        let message = applier.apply(settings,
-                                    setInput: { uid in
-                                        attempts.append(uid)
-                                        if uid != nil { throw VoiceAudioError.deviceUnavailable }
-                                    },
-                                    setOutput: { _ in })
-        #expect(attempts == ["headset", nil])
-        #expect(applier.applied.inputUID == nil)
-        #expect(message == "The selected input device is unavailable. Using the system default.")
-        #expect(settings.inputUID == "headset")
-    }
-
-    @Test func aReturningDeviceIsRetriedOnTheNextApply() {
-        var applier = VoiceDeviceApplier()
-        var settings = VoiceDeviceSettings()
-        settings.inputUID = "headset"
-        var present = false
-        let setInput: (String?) throws -> Void = { uid in
-            guard let uid else { return }
-            if !present { throw VoiceAudioError.deviceUnavailable }
-        }
-        #expect(applier.apply(settings, setInput: setInput, setOutput: { _ in }) != nil)
-        #expect(applier.applied.inputUID == nil)
-        present = true
-        #expect(applier.apply(settings, setInput: setInput, setOutput: { _ in }) == nil)
-        #expect(applier.applied.inputUID == "headset")
-    }
-
     @Test func deviceFailureIsReportedThroughTheController() async throws {
         let suite = "PaneCord.PushToTalkTests.\(UUID().uuidString)"
         let store = try #require(UserDefaults(suiteName: suite))

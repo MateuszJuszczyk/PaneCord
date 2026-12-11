@@ -60,6 +60,30 @@ import Testing
         #expect(frames[0].allSatisfy { $0 > 15_000 })
     }
 
+    @Test func restartIsNeededOnlyWhenTheResolvedDevicesOrProcessingChange() {
+        var settings = VoiceDeviceSettings()
+        settings.inputUID = "headset"
+        var devices: [String: AudioDeviceID] = ["headset": 7]
+        func resolve() -> (config: VoiceEngineConfig, missing: String?) {
+            VoiceEngineConfig.resolve(settings, deviceID: { devices[$0] }, defaultInput: 1, defaultOutput: 2)
+        }
+
+        let plugged = resolve()
+        #expect(plugged.config.input == 7)
+        #expect(plugged.missing == nil)
+        settings.outputVolume = 0.5
+        #expect(resolve().config == plugged.config)
+
+        devices = [:]
+        let unplugged = resolve()
+        #expect(unplugged.config.input == 1)
+        #expect(unplugged.missing != nil)
+        #expect(unplugged.config != plugged.config)
+
+        devices = ["headset": 7]
+        #expect(resolve().config != unplugged.config)
+    }
+
     @Test func playbackDropsOldestFramesAndPadsSilence() {
         let queue = VoiceSampleQueue(capacity: 4)
         queue.append([1, 2, 3, 4])

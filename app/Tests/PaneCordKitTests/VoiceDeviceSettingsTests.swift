@@ -9,8 +9,6 @@ private struct FixedDeviceList: VoiceDeviceListing {
     func outputDevices() -> [VoiceDevice] { outputs }
 }
 
-private struct DeviceSwitchFailure: Error {}
-
 @Test func voiceDeviceSettingsRoundTripThroughDefaults() throws {
     let suite = "PaneCord.VoiceDeviceTests.\(UUID().uuidString)"
     let store = try #require(UserDefaults(suiteName: suite))
@@ -70,29 +68,4 @@ private struct DeviceSwitchFailure: Error {}
     #expect(listing.inputDevices().map(\.uid) == ["mic"])
     #expect(listing.outputDevices().map(\.uid) == ["spk"])
     #expect(listing.inputDevices().first?.name == "Mic")
-}
-
-@Test func failedDeviceSwitchKeepsPreviousSelection() {
-    var applier = VoiceDeviceApplier()
-    var settings = VoiceDeviceSettings()
-    settings.inputUID = "mic-a"
-    settings.outputUID = "spk-a"
-    var appliedInputs: [String?] = []
-    #expect(applier.apply(settings, setInput: { appliedInputs.append($0) }, setOutput: { _ in }) == nil)
-    #expect(applier.applied.inputUID == "mic-a")
-    #expect(applier.applied.outputUID == "spk-a")
-    #expect(applier.lastError == nil)
-
-    settings.inputUID = "mic-b"
-    settings.outputUID = "spk-b"
-    settings.inputVolume = 0.5
-    let message = applier.apply(settings,
-                                setInput: { _ in throw DeviceSwitchFailure() },
-                                setOutput: { _ in throw DeviceSwitchFailure() })
-    #expect(message != nil)
-    #expect(applier.applied.inputUID == "mic-a")
-    #expect(applier.applied.outputUID == "spk-a")
-    #expect(applier.applied.inputVolume == 0.5)
-    #expect(applier.lastError == message)
-    #expect(appliedInputs == ["mic-a"])
 }
