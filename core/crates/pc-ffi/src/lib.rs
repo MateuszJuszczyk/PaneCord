@@ -1611,7 +1611,18 @@ impl PaneClient {
                     .filter(|last| *last <= now)
                     .map_or(0, |last| MIN_CONNECT_GAP_MS.saturating_sub(now - last));
                 if gap > 0 {
-                    tokio::time::sleep(std::time::Duration::from_millis(gap)).await;
+                    // Shutdown during the gap ends the launch instead of waiting it
+                    // out: sign-out must never hang on the throttle.
+                    tokio::select! {
+                        biased;
+                        _ = async {
+                            loop {
+                                if *settings_stop.borrow() { break; }
+                                if settings_stop.changed().await.is_err() { break; }
+                            }
+                        } => return,
+                        _ = tokio::time::sleep(std::time::Duration::from_millis(gap)) => {}
+                    }
                 }
                 let _ = cache.put_snapshot(LAST_CONNECT_SNAPSHOT_KEY, &unix_ms_now().to_string());
             }

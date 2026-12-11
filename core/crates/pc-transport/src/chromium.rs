@@ -566,7 +566,9 @@ impl WsConnector for ChromiumWs {
 pub type ChromiumPair = (Arc<dyn Http>, Arc<dyn WsConnector>);
 
 /// Builds the Chromium HTTP and WebSocket transports, optionally through the given
-/// proxy URL (`http://`, `https://` or `socks5://`, credentials embedded).
+/// proxy URL (`http://`, `https://` or `socks5://`, credentials embedded). With no
+/// proxy URL, wreq's system-proxy support applies (environment/macOS settings; a PAC
+/// auto-config URL is not evaluated).
 /// `upload_fallback`, when given, still carries non-Discord uploads. When
 /// `cookie_file` is given, the device
 /// cookies Discord sets are kept (in memory and in that file) across launches and

@@ -45,7 +45,8 @@ public struct NetworkProxy: Equatable, Sendable {
     public var urlString: String? {
         guard isValid else { return nil }
         var components = URLComponents()
-        components.scheme = kind == .http ? "http" : "socks5"
+        // socks5h: hostnames resolve at the proxy, not locally (no DNS leak).
+        components.scheme = kind == .http ? "http" : "socks5h"
         components.host = host
         components.port = Int(port)
         if let username, !username.isEmpty {

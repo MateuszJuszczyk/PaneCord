@@ -188,24 +188,31 @@ async fn send_voice_command(sender: &GatewaySender, command: VoiceCommand) -> Re
         .map_err(|_| Error::Reconnect)?
 }
 
-/// How long a stream start is suppressed after an earlier start of the same stream was
-/// stopped again inside the window: a start/stop flap never reaches the wire twice over.
-const STREAM_RESTART_COOLDOWN: Duration = Duration::from_secs(2);
+/// How long an identical stream watch is suppressed: re-watching the same stream in
+/// a burst is one watch, not several.
+const WATCH_DEDUPE_WINDOW: Duration = Duration::from_secs(2);
 
 /// Pacing for outbound voice updates, applied where they are written. Callers above this
 /// layer re-announce their full state on every UI sync, so the same voice-state update
-/// can arrive repeatedly, and a failing stream can be started and stopped in a tight
-/// loop. Exact repeats and flap cycles are dropped here; a genuine change — joining a
-/// different channel, toggling mute — always passes at once.
+/// can arrive repeatedly. Exact repeats are dropped here; a genuine change — joining a
+/// different channel, toggling mute, restarting a stopped stream — always passes at
+/// once. When the server itself drops our voice state (a moderator disconnect), the
+/// caller resets the pacer (see [`VoicePacer::reset`]): the next join is then a fresh
+/// command, not a repeat of the one the server discarded.
 #[derive(Default)]
 struct VoicePacer {
     last_voice_state: Option<VoiceCommand>,
     active_streams: Vec<String>,
-    last_stream_start: std::collections::HashMap<String, tokio::time::Instant>,
+    watched_streams: Vec<String>,
     last_watch: Option<(String, tokio::time::Instant)>,
 }
 
 impl VoicePacer {
+    /// Forgets everything sent so far, as after the server discarded our voice state.
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+
     /// Whether `command` may be sent at `now`.
     fn allows(&mut self, command: &VoiceCommand, now: tokio::time::Instant) -> bool {
         match command.stream {
@@ -214,30 +221,41 @@ impl VoicePacer {
                 if self.active_streams.contains(&key) {
                     return false;
                 }
-                if let Some(started) = self.last_stream_start.get(&key)
-                    && now.duration_since(*started) < STREAM_RESTART_COOLDOWN
-                {
-                    return false;
-                }
-                self.active_streams.push(key.clone());
-                self.last_stream_start.insert(key, now);
+                self.active_streams.push(key);
                 true
             }
             Some(StreamCommand::Stop(target)) => {
                 let key = target.key();
-                let Some(position) = self.active_streams.iter().position(|u| *u == key) else {
-                    return false;
-                };
-                self.active_streams.remove(position);
-                true
+                if let Some(position) = self.active_streams.iter().position(|u| *u == key) {
+                    self.active_streams.remove(position);
+                    return true;
+                }
+                // Stopping a watch is a stop too: without this the viewer stays listed
+                // as watching on the server while the app has already moved on.
+                if let Some(position) = self.watched_streams.iter().position(|u| *u == key) {
+                    self.watched_streams.remove(position);
+                    if self
+                        .last_watch
+                        .as_ref()
+                        .is_some_and(|(last, _)| *last == key)
+                    {
+                        self.last_watch = None;
+                    }
+                    return true;
+                }
+                false
             }
             Some(StreamCommand::Watch(target)) => {
                 let key = target.key();
-                if let Some((last, at)) = &self.last_watch
+                if self.watched_streams.contains(&key)
+                    && let Some((last, at)) = &self.last_watch
                     && *last == key
-                    && now.duration_since(*at) < STREAM_RESTART_COOLDOWN
+                    && now.duration_since(*at) < WATCH_DEDUPE_WINDOW
                 {
                     return false;
+                }
+                if !self.watched_streams.contains(&key) {
+                    self.watched_streams.push(key.clone());
                 }
                 self.last_watch = Some((key, now));
                 true
@@ -682,6 +700,7 @@ async fn connection(
     let mut probe_deadline = None;
     let mut ready = false;
     let mut voice_pacer = VoicePacer::default();
+    let mut own_user_id: Option<u64> = None;
     let mut projection: Option<tokio::sync::oneshot::Receiver<()>> = None;
     let mut commands_open = true;
     loop {
@@ -777,7 +796,30 @@ async fn connection(
                 let seq = payload.s.ok_or(Error::Protocol)?;
                 resume.seq = Some(seq);
                 state.lock_recover().seq = Some(seq);
+                if payload.t.as_deref() == Some("VOICE_STATE_UPDATE")
+                    && own_user_id.is_some_and(|own| {
+                        payload
+                            .d
+                            .get("user_id")
+                            .and_then(Value::as_str)
+                            .is_some_and(|id| id.parse::<u64>() == Ok(own))
+                    })
+                    && payload
+                        .d
+                        .get("channel_id")
+                        .is_none_or(|channel| channel.is_null())
+                {
+                    // The server discarded our voice state (e.g. a moderator
+                    // disconnect): the next join is fresh, not a repeat.
+                    voice_pacer.reset();
+                }
                 if payload.t.as_deref() == Some("READY") {
+                    own_user_id = payload
+                        .d
+                        .get("user")
+                        .and_then(|user| user.get("id"))
+                        .and_then(Value::as_str)
+                        .and_then(|id| id.parse::<u64>().ok());
                     resume.url = payload
                         .d
                         .get("resume_gateway_url")
@@ -1583,17 +1625,28 @@ mod tests {
         assert!(pacer.allows(&start, at));
         assert!(!pacer.allows(&start, at), "a duplicate start is dropped");
         assert!(pacer.allows(&stop, at));
-        let soon = at + Duration::from_millis(500);
         assert!(
-            !pacer.allows(&start, soon),
-            "a restart inside the cooldown is dropped"
+            pacer.allows(&start, at),
+            "restarting a stopped stream passes at once"
         );
-        let later = at + STREAM_RESTART_COOLDOWN + Duration::from_millis(1);
-        assert!(pacer.allows(&start, later));
-        assert!(pacer.allows(&watch, later));
+        assert!(pacer.allows(&stop, at));
+        assert!(pacer.allows(&watch, at));
         assert!(
-            !pacer.allows(&watch, later),
+            !pacer.allows(&watch, at),
             "a duplicate watch in the window is dropped"
+        );
+        assert!(
+            pacer.allows(&stop, at),
+            "unwatching passes and unregisters the watch"
+        );
+        assert!(
+            pacer.allows(&watch, at),
+            "watching again after unwatch passes"
+        );
+        pacer.reset();
+        assert!(
+            pacer.allows(&joined, at),
+            "after the server drops our voice state, the same join is fresh again"
         );
     }
 

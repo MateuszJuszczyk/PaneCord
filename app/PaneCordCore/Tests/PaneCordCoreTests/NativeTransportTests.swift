@@ -45,7 +45,7 @@ private final class StubProtocol: URLProtocol, @unchecked Sendable {
     let proxy = NetworkProxy(kind: .http, host: "proxy.example.com", port: 8080, username: "user", password: "p@ss:word")
     #expect(proxy.urlString == "http://user:p%40ss%3Aword@proxy.example.com:8080")
     let socks = NetworkProxy(kind: .socks5, host: "127.0.0.1", port: 1080)
-    #expect(socks.urlString == "socks5://127.0.0.1:1080")
+    #expect(socks.urlString == "socks5h://127.0.0.1:1080")
     let invalid = NetworkProxy(kind: .http, host: "", port: 8080)
     #expect(invalid.urlString == nil)
 }
