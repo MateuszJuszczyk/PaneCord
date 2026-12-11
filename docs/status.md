@@ -253,20 +253,20 @@ The interface was built first on mock data. Unavailable controls are disabled wi
 
 ## Missing features and unfinished API operations
 
-- **Login:** no password login and MFA (`PaneClient.login` returns `NotImplemented`), no CAPTCHA in the app. QR requires a signed-in mobile app.
+- **Login:** QR, plus email/password with MFA and SMS verification. QR requires a signed-in mobile app. The password path was not checked on a live account.
 - **Messages:** adding/removing your own ordinary reactions is wired to the chips and the menu, waiting for server data ([contract](reactions.md)). Attachment upload is wired to the picker, the draft, retry, FFI and HTTP, with local limits; it was not checked on a live account ([contract](attachment-integration.md)). The read state projection feeds conservative unread indicators; automatic ack has activity and visibility gates ([contract](auto-read.md)); a full mention update remains unimplemented ([projection](read-state-projection.md), [HTTP](read-ack-http.md)). Your own messages can be edited and deleted from the menu; the operations have deterministic tests, but were not checked on a live account. Reply from the message menu has a preview, cancellation and passes `reply_to`; it was not checked on a live account. Images, embeds, stickers and reactions are rendered; updates and deletions from the gateway are passed to the timeline. Active threads of the current channel can be opened from the toolbar; archived ones and list pagination are not supported.
 - **Change stream:** the types `Badges`, `Typing`, `TokenRefreshed`, `ChannelListInvalidated` and the `Pending*`/`WindowReplaced` operations exist in the API, but nothing emits them yet. `Remove` is emitted after gateway deletions. The server list and the account presentation update after events; the core/FFI emits `ChannelsChanged`, and the Swift adapter uses the channel projection with a REST fallback ([contract](channel-ffi.md)). Narrow deltas of users, presence and known private channels are consumed by Swift; the remaining events keep broad invalidation ([details](account-deltas-consumption.md)).
 - **State and cache:** no full permission coverage (missing data gives Unknown; only a certain Denied is filtered), a full member list and subscriptions of all ranges of large guilds, a full channel sync after READY. The message window is held by Swift, not the core, as contract v2 assumes.
 - **Lifecycle:** a real session has a NSWorkspace wake observer and an NWPathMonitor. A wake or an offline → online transition after a 2 s debounce goes to `system_event`; the heartbeat probe has a 5 s limit for an ACK, then reconnect/resume. The first network snapshot and interface changes with the connection kept do not trigger a probe. Stop removes the observers and cancels pending tasks. The app does not call `init_logging`, so there is no log file.
-- **Outside the scope of the current version:** DM calls, video and screen share, multi-account and server-side premium permissions. Stage has an instance lifecycle, a panel in the chat and joining the same voice connection as a guild voice channel, with a request for the microphone through `request_to_speak`, but without a split into speaker and audience roles. Account settings have a panel for the profile, the status and all the remaining preferences.
+- **Calls and accounts:** DM calls, camera video, screen share, Stage speaker/audience roles and multiple accounts are implemented, but were not verified between two live accounts. Server-side premium permissions are not covered.
 - **Distribution:** the app is signed locally ad hoc. There is no Developer ID signing, notarisation, DMG or auto-update.
 
 ---
 
 ## Client identity and account safety
 
-- The core **does not pretend to be Safari**. IDENTIFY sends explicit properties (`browser: "PaneCord"`), REST uses the PaneCord `User-Agent`, without `X-Super-Properties`. IDENTIFY does not send capabilities, `client_state` or presence.
-- The match of the `URLSession` TLS fingerprint with Safari was **not measured**. Decision D4 in the plan remains a hypothesis.
+- The core **presents itself as the official Discord desktop client** (properties, headers, TLS handshake, heartbeat). See [client identity](client-identity.md). Earlier entries below that describe a `PaneCord` identity are history.
+- None of this was verified against the live service. It does not make an account safe from restrictions or bans.
 - A local REST breaker stops further ordinary requests after 100 responses of 401/403/429 in a sliding 10-minute window (429 `scope=shared` is skipped). This is a conservative PaneCord threshold, not a threshold of Discord's server. The existing `RateLimited` UI receives the time until the budget is freed; best-effort logout remains available. Synthetic tests, no account.
 - Third-party clients violate Discord's terms. Nothing in the code guarantees that the account will not be flagged; you use it at your own risk.
 
