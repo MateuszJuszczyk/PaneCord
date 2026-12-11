@@ -27,7 +27,7 @@ pc-store = { path = "../pc-store" }
 pc-markdown = { path = "../pc-markdown" }
 pc-cache = { path = "../pc-cache" }
 sha2 = "0.10"
-pc-transport = { path = "../pc-transport" }
+pc-transport = { path = "../pc-transport", features = ["chromium"] }
 
 
 [lints]

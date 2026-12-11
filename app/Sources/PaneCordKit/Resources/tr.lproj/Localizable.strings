@@ -2688,6 +2688,7 @@
 "signIn.problem.unsupportedSecondFactor" = "Bu hesap bir güvenlik anahtarı veya geçiş anahtarı kullanıyor. Bunun yerine Discord'un kendi sayfasında oturum aç.";
 "webLogin.title" = "Discord'un Web Sitesinde Oturum Aç";
 "webLogin.detail" = "Tarayıcıdaki gibi oturum aç. PaneCord oturumu yalnızca bitirdiğinde alır.";
+"webLogin.riskWarning" = "Uyarı: Bu sayfadaki oturum bu tarayıcıdaki oturuma bağlıdır. PaneCord'dan kullanmak bilinmeyen bir istemci gibi görünebilir ve hesabı riske atabilir.";
 "webLogin.loading" = "Discord yükleniyor";
 "webLogin.privacy" = "Bu sayfadan hiçbir şey bu Mac'te tutulmaz.";
 "security.section" = "Hesap Güvenliği";

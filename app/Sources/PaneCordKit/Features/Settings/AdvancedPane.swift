@@ -173,7 +173,8 @@ private struct DiagnosticsSection: View {
             signedIn: session?.model != nil,
             gateway: session?.gatewayState ?? "demo",
             proxy: ProxySettingsStore.system.load().mode,
-            usage: usage
+            usage: usage,
+            activity: activityCounters()
         ).report
         NSPasteboard.general.clearContents()
         copied = NSPasteboard.general.setString(report, forType: .string)

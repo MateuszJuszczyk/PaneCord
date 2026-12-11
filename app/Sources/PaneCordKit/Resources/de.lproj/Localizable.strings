@@ -2502,6 +2502,7 @@
 "signIn.problem.unsupportedSecondFactor" = "Dieses Konto nutzt einen Sicherheitsschlüssel oder Passkey. Melde dich stattdessen auf der Discord-Seite an.";
 "webLogin.title" = "Auf der Discord-Website anmelden";
 "webLogin.detail" = "Melde dich wie im Browser an. PaneCord übernimmt die Sitzung erst, wenn du fertig bist.";
+"webLogin.riskWarning" = "Warnung: Die Sitzung dieser Seite ist mit dieser Browser-Anmeldung verknüpft. Sie aus PaneCord zu verwenden kann wie ein unbekannter Client wirken und das Konto gefährden.";
 "webLogin.loading" = "Discord wird geladen";
 "webLogin.privacy" = "Nichts von dieser Seite bleibt auf diesem Mac gespeichert.";
 

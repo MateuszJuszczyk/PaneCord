@@ -1,8 +1,12 @@
 //! Native sign-in: the unauthenticated REST calls Discord's own login page makes.
 //!
 //! This is the alternative to the QR remote-auth session in `lib.rs`. It sends the same form
-//! the web page sends, so the session is issued to the client that then presents it. Every
-//! call is one attempt: nothing is retried, and a challenge is only ever answered by the user.
+//! the web page sends, under the same identity the session is then used with (see
+//! `pc_identity`), so the session is issued to the client that presents it. Before the first
+//! submit it also asks what the login page asks: the current web build from `/app`, the
+//! experiments answer that carries Discord's own `x-fingerprint`, and the location metadata.
+//! Every call is one attempt: nothing is retried, and a challenge is only ever answered by
+//! the user.
 //!
 //! Passwords, codes and tickets are never logged and never copied into an error. Failures are
 //! fixed labels, never remote text.
@@ -22,6 +26,68 @@ const MAX_PASSWORD: usize = 1024;
 const API: &str = "https://discord.com/api/v9";
 const LOGIN_PAGE: &str = "https://discord.com/login";
 const TIMEOUT_MS: u32 = 30_000;
+/// `X-Context-Properties` for a request made by the login page: base64 of
+/// `{"location":"/login"}`.
+const LOGIN_CONTEXT: &str = "eyJsb2NhdGlvbiI6Ii9sb2dpbiJ9";
+
+/// The identity headers every sign-in call carries: the desktop profile's user agent and
+/// super-properties, locale, timezone and client hints. Shared with the QR ticket exchange
+/// in `lib.rs`, so a session is issued under the identity it is then used with.
+pub(crate) fn identity_headers() -> Vec<HttpHeader> {
+    let mut headers = vec![
+        HttpHeader {
+            name: "User-Agent".into(),
+            value: pc_identity::user_agent(),
+        },
+        HttpHeader {
+            name: "X-Super-Properties".into(),
+            value: pc_identity::Identity::new().super_properties(),
+        },
+        HttpHeader {
+            name: "X-Discord-Locale".into(),
+            value: pc_identity::discord_locale().into(),
+        },
+        HttpHeader {
+            name: "X-Discord-Timezone".into(),
+            value: pc_identity::timezone().into(),
+        },
+        HttpHeader {
+            name: "Accept-Language".into(),
+            value: pc_identity::accept_language(),
+        },
+    ];
+    headers.extend(
+        pc_identity::client_hints()
+            .into_iter()
+            .map(|(name, value)| HttpHeader {
+                name: name.into(),
+                value,
+            }),
+    );
+    headers.push(HttpHeader {
+        name: "priority".into(),
+        value: "u=1, i".into(),
+    });
+    if let Some(installation) = pc_identity::installation_id() {
+        headers.push(HttpHeader {
+            name: "X-Installation-ID".into(),
+            value: installation,
+        });
+    }
+    headers
+}
+
+/// What the login page asks before its first submit, asked once per [`LoginClient`]:
+/// whether the web build has been read from `/app`, and Discord's own pre-login
+/// fingerprint (`Some(None)` after an attempt that got none, so a failure is not asked
+/// for again on every request).
+#[derive(Default)]
+struct Prepare {
+    build_read: tokio::sync::OnceCell<()>,
+    installation_read: tokio::sync::OnceCell<()>,
+    version_read: tokio::sync::OnceCell<()>,
+    fingerprint: tokio::sync::Mutex<Option<Option<String>>>,
+}
 
 /// The second factor a challenge offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,10 +234,245 @@ struct Answer {
 /// The unauthenticated sign-in client. It holds no token: every call here is anonymous.
 pub struct LoginClient {
     http: Arc<dyn Http>,
+    prepare: Arc<Prepare>,
 }
 impl LoginClient {
     pub fn new(http: Arc<dyn Http>) -> Self {
-        Self { http }
+        Self {
+            http,
+            prepare: Arc::new(Prepare::default()),
+        }
+    }
+
+    /// Reads the current web build from Discord's `/app` page once, before the identity
+    /// is first sent, so it does not report a build Discord has since replaced. The
+    /// request carries a page load's headers and no credential. Best effort and bounded:
+    /// a failure keeps the built-in build number.
+    pub async fn ensure_build_number(&self) {
+        self.prepare
+            .build_read
+            .get_or_init(|| async move {
+                // Tests stay offline and keep the built-in number.
+                #[cfg(not(test))]
+                {
+                    let http = self.http.clone();
+                    let fetch = async {
+                        let response = http
+                            .send(HttpRequest {
+                                method: "GET".into(),
+                                url: "https://discord.com/app".into(),
+                                headers: vec![
+                                    HttpHeader {
+                                        name: "User-Agent".into(),
+                                        value: pc_identity::user_agent(),
+                                    },
+                                    HttpHeader {
+                                        name: "Accept".into(),
+                                        value: "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7".into(),
+                                    },
+                                    HttpHeader {
+                                        name: "Accept-Language".into(),
+                                        value: pc_identity::accept_language(),
+                                    },
+                                    HttpHeader {
+                                        name: "sec-fetch-dest".into(),
+                                        value: "document".into(),
+                                    },
+                                    HttpHeader {
+                                        name: "sec-fetch-mode".into(),
+                                        value: "navigate".into(),
+                                    },
+                                    HttpHeader {
+                                        name: "sec-fetch-site".into(),
+                                        value: "none".into(),
+                                    },
+                                    HttpHeader {
+                                        name: "upgrade-insecure-requests".into(),
+                                        value: "1".into(),
+                                    },
+                                    HttpHeader {
+                                        name: "priority".into(),
+                                        value: "u=0, i".into(),
+                                    },
+                                ],
+                                body: None,
+                                timeout_ms: Some(5000),
+                            })
+                            .await
+                            .ok()?;
+                        if !(200..300).contains(&response.status)
+                            || response.body.len() > 1024 * 1024
+                        {
+                            return None;
+                        }
+                        Some(pc_identity::adopt_build_number(&String::from_utf8_lossy(
+                            &response.body,
+                        )))
+                    };
+                    let _ = tokio::time::timeout(std::time::Duration::from_secs(5), fetch).await;
+                }
+            })
+            .await;
+    }
+
+    /// Reads the current desktop version from Discord's update manifest once, as the
+    /// desktop client does at launch, so the reported `client_version` does not lag
+    /// the recorded session forever. Best effort and bounded; the recorded version
+    /// stays when the manifest cannot be read or names nothing newer.
+    pub async fn ensure_desktop_version(&self) {
+        self.prepare
+            .version_read
+            .get_or_init(|| async move {
+                // Tests stay offline and keep the recorded version.
+                #[cfg(not(test))]
+                {
+                    let http = self.http.clone();
+                    let fetch = async {
+                        let response = http
+                            .send(HttpRequest {
+                                method: "GET".into(),
+                                url: format!(
+                                    "https://discord.com/api/updates/stable?platform={}",
+                                    pc_identity::update_platform()
+                                ),
+                                headers: vec![HttpHeader {
+                                    name: "User-Agent".into(),
+                                    value: pc_identity::user_agent(),
+                                }],
+                                body: None,
+                                timeout_ms: Some(5000),
+                            })
+                            .await
+                            .ok()?;
+                        if !(200..300).contains(&response.status) || response.body.len() > 64 * 1024
+                        {
+                            return None;
+                        }
+                        Some(pc_identity::adopt_desktop_version(
+                            &String::from_utf8_lossy(&response.body),
+                        ))
+                    };
+                    let _ = tokio::time::timeout(std::time::Duration::from_secs(5), fetch).await;
+                }
+            })
+            .await;
+    }
+
+    /// Asks Discord once for this device's installation ID and keeps it. Unofficial:
+    /// the desktop sign-in reads it from an unauthenticated
+    /// `GET /apex/experiments?surface=2`. Best effort and bounded; sign-in works
+    /// without it, and a later launch asks again. Returns the known ID, if any.
+    pub async fn ensure_installation(&self) -> Option<String> {
+        if let Some(id) = pc_identity::installation_id() {
+            return Some(id);
+        }
+        self.prepare
+            .installation_read
+            .get_or_init(|| async move {
+                // Tests stay offline and keep no installation ID.
+                #[cfg(not(test))]
+                {
+                    let http = self.http.clone();
+                    let mut headers = identity_headers();
+                    headers.push(HttpHeader {
+                        name: "Referer".into(),
+                        value: "https://discord.com/channels/@me".into(),
+                    });
+                    let fetch = async {
+                        let response = http
+                            .send(HttpRequest {
+                                method: "GET".into(),
+                                url: format!("{API}/apex/experiments?surface=2"),
+                                headers,
+                                body: None,
+                                timeout_ms: Some(5000),
+                            })
+                            .await
+                            .ok()?;
+                        if !(200..300).contains(&response.status)
+                            || response.body.len() > 512 * 1024
+                        {
+                            return None;
+                        }
+                        let body: Value = serde_json::from_slice(&response.body).ok()?;
+                        let id = body.get("installation")?.as_str()?;
+                        pc_identity::set_installation_id(id).then(|| id.to_owned())
+                    };
+                    let _ = tokio::time::timeout(std::time::Duration::from_secs(5), fetch).await;
+                }
+            })
+            .await;
+        pc_identity::installation_id()
+    }
+
+    /// What the login page asks before its first submit, as the desktop client sends it:
+    /// the experiments, whose answer carries the fingerprint later requests send, then the
+    /// location metadata (read and dropped). The fingerprint is issued by Discord and
+    /// never made up; sign-in proceeds without it. Asked once per client.
+    pub(crate) async fn prepare_fingerprint(&self) -> Option<String> {
+        self.ensure_build_number().await;
+        self.ensure_desktop_version().await;
+        let mut slot = self.prepare.fingerprint.lock().await;
+        if let Some(known) = &*slot {
+            return known.clone();
+        }
+        let mut fetch_headers = identity_headers();
+        fetch_headers.push(HttpHeader {
+            name: "Referer".into(),
+            value: LOGIN_PAGE.into(),
+        });
+        fetch_headers.push(HttpHeader {
+            name: "X-Context-Properties".into(),
+            value: LOGIN_CONTEXT.into(),
+        });
+        let fetch = async {
+            let response = self
+                .http
+                .send(HttpRequest {
+                    method: "GET".into(),
+                    url: format!("{API}/experiments?with_guild_experiments=true"),
+                    headers: fetch_headers,
+                    body: None,
+                    timeout_ms: Some(10_000),
+                })
+                .await
+                .ok()?;
+            if !(200..300).contains(&response.status) || response.body.len() > 512 * 1024 {
+                return None;
+            }
+            let body: Value = serde_json::from_slice(&response.body).ok()?;
+            let fingerprint = body.get("fingerprint")?.as_str()?;
+            let valid = (1..=256).contains(&fingerprint.len())
+                && fingerprint.bytes().all(|b| b.is_ascii_graphic());
+            valid.then(|| fingerprint.to_owned())
+        };
+        let fingerprint = tokio::time::timeout(std::time::Duration::from_secs(10), fetch)
+            .await
+            .ok()
+            .flatten();
+        let mut metadata_headers = identity_headers();
+        metadata_headers.push(HttpHeader {
+            name: "Referer".into(),
+            value: LOGIN_PAGE.into(),
+        });
+        if let Some(fingerprint) = &fingerprint {
+            metadata_headers.push(HttpHeader {
+                name: "X-Fingerprint".into(),
+                value: fingerprint.clone(),
+            });
+        }
+        let metadata = self.http.send(HttpRequest {
+            method: "GET".into(),
+            url: format!("{API}/auth/location-metadata"),
+            headers: metadata_headers,
+            body: None,
+            timeout_ms: Some(5000),
+        });
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), metadata).await;
+        // The device's installation ID, asked once; later requests carry it.
+        let _ = self.ensure_installation().await;
+        *slot = Some(fingerprint.clone());
+        fingerprint
     }
 
     async fn post(
@@ -180,24 +481,34 @@ impl LoginClient {
         body: &Value,
         captcha: Option<&CaptchaAnswer>,
     ) -> Result<Answer, LoginError> {
-        let mut headers = vec![
-            HttpHeader {
-                name: "Content-Type".into(),
-                value: "application/json".into(),
-            },
-            HttpHeader {
-                name: "Referer".into(),
-                value: LOGIN_PAGE.into(),
-            },
-            HttpHeader {
-                name: "Origin".into(),
-                value: "https://discord.com".into(),
-            },
-        ];
+        // A malformed passcode is refused before anything leaves the machine, preparatory
+        // requests included.
+        if let Some(answer) = captcha
+            && !answer.is_valid()
+        {
+            return Err(LoginError::Protocol);
+        }
+        let fingerprint = self.prepare_fingerprint().await;
+        let mut headers = identity_headers();
+        headers.push(HttpHeader {
+            name: "Content-Type".into(),
+            value: "application/json".into(),
+        });
+        headers.push(HttpHeader {
+            name: "Referer".into(),
+            value: LOGIN_PAGE.into(),
+        });
+        headers.push(HttpHeader {
+            name: "Origin".into(),
+            value: "https://discord.com".into(),
+        });
+        if let Some(fingerprint) = fingerprint {
+            headers.push(HttpHeader {
+                name: "X-Fingerprint".into(),
+                value: fingerprint,
+            });
+        }
         if let Some(answer) = captcha {
-            if !answer.is_valid() {
-                return Err(LoginError::Protocol);
-            }
             headers.push(HttpHeader {
                 name: "X-Captcha-Key".into(),
                 value: answer.key.clone(),
@@ -507,7 +818,9 @@ mod tests {
             })
         }
         fn request(&self, index: usize) -> HttpRequest {
-            self.requests.lock().unwrap()[index].clone()
+            // The first two requests are the login page's tests-free opening asks:
+            // experiments (which carries the fingerprint) and location metadata.
+            self.requests.lock().unwrap()[index + 2].clone()
         }
         fn body(&self, index: usize) -> Value {
             serde_json::from_slice(self.request(index).body.as_deref().unwrap()).unwrap()
@@ -532,7 +845,13 @@ mod tests {
         }
     }
     fn fixture(answers: Vec<HttpResponse>) -> (LoginClient, Arc<Fake>) {
-        let fake = Fake::new(answers);
+        // The opening asks every first submit makes, answered before the caller's own.
+        let mut queued = vec![
+            answer(200, json!({"fingerprint": "fixture-fingerprint"})),
+            answer(204, json!({})),
+        ];
+        queued.extend(answers);
+        let fake = Fake::new(queued);
         (LoginClient::new(fake.clone()), fake)
     }
     fn challenge() -> MfaChallenge {
@@ -574,6 +893,29 @@ mod tests {
                 .headers
                 .iter()
                 .any(|header| header.name == "Origin" && header.value == "https://discord.com")
+        );
+        // Issued under the identity the session is then used with, and carrying the
+        // fingerprint the experiments answer issued for this page load.
+        assert!(
+            request
+                .headers
+                .iter()
+                .any(|header| header.name == "User-Agent" && header.value.contains("discord/")),
+            "{:?}",
+            request.headers
+        );
+        assert!(
+            request
+                .headers
+                .iter()
+                .any(|header| header.name == "X-Super-Properties")
+        );
+        assert!(
+            request
+                .headers
+                .iter()
+                .any(|header| header.name == "X-Fingerprint"
+                    && header.value == "fixture-fingerprint")
         );
         let body = fake.body(0);
         assert_eq!(body["login"], json!("a@example.com"));
@@ -648,7 +990,7 @@ mod tests {
             .login_with_captcha("a@example.com", "hunter2", Some(&solved))
             .await
             .unwrap();
-        let request = fake.requests.lock().unwrap().remove(0);
+        let request = fake.requests.lock().unwrap().pop().unwrap();
         let header = |name: &str| {
             request
                 .headers

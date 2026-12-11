@@ -2688,6 +2688,7 @@
 "signIn.problem.unsupportedSecondFactor" = "此帳號使用安全金鑰或通行金鑰。請改在 Discord 自己的頁面登入。";
 "webLogin.title" = "在 Discord 網站上登入";
 "webLogin.detail" = "像在瀏覽器中一樣登入。PaneCord 僅在你完成後取得工作階段。";
+"webLogin.riskWarning" = "警告：此頁面發布的工作階段與此瀏覽器的登入相關。從 PaneCord 使用它可能看起來像未知用戶端，並可能危及帳戶。";
 "webLogin.loading" = "正在載入 Discord";
 "webLogin.privacy" = "此頁面的內容不會保留在此 Mac 上。";
 "security.section" = "帳號安全";

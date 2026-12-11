@@ -681,6 +681,9 @@ pub struct PaneClient {
     _config: ClientConfig,
     hub: Arc<pc_store::ChangeHub>,
     http: Arc<dyn pc_transport::Http>,
+    /// The one sign-in client for this launch: its preparatory asks (web build,
+    /// fingerprint) are made once, not once per submit.
+    login: Arc<pc_auth::login::LoginClient>,
     ws: Arc<dyn pc_transport::WsConnector>,
     navigation: Arc<pc_store::NavigationStore>,
     account: Arc<pc_account::AccountState>,
@@ -1417,13 +1420,40 @@ fn project_member_list(s: &pc_account::AccountSnapshot) -> Option<MemberListSnap
             .collect(),
     })
 }
-#[uniffi::export(async_runtime = "tokio")]
+/// Cache snapshot key holding the installation ID Discord issued this device.
+const INSTALLATION_SNAPSHOT_KEY: &str = "device_installation_id";
+/// Cache snapshot key holding the last gateway connect time, in Unix milliseconds.
+const LAST_CONNECT_SNAPSHOT_KEY: &str = "last_gateway_connect_ms";
+/// Minimum gap between gateway connects across launches. A burst of debug restarts
+/// must not present as a burst of fresh sessions; within one launch the Gateway's own
+/// reconnect backoff governs.
+const MIN_CONNECT_GAP_MS: u64 = 10_000;
+
+fn unix_ms_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            elapsed.as_millis().min(u64::MAX as u128) as u64
+        })
+}
+
+#[uniffi::export]
 impl PaneClient {
     #[uniffi::constructor]
     pub fn new(
         config: ClientConfig,
         http: Arc<dyn HttpTransport>,
         ws: Arc<dyn WsTransport>,
+    ) -> Arc<Self> {
+        Self::build(config, Arc::new(ForeignHttp(http)), Arc::new(ForeignWs(ws)))
+    }
+}
+
+impl PaneClient {
+    fn build(
+        config: ClientConfig,
+        http: Arc<dyn pc_transport::Http>,
+        ws: Arc<dyn pc_transport::WsConnector>,
     ) -> Arc<Self> {
         let cache = if config.cache_dir.trim().is_empty() {
             None
@@ -1435,6 +1465,10 @@ impl PaneClient {
         let navigation = Arc::new(pc_store::NavigationStore::default());
         let account = Arc::new(pc_account::AccountState::default());
         if let Some(cache) = &cache {
+            // The device identity Discord issued on an earlier launch, if saved.
+            if let Some(id) = cache.get_snapshot(INSTALLATION_SNAPSHOT_KEY) {
+                pc_identity::set_installation_id(&id);
+            }
             let nav_json = cache.get_snapshot("navigation");
             let acc_json = cache.get_snapshot("account");
             std::thread::scope(|scope| {
@@ -1458,11 +1492,13 @@ impl PaneClient {
         }
         let cached_startup = navigation.user_id().is_some();
         let disk = cache.clone().map(disk::DiskWriter::start);
+        let login = Arc::new(pc_auth::login::LoginClient::new(http.clone()));
         Arc::new(Self {
             _config: config,
             hub: Arc::new(pc_store::ChangeHub::default()),
-            http: Arc::new(ForeignHttp(http)),
-            ws: Arc::new(ForeignWs(ws)),
+            http,
+            login,
+            ws,
             navigation,
             account,
             projection_barrier: Arc::new(Mutex::new(())),
@@ -1485,6 +1521,10 @@ impl PaneClient {
             rpc: Mutex::new(None),
         })
     }
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+impl PaneClient {
     pub fn start(&self, token: String) -> Result<(), CoreError> {
         let mut lifecycle = self.lifecycle.lock_recover();
         if lifecycle.closed || lifecycle.session.is_some() {
@@ -1505,10 +1545,12 @@ impl PaneClient {
                 self.messages.lock_recover().reset();
             }
         }
-        *self.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
-            self.http.clone(),
-            token.clone(),
-        )));
+        // One identity for REST and the Gateway alike, so a launch presents one client.
+        let identity = Arc::new(pc_identity::Identity::new());
+        *self.rest.lock_recover() = Some(Arc::new(
+            pc_http::HttpClient::new(self.http.clone(), token.clone())
+                .with_identity(identity.clone()),
+        ));
         let (stop, receiver) = tokio::sync::watch::channel(false);
         let selection = self.selection.subscribe();
         let forum_selection = selection.clone();
@@ -1532,18 +1574,62 @@ impl PaneClient {
         let (member_requests, member_receiver) = pc_gateway::member_requests();
         let voice = self.voice.clone();
         let gateway_ready = self.gateway_ready.clone();
+        let login = self.login.clone();
+        let device_cache = self.cache.clone();
         let task = rt().spawn(async move {
             let (settings_tx, mut settings_rx) = tokio::sync::mpsc::channel(1);
             let mut settings_task: Option<tokio::task::JoinHandle<()>> = None;
             let poll_refresh = poll_refresh::PollRefresher::new(session_rest.clone(), message_cache.clone(), open_channels.clone(), hub.clone());
             let mut projection_valid = false;
             let (tx, mut rx) = tokio::sync::mpsc::channel(64);
-            // The same identity every REST request describes itself with, so one launch
-            // presents one client rather than two.
+            // Learn the current web build, as the desktop client does from its own
+            // `/app` load — beside the connection, never in front of it: a slow page
+            // must not hold the Gateway (or a blocked transport) hostage. The first
+            // identify may still carry the built-in number; every request after the
+            // refresh carries the current one. Bounded inside.
+            {
+                let cache = device_cache.clone();
+                rt().spawn(async move {
+                    login.ensure_build_number().await;
+                    login.ensure_desktop_version().await;
+                    if let Some(id) = login.ensure_installation().await
+                        && let Some(cache) = &cache
+                    {
+                        let _ = cache.put_snapshot(INSTALLATION_SNAPSHOT_KEY, &id);
+                    }
+                });
+            }
+            // A fresh launch seconds after the last one waits out the minimum gap, so
+            // debug restart loops do not present as a burst of new sessions. Written
+            // through the cache when there is one; without one there is nothing to
+            // persist across launches and nothing to throttle.
+            if let Some(cache) = &device_cache {
+                let now = unix_ms_now();
+                let gap = cache
+                    .get_snapshot(LAST_CONNECT_SNAPSHOT_KEY)
+                    .and_then(|value| value.parse::<u64>().ok())
+                    .filter(|last| *last <= now)
+                    .map_or(0, |last| MIN_CONNECT_GAP_MS.saturating_sub(now - last));
+                if gap > 0 {
+                    // Shutdown during the gap ends the launch instead of waiting it
+                    // out: sign-out must never hang on the throttle.
+                    tokio::select! {
+                        biased;
+                        _ = async {
+                            loop {
+                                if *settings_stop.borrow() { break; }
+                                if settings_stop.changed().await.is_err() { break; }
+                            }
+                        } => return,
+                        _ = tokio::time::sleep(std::time::Duration::from_millis(gap)) => {}
+                    }
+                }
+                let _ = cache.put_snapshot(LAST_CONNECT_SNAPSHOT_KEY, &unix_ms_now().to_string());
+            }
             let gateway = rt().spawn(pc_gateway::run_with_thread_rosters(
                 ws,
                 token,
-                pc_identity::Identity::new().properties(),
+                identity.identify_properties(),
                 tx,
                 receiver,
                 selection,
@@ -5773,7 +5859,7 @@ impl PaneClient {
         password: String,
         captcha: Option<CaptchaSolution>,
     ) -> Result<LoginOutcome, LoginFailure> {
-        let client = pc_auth::login::LoginClient::new(self.http.clone());
+        let client = self.login.clone();
         let answer = captcha.map(pc_auth::login::CaptchaAnswer::from);
         rt().spawn(async move {
             client
@@ -5792,7 +5878,7 @@ impl PaneClient {
         method: MfaMethod,
         code: String,
     ) -> Result<String, LoginFailure> {
-        let client = pc_auth::login::LoginClient::new(self.http.clone());
+        let client = self.login.clone();
         let challenge = prompt.into();
         rt().spawn(async move { client.mfa(&challenge, method.into(), &code).await })
             .await
@@ -5801,7 +5887,7 @@ impl PaneClient {
     }
     /// Ask Discord to text the account's phone a code for this ticket.
     pub async fn send_mfa_sms(&self, prompt: MfaPrompt) -> Result<(), LoginFailure> {
-        let client = pc_auth::login::LoginClient::new(self.http.clone());
+        let client = self.login.clone();
         let challenge = prompt.into();
         rt().spawn(async move { client.send_sms(&challenge).await })
             .await
@@ -11099,12 +11185,32 @@ mod tests {
     #[async_trait::async_trait]
     impl HttpTransport for SignInHttp {
         async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            // The opening asks before a submit are answered by route; the script holds
+            // only the sign-in steps themselves.
+            let routed: Option<(u16, Vec<u8>)> = if request.url.contains("/api/updates/") {
+                Some((200, br#"{"name":"0.0.423"}"#.to_vec()))
+            } else if request.url == "https://discord.com/app" {
+                Some((200, b"<html>fixture</html>".to_vec()))
+            } else if request.url.contains("/apex/") {
+                Some((200, br#"{"installation":"fixture-installation"}"#.to_vec()))
+            } else if request.url.contains("/experiments?") {
+                Some((200, br#"{"fingerprint":"fixture-fingerprint"}"#.to_vec()))
+            } else if request.url.ends_with("/auth/location-metadata") {
+                Some((204, Vec::new()))
+            } else {
+                None
+            };
             self.requests.lock_recover().push(request);
-            let mut answers = self.answers.lock_recover();
-            if answers.is_empty() {
-                return Err(TransportError::Cancelled);
-            }
-            let (status, body) = answers.remove(0);
+            let (status, body) = match routed {
+                Some(answer) => answer,
+                None => {
+                    let mut answers = self.answers.lock_recover();
+                    if answers.is_empty() {
+                        return Err(TransportError::Cancelled);
+                    }
+                    answers.remove(0)
+                }
+            };
             Ok(HttpResponse {
                 status,
                 headers: vec![],
@@ -11153,17 +11259,24 @@ mod tests {
             .unwrap();
         assert_eq!(token, "fixture-token");
         let requests = http.requests.lock_recover();
-        assert_eq!(requests[0].url, "https://discord.com/api/v9/auth/login");
-        assert_eq!(requests[1].url, "https://discord.com/api/v9/auth/mfa/totp");
+        assert!(
+            requests
+                .iter()
+                .any(|r| r.url == "https://discord.com/api/v9/auth/login")
+        );
+        let mfa_request = requests
+            .iter()
+            .find(|r| r.url == "https://discord.com/api/v9/auth/mfa/totp")
+            .expect("the second factor was submitted");
         // The sign-in routes are anonymous: no session token is ever attached.
         assert!(
-            !requests[1]
+            !mfa_request
                 .headers
                 .iter()
                 .any(|header| header.name.eq_ignore_ascii_case("authorization"))
         );
         let body: serde_json::Value =
-            serde_json::from_slice(requests[1].body.as_deref().unwrap()).unwrap();
+            serde_json::from_slice(mfa_request.body.as_deref().unwrap()).unwrap();
         assert_eq!(body["code"], serde_json::json!("123456"));
         assert_eq!(body["ticket"], serde_json::json!("fixture-ticket"));
         assert_eq!(
@@ -11171,6 +11284,27 @@ mod tests {
             serde_json::json!("fixture-instance")
         );
     }
+    #[test]
+    fn the_chromium_factory_builds_a_client() {
+        let http = Arc::new(SignInHttp {
+            requests: std::sync::Mutex::new(vec![]),
+            answers: std::sync::Mutex::new(vec![]),
+        });
+        let config = || ClientConfig {
+            locale: "en".into(),
+            cache_dir: "".into(),
+        };
+        let client = create_pane_client(config(), http.clone(), Arc::new(Ws), None);
+        assert_eq!(client.current_user_id(), None);
+        let proxied = create_pane_client(
+            config(),
+            http,
+            Arc::new(Ws),
+            Some("http://127.0.0.1:9".into()),
+        );
+        assert_eq!(proxied.current_user_id(), None);
+    }
+
     #[tokio::test]
     async fn a_refused_sign_in_reports_a_fixed_label() {
         let (client, _) = sign_in(vec![(
@@ -12435,7 +12569,16 @@ mod tests {
     }
     #[async_trait::async_trait]
     impl HttpTransport for PendingSettings {
-        async fn send(&self, _: HttpRequest) -> Result<HttpResponse, TransportError> {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            // The web-build refresh at connect is not the settings fetch this transport
+            // blocks; answer it so `entered` keeps meaning "settings entered".
+            if request.url == "https://discord.com/app" {
+                return Ok(HttpResponse {
+                    status: 200,
+                    headers: vec![],
+                    body: Vec::new(),
+                });
+            }
             let _guard = NotifyOnDrop(self.dropped.clone());
             self.entered.notify_one();
             std::future::pending().await
@@ -15016,8 +15159,8 @@ mod tests {
     #[test]
     fn the_client_identity_is_the_machines_own() {
         let identity = client_identity();
-        assert_eq!(identity.browser, "PaneCord");
-        assert_eq!(identity.client_version, env!("CARGO_PKG_VERSION"));
+        assert_eq!(identity.browser, pc_identity::BROWSER);
+        assert_eq!(identity.client_version, pc_identity::desktop_version());
         assert!(!identity.os.is_empty());
         assert!(!identity.os_arch.is_empty());
         assert_eq!(
@@ -17242,15 +17385,16 @@ pub fn parse_discord_link(url: String) -> Option<DiscordLinkView> {
     pc_model::links::parse_link(&url).map(Into::into)
 }
 
-/// What PaneCord tells Discord about itself, for the About pane. Every field is read from
-/// the machine; none of it is a credential.
+/// What PaneCord tells Discord about itself, for the About pane. The machine fields are
+/// read from this computer; the browser and version are the desktop profile's (see
+/// `pc_identity`). None of it is a credential.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct ClientIdentityView {
     /// Discord's spelling of the host operating system.
     pub os: String,
-    /// The client's own name.
+    /// The application name the presented profile reports.
     pub browser: String,
-    /// PaneCord's version.
+    /// The host version the presented profile reports.
     pub client_version: String,
     /// Discord's spelling of the host architecture.
     pub os_arch: String,
@@ -17258,17 +17402,21 @@ pub struct ClientIdentityView {
     pub system_locale: String,
     /// A version-4 UUID, stable for this launch.
     pub launch_id: String,
+    /// The presented profile's version (see `pc_identity::PROFILE_VERSION`). A stored
+    /// token issued under an older version is not presented as this profile.
+    pub profile_version: u32,
 }
 
 impl From<pc_identity::Identity> for ClientIdentityView {
     fn from(identity: pc_identity::Identity) -> Self {
         Self {
             os: identity.os.to_owned(),
-            browser: identity.browser.to_owned(),
-            client_version: identity.client_version.to_owned(),
+            browser: pc_identity::BROWSER.to_owned(),
+            client_version: pc_identity::desktop_version().to_owned(),
             os_arch: identity.os_arch.to_owned(),
             system_locale: identity.system_locale,
             launch_id: identity.launch_id,
+            profile_version: pc_identity::PROFILE_VERSION,
         }
     }
 }
@@ -17277,6 +17425,72 @@ impl From<pc_identity::Identity> for ClientIdentityView {
 #[uniffi::export]
 pub fn client_identity() -> ClientIdentityView {
     pc_identity::Identity::new().into()
+}
+
+/// Records whether the main window is focused, for the `client_app_state` the presented
+/// profile reports on every request.
+#[uniffi::export]
+pub fn set_client_focused(focused: bool) {
+    pc_identity::set_focused(focused);
+}
+
+/// How this process has presented itself since launch, for the Diagnostics report and
+/// for judging behavior during soak tests. Process-lifetime only.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ActivityCountersView {
+    /// Fresh Gateway identifies sent (resumes excluded).
+    pub gateway_connects: u64,
+    /// Voice-state updates written, paced duplicates excluded.
+    pub voice_state_updates: u64,
+    pub stream_starts: u64,
+    pub stream_stops: u64,
+    /// Typing signals successfully sent.
+    pub typing_signals: u64,
+    /// REST wire attempts sent, retries included.
+    pub rest_requests: u64,
+}
+
+/// This process's activity counters since launch.
+#[uniffi::export]
+pub fn activity_counters() -> ActivityCountersView {
+    let gateway = pc_gateway::gateway_activity();
+    let http = pc_http::http_activity();
+    ActivityCountersView {
+        gateway_connects: gateway.connects,
+        voice_state_updates: gateway.voice_state_updates,
+        stream_starts: gateway.stream_starts,
+        stream_stops: gateway.stream_stops,
+        typing_signals: http.typing_signals,
+        rest_requests: http.rest_requests,
+    }
+}
+
+/// Creates a client whose Discord traffic rides the Chromium handshake matching the
+/// presented desktop identity (see `pc_transport::chromium_clients`). The given
+/// transports remain the fallback: uploads keep the caller's transport (and its
+/// progress reporting), and if the Chromium clients cannot be built — an unusable
+/// proxy URL, say — the client falls back to them entirely. `proxy_url` is an
+/// `http://`, `https://` or `socks5://` proxy URL with any credentials embedded, or
+/// null for the direct route.
+#[uniffi::export]
+pub fn create_pane_client(
+    config: ClientConfig,
+    http: Arc<dyn HttpTransport>,
+    ws: Arc<dyn WsTransport>,
+    proxy_url: Option<String>,
+) -> Arc<PaneClient> {
+    let fallback_http: Arc<dyn pc_transport::Http> = Arc::new(ForeignHttp(http));
+    let fallback_ws: Arc<dyn pc_transport::WsConnector> = Arc::new(ForeignWs(ws));
+    let cookie_file = (!config.cache_dir.trim().is_empty())
+        .then(|| std::path::PathBuf::from(&config.cache_dir).join("device_cookies.json"));
+    match pc_transport::chromium_clients(
+        proxy_url.as_deref(),
+        Some(fallback_http.clone()),
+        cookie_file,
+    ) {
+        Ok((http, ws)) => PaneClient::build(config, http, ws),
+        Err(_) => PaneClient::build(config, fallback_http, fallback_ws),
+    }
 }
 
 impl From<pc_store::Badge> for Badge {

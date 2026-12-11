@@ -2688,6 +2688,7 @@
 "signIn.problem.unsupportedSecondFactor" = "このアカウントはセキュリティキーまたはパスキーを使用しています。代わりにDiscord自身のページでログインしてください。";
 "webLogin.title" = "Discordのウェブサイトでログイン";
 "webLogin.detail" = "ブラウザと同じようにログインしてください。PaneCordは完了したときにセッションを取得します。";
+"webLogin.riskWarning" = "警告: このページで発行されるセッションは、このブラウザのサインインに結び付いています。PaneCord から使うと見慣れないクライアントに見え、アカウントの危険につながる場合があります。";
 "webLogin.loading" = "Discordを読み込み中";
 "webLogin.privacy" = "このページの内容はこのMacに保持されません。";
 "security.section" = "アカウントのセキュリティ";

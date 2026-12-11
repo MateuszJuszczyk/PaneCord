@@ -209,8 +209,8 @@ async fn prop_gateway_ready_backpressure_and_liveness_probe() {
         .unwrap()
         .unwrap();
     assert_eq!(
-        probe_beat["op"], 1,
-        "wake probe must send op 1 even while ProjectionReady is pending"
+        probe_beat["op"], 40,
+        "wake probe must send its beat even while ProjectionReady is pending"
     );
     // ACK the probe, then release projection.
     send_json(&in1, json!({"op": 11, "d": null})).await;

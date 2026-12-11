@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+pc-identity = { path = "../pc-identity" }
 pc-model = { path = "../pc-model" }
 pc-transport = { path = "../pc-transport" }
 tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }

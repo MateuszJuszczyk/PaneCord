@@ -41,6 +41,15 @@ private final class StubProtocol: URLProtocol, @unchecked Sendable {
     } catch TransportError.Timeout {} catch { Issue.record("Unexpected error: \(error)") }
 }
 
+@Test func networkProxyUrlStringCarriesSchemeHostPortAndCredentials() {
+    let proxy = NetworkProxy(kind: .http, host: "proxy.example.com", port: 8080, username: "user", password: "p@ss:word")
+    #expect(proxy.urlString == "http://user:p%40ss%3Aword@proxy.example.com:8080")
+    let socks = NetworkProxy(kind: .socks5, host: "127.0.0.1", port: 1080)
+    #expect(socks.urlString == "socks5h://127.0.0.1:1080")
+    let invalid = NetworkProxy(kind: .http, host: "", port: 8080)
+    #expect(invalid.urlString == nil)
+}
+
 // Explicit opt-in: public gateway HELLO only, no token or account authentication.
 @Test(.enabled(if: ProcessInfo.processInfo.environment["PANECORD_NETWORK_TESTS"] == "1"))
 func nativeWebSocketHelloThroughRust() async throws {

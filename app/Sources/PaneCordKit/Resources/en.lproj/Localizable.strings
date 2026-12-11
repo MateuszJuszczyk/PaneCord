@@ -2502,6 +2502,7 @@
 "signIn.problem.unsupportedSecondFactor" = "This account uses a security key or passkey. Sign in on Discord's own page instead.";
 "webLogin.title" = "Sign in on Discord's website";
 "webLogin.detail" = "Sign in as you would in a browser. PaneCord only picks up the session when you finish.";
+"webLogin.riskWarning" = "Warning: the session this page issues is tied to this browser's sign-in. Presenting it from PaneCord can look like an unfamiliar client and may put the account at risk.";
 "webLogin.loading" = "Loading Discord";
 "webLogin.privacy" = "Nothing from this page is kept on this Mac.";
 

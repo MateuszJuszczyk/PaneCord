@@ -16,7 +16,8 @@ struct ClientIdentityTests {
             clientVersion: "0.1.0",
             osArch: osArch,
             systemLocale: systemLocale,
-            launchId: launchID
+            launchId: launchID,
+            profileVersion: 2
         )
     }
 
@@ -40,11 +41,12 @@ struct ClientIdentityTests {
 
     @Test func theCoreReportsTheMachinesOwnIdentity() {
         let identity = ClientIdentity(clientIdentity())
-        #expect(identity.browser == "PaneCord")
+        #expect(identity.browser == "Discord Client")
         #expect(!identity.os.isEmpty)
         #expect(!identity.osArch.isEmpty)
         #expect(identity.systemLocale.count == 5)
         #expect(identity.launchID.count == 36)
+        #expect(identity.profileVersion == 2)
         #expect(!identity.machineString.isEmpty)
     }
 
