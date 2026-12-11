@@ -24,7 +24,7 @@ extension MessageListTests {
 
     @Test func clickingASuggestionOverTheMessagesAcceptsIt() async throws {
         let service = MockDiscordClient()
-        let model = AppModel(service: service, persistsAppearance: false)
+        let model = AppModel(service: service, persistsAppearance: false, persistsDrafts: false)
         await model.bootstrap()
         let guild = try #require(try await service.guilds().first?.allGuilds.first?.id)
         await model.select(scope: .guild(guild))
@@ -61,6 +61,8 @@ extension MessageListTests {
         pumpWindow(1.0)
         // The suggestions hang above the composer, so their top row (`/poll`) overlaps the list.
         let row = try #require(band.first { !hitsTable(hit($0)) })
+        let target = try #require(hit(row))
+        try #require(!hitsTable(target) && !(target is NSTextField) && !(target is NSTextView))
         click(.leftMouseDown, at: row, in: window)
         click(.leftMouseUp, at: row, in: window)
         pumpWindow(0.5)

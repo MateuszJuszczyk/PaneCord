@@ -27,11 +27,11 @@ struct NotificationActionTests {
 
     @Test func everyActionMapsToItsIntent() {
         #expect(NotificationAction.intent(userInfo: payload(), action: NotificationAction.open)
-                == .open(channel: fixtureGeneral, message: fixtureMessage))
+                == .open(channel: fixtureGeneral, message: fixtureMessage, guild: fixtureGuild))
         #expect(NotificationAction.intent(userInfo: payload(), action: NotificationAction.reply, replyText: "on my way")
-                == .reply(channel: fixtureGeneral, text: "on my way"))
+                == .reply(channel: fixtureGeneral, text: "on my way", guild: fixtureGuild))
         #expect(NotificationAction.intent(userInfo: payload(), action: NotificationAction.markRead)
-                == .markRead(channel: fixtureGeneral, message: fixtureMessage))
+                == .markRead(channel: fixtureGeneral, message: fixtureMessage, guild: fixtureGuild))
         #expect(NotificationAction.intent(userInfo: payload(), action: NotificationAction.dismiss) == .ignore)
     }
 
@@ -44,7 +44,7 @@ struct NotificationActionTests {
     @Test func replyKeepsTheChannelAndTrimsTheText() {
         #expect(NotificationAction.intent(userInfo: payload(channel: fixtureRandom),
                                           action: NotificationAction.reply, replyText: "  hi  ")
-                == .reply(channel: fixtureRandom, text: "hi"))
+                == .reply(channel: fixtureRandom, text: "hi", guild: fixtureGuild))
     }
 
     @Test func payloadCarriesTheOwningAccount() {
@@ -86,6 +86,42 @@ struct NotificationActionTests {
         #expect(NotificationAction.intent(userInfo: payload(), action: "") == .ignore)
     }
 
+    @MainActor @Test func closingOneWindowKeepsTheOtherWindowsHandler() {
+        let service = NotificationService.shared
+        let first = NSObject()
+        let second = NSObject()
+        var firstHits = 0
+        var secondHits = 0
+        service.registerActionHandler(id: ObjectIdentifier(first)) { _, _ in firstHits += 1 }
+        service.registerActionHandler(id: ObjectIdentifier(second)) { _, _ in secondHits += 1 }
+        defer {
+            service.unregisterActionHandler(id: ObjectIdentifier(first))
+            service.unregisterActionHandler(id: ObjectIdentifier(second))
+        }
+        service.routeAction(.ignore, account: nil)
+        #expect(secondHits == 1 && firstHits == 0, "the newest window wins while both are open")
+
+        // Closing the newest window must not clear the older window's routing.
+        service.unregisterActionHandler(id: ObjectIdentifier(second))
+        service.routeAction(.ignore, account: nil)
+        #expect(firstHits == 1 && secondHits == 1)
+
+        // Re-registering (window reappears) makes it the active handler again.
+        service.registerActionHandler(id: ObjectIdentifier(first)) { _, _ in firstHits += 10 }
+        service.routeAction(.ignore, account: nil)
+        #expect(firstHits == 11)
+    }
+
+    @Test func aLatePostForAnotherAccountIsDropped() {
+        #expect(NotificationService.accountAllowsPost(eventAccount: 8, currentAccount: 7) == false)
+        #expect(NotificationService.accountAllowsPost(eventAccount: 7, currentAccount: 7))
+        // Strict: an unstamped event, and any event after sign-out (nil current
+        // account), may not post at all.
+        #expect(NotificationService.accountAllowsPost(eventAccount: nil, currentAccount: 7) == false)
+        #expect(NotificationService.accountAllowsPost(eventAccount: 8, currentAccount: nil) == false)
+        #expect(NotificationService.accountAllowsPost(eventAccount: nil, currentAccount: nil) == false)
+    }
+
     /// The payload carries ids only, so a banner never repeats the message body.
     @Test func payloadCarriesOnlyIDs() {
         #expect(NotificationAction.userInfo(guild: fixtureGuild, channel: fixtureGeneral, message: fixtureMessage)
@@ -116,13 +152,16 @@ private actor NotificationFixture: DiscordClientService {
     func jumped() -> [Snowflake] { jumps }
 
     func currentUser() async throws -> User { User(id: 1, username: "me", displayName: "Me", avatarHue: 0) }
-    func guilds() async throws -> [GuildNode] { [.guild(Guild(id: Self.guild, name: "Guild", iconHue: 0))] }
+    func guilds() async throws -> [GuildNode] {
+        [.guild(Guild(id: Self.guild, name: "Guild", iconHue: 0)), .guild(Guild(id: 200, name: "Other", iconHue: 1))]
+    }
     func privateChannels() async throws -> [PrivateChannel] { [] }
     func channelVisibilities(guild: Snowflake) async -> [Snowflake: ChannelVisibilityState] {
         Dictionary(uniqueKeysWithValues: hidden.map { ($0, ChannelVisibilityState.denied) })
     }
     func channels(guild: Snowflake) async throws -> [Channel] {
-        [Channel(id: Self.general, guildID: guild, name: "general", kind: .text, position: 0),
+        if guild == 200 { return [Channel(id: 201, guildID: guild, name: "other", kind: .text, position: 0)] }
+        return [Channel(id: Self.general, guildID: guild, name: "general", kind: .text, position: 0),
          Channel(id: Self.random, guildID: guild, name: "random", kind: .text, position: 1)]
     }
     func members(guild: Snowflake) async throws -> [Member] { [] }
@@ -146,6 +185,19 @@ private actor NotificationFixture: DiscordClientService {
 }
 
 @Suite @MainActor struct NotificationActionModelTests {
+    @Test func unvisitedGuildCanBeAcknowledgedAndAnswered() async {
+        let service = NotificationFixture()
+        let model = AppModel(service: service, persistsAppearance: false)
+        await model.bootstrap()
+        let prior = model.selectedChannelID
+        await model.performNotificationAction(.markRead(channel: 201, message: 900, guild: 200))
+        #expect(await service.acknowledgements().contains { $0.channel == 201 })
+        #expect(model.selectedChannelID == prior)
+        await model.performNotificationAction(.reply(channel: 201, text: "ok", guild: 200))
+        #expect(await service.sentMessages().first?.channel == 201)
+        #expect(model.selectedChannelID == 201)
+    }
+
     @Test func openSelectsTheChannelAndJumpsToTheMessage() async {
         let service = NotificationFixture()
         let model = AppModel(service: service, persistsAppearance: false)

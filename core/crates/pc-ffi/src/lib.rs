@@ -21,6 +21,7 @@ pub use captcha::CaptchaSolution;
 mod attachment_upload;
 pub use attachment_upload::{AttachmentTransfer, AttachmentUploadObserver, UploadBodyProgress};
 mod connections;
+mod diagnostics;
 mod disk;
 mod gif_favorites;
 mod gif_search;
@@ -704,7 +705,18 @@ pub struct PaneClient {
     member_nonce: std::sync::atomic::AtomicU64,
     cache: Option<Arc<pc_cache::CacheStore>>,
     disk: Option<disk::DiskWriter>,
-    cached_startup: bool,
+    cached_startup: std::sync::atomic::AtomicBool,
+    /// False when this session's cache owner change failed: the session then runs
+    /// cache-less instead of reading a database whose owner is uncertain.
+    cache_enabled: Arc<std::sync::atomic::AtomicBool>,
+    /// Serializes shutdown so a second call waits for the first instead of racing it;
+    /// `shutdown_done` makes repeats no-ops.
+    shutdown_gate: Arc<tokio::sync::Mutex<()>>,
+    shutdown_done: Arc<std::sync::atomic::AtomicBool>,
+    /// Serializes RPC IPC start/stop/shutdown so two callers cannot both believe they
+    /// own the server (or orphan one socket while replacing another).
+    rpc_gate: Mutex<()>,
+    diagnostics: Arc<diagnostics::Diagnostics>,
     /// The running local Rich Presence IPC server, if the app started it. Dropping the
     /// client stops it and removes its socket.
     rpc: Mutex<Option<rpc_ipc::RpcIpcServer>>,
@@ -723,6 +735,11 @@ struct SessionTask {
 }
 impl Drop for PaneClient {
     fn drop(&mut self) {
+        // No new cache write may be accepted once the owner is going away; queued
+        // work still drains on the writer thread before its senders are gone.
+        if let Some(disk) = &self.disk {
+            disk.seal();
+        }
         if let Some(rest) = self.rest.get_mut().unwrap().take() {
             rest.cancel();
         }
@@ -730,7 +747,7 @@ impl Drop for PaneClient {
             let _ = session.stop.send(true);
         }
         if let Some(server) = self.rpc.get_mut().unwrap().take() {
-            server.shutdown();
+            drop(server.shutdown());
         }
         self.voice.reset();
         self.hub.shutdown();
@@ -1445,7 +1462,12 @@ impl PaneClient {
         http: Arc<dyn HttpTransport>,
         ws: Arc<dyn WsTransport>,
     ) -> Arc<Self> {
-        Self::build(config, Arc::new(ForeignHttp(http)), Arc::new(ForeignWs(ws)))
+        Self::build(
+            config,
+            Arc::new(ForeignHttp(http)),
+            Arc::new(ForeignWs(ws)),
+            "external",
+        )
     }
 }
 
@@ -1454,6 +1476,7 @@ impl PaneClient {
         config: ClientConfig,
         http: Arc<dyn pc_transport::Http>,
         ws: Arc<dyn pc_transport::WsConnector>,
+        transport: &'static str,
     ) -> Arc<Self> {
         let cache = if config.cache_dir.trim().is_empty() {
             None
@@ -1464,34 +1487,22 @@ impl PaneClient {
         };
         let navigation = Arc::new(pc_store::NavigationStore::default());
         let account = Arc::new(pc_account::AccountState::default());
-        if let Some(cache) = &cache {
-            // The device identity Discord issued on an earlier launch, if saved.
-            if let Some(id) = cache.get_snapshot(INSTALLATION_SNAPSHOT_KEY) {
-                pc_identity::set_installation_id(&id);
-            }
-            let nav_json = cache.get_snapshot("navigation");
-            let acc_json = cache.get_snapshot("account");
-            std::thread::scope(|scope| {
-                let nav_handle = nav_json.map(|json| {
-                    let navigation = &navigation;
-                    scope.spawn(move || {
-                        if let Ok(snapshot) = serde_json::from_str(&json) {
-                            navigation.restore(snapshot);
-                        }
-                    })
-                });
-                if let Some(json) = acc_json
-                    && let Ok(value) = serde_json::from_str(&json)
-                {
-                    let _ = account.apply_ready(value);
-                }
-                if let Some(handle) = nav_handle {
-                    let _ = handle.join();
-                }
-            });
+        // Only the device installation id is restored here. Account/navigation
+        // snapshots are NOT restored at build time: the token (and therefore the
+        // cache owner) is only known at `start`, and a prewarmed client must never
+        // surface another account's projection before that check. `start` restores
+        // the pair atomically once the owner matches.
+        if let Some(id) = cache
+            .as_ref()
+            .and_then(|cache| cache.get_snapshot(INSTALLATION_SNAPSHOT_KEY))
+        {
+            pc_identity::set_installation_id(&id);
         }
-        let cached_startup = navigation.user_id().is_some();
-        let disk = cache.clone().map(disk::DiskWriter::start);
+        let cache_enabled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let diagnostics = diagnostics::Diagnostics::for_transport(transport);
+        let disk = cache.clone().map(|cache| {
+            disk::DiskWriter::start(cache, cache_enabled.clone(), diagnostics.clone())
+        });
         let login = Arc::new(pc_auth::login::LoginClient::new(http.clone()));
         Arc::new(Self {
             _config: config,
@@ -1517,9 +1528,60 @@ impl PaneClient {
             member_nonce: std::sync::atomic::AtomicU64::new(1),
             cache,
             disk,
-            cached_startup,
+            cached_startup: std::sync::atomic::AtomicBool::new(false),
+            cache_enabled,
+            shutdown_gate: Arc::new(tokio::sync::Mutex::new(())),
+            shutdown_done: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            rpc_gate: Mutex::new(()),
+            diagnostics,
             rpc: Mutex::new(None),
         })
+    }
+
+    /// Restores the cached account/navigation pair, but only when both halves are
+    /// present, within size, and name the same user. A partial or mismatched pair is
+    /// rejected whole: neither projection is touched, so the session starts empty
+    /// instead of pairing a new account with a previous one's navigation.
+    fn restore_cached_pair(&self) -> bool {
+        let Some(cache) = &self.cache else {
+            return false;
+        };
+        if !self.cache_enabled.load(std::sync::atomic::Ordering::SeqCst) {
+            return false;
+        }
+        let Some((acc_json, nav_json, owner_id)) = cache.ready_pair() else {
+            return false;
+        };
+        if acc_json.len() > pc_cache::MAX_SNAPSHOT_BYTES
+            || nav_json.len() > pc_cache::MAX_SNAPSHOT_BYTES
+        {
+            return false;
+        }
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&acc_json) else {
+            return false;
+        };
+        let account_user = value
+            .get("user")
+            .and_then(|user| user.get("id"))
+            .and_then(serde_json::Value::as_str)
+            .and_then(|id| id.parse::<u64>().ok());
+        let Ok(snapshot) = serde_json::from_str::<pc_store::NavigationSnapshot>(&nav_json) else {
+            return false;
+        };
+        if account_user.is_none()
+            || account_user == Some(0)
+            || snapshot.user_id != account_user
+            || owner_id.is_some_and(|id| id.parse::<u64>().ok() != account_user)
+        {
+            return false;
+        }
+        if self.account.apply_ready(value).is_err() {
+            return false;
+        }
+        self.navigation.restore(snapshot);
+        self.cached_startup
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        true
     }
 }
 
@@ -1537,14 +1599,19 @@ impl PaneClient {
         }
         if let Some(cache) = &self.cache {
             let hash = token_hash(&token);
-            if cache.account_hash().as_deref() != Some(hash.as_str()) {
-                let _ = cache.clear();
-                let _ = cache.set_account_hash(&hash);
+            let binding = cache.bind_session(&hash);
+            self.cache_enabled
+                .store(binding.is_ok(), std::sync::atomic::Ordering::SeqCst);
+            if binding.is_err() {
+                self.diagnostics.record("cache", "owner_change_failed");
+            }
+            if !matches!(binding, Ok(true)) || !self.restore_cached_pair() {
                 self.navigation.restore(Default::default());
                 self.account.restore(Default::default());
                 self.messages.lock_recover().reset();
             }
         }
+        self.diagnostics.record("start", "started");
         // One identity for REST and the Gateway alike, so a launch presents one client.
         let identity = Arc::new(pc_identity::Identity::new());
         *self.rest.lock_recover() = Some(Arc::new(
@@ -1575,7 +1642,12 @@ impl PaneClient {
         let voice = self.voice.clone();
         let gateway_ready = self.gateway_ready.clone();
         let login = self.login.clone();
-        let device_cache = self.cache.clone();
+        let device_cache = self
+            .cache
+            .clone()
+            .filter(|_| self.cache_enabled.load(std::sync::atomic::Ordering::SeqCst));
+        let ready_owner = token_hash(&token);
+        let session_diag = self.diagnostics.clone();
         let task = rt().spawn(async move {
             let (settings_tx, mut settings_rx) = tokio::sync::mpsc::channel(1);
             let mut settings_task: Option<tokio::task::JoinHandle<()>> = None;
@@ -1587,9 +1659,10 @@ impl PaneClient {
             // must not hold the Gateway (or a blocked transport) hostage. The first
             // identify may still carry the built-in number; every request after the
             // refresh carries the current one. Bounded inside.
+            let mut background = tokio::task::JoinSet::new();
             {
                 let cache = device_cache.clone();
-                rt().spawn(async move {
+                background.spawn(async move {
                     login.ensure_build_number().await;
                     login.ensure_desktop_version().await;
                     if let Some(id) = login.ensure_installation().await
@@ -1620,7 +1693,10 @@ impl PaneClient {
                                 if *settings_stop.borrow() { break; }
                                 if settings_stop.changed().await.is_err() { break; }
                             }
-                        } => return,
+                        } => {
+                            background.shutdown().await;
+                            return;
+                        },
                         _ = tokio::time::sleep(std::time::Duration::from_millis(gap)) => {}
                     }
                 }
@@ -1661,16 +1737,22 @@ impl PaneClient {
                 };
                 use pc_gateway::Event;
                 match event {
-                    Event::Connecting { resuming } => hub.push(pc_store::Change::Connection {
-                        state: if resuming {
-                            pc_store::ConnectionState::Resuming
-                        } else {
-                            pc_store::ConnectionState::Connecting
-                        },
-                    }),
-                    Event::Ready => hub.push(pc_store::Change::Connection {
-                        state: pc_store::ConnectionState::Connected,
-                    }),
+                    Event::Connecting { resuming } => {
+                        projection_valid &= resuming;
+                        hub.push(pc_store::Change::Connection {
+                            state: if resuming {
+                                pc_store::ConnectionState::Resuming
+                            } else {
+                                pc_store::ConnectionState::Connecting
+                            },
+                        });
+                    }
+                    // READY/RESUMED arriving is not readiness: `Connected` is published
+                    // exactly once, after the projection below confirms both halves.
+                    Event::Ready => {
+                        gateway_ready.store(false, std::sync::atomic::Ordering::Release);
+                        session_diag.record("gateway", "ready_announced");
+                    }
                     Event::Disconnected => {
                         gateway_ready.store(false, std::sync::atomic::Ordering::Release);
                         voice.reset();
@@ -1678,8 +1760,24 @@ impl PaneClient {
                     }
                     Event::SessionInvalid => { gateway_ready.store(false, std::sync::atomic::Ordering::Release); voice.reset(); }
                     Event::ProjectionReady(ack) => {
-                        gateway_ready.store(projection_valid, std::sync::atomic::Ordering::Release);
-                        let _ = ack.send(());
+                        // Both projections must name the same user: a RESUMED with no
+                        // decoded READY, or a half-applied pair, confirms nothing and
+                        // the gateway keeps its ready-gated sends closed.
+                        let ids_match = account
+                            .with_snapshot(|snapshot| snapshot.current_user_id.clone())
+                            .zip(navigation.user_id())
+                            .is_some_and(|(live, cached)| live.parse::<u64>() == Ok(cached));
+                        let confirmed = projection_valid && ids_match;
+                        gateway_ready.store(confirmed, std::sync::atomic::Ordering::Release);
+                        session_diag.record(
+                            "gateway",
+                            if confirmed { "projection_ok" } else { "projection_failed" },
+                        );
+                        if ack.send(if confirmed { Ok(()) } else { Err(()) }).is_ok() && confirmed {
+                            hub.push(pc_store::Change::Connection { state: pc_store::ConnectionState::Connected });
+                        } else {
+                            gateway_ready.store(false, std::sync::atomic::Ordering::Release);
+                        }
                     }
                     Event::Dispatch(payload) if payload.t.as_deref() == Some("READY") => {
                         voice.reset();
@@ -1690,22 +1788,46 @@ impl PaneClient {
                         let barrier = projection_barrier.clone();
                         let ready_messages = message_cache.clone();
                         let ready_disk = disk.clone();
+                        let ready_owner = ready_owner.clone();
+                        let cancelled = settings_stop.clone();
                         match rt()
                             .spawn_blocking(move || {
                                 let _barrier = barrier.lock_recover();
-                                // Both projections read READY in place; the payload then moves to
-                                // the cache writer instead of being cloned.
-                                projection.apply_ready_ref(&payload.d)?;
-                                let mut messages = ready_messages.lock_recover();
-                                messages.reset();
-                                let snapshot = store
-                                    .apply_ready_ref(&payload.d, &changes)
-                                    .map_err(|_| "Invalid READY navigation".to_owned())?;
-                                drop(messages);
-                                if let Some(disk) = &ready_disk {
-                                    disk.submit(disk::DiskOp::Ready { account: payload.d, navigation: Box::new(snapshot) });
+                                // Decode the fallible navigation half without publishing
+                                // a reset or mutating the previous account.
+                                let applied = (|| -> Result<(), String> {
+                                    let mut snapshot = pc_store::NavigationStore::default()
+                                        .apply_ready_ref(&payload.d, &pc_store::ChangeHub::default())
+                                        .map_err(|_| "Invalid READY navigation".to_owned())?;
+                                    let user_id = snapshot.user_id.filter(|id| *id != 0).ok_or("Invalid READY user")?;
+                                    if *cancelled.borrow() { return Err("Stopped".into()); }
+                                    projection.apply_ready_ref(&payload.d)?;
+                                    if !projection.with_snapshot(|s| s.current_user_id.as_deref().and_then(|id| id.parse().ok()) == Some(user_id)) {
+                                        return Err("Invalid READY account".into());
+                                    }
+                                    let mut messages = ready_messages.lock_recover();
+                                    messages.reset();
+                                    changes.reset_epoch(|epoch, seq| {
+                                        snapshot.epoch = epoch;
+                                        snapshot.seq = seq;
+                                        store.restore(snapshot.clone());
+                                    });
+                                    drop(messages);
+                                    if let Some(disk) = &ready_disk {
+                                        disk.submit(disk::DiskOp::Ready {
+                                            owner: ready_owner,
+                                            account: payload.d,
+                                            navigation: Box::new(snapshot),
+                                        });
+                                    }
+                                    Ok(())
+                                })();
+                                if applied.is_err() {
+                                    projection.restore(Default::default());
+                                    store.restore(Default::default());
+                                    ready_messages.lock_recover().reset();
                                 }
-                                Ok::<_, String>(())
+                                applied
                             })
                             .await
                         {
@@ -1723,16 +1845,13 @@ impl PaneClient {
                                         }
                                     }));
                                 }
-                                hub.push(pc_store::Change::Connection {
-                                    state: pc_store::ConnectionState::Connected,
-                                });
+
                                 hub.push(pc_store::Change::GuildListInvalidated);
                             }
-                            _ => hub.push(pc_store::Change::SessionInvalid {
-                                reason: "Could not decode READY".into(),
-                            }),
+                            _ => session_diag.record("gateway", "decode_failed"),
                         }
                     }
+                    Event::Dispatch(_) if !projection_valid => continue,
                     Event::Dispatch(payload) => {
                         if let Some(kind) = payload.t.as_deref() {
                             voice.dispatch(kind, &payload.d);
@@ -1919,15 +2038,82 @@ impl PaneClient {
             }
             gateway_ready.store(false, std::sync::atomic::Ordering::Release);
             voice.reset();
+            background.shutdown().await;
             if let Some(task) = settings_task {
                 task.abort();
                 let _ = task.await;
             }
+            session_rest.cancel();
             match gateway.await {
                 Ok(Err(pc_gateway::Error::Cancelled)) => {}
                 Ok(Err(pc_gateway::Error::AuthInvalid)) => {
-                    session_rest.cancel();
+                    session_diag.record_event(diagnostics::DiagEvent {
+                        rel_ms: 0,
+                        phase: "gateway",
+                        attempt: None,
+                        transport: "",
+                        status: None,
+                        close: "auth_invalid",
+                        queue_len: 0,
+                        outcome: "stopped",
+                    });
                     hub.push(pc_store::Change::AuthInvalid)
+                }
+                Ok(Err(pc_gateway::Error::InvalidSession)) => {
+                    // The gateway loop spent its invalid-session budget and stopped on
+                    // purpose: say so, and do not let anything quietly restart it.
+                    // The wording carries no server text, only the category.
+                    session_diag.record_event(diagnostics::DiagEvent {
+                        rel_ms: 0,
+                        phase: "gateway",
+                        attempt: Some(3),
+                        transport: "",
+                        status: None,
+                        close: "invalid_session",
+                        queue_len: 0,
+                        outcome: "stopped",
+                    });
+                    hub.push(pc_store::Change::SessionInvalid {
+                        reason: "Gateway stopped after repeated session rejection. \
+                                 Sign in again to reconnect."
+                            .into(),
+                    })
+                }
+                Ok(Err(pc_gateway::Error::RateLimited)) => {
+                    session_diag.record("gateway", "rate_limited");
+                    hub.push(pc_store::Change::SessionInvalid {
+                        reason: "rate_limited_4008".into(),
+                    })
+                }
+                Ok(Err(pc_gateway::Error::Configuration(code))) => {
+                    session_diag.record_event(diagnostics::DiagEvent {
+                        rel_ms: 0,
+                        phase: "gateway",
+                        attempt: None,
+                        transport: "",
+                        status: Some(code),
+                        close: "configuration",
+                        queue_len: 0,
+                        outcome: "stopped",
+                    });
+                    hub.push(pc_store::Change::SessionInvalid {
+                        reason: format!("Gateway configuration rejected ({code})"),
+                    })
+                }
+                Ok(Err(pc_gateway::Error::Protocol)) => {
+                    session_diag.record_event(diagnostics::DiagEvent {
+                        rel_ms: 0,
+                        phase: "gateway",
+                        attempt: None,
+                        transport: "",
+                        status: None,
+                        close: "protocol",
+                        queue_len: 0,
+                        outcome: "stopped",
+                    });
+                    hub.push(pc_store::Change::SessionInvalid {
+                        reason: "Gateway protocol error".into(),
+                    })
                 }
                 Ok(Err(_)) | Err(_) => hub.push(pc_store::Change::SessionInvalid {
                     reason: "Gateway session stopped".into(),
@@ -5312,6 +5498,11 @@ impl PaneClient {
     /// The newest cached page for a channel, read from disk without any network request.
     /// Empty when nothing is cached. Callers show it, then reconcile with `channel_messages`.
     pub async fn cached_channel_messages(&self, channel: u64, limit: u32) -> Vec<MessageView> {
+        // A session whose cache owner change failed reads no history at all: the
+        // database may still hold the previous account's rows.
+        if !self.cache_enabled.load(std::sync::atomic::Ordering::SeqCst) {
+            return Vec::new();
+        }
         let Some(disk) = self.cache.clone() else {
             return Vec::new();
         };
@@ -5713,6 +5904,24 @@ impl PaneClient {
         }
     }
     pub async fn shutdown(&self, logout: bool) {
+        // One owner: concurrent or repeated shutdowns queue behind the first and
+        // then find the work already done, instead of racing a second clear/logout.
+        let gate = self.shutdown_gate.clone().lock_owned().await;
+        if self
+            .shutdown_done
+            .swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
+            return;
+        }
+        // RPC IPC stops first, under the same gate its start and stop take, so no
+        // accepted connection can publish once the session below is gone.
+        let rpc_task = {
+            let _rpc = self.rpc_gate.lock_recover();
+            self.rpc
+                .lock_recover()
+                .take()
+                .map(|server| server.shutdown())
+        };
         let (session, rest) = {
             let mut lifecycle = self.lifecycle.lock_recover();
             lifecycle.closed = true;
@@ -5725,24 +5934,68 @@ impl PaneClient {
         self.gateway_ready
             .store(false, std::sync::atomic::Ordering::Release);
         self.voice.reset();
+        // Close the cache to new writes before waiting on the network, so the final
+        // clear cannot be overtaken by a write queued while logout is in flight.
+        if let Some(disk) = &self.disk {
+            disk.seal();
+        }
         let hub = self.hub.clone();
+        // A prewarmed or failed session never owned the database and must not clear it.
+        let owned_cache = self
+            .cache_enabled
+            .swap(false, std::sync::atomic::Ordering::SeqCst);
         let disk = self.disk.clone();
+        let diag = self.diagnostics.clone();
         let _ = rt()
             .spawn(async move {
-                if let Some(session) = session {
+                // Keep ownership even if the FFI caller cancels its wait.
+                let _gate = gate;
+                if let Some(session) = &session {
                     let _ = session.stop.send(true);
+                }
+                if let Some(disk) = disk {
+                    let result =
+                        tokio::task::spawn_blocking(move || disk.finish(logout && owned_cache))
+                            .await;
+                    if !matches!(result, Ok(Ok(()))) {
+                        diag.record(
+                            "cache",
+                            if logout {
+                                "clear_failed"
+                            } else {
+                                "flush_failed"
+                            },
+                        );
+                    }
+                }
+                if let Some(session) = session {
                     let _ = session.task.await;
                 }
-                if logout {
-                    if let Some(rest) = rest {
-                        rest.logout().await;
-                    }
-                    // Ordered after every queued write, so none can land after the clear.
-                    if let Some(disk) = disk {
-                        let _ = tokio::task::spawn_blocking(move || disk.clear_blocking()).await;
-                    }
+                if let Some(task) = rpc_task {
+                    let _ = task.await;
+                }
+                if logout && let Some(rest) = rest {
+                    // The outcome is recorded, never claimed beyond what the
+                    // server answered. Local cleanup has already completed.
+                    let outcome = rest.logout().await;
+                    let (word, status) = match outcome {
+                        pc_http::LogoutOutcome::Confirmed => ("confirmed", None),
+                        pc_http::LogoutOutcome::Rejected(code) => ("rejected", Some(code)),
+                        pc_http::LogoutOutcome::Unknown => ("unknown", None),
+                    };
+                    diag.record_event(diagnostics::DiagEvent {
+                        rel_ms: 0,
+                        phase: "logout",
+                        attempt: None,
+                        transport: "",
+                        status,
+                        close: "",
+                        queue_len: 0,
+                        outcome: word,
+                    });
                 }
                 hub.shutdown();
+                diag.record("shutdown", "done");
             })
             .await;
     }
@@ -5796,6 +6049,11 @@ impl PaneClient {
         let Some(cache) = &self.cache else {
             return Ok(());
         };
+        if !self.cache_enabled.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(CoreError::InvalidState {
+                message: "No active cache owner".into(),
+            });
+        }
         cache.clear_content().map_err(|_| CoreError::InvalidState {
             message: "Message cache could not be cleared".into(),
         })
@@ -5804,9 +6062,26 @@ impl PaneClient {
     /// Also false once `start` discarded a cache that belonged to another account, and when
     /// the cached account projection has no current user.
     pub fn has_cached_startup(&self) -> bool {
+        // Both projections must name the same user; two half-present snapshots from
+        // different accounts never count as a cached startup.
         self.cached_startup
-            && self.navigation.user_id().is_some()
-            && self.account.with_snapshot(|s| s.current_user().is_some())
+            .load(std::sync::atomic::Ordering::SeqCst)
+            && self.navigation.user_id().is_some_and(|nav| {
+                self.account.with_snapshot(|snapshot| {
+                    snapshot
+                        .current_user_id
+                        .as_deref()
+                        .and_then(|id| id.parse::<u64>().ok())
+                        == Some(nav)
+                })
+            })
+    }
+    /// Drains this session's bounded diagnostic ring (category words only, at most
+    /// 200 entries, in memory only) as a JSON array. Exported on demand: the caller
+    /// previews the text before anything leaves the app, and nothing is sent by the
+    /// client itself.
+    pub fn take_session_diagnostics(&self) -> String {
+        self.diagnostics.take()
     }
     pub async fn debug_gateway_hello(&self) -> Result<u64, CoreError> {
         let ws = self.ws.clone();
@@ -5904,6 +6179,7 @@ pub enum QrLoginEvent {
     PendingApproval { username: String },
     Completed { token: String },
     Failed { message: String },
+    RateLimited { seconds: u32 },
 }
 /// The second factor a sign-in challenge offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -6062,6 +6338,7 @@ impl QrLogin {
             }
             let event=match task.await {
                 Ok(Ok(token))=>QrLoginEvent::Completed { token },
+                Ok(Err(pc_auth::AuthError::RateLimited(seconds)))=>QrLoginEvent::RateLimited { seconds },
                 Ok(Err(pc_auth::AuthError::Timeout))=>QrLoginEvent::Failed { message:"Kod QR wygasł. Wygeneruj nowy kod.".into() },
                 Ok(Err(pc_auth::AuthError::Cancelled))=>QrLoginEvent::Failed { message:"Logowanie zostało anulowane.".into() },
                 Ok(Err(pc_auth::AuthError::CaptchaRequired))=>QrLoginEvent::Failed { message:"Discord wymaga dodatkowej weryfikacji. Otwórz oficjalną aplikację, a potem spróbuj ponownie.".into() },
@@ -6106,7 +6383,10 @@ impl PaneClient {
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
         let cache = self.messages.clone();
-        let disk_cache = self.cache.clone();
+        let disk_cache = self
+            .cache
+            .clone()
+            .filter(|_| self.cache_enabled.load(std::sync::atomic::Ordering::SeqCst));
         let disk = self.disk.clone();
         let navigation = self.navigation.clone();
         let account = self.account.clone();
@@ -11294,15 +11574,24 @@ mod tests {
             locale: "en".into(),
             cache_dir: "".into(),
         };
-        let client = create_pane_client(config(), http.clone(), Arc::new(Ws), None);
-        assert_eq!(client.current_user_id(), None);
-        let proxied = create_pane_client(
-            config(),
-            http,
-            Arc::new(Ws),
-            Some("http://127.0.0.1:9".into()),
-        );
-        assert_eq!(proxied.current_user_id(), None);
+        for (proxy, expected) in [
+            (None, "chromium"),
+            (Some("http://127.0.0.1:9"), "chromium"),
+            (Some("socks5h://[::1]:9"), "chromium"),
+            (Some("http://["), "external_fallback"),
+        ] {
+            let client = create_pane_client(
+                config(),
+                http.clone(),
+                Arc::new(Ws),
+                proxy.map(str::to_owned),
+            );
+            assert_eq!(client.current_user_id(), None);
+            client.diagnostics.record("factory", "ready");
+            let report: serde_json::Value =
+                serde_json::from_str(&client.take_session_diagnostics()).unwrap();
+            assert_eq!(report[0]["transport"], expected);
+        }
     }
 
     #[tokio::test]
@@ -12391,9 +12680,13 @@ mod tests {
             Arc::new(FailingHttp),
             Arc::new(Ws),
         );
+        assert!(client.account_projection().guilds.is_empty());
+        assert!(client.navigation_snapshot().guilds.is_empty());
+        assert!(client.cached_channel_messages(10, 50).await.is_empty());
+        client.start("token".into()).unwrap();
+        assert!(client.has_cached_startup());
         assert_eq!(client.account_projection().guilds.len(), 1);
         assert_eq!(client.navigation_snapshot().guilds.len(), 1);
-        client.start("token".into()).unwrap();
         let messages = client.channel_messages(10, None, 50).await.unwrap();
         assert_eq!(messages.len(), 1);
         assert_eq!(messages[0].content, "cached");
@@ -12570,9 +12863,8 @@ mod tests {
     #[async_trait::async_trait]
     impl HttpTransport for PendingSettings {
         async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
-            // The web-build refresh at connect is not the settings fetch this transport
-            // blocks; answer it so `entered` keeps meaning "settings entered".
-            if request.url == "https://discord.com/app" {
+            // Concurrent startup requests must not satisfy the settings barrier.
+            if !request.url.ends_with("/users/@me/settings-proto/1") {
                 return Ok(HttpResponse {
                     status: 200,
                     headers: vec![],
@@ -12584,6 +12876,129 @@ mod tests {
             std::future::pending().await
         }
     }
+    #[tokio::test]
+    async fn broken_ready_and_cold_resumed_never_publish_or_expose_private_fields() {
+        struct Broken(&'static str);
+        #[async_trait::async_trait]
+        impl WsTransport for Broken {
+            async fn connect(
+                &self,
+                _: String,
+                _: Vec<HttpHeader>,
+                _: u32,
+            ) -> Result<Arc<WsConnectionHandle>, TransportError> {
+                let frames = [
+                    serde_json::json!({"op":10,"d":{"heartbeat_interval":41250}}),
+                    serde_json::json!({"op":0,"s":1,"t":self.0,"d":{
+                        "session_id":"fixture-session-private",
+                        "user":{"id":"888888881","username":"fixture-name"},
+                        "guilds":[{"id":"invalid","channels":[{"id":"888888882"}]}],
+                        "url":"https://example.invalid/private","token":"fake-credential",
+                        "cookie":"fake-cookie","qr":"fake-code","sdp":"fake-media","message":"fake-content"
+                    }}),
+                ].into_iter().map(|v| WsFrame::Text{text:v.to_string()}).collect();
+                Ok(WsConnectionHandle::new(Arc::new(ReadyConnection(
+                    Mutex::new(frames),
+                ))))
+            }
+        }
+        for kind in ["READY", "RESUMED"] {
+            let client = PaneClient::new(
+                ClientConfig {
+                    locale: "en".into(),
+                    cache_dir: String::new(),
+                },
+                Arc::new(Http),
+                Arc::new(Broken(kind)),
+            );
+            client.start("fixture-session-token".into()).unwrap();
+            tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                loop {
+                    let batch = client.next_changes().await.unwrap();
+                    assert!(!batch.changes.iter().any(|change| matches!(
+                        change,
+                        Change::AuthInvalid
+                            | Change::Reset
+                            | Change::Connection {
+                                state: ConnectionState::Connected
+                            }
+                    )));
+                    if batch.changes.contains(&Change::Connection {
+                        state: ConnectionState::Reconnecting,
+                    }) {
+                        break;
+                    }
+                }
+            })
+            .await
+            .unwrap();
+            assert!(client.navigation_snapshot().user_id.is_none());
+            assert!(
+                client
+                    .account
+                    .with_snapshot(|s| s.current_user_id.is_none())
+            );
+            assert!(
+                !client
+                    .gateway_ready
+                    .load(std::sync::atomic::Ordering::Acquire)
+            );
+            client.shutdown(false).await;
+            let report = client.take_session_diagnostics();
+            assert!(report.contains("projection_failed"));
+            for forbidden in [
+                "fixture-session",
+                "88888888",
+                "fixture-name",
+                "https://",
+                "fake-",
+            ] {
+                assert!(!report.contains(forbidden));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn startup_rejects_mismatched_account_navigation_and_owner_ids() {
+        let dir = std::env::temp_dir().join(format!("pc-bad-pair-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (nav_id, owner_id) in [(2, "1"), (1, "2")] {
+            let client = PaneClient::new(
+                ClientConfig {
+                    locale: "en".into(),
+                    cache_dir: dir.to_string_lossy().into_owned(),
+                },
+                Arc::new(FailingHttp),
+                Arc::new(Ws),
+            );
+            let cache = client.cache.as_ref().unwrap();
+            let hash = token_hash("fixture");
+            cache.replace_owner(&hash, None).unwrap();
+            let navigation = pc_store::NavigationSnapshot {
+                user_id: Some(nav_id),
+                ..Default::default()
+            };
+            cache
+                .write_ready(
+                    &hash,
+                    Some(owner_id),
+                    r#"{"user":{"id":"1"}}"#,
+                    &serde_json::to_string(&navigation).unwrap(),
+                )
+                .unwrap();
+            client.start("fixture".into()).unwrap();
+            assert!(!client.has_cached_startup());
+            assert!(client.navigation_snapshot().user_id.is_none());
+            assert!(
+                client
+                    .account
+                    .with_snapshot(|s| s.current_user_id.is_none())
+            );
+            client.shutdown(false).await;
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[tokio::test]
     async fn pending_settings_does_not_block_ready_or_shutdown() {
         let http = Arc::new(PendingSettings {
@@ -12605,15 +13020,29 @@ mod tests {
             .unwrap();
         tokio::time::timeout(std::time::Duration::from_secs(2), async {
             let mut guilds = false;
+            let mut connected = 0;
             let mut message = false;
             loop {
                 let batch = client.next_changes().await.unwrap();
+                connected += batch
+                    .changes
+                    .iter()
+                    .filter(|change| {
+                        matches!(
+                            change,
+                            Change::Connection {
+                                state: ConnectionState::Connected
+                            }
+                        )
+                    })
+                    .count();
                 guilds |= batch.changes.contains(&Change::GuildListInvalidated);
                 message |= batch
                     .changes
                     .iter()
                     .any(|change| matches!(change, Change::Messages { channel: 3, .. }));
                 if guilds && message {
+                    assert_eq!(connected, 1);
                     break;
                 }
             }
@@ -12679,6 +13108,74 @@ mod tests {
         ));
     }
     #[tokio::test]
+    async fn local_logout_precedes_http_and_cancelled_wait_keeps_shutdown_owned() {
+        #[derive(Default)]
+        struct Logout {
+            entered: tokio::sync::Notify,
+            release: tokio::sync::Notify,
+        }
+        #[async_trait::async_trait]
+        impl HttpTransport for Logout {
+            async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+                if request.url.ends_with("/auth/logout") {
+                    self.entered.notify_one();
+                    self.release.notified().await;
+                }
+                Ok(HttpResponse {
+                    status: 204,
+                    headers: vec![],
+                    body: vec![],
+                })
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("pc-logout-{}", std::process::id()));
+        let http = Arc::new(Logout::default());
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: dir.to_string_lossy().into_owned(),
+            },
+            http.clone(),
+            Arc::new(ReadyTransport),
+        );
+        client.start("fake-account-secret".into()).unwrap();
+        client
+            .cache
+            .as_ref()
+            .unwrap()
+            .upsert_message(5, 1, "private-message")
+            .unwrap();
+        let owner = client.clone();
+        let waiter = tokio::spawn(async move { owner.shutdown(true).await });
+        tokio::time::timeout(std::time::Duration::from_secs(2), http.entered.notified())
+            .await
+            .unwrap();
+        waiter.abort();
+        let _ = waiter.await;
+        assert!(client.shutdown_gate.try_lock().is_err());
+        let reopened = pc_cache::CacheStore::open(dir.to_str().unwrap()).unwrap();
+        assert!(reopened.account_hash().is_none());
+        assert!(reopened.messages(5, 10).is_empty());
+        reopened.bind_session("next").unwrap();
+        reopened.upsert_message(5, 2, "new").unwrap();
+        http.release.notify_one();
+        client.shutdown(true).await;
+        assert_eq!(reopened.messages(5, 10), vec![(2, "new".into())]);
+        let report = client.take_session_diagnostics();
+        assert_eq!(report.matches("confirmed").count(), 1);
+        for private in [
+            "fake-account-secret",
+            "private-message",
+            "https://",
+            "Authorization",
+            "/auth/logout",
+        ] {
+            assert!(!report.contains(private));
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
     async fn ready_writes_cache_for_offline_start() {
         use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -12721,8 +13218,13 @@ mod tests {
             Arc::new(Http),
             Arc::new(Ws),
         );
+        assert!(restored.account_projection().guilds.is_empty());
+        assert!(restored.navigation_snapshot().guilds.is_empty());
+        restored.start("fixture-token".into()).unwrap();
+        assert!(restored.has_cached_startup());
         assert!(!restored.account_projection().guilds.is_empty());
         assert!(!restored.navigation_snapshot().guilds.is_empty());
+        restored.shutdown(false).await;
         let _ = std::fs::remove_dir_all(dir);
     }
     struct MessageFlowTransport;
@@ -17465,13 +17967,9 @@ pub fn activity_counters() -> ActivityCountersView {
     }
 }
 
-/// Creates a client whose Discord traffic rides the Chromium handshake matching the
-/// presented desktop identity (see `pc_transport::chromium_clients`). The given
-/// transports remain the fallback: uploads keep the caller's transport (and its
-/// progress reporting), and if the Chromium clients cannot be built — an unusable
-/// proxy URL, say — the client falls back to them entirely. `proxy_url` is an
-/// `http://`, `https://` or `socks5://` proxy URL with any credentials embedded, or
-/// null for the direct route.
+/// Uses the caller's HTTP transport for non-Discord uploads, and both
+/// caller transports if Chromium construction fails. The Swift factory passes
+/// the same proxy to all three paths. `None` selects system settings.
 #[uniffi::export]
 pub fn create_pane_client(
     config: ClientConfig,
@@ -17488,8 +17986,8 @@ pub fn create_pane_client(
         Some(fallback_http.clone()),
         cookie_file,
     ) {
-        Ok((http, ws)) => PaneClient::build(config, http, ws),
-        Err(_) => PaneClient::build(config, fallback_http, fallback_ws),
+        Ok((http, ws)) => PaneClient::build(config, http, ws, "chromium"),
+        Err(_) => PaneClient::build(config, fallback_http, fallback_ws, "external_fallback"),
     }
 }
 

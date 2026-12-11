@@ -98,6 +98,7 @@ public struct PasswordSignInView: View {
         .paneMotion(value: error != nil, duration: 0.2)
         .frame(minWidth: 580, minHeight: 680)
         .onAppear { focus = prompt == nil ? .login : .code }
+        .onDisappear { form.password = ""; form.code = "" }
         .onChange(of: prompt) { focus = prompt == nil ? .login : .code }
     }
 
@@ -163,11 +164,13 @@ public struct PasswordSignInView: View {
     private func submit() {
         guard form.canSubmit, !isBusy else { return }
         onSubmit(form)
+        form.password = ""
     }
 
     private func submitCode() {
         guard form.canSubmitCode, !isBusy else { return }
         onSubmitCode(form)
+        form.code = ""
     }
 
     static func title(_ method: MfaMethod) -> String {
@@ -220,7 +223,7 @@ struct SignInProblemActions: View {
         switch problem {
         case .newLocation: "signIn.problem.newLocation"
         case .actionRequired: "signIn.problem.actionRequired"
-        case .unsupportedSecondFactor: "signIn.problem.unsupportedSecondFactor"
+        case .unsupportedSecondFactor: onWebLogin == nil ? "signIn.failure.unsupportedMfa" : "signIn.problem.unsupportedSecondFactor"
         }
     }
 

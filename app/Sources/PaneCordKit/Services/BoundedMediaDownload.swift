@@ -2,7 +2,7 @@ import Foundation
 import PaneCordCore
 
 /// Bounded transfers over shared, pooled URLSessions so HTTP/2 multiplexing and TLS resumption
-/// survive between images. One session per configuration + proxy signature; a delegate routes
+/// survive between images. One session per configuration + proxy snapshot; a delegate routes
 /// each task's callbacks to its own `Transfer`, which accumulates chunks under a hard cap.
 final class BoundedMediaDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     enum Result { case data(Data), expired, failed }
@@ -37,28 +37,16 @@ final class BoundedMediaDownload: NSObject, URLSessionDataDelegate, @unchecked S
     private let lock = NSLock()
     private var transfers: [ObjectIdentifier: Transfer] = [:]
     private(set) var session: URLSession?
-    private var signature: String?
-
-    /// Pools keyed by the caller's configuration identity (media vs. GIF search differ in timeouts).
-    private static let poolLock = NSLock()
-    /// The configuration is retained with its pool so its identity is never reused.
-    nonisolated(unsafe) private static var pools: [ObjectIdentifier: (URLSessionConfiguration, BoundedMediaDownload)] = [:]
-
-    static func pool(for configuration: URLSessionConfiguration) -> BoundedMediaDownload {
-        poolLock.withLock {
-            let id = ObjectIdentifier(configuration)
-            if let pool = pools[id] { return pool.1 }
-            let pool = BoundedMediaDownload()
-            pools[id] = (configuration, pool)
-            return pool
-        }
-    }
+    private var sessionProxy: NetworkProxy?
+    private let proxySnapshot: @Sendable () -> NetworkProxy?
 
     /// Limit and URL policy for tasks this pool did not start (and the pool's defaults).
     private let defaultLimit: Int
     private let defaultPolicy: @Sendable (URL) -> Bool
 
-    init(limit: Int = 0, allowsURL: @escaping @Sendable (URL) -> Bool = MediaPipeline.allowed) {
+    init(limit: Int = 0, allowsURL: @escaping @Sendable (URL) -> Bool = MediaPipeline.allowed,
+         proxySnapshot: @escaping @Sendable () -> NetworkProxy? = { NetworkProxy.current }) {
+        self.proxySnapshot = proxySnapshot
         defaultLimit = limit
         defaultPolicy = allowsURL
     }
@@ -67,7 +55,10 @@ final class BoundedMediaDownload: NSObject, URLSessionDataDelegate, @unchecked S
 
     static func fetch(_ url: URL, limit: Int, configuration: URLSessionConfiguration,
                       allowsURL: @escaping @Sendable (URL) -> Bool = MediaPipeline.allowed) async -> Result {
-        await pool(for: configuration).fetch(url, limit: limit, configuration: configuration, allowsURL: allowsURL)
+        // One-off configurations (sticker conversions) must not retain old proxy credentials.
+        let pool = BoundedMediaDownload()
+        defer { pool.invalidate() }
+        return await pool.fetch(url, limit: limit, configuration: configuration, allowsURL: allowsURL)
     }
 
     func fetch(_ url: URL, limit: Int, configuration: URLSessionConfiguration,
@@ -91,29 +82,22 @@ final class BoundedMediaDownload: NSObject, URLSessionDataDelegate, @unchecked S
         let session = lock.withLock { () -> URLSession? in
             let session = self.session
             self.session = nil
-            signature = nil
+            sessionProxy = nil
             return session
         }
         session?.invalidateAndCancel()
     }
 
     private func sessionLocked(for configuration: URLSessionConfiguration) -> URLSession {
-        // A copy: the caller's configuration is shared, and the proxy may change between loads.
-        let routed = (configuration.copy() as? URLSessionConfiguration) ?? configuration
-        NetworkProxy.current?.apply(to: routed)
-        let key = Self.signature(routed.connectionProxyDictionary)
-        if let session, signature == key { return session }
-        // In-flight tasks on the old session finish normally; it is torn down after them.
-        session?.finishTasksAndInvalidate()
+        let proxy = proxySnapshot()
+        if let session, sessionProxy == proxy { return session }
+        session?.invalidateAndCancel()
+        let routed = configuration.copy() as! URLSessionConfiguration
+        proxy?.apply(to: routed)
         let fresh = URLSession(configuration: routed, delegate: self, delegateQueue: nil)
         session = fresh
-        signature = key
+        sessionProxy = proxy
         return fresh
-    }
-
-    private static func signature(_ proxy: [AnyHashable: Any]?) -> String {
-        guard let proxy, !proxy.isEmpty else { return "" }
-        return proxy.map { "\($0.key)=\($0.value)" }.sorted().joined(separator: ";")
     }
 
     private func start(_ url: URL, transfer: Transfer, configuration: URLSessionConfiguration,
@@ -178,15 +162,18 @@ final class BoundedMediaDownload: NSObject, URLSessionDataDelegate, @unchecked S
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        guard let transfer = lock.withLock({ transfers.removeValue(forKey: ObjectIdentifier(task)) }) else { return }
+        let (completed, current) = lock.withLock {
+            (transfers.removeValue(forKey: ObjectIdentifier(task)), self.session === session)
+        }
+        guard let transfer = completed else { return }
         transfer.lock.lock()
         let data = transfer.buffer
         let accepted = transfer.responseAccepted
         transfer.lock.unlock()
-        transfer.finish(error == nil && accepted ? .data(data) : .failed)
+        transfer.finish(current && error == nil && accepted ? .data(data) : .failed)
     }
 
     func urlSession(_ session: URLSession, didBecomeInvalidWithError error: Error?) {
-        lock.withLock { if self.session === session { self.session = nil; signature = nil } }
+        lock.withLock { if self.session === session { self.session = nil; sessionProxy = nil } }
     }
 }

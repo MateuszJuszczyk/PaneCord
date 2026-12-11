@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import PaneCordKit
 
@@ -39,6 +40,16 @@ import Testing
 
     @Test func spoilerBodyIsNotReadAloud() {
         #expect(MessageAnnouncement.bodyText(message("before ||secret|| after")) == "before [Reveal spoiler] after")
+    }
+
+    @Test func searchSnippetHidesSpoilersIncludingTruncatedOnes() {
+        // A search excerpt can be cut mid-spoiler by the server; the hidden text must
+        // not appear in the snippet VoiceOver reads.
+        let closed = ResultRow.snippet(message("before ||secret|| after"), terms: [], highlight: .yellow)
+        #expect(!String(closed.characters).contains("secret"))
+        let truncated = ResultRow.snippet(message("before ||secret"), terms: [], highlight: .yellow)
+        #expect(!String(truncated.characters).contains("secret"))
+        #expect(String(truncated.characters).contains("before"))
     }
 
     @Test func replyAnnouncesWhatItRepliesTo() {
@@ -125,5 +136,46 @@ import Testing
         let one = Channel(id: 7, guildID: 1, name: "news", kind: .announcement, position: 2,
                           hasUnread: true, mentionCount: 1)
         #expect(ChannelAnnouncement.text(for: one) == "news, announcement channel, unread, 1 mention")
+    }
+
+    @Test func microphoneToggleAnnouncesWhetherAudioIsBeingSent() {
+        let live = MicrophoneAccessibility.microphone(muted: false, deafened: false,
+                                                      serverMuted: false, syncError: nil)
+        #expect(live.isLive)
+        #expect(!live.isSelected)
+        #expect(live.label == "Mute")
+
+        let muted = MicrophoneAccessibility.microphone(muted: true, deafened: false,
+                                                       serverMuted: false, syncError: nil)
+        #expect(!muted.isLive)
+        #expect(muted.isSelected)
+        #expect(muted.label == "Unmute")
+        #expect(muted.value == "muted")
+
+        let deafened = MicrophoneAccessibility.microphone(muted: false, deafened: true,
+                                                          serverMuted: false, syncError: nil)
+        #expect(!deafened.isLive, "deafen also stops the microphone from being sent")
+        #expect(deafened.value == "muted")
+    }
+
+    @Test func serverMuteAndPendingSyncAreSpokenSeparatelyFromLocalFlags() {
+        let server = MicrophoneAccessibility.microphone(muted: false, deafened: false,
+                                                        serverMuted: true, syncError: nil)
+        #expect(!server.isLive, "a server mute stops transmission even with the local flag off")
+        #expect(server.value == "server muted")
+
+        let pending = MicrophoneAccessibility.microphone(
+            muted: true, deafened: false, serverMuted: false,
+            syncError: "Could not update voice controls. Try again.")
+        #expect(!pending.isLive)
+        #expect(pending.value.contains("muted"))
+        #expect(pending.value.contains("Could not update voice controls. Try again."),
+                "the pending synchronisation is part of the spoken state")
+
+        let deafen = MicrophoneAccessibility.deafen(deafened: true, serverDeafened: false,
+                                                    syncError: nil)
+        #expect(!deafen.isLive)
+        #expect(deafen.label == "Undeafen")
+        #expect(deafen.value == "deafened")
     }
 }

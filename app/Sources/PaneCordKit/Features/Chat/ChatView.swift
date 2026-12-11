@@ -578,6 +578,7 @@ struct Composer: View {
     @State private var isDropTarget = false
     @State private var picker: NSOpenPanel?
     @State private var pickerToken = UUID()
+    @State private var pasteError: String?
     @State private var stagingTask: Task<Void, Never>?
     @State private var isEnqueuing = false
     @State private var creatingPoll = false
@@ -709,7 +710,7 @@ struct Composer: View {
                         ) {
                         case .native: return .ignored
                         case .newline:
-                            input.insertNewline(compose: &draft, edit: &editState.draft,
+                            input.insertNewline(compose: &composerDraft, edit: &editState.draft,
                                                 editing: editState.message != nil, context: inputContext)
                         case .submit:
                             // A visible suggestion owns Return, so Enter never sends a half-typed mention.
@@ -799,7 +800,7 @@ struct Composer: View {
         .sheet(isPresented: $showsTimestampPicker) {
             TimestampPickerView(onInsert: { token in
                 showsTimestampPicker = false
-                input.insert(token, compose: &draft, edit: &editState.draft,
+                input.insert(token, compose: &composerDraft, edit: &editState.draft,
                              editing: editState.message != nil, context: inputContext)
                 focused = true
             }, onCancel: { showsTimestampPicker = false })
@@ -812,11 +813,12 @@ struct Composer: View {
         }
         .sheet(item: $slashForm) { form in
             SlashCommandFormView(form: form, submit: { values in
+                let original = draft
                 let body = await model.invokeApplicationCommand(form.command, guild: model.selectedChannel?.guildID,
                                                                 channel: channelID, options: values)
                 guard body != nil else { return model.commandError ?? LocalizedString.string("chat.composer.commandFailed") }
                 input.reset()
-                draft = ""
+                clearSpentDraft(original)
                 return nil
             }, suggest: { focused, value in
                 await model.autocompleteApplicationCommand(form.command, guild: model.selectedChannel?.guildID,
@@ -828,6 +830,7 @@ struct Composer: View {
             ModalFormView(form: form)
         }
         .onChange(of: editState.generation) {
+            stagingTask?.cancel()
             input.reset()
             if editState.message != nil {
                 showsFavoriteGIFs = false
@@ -840,7 +843,6 @@ struct Composer: View {
             focused = true
         }
         .onChange(of: draft) { _, value in
-            model.setDraft(value, for: channelID)
             guard editState.message == nil, !value.isEmpty,
                   model.selectedChannelID == channelID, model.selectedTimeline?.contextTarget == nil else { return }
             Task { await model.sendTyping(channel: channelID) }
@@ -856,7 +858,7 @@ struct Composer: View {
             draft = model.draft(for: channelID)
             focused = true
         }
-        .onDisappear { discardAttachmentDraft() }
+        .onDisappear { discardAttachmentDraft(); model.flushDrafts() }
         .onChange(of: model.currentUser?.id) { showsFavoriteGIFs = false }
         .onChange(of: channelID) {
             creatingPoll = false
@@ -993,7 +995,7 @@ struct Composer: View {
             .transition(.opacity)
         }
         if let failure = attachmentDraft.failure {
-            Text(attachmentError(failure)).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 14)
+            Text(pasteError ?? attachmentError(failure)).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 14)
                 .transition(.opacity)
         }
     }
@@ -1007,6 +1009,7 @@ struct Composer: View {
         }
     }
     private func discardAttachmentDraft() {
+        pasteError = nil
         pickerToken = UUID(); picker?.cancel(nil); picker = nil
         stagingTask?.cancel(); stagingTask = nil
         attachmentDraft.selectChannel(nil)
@@ -1019,6 +1022,7 @@ struct Composer: View {
     }
 
     private func stage(_ urls: [URL]) {
+        pasteError = nil
         let owner = pickerToken
         stagingTask?.cancel()
         stagingTask = Task {
@@ -1030,12 +1034,25 @@ struct Composer: View {
         switch content {
         case .files(let urls): stage(urls)
         case .image(let data, let fileExtension):
-            guard let file = try? ComposerPaste.temporaryFile(data, fileExtension: fileExtension) else { return }
-            stage([file])
-            let staging = stagingTask
-            Task {
-                await staging?.value
-                try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+            let owner = pickerToken, context = inputContext
+            pasteError = nil
+            stagingTask?.cancel()
+            stagingTask = Task {
+                do {
+                    let file = try await ComposerPaste.ImageWriter.shared.prepare(
+                        data, fileExtension: fileExtension, limit: AttachmentDraftStore.maximumFileBytes)
+                    defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+                    guard !Task.isCancelled, owner == pickerToken, context == inputContext, acceptsAttachments else { return }
+                    await attachmentDraft.stage([file])
+                } catch {
+                    guard !Task.isCancelled, owner == pickerToken, context == inputContext, acceptsAttachments else { return }
+                    if let failure = error as? AttachmentDraftStore.Failure {
+                        attachmentDraft.reportFailure(failure)
+                    } else {
+                        pasteError = error.localizedDescription
+                        attachmentDraft.reportFailure(.unreadable)
+                    }
+                }
             }
         }
     }
@@ -1060,12 +1077,33 @@ struct Composer: View {
         "\(channelID):\(editState.message?.id.description ?? "compose"):\(editState.generation)"
     }
 
+    /// Commit user edits immediately. Restoring a draft on appearance or channel
+    /// change must never count as a later edit from this window.
+    private var composerDraft: String {
+        get { draft }
+        nonmutating set {
+            // Inout also writes back when the edit targeted the other buffer.
+            if newValue != draft { editDraft(newValue) }
+        }
+    }
+
+    private func editDraft(_ value: String) {
+        draft = value
+        model.setDraft(value, for: channelID)
+    }
+
+    private func clearSpentDraft(_ original: String) {
+        guard draft == original else { return }
+        draft = ""
+        model.clearDraft(ifMatching: original, for: channelID)
+    }
+
     private var activeText: String { editState.message == nil ? draft : editState.draft }
 
     private var activeDraft: Binding<String> {
         Binding(get: { activeText }, set: { value in
             input.reset()
-            if editState.message == nil { draft = value } else { editState.draft = value }
+            if editState.message == nil { editDraft(value) } else { editState.draft = value }
         })
     }
 
@@ -1167,7 +1205,7 @@ struct Composer: View {
                 guard pickerToken == owner, model.selectedChannelID == channelID else { return }
                 isEnqueuing = false
                 guard draft == typed, attachmentDraft.attachments.map(\.id) == fileIDs else { return }
-                input.reset(); draft = ""; attachmentDraft.clear()
+                input.reset(); clearSpentDraft(typed); attachmentDraft.clear()
             })
             if success { model.recordPulseOutgoing(channel: channelID) }
             if pickerToken == owner { isEnqueuing = false }
@@ -1204,10 +1242,10 @@ struct Composer: View {
             let stillHere = model.selectedChannelID == channel
             switch outcome {
             case .done where stillHere:
-                if draft == typed { input.reset(); draft = "" }
+                if draft == typed { input.reset(); clearSpentDraft(typed) }
             case .done:
                 // `/msg` moved to another conversation; the command's own draft is spent.
-                model.setDraft("", for: channel)
+                model.clearDraft(ifMatching: typed, for: channel)
             case .openGIFs(let query) where stillHere:
                 gifQuery = query
                 showsFavoriteGIFs = true
@@ -1234,7 +1272,7 @@ struct Composer: View {
         let offsets = input.selectedOffsets(in: draft, context: inputContext)
         let result = SilentSend.toggled(draft, selection: offsets)
         guard result.text.count <= ComposerInput.limit else { return }
-        draft = result.text
+        editDraft(result.text)
         let range = String.Index(utf16Offset: result.selection.lowerBound, in: result.text)
             ..< String.Index(utf16Offset: result.selection.upperBound, in: result.text)
         input.select(TextSelection(range: range), in: result.text, context: inputContext)
@@ -1246,7 +1284,7 @@ struct Composer: View {
         let text = activeText
         let offsets = input.selectedOffsets(in: text, context: inputContext)
         guard let result = ComposerFormatting.apply(style, to: text, selection: offsets) else { return }
-        if editState.message != nil { editState.draft = result.text } else { draft = result.text }
+        if editState.message != nil { editState.draft = result.text } else { editDraft(result.text) }
         let range = String.Index(utf16Offset: result.selection.lowerBound, in: result.text)
             ..< String.Index(utf16Offset: result.selection.upperBound, in: result.text)
         input.select(TextSelection(range: range), in: result.text, context: inputContext)
@@ -1255,13 +1293,13 @@ struct Composer: View {
 
     private func insertEmoji(_ emoji: CustomEmoji) {
         guard emoji.available || PluginHost.shared.allowsPicking(emoji) else { return }
-        input.insert(emoji.token, compose: &draft, edit: &editState.draft,
+        input.insert(emoji.token, compose: &composerDraft, edit: &editState.draft,
                      editing: editState.message != nil, context: inputContext)
         focused = true
     }
 
     private func insertUnicodeEmoji(_ character: String) {
-        input.insert(character, compose: &draft, edit: &editState.draft,
+        input.insert(character, compose: &composerDraft, edit: &editState.draft,
                      editing: editState.message != nil, context: inputContext)
         focused = true
     }
@@ -1314,7 +1352,7 @@ struct Composer: View {
     private func acceptSlashCommand() {
         guard let accepted = slash.accept() else { return }
         input.replace(accepted.start..<accepted.end, with: accepted.insert,
-                      compose: &draft, edit: &editState.draft,
+                      compose: &composerDraft, edit: &editState.draft,
                       editing: editState.message != nil, context: inputContext)
         focused = true
         // A local command waits for its arguments: Return then runs it through `send()`.
@@ -1328,11 +1366,12 @@ struct Composer: View {
     /// Sends one command and clears the composer. The model keeps the part of the answer the
     /// gateway will not deliver.
     private func runCommand(_ command: ApplicationCommand, options: [CommandOptionValue]) async {
+        let original = draft
         let body = await model.invokeApplicationCommand(command, guild: model.selectedChannel?.guildID,
                                                         channel: channelID, options: options)
         guard body != nil, model.selectedChannelID == channelID else { return }
         input.reset()
-        draft = ""
+        clearSpentDraft(original)
     }
 
     private var slashCommandList: some View {
@@ -1382,7 +1421,7 @@ struct Composer: View {
     private func acceptSuggestion() {
         guard let accepted = autocomplete.accept() else { return }
         input.replace(accepted.start..<accepted.end, with: accepted.insert,
-                      compose: &draft, edit: &editState.draft,
+                      compose: &composerDraft, edit: &editState.draft,
                       editing: editState.message != nil, context: inputContext)
         focused = true
     }

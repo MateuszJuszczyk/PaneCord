@@ -4,6 +4,11 @@ import CDave
 public enum DaveError: Error, Equatable {
     case creationFailed, invalidVersion, invalidUserID, invalidGroupID
     case notInitialized, missingKeyPackage, invalidInput, operationFailed, notReady
+    /// This session generation already produced its one voice sender (or a
+    /// sender attempt failed past the point of clean retry). Start a new
+    /// session generation before creating another sender; cryptographic
+    /// state is never reused across the failed attempt.
+    case voiceSenderAlreadyReserved
 }
 
 private final class FailureFlag {
@@ -278,12 +283,14 @@ public final class DaveSession {
         try requireInitialized()
         guard rosterValid, let id = UInt64(userID), roster.contains(id), !sender || localUserID == userID else { throw DaveError.notReady }
         if reserveVoiceSender {
-            guard voiceSenderGeneration != generation else { throw DaveError.notReady }
-            voiceSenderGeneration = generation
+            guard voiceSenderGeneration != generation else { throw DaveError.voiceSenderAlreadyReserved }
         }
         guard let ratchet = userID.withCString({ daveSessionGetKeyRatchet(handle, $0) }) else { throw DaveError.notReady }
         if sender {
             guard let encryptor = daveEncryptorCreate() else { daveKeyRatchetDestroy(ratchet); throw DaveError.creationFailed }
+            // Only a successfully created sender consumes the generation's
+            // one reservation; a failed attempt above leaves a clean retry.
+            if reserveVoiceSender { voiceSenderGeneration = generation }
             daveEncryptorSetPassthroughMode(encryptor, false)
             daveEncryptorAssignSsrcToCodec(encryptor, ssrc, DAVE_CODEC_OPUS)
             daveEncryptorSetKeyRatchet(encryptor, ratchet)

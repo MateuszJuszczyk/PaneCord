@@ -1,3 +1,5 @@
+// The hosted credential observer is excluded from distribution builds.
+#if DEBUG
 import PaneCordCore
 import SwiftUI
 import WebKit
@@ -177,7 +179,12 @@ extension View {
     /// Presents Discord's hosted login for `session` while it asks for it.
     public func webLoginSheet(_ session: AppSession) -> some View {
         sheet(isPresented: Binding(get: { session.webLoginPresented }, set: { if !$0 { session.dismissWebLogin() } })) {
-            WebLoginSheet(onToken: { session.completeWebLogin(token: $0) }, onCancel: { session.dismissWebLogin() })
+            let generation = session.navigationAttempt
+            WebLoginSheet(onToken: { session.completeWebLogin(token: $0, generation: generation) }, onCancel: {
+                if session.navigationAttempt == generation { session.dismissWebLogin() }
+            })
+            .id(generation)
         }
     }
 }
+#endif

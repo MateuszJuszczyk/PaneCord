@@ -34,7 +34,7 @@ public struct NotificationDelivery {
 
     public static let live = NotificationDelivery(
         post: { NotificationService.shared.post($0, selectedChannel: $1) },
-        postGuildMessage: { GuildNotificationPoster.post($0) },
+        postGuildMessage: { NotificationService.shared.enqueue($0) },
         playSound: { DiscordSound.message.play() },
         appActive: { NSApp?.isActive ?? false },
         enabled: {
@@ -66,15 +66,5 @@ public struct NotificationDelivery {
         }
         if decision.playsSound, !quiet { playSound() }
         return decision
-    }
-}
-
-/// A guild message the gate allows. The session-owned service only posts mentions and
-/// direct messages, so this builds the same request shape for the remaining kind.
-@MainActor
-enum GuildNotificationPoster {
-    static func post(_ event: IncomingNotification) {
-        guard Bundle.main.bundleIdentifier != nil else { return }
-        UNUserNotificationCenter.current().add(NotificationService.request(for: event))
     }
 }

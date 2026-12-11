@@ -10,6 +10,21 @@ struct BuildInfoTests {
         #expect(info.displayString == "Version 0.0.1 · aaaaaaaaaaaa · release")
     }
 
+    @Test func diagnosticBuildNumberDistinguishesRepeatedVersions() {
+        for number in ["685", "686"] {
+            let info = BuildInfo(values: ["CFBundleShortVersionString": "1.2.0-beta.1", "CFBundleVersion": number,
+                                          "PaneCordGitRevision": revision, "PaneCordGitDirty": true,
+                                          "PaneCordBuildConfiguration": "debug"])
+            #expect(info.displayString == "Version 1.2.0-beta.1 · #\(number) · aaaaaaaaaaaa · modified · debug")
+        }
+    }
+
+    @Test func prereleaseVersionKeepsTheLabelForDiagnostics() {
+        let info = BuildInfo(values: ["CFBundleShortVersionString": "0.2.0", "PaneCordReleaseVersion": "0.2.0-rc.1"])
+        #expect(info.releaseVersion == "0.2.0-rc.1")
+        #expect(info.displayString.contains("0.2.0-rc.1"))
+    }
+
     @Test func modifiedIdentity() {
         let info = BuildInfo(values: ["PaneCordGitRevision": revision, "PaneCordGitDirty": true])
         #expect(info.displayString == "Development build · aaaaaaaaaaaa · modified")

@@ -36,7 +36,7 @@ final class FakeKeychain: SessionKeychainBackend, @unchecked Sendable {
     }
     func update(_ query: [String: Any], values: [String: Any]) -> OSStatus {
         operations.append("update")
-        #expect(values[kSecAttrGeneric as String] == nil)
+        #expect((values[kSecAttrGeneric as String] as? Data).map { $0 == SessionKeychain.aclSchema } ?? true)
         if updateStatus == errSecItemNotFound { item = nil }
         guard updateStatus == errSecSuccess else { return updateStatus }
         guard item != nil else { return errSecItemNotFound }
@@ -49,53 +49,58 @@ final class FakeKeychain: SessionKeychainBackend, @unchecked Sendable {
     }
 }
 
-@Test func legacyCredentialIsRecreatedOnce() throws {
+@Test func legacyCredentialIsMigratedInPlaceOnce() throws {
     let backend = FakeKeychain()
     let store = SessionKeychain(backend: backend)
     #expect(try store.load() == "synthetic-session")
-    #expect(backend.operations == ["copy", "delete", "add"])
-    #expect(backend.lastAdd?[kSecAttrGeneric as String] as? Data == SessionKeychain.aclSchema)
-    #expect(backend.lastAdd?[kSecAttrAccessible as String] as? String == kSecAttrAccessibleWhenUnlockedThisDeviceOnly as String)
-    #expect(backend.lastAdd?[kSecAttrAccess as String] == nil)
+    #expect(backend.operations == ["copy", "update"], "migration updates the marker in place, never delete-then-add")
+    #expect(backend.item?[kSecAttrGeneric as String] as? Data == SessionKeychain.aclSchema)
+    #expect(backend.item?[kSecValueData as String] as? Data == Data("synthetic-session".utf8))
     #expect(try store.load() == "synthetic-session")
-    #expect(backend.operations == ["copy", "delete", "add", "copy"])
+    #expect(backend.operations == ["copy", "update", "copy"])
     #expect(!store.requiresLoginAfterRestart)
 }
 
-@Test func failedMigrationRetainsTokenWithoutClaimingPersistence() throws {
-    let backend = FakeKeychain(); backend.addStatus = errSecInteractionNotAllowed
+@Test func failedMigrationKeepsTheOldEntryAndHonestlyReportsIt() throws {
+    let backend = FakeKeychain(); backend.updateStatus = errSecInteractionNotAllowed
     let store = SessionKeychain(backend: backend)
     #expect(try store.load() == "synthetic-session")
     #expect(try store.load() == "synthetic-session")
     #expect(store.requiresLoginAfterRestart)
-    #expect(backend.item == nil)
-    #expect(backend.operations == ["copy", "delete", "add"])
-    backend.addStatus = errSecSuccess
+    #expect(backend.item?[kSecValueData as String] as? Data == Data("synthetic-session".utf8),
+            "the previous entry is retained, not deleted ahead of a failed rewrite")
+    #expect(backend.item?[kSecAttrGeneric as String] == nil)
+    #expect(backend.operations == ["copy", "update"])
+    backend.updateStatus = errSecSuccess
     try store.save("synthetic-session")
     #expect(!store.requiresLoginAfterRestart)
+    #expect(backend.item?[kSecAttrGeneric as String] as? Data == SessionKeychain.aclSchema)
     try store.remove()
     #expect(try store.load() == nil)
 }
 
-@Test func saveRecreatesLegacyButUpdatesCurrentEntry() throws {
+@Test func saveUpdatesLegacyAndCurrentEntriesInPlace() throws {
     for current in [false, true] {
         let backend = FakeKeychain(current: current)
         let store = SessionKeychain(backend: backend)
         try store.save("replacement")
-        #expect(backend.operations == (current ? ["attributes", "update"] : ["attributes", "delete", "add"]))
+        #expect(backend.operations == ["attributes", "update"])
+        #expect(backend.item?[kSecAttrGeneric as String] as? Data == SessionKeychain.aclSchema)
         #expect(try store.load() == "replacement")
     }
 }
 
-@Test func failedDeleteDoesNotAddOrStampLegacyEntry() throws {
-    let backend = FakeKeychain(); backend.deleteStatus = errSecAuthFailed
+@Test func failedMigrationUpdateDoesNotStampOrReplaceTheLegacyEntry() throws {
+    let backend = FakeKeychain(); backend.updateStatus = errSecAuthFailed
     let store = SessionKeychain(backend: backend)
     #expect(try store.load() == "synthetic-session")
     #expect(store.requiresLoginAfterRestart)
-    #expect(backend.operations == ["copy", "delete"])
+    #expect(backend.operations == ["copy", "update"])
     #expect(backend.item?[kSecAttrGeneric as String] == nil)
+    #expect(backend.item?[kSecValueData as String] as? Data == Data("synthetic-session".utf8))
     #expect(throws: KeychainFailure.self) { try store.save("replacement") }
-    #expect(try store.load() == "replacement")
+    #expect(try store.load() == "replacement", "the new token survives in memory for this process")
+    backend.deleteStatus = errSecAuthFailed
     #expect(throws: KeychainFailure.self) { try store.remove() }
     backend.copyStatus = errSecAuthFailed
     #expect(throws: KeychainFailure.self) { try store.load() }
@@ -109,6 +114,9 @@ final class FakeKeychain: SessionKeychainBackend, @unchecked Sendable {
     #expect(backend.item?[kSecValueData as String] as? Data == Data("synthetic-session".utf8))
     #expect(backend.operations == ["attributes", "update"])
     #expect(store.requiresLoginAfterRestart)
+    #expect(try store.persistedCredential() == "synthetic-session")
+    try store.remove()
+    #expect(try SessionKeychain(backend: backend).load() == nil)
     #expect(!KeychainFailure(status: errSecAuthFailed).localizedDescription.contains("replacement"))
 }
 

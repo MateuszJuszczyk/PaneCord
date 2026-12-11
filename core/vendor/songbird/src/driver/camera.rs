@@ -303,6 +303,11 @@ pub struct ConnectionStats {
     pub encryption_mode: Option<String>,
     /// The negotiated DAVE protocol version; zero when end-to-end encryption is off.
     pub dave_protocol: u16,
+    /// The negotiated DAVE state is ready to report as end-to-end encrypted:
+    /// a protocol is negotiated *and* the current MLS group has a privacy
+    /// code. False while negotiating and through a group gap, so no stale
+    /// code from the previous group is ever presented as current.
+    pub dave_ready: bool,
     /// The DAVE voice privacy code of the current MLS group, when one is established.
     pub privacy_code: Option<String>,
 }
@@ -340,7 +345,22 @@ impl CameraMedia {
     pub(crate) fn record_dave(&self, protocol: u16, privacy_code: Option<&str>) {
         let mut stats = self.stats.lock().unwrap();
         stats.dave_protocol = protocol;
-        stats.privacy_code = privacy_code.map(str::to_owned);
+        stats.dave_ready = protocol != 0 && privacy_code.is_some();
+        stats.privacy_code = if stats.dave_ready {
+            privacy_code.map(str::to_owned)
+        } else {
+            None
+        };
+    }
+
+    /// Drops every DAVE fact at once, for the moment the group changes or
+    /// the protocol goes away: the previous group's code must vanish from
+    /// the reported stats immediately, not at the next heartbeat ACK.
+    pub(crate) fn clear_dave(&self) {
+        let mut stats = self.stats.lock().unwrap();
+        stats.dave_protocol = 0;
+        stats.dave_ready = false;
+        stats.privacy_code = None;
     }
 
     pub(crate) fn with_quality(mut self, quality: VideoQuality) -> Self {
@@ -986,8 +1006,29 @@ mod tests {
         assert_eq!(stats.gateway_rtt_ms, Some(42));
         assert_eq!(stats.encryption_mode.as_deref(), Some("aead_aes256_gcm_rtpsize"));
         assert_eq!((stats.dave_protocol, stats.privacy_code.as_deref()), (1, Some("12345 67890")));
+        assert!(stats.dave_ready);
         camera.record_dave(0, None);
         assert_eq!(camera.stats().privacy_code, None);
+        assert!(!camera.stats().dave_ready);
+    }
+
+    #[test]
+    fn a_group_gap_clears_the_old_privacy_code_immediately() {
+        let camera = CameraMedia::new(None);
+        camera.record_dave(1, Some("12345 67890"));
+        assert!(camera.stats().dave_ready);
+        // Negotiating the next group: a version is named, no group yet. The
+        // old code is not current and must not be reported.
+        camera.record_dave(1, None);
+        let stats = camera.stats();
+        assert!(!stats.dave_ready);
+        assert_eq!(stats.privacy_code, None);
+        // The explicit gap signal drops even the negotiated version.
+        camera.record_dave(1, Some("99999 00000"));
+        camera.clear_dave();
+        let stats = camera.stats();
+        assert_eq!((stats.dave_protocol, stats.dave_ready), (0, false));
+        assert_eq!(stats.privacy_code, None);
     }
 
     #[test]

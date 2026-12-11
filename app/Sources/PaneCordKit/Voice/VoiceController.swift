@@ -175,7 +175,7 @@ final class VideoSendPath {
                configuration override: VideoEncoderConfiguration? = nil,
                send: @escaping @Sendable (UInt64, Data) async throws -> UInt32,
                flag: @escaping @Sendable (Bool) async throws -> Void) async {
-        guard !source.isRunning else { return }
+        guard !Task.isCancelled, !source.isRunning else { return }
         let configuration = override ?? profile.configuration
         let gate = VideoFrameGate(frameRate: configuration.frameRate)
         let (frames, continuation) = AsyncStream<VideoEncodedFrame>.makeStream(bufferingPolicy: .bufferingNewest(4))
@@ -199,6 +199,7 @@ final class VideoSendPath {
         }
         await source.start()
         guard self.ticket == ticket else { return }
+        if Task.isCancelled { stop(clearFlag: false); return }
         guard source.isRunning else {
             stop(clearFlag: false)
             onFailure?(profile.captureFailure)
@@ -245,6 +246,7 @@ final class VideoSendPath {
                       ticket id: UUID,
                       send: @Sendable (UInt64, Data) async throws -> UInt32) async {
         guard self.ticket == id, self.generation == generation else { return }
+        guard source?.isRunning == true else { stop(); onFailure?(profile.captureFailure); return }
         do {
             guard try await send(generation, frame.data) > 0 else { return }
         } catch {
@@ -305,6 +307,11 @@ extension VideoDecoder: VideoFrameDecoding {}
     private(set) var failedChannel: Snowflake?
     private(set) var muted = false
     private(set) var deafened = false
+    /// The local mute/deafen above is already in effect, but its update has
+    /// not reached Discord yet. Shown separately from the flags themselves
+    /// so a screen reader can tell "muted, synchronisation pending" from a
+    /// plain mute. Cleared by the next successful controls update.
+    private(set) var controlsSyncError: String?
     private(set) var participants: [VoiceParticipant] = []
     /// The participants whose video is arriving, oldest tile first.
     private(set) var videoTiles: [VideoTileFrame] = []
@@ -337,6 +344,7 @@ extension VideoDecoder: VideoFrameDecoding {}
     var hasCameraFrames: Bool { cameraPath.isAnnounced }
     private(set) var watchingScreen: Snowflake?
     private(set) var screenTile: VideoTileFrame?
+    private var lastScreenFrame: ContinuousClock.Instant?
     private(set) var screenError: String?
     @ObservationIgnored private var shareRequest: UUID?
     @ObservationIgnored private var watchRequest: UUID?
@@ -359,7 +367,15 @@ extension VideoDecoder: VideoFrameDecoding {}
     /// One decoder per remote participant, because parameter sets belong to one stream.
     @ObservationIgnored private var videoDecoders: [Snowflake: any VideoFrameDecoding] = [:]
     @ObservationIgnored private var videoTileRule = VideoTileRule()
+    /// Last *successfully decoded* frame per user. A run of undecodable
+    /// packets must not refresh this: the tile it governs expires on
+    /// schedule instead of showing a frozen picture as live.
     @ObservationIgnored private var lastVideoFrame: [Snowflake: ContinuousClock.Instant] = [:]
+    /// Last packet of any kind per user, success or not. Governs when a
+    /// decoder that never produced a picture is released.
+    @ObservationIgnored private var lastVideoPacket: [Snowflake: ContinuousClock.Instant] = [:]
+    /// Decoder users oldest-first, for budget eviction.
+    @ObservationIgnored private var videoDecoderOrder: [Snowflake] = []
     @ObservationIgnored private var videoReception: Task<Void, Never>?
     /// The generation of the live voice leg, so the video path can address it.
     private var voiceGeneration: UInt64?
@@ -367,15 +383,17 @@ extension VideoDecoder: VideoFrameDecoding {}
     @ObservationIgnored private var inputMode: VoiceInputMode = .voiceActivity
     @ObservationIgnored private var monitoredShortcut: PushToTalkShortcut??
     @ObservationIgnored private var pushToTalkHeld = false
+    private(set) var captureOpen = false
     @ObservationIgnored private var pushToTalkReleaseDelay = 0.0
     @ObservationIgnored private var pushToTalkRelease: Task<Void, Never>?
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var captureTask: Task<Void, Never>?
-    @ObservationIgnored private var captureContinuation: AsyncStream<[Int16]>.Continuation?
+    @ObservationIgnored private let submissionGate = VoiceCaptureGate()
+    @ObservationIgnored private var captureContinuation: AsyncStream<(UInt64, [Int16])>.Continuation?
     @ObservationIgnored private var playbackTask: Task<Void, Never>?
     @ObservationIgnored private var screenPlaybackTask: Task<Void, Never>?
     @ObservationIgnored private var playingScreenSerial: UInt64?
-    @ObservationIgnored private var leaveTask: Task<Void, Never>?
+    @ObservationIgnored private var leaveTask: Task<Bool, Never>?
     @ObservationIgnored private var participantsTask: Task<Void, Never>?
     @ObservationIgnored private var participantsTimer: Task<Void, Never>?
     /// When this call connected; nil until then, so the cues below stay quiet.
@@ -383,6 +401,9 @@ extension VideoDecoder: VideoFrameDecoding {}
     @ObservationIgnored private var guild: UInt64?
     @ObservationIgnored private var ticket = UUID()
     @ObservationIgnored private var controlsRevision: UInt64 = 0
+    /// A controls update is in flight: state polls must not overwrite the
+    /// locally applied flags with a snapshot taken before the core saw them.
+    @ObservationIgnored private var controlsInFlight = false
     @ObservationIgnored private var screenReadSequence: UInt64 = 0
     @ObservationIgnored private var lastScreenRead: UInt64 = 0
     @ObservationIgnored nonisolated(unsafe) private var deviceObserver: NSObjectProtocol?
@@ -493,8 +514,15 @@ extension VideoDecoder: VideoFrameDecoding {}
         let pendingLeave = leaveTask
         task = Task { [weak self] in
             guard let self else { return }
-            await pendingLeave?.value
+            let left = await pendingLeave?.value ?? true
             guard ticket == id, !Task.isCancelled else { return }
+            leaveTask = nil
+            guard left else {
+                stop(sendLeave: false)
+                failedChannel = channel
+                error = "Discord did not confirm leaving the previous call. Try joining again."
+                return
+            }
             guard await permission(), ticket == id, !Task.isCancelled else {
                 if ticket == id { self.fail(LocalizedString.string("voice.error.microphoneRequired")) }
                 return
@@ -513,9 +541,10 @@ extension VideoDecoder: VideoFrameDecoding {}
                     let state = await service.voiceState()
                     guard ticket == id, !Task.isCancelled else { return }
                     phase = state.phase
-                    if queriedControls == controlsRevision {
+                    if queriedControls == controlsRevision, !controlsInFlight, controlsSyncError == nil {
                         muted = state.muted
                         applyDeafened(state.deafened)
+                        refreshCaptureGate()
                     }
                     region = state.region
                     if connection != state.connection { connection = state.connection }
@@ -541,21 +570,27 @@ extension VideoDecoder: VideoFrameDecoding {}
                             stopScreenShare()
                             stopWatchingScreen()
                             stopVideoReception()
+                            keyMonitor.forceRelease()
                             audio?.stop(); playbackTask?.cancel()
                             captureContinuation?.finish(); captureTask?.cancel()
                             let generation = state.generation
                             voiceGeneration = generation
                             startVideoReception(generation: generation)
                             // Audio engine invokes capture on a bounded serial worker, never its render callback.
-                            let (frames, continuation) = AsyncStream<[Int16]>.makeStream(bufferingPolicy: .bufferingNewest(4))
+                            let gate = submissionGate
+                            let (frames, continuation) = AsyncStream<(UInt64, [Int16])>.makeStream(bufferingPolicy: .bufferingNewest(4))
                             captureContinuation = continuation
                             captureTask = Task {
-                                for await samples in frames {
+                                for await (interval, samples) in frames {
                                     guard !Task.isCancelled else { return }
+                                    guard gate.openInterval == interval else { continue }
                                     try? await service.submitVoicePCM(generation: generation, samples: samples)
                                 }
                             }
-                            let device = makeAudio { samples in continuation.yield(samples) }
+                            let device = makeAudio { samples in
+                                guard let interval = gate.openInterval else { return }
+                                continuation.yield((interval, samples))
+                            }
                             // The input tap can deliver its first buffer as soon as the engine starts.
                             applyInputMode(to: device)
                             try device.start(); audio = device; audioGeneration = generation
@@ -599,25 +634,52 @@ extension VideoDecoder: VideoFrameDecoding {}
         }
     }
 
+    /// Applies mute/deafen locally first — flags, capture gate and (for
+    /// deafen) playback — then signals. A failed or slow update therefore
+    /// never leaves the microphone live; it only leaves `controlsSyncError`
+    /// set until a later update goes through. Unmuting is likewise a local,
+    /// explicit user request: it takes effect here and its signalling is
+    /// what may lag, never the other way round.
     func setControls(muted: Bool, deafened: Bool) {
         guard let service, isActive else { return }
         let id = ticket
-        // Read before the call: a state poll may report the new value while it is in flight.
         let cue: DiscordSound? = deafened != self.deafened ? (deafened ? .deafen : .undeafen)
             : muted != self.muted ? (muted ? .mute : .unmute) : nil
+        controlsRevision &+= 1
+        let revision = controlsRevision
+        controlsInFlight = true
+        self.muted = muted
+        applyDeafened(deafened)
+        refreshCaptureGate()
         Task { [weak self] in
+            guard self?.ticket == id, self?.controlsRevision == revision else { return }
             do {
                 try await service.setVoiceControls(muted: muted, deafened: deafened)
-                guard let self, ticket == id else { return }
+                guard let self, ticket == id, controlsRevision == revision else { return }
                 cue?.play()
-                controlsRevision &+= 1
-                self.muted = muted
-                self.applyDeafened(deafened)
+                controlsInFlight = false
+                controlsSyncError = nil
             } catch {
-                guard let self, ticket == id else { return }
-                self.error = "Could not update voice controls. Try again."
+                guard let self, ticket == id, controlsRevision == revision else { return }
+                controlsInFlight = false
+                // The local flags above stand; only signalling is pending.
+                controlsSyncError = "Could not update voice controls. Try again."
             }
         }
+    }
+
+    /// The capture gate the running engine should see: closed while muted or
+    /// deafened whatever the input mode or key state, else the mode's gate.
+    private func refreshCaptureGate() {
+        guard let audio else { return }
+        applyGate(to: audio)
+    }
+
+    private func applyGate(to audio: any VoiceAudioDevice) {
+        let gate: PushToTalkGate = muted || deafened ? .closed : PushToTalkGate(mode: inputMode, held: pushToTalkHeld)
+        captureOpen = gate.forwards
+        submissionGate.set(gate)
+        audio.setCaptureGate(gate)
     }
 
     private func applyDeafened(_ value: Bool) {
@@ -634,6 +696,8 @@ extension VideoDecoder: VideoFrameDecoding {}
         connectedAt = nil
         failedChannel = nil
         error = nil
+        controlsSyncError = nil
+        controlsInFlight = false
         ticket = UUID(); task?.cancel(); task = nil
         participantsTimer?.cancel(); participantsTimer = nil
         playbackTask?.cancel(); playbackTask = nil
@@ -655,7 +719,16 @@ extension VideoDecoder: VideoFrameDecoding {}
         refreshParticipants()
         if sendLeave, let service {
             let previous = leaveTask
-            leaveTask = Task { await previous?.value; await service.leaveVoice() }
+            leaveTask = Task {
+                _ = await previous?.value
+                do {
+                    try await service.leaveVoice()
+                    return true
+                } catch {
+                    voiceControllerLog.error("voice leave failed: \(String(describing: type(of: error)), privacy: .public)")
+                    return false
+                }
+            }
         }
     }
     /// Reloads the channel's participants. A failed refresh keeps the previous list and stays silent.
@@ -708,19 +781,23 @@ extension VideoDecoder: VideoFrameDecoding {}
             monitoredShortcut = nil
             pushToTalkHeld = false
             pushToTalkRelease?.cancel(); pushToTalkRelease = nil
-            audio.setCaptureGate(PushToTalkGate(mode: .voiceActivity))
+            applyGate(to: audio)
             return
         }
         pushToTalkReleaseDelay = settings.pushToTalkReleaseDelay
         if monitoredShortcut != .some(settings.pushToTalkShortcut) {
             monitoredShortcut = .some(settings.pushToTalkShortcut)
+            // A release timer from the previous shortcut must not reach into
+            // this one; both held states restart closed.
+            pushToTalkRelease?.cancel(); pushToTalkRelease = nil
             pushToTalkHeld = false
             let note = keyMonitor.start(shortcut: settings.pushToTalkShortcut) { [weak self] held in
                 self?.setPushToTalkHeld(held)
             }
+            keyMonitor.onForceRelease = { [weak self] in self?.closePushToTalkImmediately() }
             if let note { error = note }
         }
-        audio.setCaptureGate(PushToTalkGate(mode: .pushToTalk, held: pushToTalkHeld))
+        applyGate(to: audio)
     }
     /// Forwards a key state change to the engine. A release closes the gate after the release
     /// delay, so the end of a word is not cut. Ignored once the mode or the call has changed.
@@ -735,10 +812,19 @@ extension VideoDecoder: VideoFrameDecoding {}
             self?.applyPushToTalk(false)
         }
     }
+    /// A lost keyUp (activation lost in in-app-only mode, system sleep):
+    /// both held states close now, and no release timer survives to reopen
+    /// or re-close a later session.
+    private func closePushToTalkImmediately() {
+        pushToTalkRelease?.cancel(); pushToTalkRelease = nil
+        pushToTalkHeld = false
+        refreshCaptureGate()
+    }
     private func applyPushToTalk(_ held: Bool) {
-        guard inputMode == .pushToTalk, let audio else { return }
+        guard inputMode == .pushToTalk, audio != nil else { return }
         pushToTalkHeld = held
-        audio.setCaptureGate(PushToTalkGate(mode: .pushToTalk, held: held))
+        // A mute/deafen in effect keeps the gate closed whatever the key does.
+        refreshCaptureGate()
     }
     /// Ends key monitoring and closes the gate so a held key cannot leak into the next call.
     private func stopInputMonitoring() {
@@ -746,6 +832,8 @@ extension VideoDecoder: VideoFrameDecoding {}
         monitoredShortcut = nil
         pushToTalkRelease?.cancel(); pushToTalkRelease = nil
         pushToTalkHeld = false
+        captureOpen = false
+        submissionGate.set(.closed)
         audio?.setCaptureGate(.closed)
         deviceHotPlug?.stop(); deviceHotPlug = nil
     }
@@ -753,7 +841,10 @@ extension VideoDecoder: VideoFrameDecoding {}
     private func startDeviceHotPlug() {
         guard deviceHotPlug == nil else { return }
         let observer = makeDeviceObserver { [weak self] in
-            Task { @MainActor in self?.reapplyDeviceSettings() }
+            Task { @MainActor in
+                self?.keyMonitor.forceRelease()
+                self?.reapplyDeviceSettings()
+            }
         }
         observer.start()
         deviceHotPlug = observer
@@ -775,6 +866,21 @@ extension VideoDecoder: VideoFrameDecoding {}
     }
 
     func stopCamera() { cameraPath.stop() }
+
+    /// Re-checks a picker choice against the entitlement as it stands at
+    /// start time: the account, server or boost may have changed while the
+    /// picker was open. A choice that is no longer allowed does not start;
+    /// the best allowed variant is named in the error and the user picks
+    /// again — the rejected configuration is never retried on its own.
+    func resolveScreenQualityForStart(_ chosen: ScreenShareQuality) async -> ScreenShareQuality? {
+        let id = ticket
+        let allowed = await allowedScreenQualities()
+        guard ticket == id, !Task.isCancelled else { return nil }
+        if allowed.contains(chosen) { return chosen }
+        let fallback = ScreenShareQualityPolicy.resolve(chosen, allowed: allowed)
+        screenError = "\(LocalizedString.string("voice.screen.quality.locked")) \(fallback.title)"
+        return nil
+    }
 
     /// The Go Live presets Discord accepts from this account in the current call.
     func allowedScreenQualities() async -> [ScreenShareQuality] {
@@ -802,9 +908,10 @@ extension VideoDecoder: VideoFrameDecoding {}
 
     /// Starts signalling first, then waits for the separate encrypted media leg before capture.
     func setScreenEnabled(_ enabled: Bool, screen: (any ScreenFrameSource)? = nil, includeAudio: Bool = false,
-                          configuration: VideoEncoderConfiguration = VoiceController.screenConfiguration) async {
+                          configuration: VideoEncoderConfiguration = VoiceController.screenConfiguration,
+                          quality: ScreenShareQuality? = nil) async {
         guard enabled else { stopScreenShare(); return }
-        guard let screen, let service, let generation = voiceGeneration,
+        guard !Task.isCancelled, let screen, let service, let generation = voiceGeneration,
               canStartScreenShare, !isSharingScreen, !screenPreview.isActive, !screen.isRunning else { return }
         let request = UUID()
         shareConfiguration = configuration
@@ -827,10 +934,16 @@ extension VideoDecoder: VideoFrameDecoding {}
                 shareIncludesAudio = false
                 return
             }
-            shareSignalled = true
+            if let quality {
+                let allowed = await resolveScreenQualityForStart(quality)
+                guard shareRequest == request, voiceGeneration == generation else { return }
+                guard allowed != nil else { stopScreenShare(); return }
+            }
             do {
                 // The stream announces its quality when its media connection opens.
                 try await service.setScreenQuality(configuration)
+                guard !Task.isCancelled, shareRequest == request, voiceGeneration == generation else { return }
+                shareSignalled = true
                 try await service.startScreenSession(generation: generation, watching: nil)
                 let screenRead = nextScreenRead()
                 let state = await service.voiceState()
@@ -843,9 +956,17 @@ extension VideoDecoder: VideoFrameDecoding {}
             }
         }
         screenOperation = operation
-        await operation.value
-        guard shareRequest == request else { return }
-        await screenCaptureTask?.value
+        await withTaskCancellationHandler {
+            await operation.value
+            guard shareRequest == request else { return }
+            await screenCaptureTask?.value
+        } onCancel: { [weak self] in
+            operation.cancel()
+            Task { @MainActor in
+                guard let self, self.shareRequest == request else { return }
+                self.stopScreenShare()
+            }
+        }
     }
 
     private func nextScreenRead() -> UInt64 {
@@ -958,7 +1079,13 @@ extension VideoDecoder: VideoFrameDecoding {}
             let previous = screenOperation
             screenOperation = Task {
                 await previous?.value
-                await service.stopScreenSession(generation: generation, watching: false)
+                do {
+                    try await service.stopScreenSession(generation: generation, watching: false)
+                } catch {
+                    voiceControllerLog.error("screen stop failed: \(String(describing: type(of: error)), privacy: .public)")
+                    guard voiceGeneration == generation, shareRequest == nil else { return }
+                    screenError = LocalizedString.string("voice.screen.sessionFailed")
+                }
             }
         }
     }
@@ -1002,12 +1129,19 @@ extension VideoDecoder: VideoFrameDecoding {}
         confirmedWatch = false
         stopScreenPlayback()
         screenTile = nil
+        lastScreenFrame = nil
         screenDecoder?.stop(); screenDecoder = nil
         if wasWatching, let service, let generation = voiceGeneration {
             let previous = watchOperation
             watchOperation = Task {
                 await previous?.value
-                await service.stopScreenSession(generation: generation, watching: true)
+                do {
+                    try await service.stopScreenSession(generation: generation, watching: true)
+                } catch {
+                    voiceControllerLog.error("screen watch stop failed: \(String(describing: type(of: error)), privacy: .public)")
+                    guard voiceGeneration == generation, watchRequest == nil else { return }
+                    screenError = LocalizedString.string("voice.screen.sessionFailed")
+                }
             }
         }
     }
@@ -1051,6 +1185,7 @@ extension VideoDecoder: VideoFrameDecoding {}
             screenDecoder = decoder
             let time = CMTime(value: CMTimeValue(frame.timestamp), timescale: 90_000)
             if let picture = decoder.decode(frame.data, at: time, codec: frame.codec) {
+                lastScreenFrame = .now
                 screenTile = VideoTileFrame(user: user, buffer: picture)
             }
         }
@@ -1069,10 +1204,7 @@ extension VideoDecoder: VideoFrameDecoding {}
                 guard !Task.isCancelled, self.ticket == id,
                       self.voiceGeneration == generation else { return }
                 await self.drainScreenFrames(generation: generation)
-                for (user, arrival) in self.lastVideoFrame where arrival.duration(to: .now) > .seconds(2) {
-                    _ = self.videoTileRule.remove(user)
-                    self.dropVideoTile(user)
-                }
+                self.expireStaleVideo()
             }
         }
     }
@@ -1092,19 +1224,69 @@ extension VideoDecoder: VideoFrameDecoding {}
         applyVideoFrames(frames)
     }
 
+    /// Expires tiles whose last *good* frame is over 2 s old and releases
+    /// decoders that have only ever failed packets in that window. Called
+    /// from the reception loop; internal so a test can drive it directly.
+    func expireStaleVideo(now: ContinuousClock.Instant = .now) {
+        if let lastScreenFrame, lastScreenFrame.duration(to: now) > .seconds(2) {
+            screenTile = nil
+            self.lastScreenFrame = nil
+        }
+        for (user, arrival) in lastVideoFrame where arrival.duration(to: now) > .seconds(2) {
+            _ = videoTileRule.remove(user)
+            dropVideoTile(user)
+        }
+        for (user, packet) in lastVideoPacket
+        where packet.duration(to: now) > .seconds(2) && lastVideoFrame[user] == nil {
+            videoDecoders[user]?.stop()
+            videoDecoders[user] = nil
+            lastVideoPacket[user] = nil
+            videoDecoderOrder.removeAll { $0 == user }
+        }
+    }
+
+    /// The decoder for a user, within a budget independent of the tile
+    /// ceiling: at most `VideoTileRule.maximumTiles` decoders live at once,
+    /// evicting the oldest decoder that owns no tile. A new user arriving
+    /// while every decoder owns a tile gets none until one expires.
+    private func decoderForVideo(_ user: Snowflake) -> (any VideoFrameDecoding)? {
+        if let decoder = videoDecoders[user] {
+            videoDecoderOrder.removeAll { $0 == user }
+            videoDecoderOrder.append(user)
+            return decoder
+        }
+        if videoDecoders.count >= VideoTileRule.maximumTiles {
+            guard let evictable = videoDecoderOrder.first(where: {
+                      videoDecoders[$0] != nil && !videoTileRule.contains($0)
+                  }),
+                  let evicted = videoDecoders[evictable] else { return nil }
+            evicted.stop()
+            videoDecoders[evictable] = nil
+            lastVideoPacket[evictable] = nil
+            lastVideoFrame[evictable] = nil
+            videoDecoderOrder.removeAll { $0 == evictable }
+        }
+        let decoder = makeDecoder()
+        videoDecoders[user] = decoder
+        videoDecoderOrder.removeAll { $0 == user }
+        videoDecoderOrder.append(user)
+        return decoder
+    }
+
     /// Decodes the frames and publishes the newest buffer for each user. A frame that cannot be
     /// decoded is counted and dropped, so one bad frame cannot stop the others.
     func applyVideoFrames(_ frames: [VoiceRemoteVideoFrame]) {
-        for frame in frames {
-            lastVideoFrame[frame.userId] = .now
-            let decoder = videoDecoders[frame.userId] ?? makeDecoder()
-            videoDecoders[frame.userId] = decoder
+        for frame in frames where frame.generation == voiceGeneration {
+            guard let decoder = decoderForVideo(frame.userId) else { continue }
+            lastVideoPacket[frame.userId] = .now
             let timestamp = CMTime(value: CMTimeValue(frame.timestamp), timescale: 90_000)
             guard let buffer = decoder.decode(frame.data, at: timestamp, codec: frame.codec) else {
                 videoDecodeFailures += 1
                 reportVideoFailure(LocalizedString.string("voice.video.decodeFailed"))
                 continue
             }
+            // Only a good frame counts as liveness for the tile.
+            lastVideoFrame[frame.userId] = .now
             publishVideoFrame(user: frame.userId, buffer: buffer)
         }
     }
@@ -1123,6 +1305,8 @@ extension VideoDecoder: VideoFrameDecoding {}
         videoDecoders[user]?.stop()
         videoDecoders[user] = nil
         lastVideoFrame[user] = nil
+        lastVideoPacket[user] = nil
+        videoDecoderOrder.removeAll { $0 == user }
         videoTiles.removeAll { $0.user == user }
     }
 
@@ -1130,6 +1314,8 @@ extension VideoDecoder: VideoFrameDecoding {}
     private func stopVideoReception() {
         videoReception?.cancel(); videoReception = nil
         lastVideoFrame.removeAll()
+        lastVideoPacket.removeAll()
+        videoDecoderOrder.removeAll()
         for decoder in videoDecoders.values { decoder.stop() }
         videoDecoders.removeAll()
         videoTileRule.removeAll()

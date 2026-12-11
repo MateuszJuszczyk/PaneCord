@@ -5,9 +5,9 @@ import UserNotifications
 /// What a notification response asks the app to do. The mapping from a response to
 /// one of these is pure, so it is testable without AppKit or UserNotifications.
 public enum NotificationIntent: Equatable, Sendable {
-    case open(channel: Snowflake, message: Snowflake)
-    case reply(channel: Snowflake, text: String)
-    case markRead(channel: Snowflake, message: Snowflake)
+    case open(channel: Snowflake, message: Snowflake, guild: Snowflake? = nil)
+    case reply(channel: Snowflake, text: String, guild: Snowflake? = nil)
+    case markRead(channel: Snowflake, message: Snowflake, guild: Snowflake? = nil)
     case ignore
 }
 
@@ -55,12 +55,13 @@ public enum NotificationAction {
         replyText: String? = nil
     ) -> NotificationIntent {
         guard let channel = id(userInfo[channelKey]), let message = id(userInfo[messageKey]) else { return .ignore }
+        let guild = id(userInfo[guildKey])
         switch action {
-        case open: return .open(channel: channel, message: message)
+        case open: return .open(channel: channel, message: message, guild: guild)
         case reply:
             let text = (replyText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            return text.isEmpty ? .ignore : .reply(channel: channel, text: text)
-        case markRead: return .markRead(channel: channel, message: message)
+            return text.isEmpty ? .ignore : .reply(channel: channel, text: text, guild: guild)
+        case markRead: return .markRead(channel: channel, message: message, guild: guild)
         default: return .ignore
         }
     }
@@ -77,12 +78,58 @@ public enum NotificationAction {
 @MainActor
 public final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
     public static let shared = NotificationService()
-    /// Called on the main actor for every response that asks for something.
+    /// Called on the main actor for every response that asks for something. Kept as the
+    /// fallback for callers that install one global handler; windows register per-window
+    /// handlers instead (see `registerActionHandler`).
     public var onAction: ((NotificationIntent, Snowflake?) -> Void)?
+    /// Per-window handlers, keyed by the owning model. A response goes to the most
+    /// recently registered still-live handler, so closing one window never clears
+    /// another window's routing (the old single global slot did exactly that).
+    private var actionHandlers: [ObjectIdentifier: (NotificationIntent, Snowflake?) -> Void] = [:]
+    private var actionHandlerOrder: [ObjectIdentifier] = []
+    /// The account currently signed in, as last reported by the model. Posts stamped for
+    /// a different account are dropped instead of banner-ing as the active account.
     private var requestedAuthorization = false
+    public var currentAccount: Snowflake?
+
+    public func registerActionHandler(id: ObjectIdentifier, handler: @escaping (NotificationIntent, Snowflake?) -> Void) {
+        actionHandlers[id] = handler
+        actionHandlerOrder.removeAll { $0 == id }
+        actionHandlerOrder.append(id)
+    }
+
+    public func unregisterActionHandler(id: ObjectIdentifier) {
+        actionHandlers[id] = nil
+        actionHandlerOrder.removeAll { $0 == id }
+    }
 
     private override init() {
         super.init()
+    }
+
+    /// Delivers one response intent to the active window handler, or the legacy global
+    /// handler when no window is registered.
+    func routeAction(_ intent: NotificationIntent, account: Snowflake?) {
+        if let handler = activeActionHandler() {
+            handler(intent, account)
+        } else {
+            onAction?(intent, account)
+        }
+    }
+
+    /// Whether an event stamped for `eventAccount` may post while `currentAccount` is
+    /// signed in. An unstamped event cannot be attributed safely.
+    nonisolated static func accountAllowsPost(eventAccount: Snowflake?, currentAccount: Snowflake?) -> Bool {
+        guard let currentAccount, let eventAccount else { return false }
+        return eventAccount == currentAccount
+    }
+
+    /// The most recently registered live window handler, if any.
+    private func activeActionHandler() -> ((NotificationIntent, Snowflake?) -> Void)? {
+        for id in actionHandlerOrder.reversed() {
+            if let handler = actionHandlers[id] { return handler }
+        }
+        return nil
     }
 
     private var hasBundle: Bool { Bundle.main.bundleIdentifier != nil }
@@ -132,10 +179,28 @@ public final class NotificationService: NSObject, UNUserNotificationCenterDelega
 
     public func post(_ event: IncomingNotification, selectedChannel: Snowflake?) {
         guard hasBundle else { return }
+        // A late event from the previous account (queued across a switch) must not
+        // banner under the new one; `removeDelivered` takes care of ones already shown.
+        guard Self.accountAllowsPost(eventAccount: event.account, currentAccount: currentAccount) else { return }
         let enabled = UserDefaults.standard.object(forKey: "PaneCordDesktopNotifications") as? Bool ?? true
         guard Self.shouldDeliver(event, selectedChannel: selectedChannel,
                                  enabled: enabled, appActive: NSApp.isActive) else { return }
-        UNUserNotificationCenter.current().add(Self.request(for: event))
+        enqueue(event)
+    }
+
+    func enqueue(_ event: IncomingNotification) {
+        guard hasBundle, Self.accountAllowsPost(eventAccount: event.account, currentAccount: currentAccount) else { return }
+        let request = Self.request(for: event)
+        let identifier = request.identifier
+        let accountAtPost = event.account
+        UNUserNotificationCenter.current().add(request) { error in
+            guard error == nil else { return }
+            Task { @MainActor in
+                // The account may have changed while the system queued this banner.
+                guard Self.shared.currentAccount != accountAtPost else { return }
+                UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [identifier])
+            }
+        }
     }
 
     /// Removes every delivered notification stamped for one account, so a departing
@@ -148,7 +213,7 @@ public final class NotificationService: NSObject, UNUserNotificationCenterDelega
                 NotificationAction.account(userInfo: notification.request.content.userInfo) == account
                     || notification.request.identifier.hasPrefix("\(account)-")
             }.map(\.request.identifier)
-            if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
+            if !ids.isEmpty { UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ids) }
         }
     }
 
@@ -184,7 +249,7 @@ public final class NotificationService: NSObject, UNUserNotificationCenterDelega
         guard intent != .ignore else { return }
         let account = NotificationAction.account(userInfo: userInfo)
         await MainActor.run {
-            Self.shared.onAction?(intent, account)
+            Self.shared.routeAction(intent, account: account)
         }
     }
 }

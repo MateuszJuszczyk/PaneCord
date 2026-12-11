@@ -31,7 +31,7 @@ struct MessageListView: NSViewRepresentable {
     /// The controller goes away with the view (a guild switch rebuilds it), so its channel's
     /// heights go to the shared store first.
     static func dismantleNSView(_ view: NSScrollView, coordinator: MessageListController) {
-        coordinator.persistHeights()
+        coordinator.dismantle()
     }
 
     func updateNSView(_ view: NSScrollView, context: Context) {
@@ -144,6 +144,11 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     private var minOriginY: CGFloat { -(topInset + topPadding) }
     /// True while the user is parked at the newest message; kept across programmatic changes.
     private(set) var pinnedToBottom = true
+    /// Set once by `dismantle()`: pending deferred work (visibility reports, spoiler and
+    /// hover re-measures, the resize settle, the focus highlight) must never fire again.
+    /// `DispatchQueue` blocks cannot be cancelled once enqueued, so every deferred entry
+    /// point re-checks this flag when it runs.
+    private(set) var isDismantled = false
     private var isAdjusting = false
     private var isAnimatingToBottom = false
     /// Row carrying the keyboard focus ring; nil when the list has no keyboard selection.
@@ -225,14 +230,48 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
 
     deinit {
         settleResizeTask?.cancel()
+        highlightTask?.cancel()
         NotificationCenter.default.removeObserver(self)
+    }
+
+    /// Tears the controller down when its view leaves the hierarchy. Idempotent: the
+    /// shared height store is written exactly once, so a repeated dismantle cannot
+    /// overwrite a second window's newer heights for the same channel with stale ones.
+    /// Spoiler/hover callbacks on `actions` are deliberately left installed: they may be
+    /// shared with another window's controller and capture this one weakly, and their
+    /// entry points check `isDismantled` before doing any work.
+    func dismantle() {
+        guard !isDismantled else { return }
+        persistHeights()
+        isDismantled = true
+        settleResizeTask?.cancel()
+        settleResizeTask = nil
+        highlightTask?.cancel()
+        highlightTask = nil
+        focusedToken = nil
+        isLiveWidthResizing = false
+        isAnimatingToBottom = false
+        sizerClearScheduled = false
+        sizer.rootView = MeasuringRowHost()
+        NotificationCenter.default.removeObserver(self)
+        scrollView.onEndLiveResize = nil
+        scrollView.onWindowChange = nil
+        tableView.onNavigate = nil
+        tableView.onDeleteSelection = nil
+        tableView.onFocusChange = nil
+        tableView.onLeave = nil
+        onNearTop = {}
+        onVisibleNewest = { _, _ in }
+        if hoveredID != nil { hideHoverBar() }
     }
 
     @objc private func visibilityChanged() { queueVisibilityReport() }
     func queueVisibilityReport() {
+        guard !isDismantled else { return }
         DispatchQueue.main.async { [weak self] in self?.reportVisibility() }
     }
     private func reportVisibility() {
+        guard !isDismantled else { return }
         guard NSApp?.isActive == true, let window = scrollView.window, window.isKeyWindow,
               window.isVisible, !window.isMiniaturized, window.occlusionState.contains(.visible),
               clip.bounds.height > 0, clip.bounds.maxY >= documentHeight + bottomInset - 1,
@@ -252,6 +291,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     // MARK: Updates
 
     func update(channelID newChannel: Snowflake, items newItems: [TimelineItem], revision newRevision: Int, change: TimelineChange, appendBase: Int? = nil, rowContext newContext: RowContext, topInset newTop: CGFloat, bottomInset newInset: CGFloat, lastReadID: Snowflake? = nil, hasUnread: Bool = false) {
+        guard !isDismantled else { return }
         let trace = PerformanceTrace.begin(.tableUpdate)
         defer { PerformanceTrace.end(.tableUpdate, trace) }
         let contextChanged = rowContext.map { !$0.sharesRows(with: newContext) } ?? true
@@ -721,7 +761,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     private var focusedToken: UUID?
     private var highlightTask: Task<Void, Never>?
     func focusMessage(_ request: ChannelTimeline.Focus?) {
-        guard request?.token != focusedToken else { return }
+        guard !isDismantled, request?.token != focusedToken else { return }
         highlightTask?.cancel()
         tableView.deselectAll(nil)
         tableView.selectionHighlightStyle = .none
@@ -815,7 +855,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         // Deferred a tick: entering the bar also enters the row under its top half, and the
         // bar's own hover must win so the pointer can reach it.
         DispatchQueue.main.async { [weak self] in
-            guard let self, !self.barHovered else { return }
+            guard let self, !self.isDismantled, !self.barHovered else { return }
             if inside { self.showHoverBar(for: message.id) }
             else if self.hoveredID == message.id { self.hideHoverBarSoon() }
         }
@@ -824,7 +864,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     private func hideHoverBarSoon() {
         let id = hoveredID
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
-            guard let self, self.hoveredID == id, !self.barHovered else { return }
+            guard let self, !self.isDismantled, self.hoveredID == id, !self.barHovered else { return }
             self.hideHoverBar()
         }
     }
@@ -889,6 +929,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     }
 
     @objc private func boundsChanged() {
+        guard !isDismantled else { return }
         queueVisibilityReport()
         if let id = hoveredID, let (row, _) = hoveredRow(id) { positionHoverBar(row: row) }
         if !isAdjusting && !isAnimatingToBottom { pinnedToBottom = isAtBottom }
@@ -896,6 +937,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     }
 
     @objc private func frameChanged() {
+        guard !isDismantled else { return }
         queueVisibilityReport()
         let width = clip.bounds.width
         guard abs(width - measuredWidth) > 0.5 else {
@@ -915,10 +957,11 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     }
 
     private func scheduleResizeSettle() {
+        guard !isDismantled else { return }
         settleResizeTask?.cancel()
         settleResizeTask = Task { @MainActor [weak self] in
             do { try await Task.sleep(for: .milliseconds(140)) } catch { return }
-            guard let self, !Task.isCancelled else { return }
+            guard let self, !self.isDismantled, !Task.isCancelled else { return }
             self.settleResizeTask = nil
             self.isLiveWidthResizing = false
             self.relayout(full: true)
@@ -961,7 +1004,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         guard points > 0, !debugOffsetApplied, items.count > 20 else { return }
         debugOffsetApplied = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-            guard let self else { return }
+            guard let self, !self.isDismantled else { return }
             let y = max(self.minOriginY, self.documentHeight + self.bottomInset - self.clip.bounds.height - CGFloat(points))
             self.clip.scroll(to: NSPoint(x: 0, y: y))
             self.scrollView.reflectScrolledClipView(self.clip)
@@ -971,7 +1014,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         guard MockDebugHooks.enabled, UserDefaults.standard.bool(forKey: "PaneCordDebugScrollTop"), debugTicks < 8, !items.isEmpty else { return }
         debugTicks += 1
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
-            guard let self else { return }
+            guard let self, !self.isDismantled else { return }
             let before = self.captureAnchor()
             FileHandle.standardError.write(Data("rows=\(self.items.count) anchor=\(String(describing: before))\n".utf8))
             self.clip.scroll(to: NSPoint(x: 0, y: self.minOriginY))
@@ -980,21 +1023,32 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     }
 
     func spoilerDidReveal() {
+        guard !isDismantled else { return }
         // Defer AppKit layout out of the SwiftUI button action/update transaction.
         DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
+            guard let self, !self.isDismantled else { return }
             self.remeasure(rows: IndexSet(integersIn: 0..<self.items.count), clearAll: true)
         }
     }
 
+    /// Every row showing this message: normally one, but a timeline can hold a reused
+    /// message id twice, and both rows then change height. An identity whose row was
+    /// removed between the reveal and this deferred pass matches nothing. Matching is a
+    /// linear scan of ids/channel ids; an index maintained on every timeline update
+    /// would cost an O(n) rebuild far more often than a spoiler tap happens.
+    static func spoilerRows(in items: [TimelineItem], identity: MessagePresentationIdentity) -> IndexSet {
+        IndexSet(items.indices.filter {
+            guard case .message(let message, _) = items[$0] else { return false }
+            return message.id == identity.messageID && message.channelID == identity.channelID
+        })
+    }
+
     /// A revealed spoiler changes only its own message's height, so only that row re-measures.
     func spoilerDidReveal(_ identity: MessagePresentationIdentity) {
+        guard !isDismantled else { return }
         DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            let rows = IndexSet(self.items.indices.filter {
-                guard case .message(let message, _) = self.items[$0] else { return false }
-                return message.id == identity.messageID && message.channelID == identity.channelID
-            })
+            guard let self, !self.isDismantled else { return }
+            let rows = Self.spoilerRows(in: self.items, identity: identity)
             guard !rows.isEmpty else { return }
             self.remeasure(rows: rows, clearAll: false)
         }
@@ -1026,10 +1080,10 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     func numberOfRows(in tableView: NSTableView) -> Int { items.count }
 
     private func scheduleSizerReset() {
-        guard !sizerClearScheduled else { return }
+        guard !isDismantled, !sizerClearScheduled else { return }
         sizerClearScheduled = true
         DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
+            guard let self, !self.isDismantled else { return }
             self.sizerClearScheduled = false
             self.sizer.rootView = MeasuringRowHost()
         }

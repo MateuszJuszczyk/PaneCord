@@ -20,6 +20,66 @@ enum VoiceParticipantAnnouncement {
     }
 }
 
+/// What a screen reader should say about the local microphone and deafen
+/// toggles: the action as the label, and the state that decides whether
+/// audio is actually being sent as the value — never colour alone. A
+/// server-side mute and a not-yet-signalled local change (see
+/// `VoiceController.controlsSyncError`) are spelled out separately from
+/// the local flags.
+enum MicrophoneAccessibility {
+    struct State: Equatable {
+        var label: String
+        var value: String
+        var isSelected: Bool
+        /// Whether this toggle is on its live side (mic sending, or
+        /// playback not deafened) right now.
+        var isLive: Bool
+    }
+
+    static func microphone(muted: Bool, deafened: Bool, serverMuted: Bool,
+                           syncError: String?, captureOpen: Bool = true) -> State {
+        var parts: [String] = []
+        if serverMuted { parts.append(LocalizedString.string("a11y.voice.serverMuted")) }
+        if muted || deafened { parts.append(LocalizedString.string("a11y.voice.muted")) }
+        if parts.isEmpty {
+            parts.append(LocalizedString.string(captureOpen ? "settings.common.on" : "settings.common.off"))
+        }
+        if let syncError { parts.append(syncError) }
+        return State(
+            label: LocalizedString.string(muted ? "sidebar.panel.unmute" : "sidebar.panel.mute"),
+            value: parts.joined(separator: ", "),
+            isSelected: muted || deafened || serverMuted,
+            isLive: captureOpen && !muted && !deafened && !serverMuted
+        )
+    }
+
+    static func deafen(deafened: Bool, serverDeafened: Bool, syncError: String?) -> State {
+        var parts: [String] = []
+        if serverDeafened { parts.append(LocalizedString.string("a11y.voice.serverDeafened")) }
+        if deafened { parts.append(LocalizedString.string("a11y.voice.deafened")) }
+        if let syncError { parts.append(syncError) }
+        return State(
+            label: LocalizedString.string(deafened ? "sidebar.panel.undeafen" : "sidebar.panel.deafen"),
+            value: parts.joined(separator: ", "),
+            isSelected: deafened || serverDeafened,
+            isLive: !deafened && !serverDeafened
+        )
+    }
+}
+
+extension AppModel {
+    var callControlAccessibility: (mic: MicrophoneAccessibility.State, headphones: MicrophoneAccessibility.State) {
+        let own = currentUser.flatMap { me in voice.participants.first { $0.user == me.id } }
+        return (
+            MicrophoneAccessibility.microphone(muted: voice.muted, deafened: voice.deafened,
+                                                serverMuted: own?.muted ?? false, syncError: voice.controlsSyncError,
+                                                captureOpen: voice.captureOpen),
+            MicrophoneAccessibility.deafen(deafened: voice.deafened, serverDeafened: own?.deafened ?? false,
+                                            syncError: voice.controlsSyncError)
+        )
+    }
+}
+
 @MainActor private final class CallPanelLifetime {
     var ticket: UUID?
 }
@@ -816,21 +876,32 @@ private struct CallWorkspace: View {
                     .foregroundStyle(.red)
                     .padding([.top, .horizontal], 16)
             }
+            if let syncError = voice.controlsSyncError {
+                Text(syncError)
+                    .font(.callout)
+                    .foregroundStyle(.orange)
+                    .padding([.top, .horizontal], 16)
+            }
             HStack(spacing: 12) {
+                let controls = model.callControlAccessibility
                 CallWorkspaceButton(
                     symbol: voice.muted ? "mic.slash.fill" : "mic.fill",
-                    label: LocalizedString.string(voice.muted ? "sidebar.panel.unmute" : "sidebar.panel.mute"),
+                    label: controls.mic.label,
                     tint: voice.muted ? .red : nil,
-                    disabled: !voice.canPreview
+                    disabled: !voice.canPreview,
+                    accessibilityValue: controls.mic.value,
+                    isSelected: controls.mic.isSelected
                 ) {
                     voice.setControls(muted: !voice.muted, deafened: voice.deafened)
                 }
 
                 CallWorkspaceButton(
                     symbol: voice.deafened ? "speaker.slash.fill" : "headphones",
-                    label: LocalizedString.string(voice.deafened ? "sidebar.panel.undeafen" : "sidebar.panel.deafen"),
+                    label: controls.headphones.label,
                     tint: voice.deafened ? .red : nil,
-                    disabled: !voice.canPreview
+                    disabled: !voice.canPreview,
+                    accessibilityValue: controls.headphones.value,
+                    isSelected: controls.headphones.isSelected
                 ) {
                     voice.setControls(muted: voice.muted, deafened: !voice.deafened)
                 }
@@ -934,6 +1005,12 @@ private struct CallWorkspaceButton: View {
     let label: String
     var tint: Color?
     var disabled = false
+    /// Spoken state beside the action label (e.g. "muted, server muted");
+    /// empty when the tint/label already carry the whole state.
+    var accessibilityValue = ""
+    /// Overrides the tint-derived selected trait when the caller knows the
+    /// state better than the colour does.
+    var isSelected: Bool?
     let action: () -> Void
     @State private var hovering = false
 
@@ -954,7 +1031,8 @@ private struct CallWorkspaceButton: View {
         .disabled(disabled)
         .help(label)
         .accessibilityLabel(label)
-        .accessibilityAddTraits(tint != nil ? .isSelected : [])
+        .accessibilityValue(accessibilityValue)
+        .accessibilityAddTraits((isSelected ?? (tint != nil)) ? .isSelected : [])
     }
 
     private var backgroundColor: Color {

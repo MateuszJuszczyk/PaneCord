@@ -33,6 +33,9 @@ step "core: cargo clippy"
 step "core: cargo test"
 (cd "$root/core" && with_timeout 900 cargo test --all-features)
 
+step "Songbird: PaneCord media and DAVE"
+with_timeout 900 "$root/scripts/test-songbird.sh"
+
 step "scripts: version resolution"
 "$root/scripts/test-resolve-version.sh"
 

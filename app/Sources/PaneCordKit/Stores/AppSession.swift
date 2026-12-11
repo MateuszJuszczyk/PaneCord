@@ -81,12 +81,25 @@ public final class AppSession {
     @ObservationIgnored private var mediaStarted = false
     @ObservationIgnored private var qrLogin: QrLogin?
     @ObservationIgnored private var loginTask: Task<Void, Never>?
+    /// The previous client's shutdown, still running. A new client must not open the
+    /// shared cache (or start its writer) until this finishes: the old client's clear
+    /// is ordered behind its own queue only, never behind the new client's writes.
+    @ObservationIgnored private var retiringClient: Task<Void, Never>?
+    /// Set when the gateway loop stopped for good (its invalid-session budget is
+    /// spent); a reconnect then needs a fresh start, not a nudge to a dead loop.
+    @ObservationIgnored private var gatewayStopped = false
     @ObservationIgnored private var changesTask: Task<Void, Never>?
     @ObservationIgnored private var projectionTask: Task<Void, Never>?
     @ObservationIgnored private var pendingAccountRefresh: AccountRefresh?
     @ObservationIgnored private var pendingNotification: (intent: NotificationIntent, account: Snowflake)?
     @ObservationIgnored private var changeEpoch: UInt32?
     @ObservationIgnored private var attempt = UUID()
+    public var navigationAttempt: UUID { attempt }
+
+    func takeDiagnosticEvents() -> [String] {
+        guard let client else { return [] }
+        return Diagnostics.eventLines(client.takeSessionDiagnostics())
+    }
     @ObservationIgnored private var restored = false
     @ObservationIgnored private let clientFactory: (@Sendable () -> PaneClient)?
     @ObservationIgnored let accounts: AccountRoster
@@ -100,12 +113,16 @@ public final class AppSession {
     /// Where the presented-profile version a stored token was issued under is recorded.
     /// Injected so tests never touch the real defaults.
     @ObservationIgnored private let identityDefaults: UserDefaults
+    private static let noticeKey = "PaneCordAcknowledgedAccountRiskV1"
+    public private(set) var requiresSignInNotice: Bool
     private static let identityProfileKey = "panecord.identityProfileVersion"
 
     public init(credentials: any SessionCredentialStore = SessionKeychain(), clientFactory: (@Sendable () -> PaneClient)? = nil,
-                accounts: AccountRoster? = nil, toasts: ToastCenter = .shared, identityDefaults: UserDefaults = .standard) {
+                accounts: AccountRoster? = nil, toasts: ToastCenter = .shared, identityDefaults: UserDefaults = .standard,
+                requireSignInNotice: Bool = false) {
         self.credentials = credentials
         self.identityDefaults = identityDefaults
+        self.requiresSignInNotice = requireSignInNotice && !identityDefaults.bool(forKey: Self.noticeKey)
         self.clientFactory = clientFactory
         self.lifecycle = SessionLifecycle()
         self.lastSelection = Self.loadLegacySelection()
@@ -136,8 +153,31 @@ public final class AppSession {
         identityDefaults.set(Int(clientIdentity().profileVersion), forKey: Self.identityProfileKey)
     }
 
+    /// Only the current attempt may publish an asynchronously loaded proxy.
+    /// A refused Keychain read must never become a connection with an empty password.
+    private func prepareProxy(for generation: UUID) async -> Bool {
+        guard proxyNeedsKeychain else { return true }
+        let settings = await Task.detached(priority: .userInitiated) { ProxySettingsStore.system.load() }.value
+        guard attempt == generation, !Task.isCancelled else { return false }
+        guard settings.isComplete else {
+            switchingTo = nil
+            fail(LocalizedString.string("proxy.unavailable"))
+            return false
+        }
+        NetworkProxy.current = settings.proxy
+        proxyNeedsKeychain = false
+        return true
+    }
+
+    public func acknowledgeSignInNotice() {
+        guard requiresSignInNotice else { return }
+        identityDefaults.set(true, forKey: Self.noticeKey)
+        requiresSignInNotice = false
+        restore()
+    }
+
     public func restore() {
-        guard !restored else { return }
+        guard !requiresSignInNotice, !restored else { return }
         restored = true
         isRestoring = true
         let generation = resetAttempt()
@@ -145,11 +185,10 @@ public final class AppSession {
         // Keychain IPC and SQLite cache hydration are independent; run them in parallel on
         // production launches so both finish while the main window is coming up.
         let credentials = self.credentials
-        let activateProxy = proxyNeedsKeychain
-        proxyNeedsKeychain = false
-        let prewarmClient: Task<PaneClient, Never>? = clientFactory == nil
+        let previous = retiringClient
+        let prewarmClient: Task<PaneClient, Never>? = clientFactory == nil && !proxyNeedsKeychain
             ? Task.detached(priority: .userInitiated) {
-                if activateProxy { ProxySettingsStore.system.activate() }
+                await previous?.value
                 return Self.makeClient()
             }
             : nil
@@ -163,8 +202,11 @@ public final class AppSession {
             case .success(let token?):
                 if self.identityProfileStale() {
                     // Issued under an older presented profile: discard it and sign in
-                    // fresh under this one rather than connecting with it.
-                    try? credentials.remove()
+                    // fresh under this one rather than connecting with it. A failed
+                    // removal is reported after the reset inside `signIn` (which
+                    // would otherwise clear the warning): the stale token may remain.
+                    var removalFailed = false
+                    do { try credentials.remove() } catch { removalFailed = true }
                     if let prewarmClient {
                         let core = await prewarmClient.value
                         guard self.attempt == generation, !Task.isCancelled else { await core.shutdown(logout: false); return }
@@ -172,6 +214,7 @@ public final class AppSession {
                     } else {
                         self.signIn()
                     }
+                    if removalFailed { self.sessionWarning = Self.persistenceWarning }
                 } else {
                     await self.connect(token: token, generation: generation, prewarmed: prewarmClient)
                 }
@@ -196,19 +239,51 @@ public final class AppSession {
     }
 
     public func retry() {
+        guard loginAllowed() else { return }
         do {
             if let token = try credentials.load() {
                 let generation = resetAttempt()
                 status = LocalizedString.string("session.status.reconnecting")
                 loginTask = Task { [weak self] in await self?.connect(token: token, generation: generation) }
             } else { signIn() }
-        } catch { signIn() }
+        } catch {
+            // A credential load failure lands on the sign-in screen either way, but
+            // it must not look like "no saved session": say why, after the reset.
+            let message = error.localizedDescription
+            signIn()
+            self.error = message
+        }
     }
+    // One monotonic deadline for the sign-in surface. Changing method or proxy
+    // must not start another request during the server's wait interval.
+    @ObservationIgnored private var loginDeadline: ContinuousClock.Instant?
+
+    private func loginAllowed() -> Bool {
+        guard !requiresSignInNotice else { return false }
+        guard let deadline = loginDeadline else { return true }
+        let remaining = ContinuousClock.now.duration(to: deadline)
+        guard remaining > .zero else { loginDeadline = nil; return true }
+        let (seconds, fraction) = remaining.components
+        fail(LocalizedString.string("signIn.failure.rateLimited", seconds + (fraction > 0 ? 1 : 0)))
+        return false
+    }
+
+    private func reportLoginFailure(_ failure: LoginFailure) {
+        if case .RateLimited(let seconds) = failure {
+            loginDeadline = .now + .seconds(Int64(max(1, seconds)))
+        }
+        fail(SignInFailureMessage.text(failure))
+    }
+
     public func signIn() {
         signIn(existingClient: nil)
     }
 
     private func signIn(existingClient: PaneClient?) {
+        guard loginAllowed() else {
+            if let existingClient { Task { await existingClient.shutdown(logout: false) } }
+            return
+        }
         // Adding an account starts on no channel: the previous account's selection
         // is keyed to that account and must not leak into the new one.
         lastSelection = nil
@@ -217,12 +292,19 @@ public final class AppSession {
         mfaPrompt = nil
         smsRequested = false
         let generation = resetAttempt()
-        let core = existingClient ?? clientFactory?() ?? Self.makeClient()
-        client = core
-        let login = core.beginQrLogin()
-        qrLogin = login
         status = LocalizedString.string("session.status.preparingQR")
         loginTask = Task { [weak self] in
+            await self?.drainRetiringClient()
+            let login: QrLogin
+            do {
+                guard let self, self.attempt == generation, !Task.isCancelled else { return }
+                guard await self.prepareProxy(for: generation) else { return }
+                let core = existingClient ?? self.clientFactory?() ?? Self.makeClient()
+                self.client = core
+                login = core.beginQrLogin()
+                self.qrLogin = login
+            }
+            // Do not retain the session across an unbounded wait for a QR event.
             while let event = await login.nextEvent() {
                 guard let self, self.attempt == generation, !Task.isCancelled else { return }
                 switch event {
@@ -240,6 +322,10 @@ public final class AppSession {
                     self.approvalUsername = nil
                     self.qrLogin = nil
                     await self.connect(token: token, generation: generation)
+                    return
+                case .rateLimited(let seconds):
+                    self.qrLogin = nil
+                    self.reportLoginFailure(.RateLimited(seconds: seconds))
                     return
                 case .failed(let message):
                     self.fail(message)
@@ -262,11 +348,14 @@ public final class AppSession {
 
     /// One password submit. A correct password either connects or asks for a second factor.
     public func submitSignIn(_ form: SignInForm) async {
-        guard form.canSubmit, !isBusy else { return }
+        guard form.canSubmit, !isBusy, !webLoginPresented, loginAllowed() else { return }
         let generation = resetAttempt()
         signInMethod = .password
         mfaPrompt = nil
         smsRequested = false
+        await drainRetiringClient()
+        guard attempt == generation, !Task.isCancelled else { return }
+        guard await prepareProxy(for: generation) else { return }
         let core = clientFactory?() ?? Self.makeClient()
         client = core
         status = LocalizedString.string("signIn.status.signingIn")
@@ -287,7 +376,7 @@ public final class AppSession {
         } catch let failure as LoginFailure {
             guard attempt == generation else { return }
             signInProblem = SignInProblem(failure)
-            fail(SignInFailureMessage.text(failure))
+            reportLoginFailure(failure)
         } catch {
             guard attempt == generation else { return }
             fail(error.localizedDescription)
@@ -296,7 +385,7 @@ public final class AppSession {
 
     /// One second-factor code for the prompt the password step returned.
     public func submitMfaCode(_ form: SignInForm) async {
-        guard let prompt = mfaPrompt, form.canSubmitCode, !isBusy, let core = client else { return }
+        guard let prompt = mfaPrompt, form.canSubmitCode, !isBusy, let core = client, loginAllowed() else { return }
         let generation = attempt
         isBusy = true
         error = nil
@@ -309,7 +398,7 @@ public final class AppSession {
         } catch let failure as LoginFailure {
             guard attempt == generation else { return }
             signInProblem = SignInProblem(failure)
-            fail(SignInFailureMessage.text(failure))
+            reportLoginFailure(failure)
         } catch {
             guard attempt == generation else { return }
             fail(error.localizedDescription)
@@ -318,17 +407,21 @@ public final class AppSession {
 
     /// Ask Discord to text the account's phone a code for the current prompt.
     public func requestSmsCode() async {
-        guard let prompt = mfaPrompt, prompt.sms, !isBusy, let core = client else { return }
+        guard let prompt = mfaPrompt, prompt.sms, !isBusy, let core = client, loginAllowed() else { return }
+        let generation = attempt
         isBusy = true
         error = nil
         do {
             try await core.sendMfaSms(prompt: prompt)
+            guard attempt == generation, !Task.isCancelled else { return }
             smsRequested = true
             status = LocalizedString.string("signIn.status.smsSent")
         } catch let failure as LoginFailure {
-            fail(SignInFailureMessage.text(failure))
+            guard attempt == generation, !Task.isCancelled else { return }
+            reportLoginFailure(failure)
             return
         } catch {
+            guard attempt == generation, !Task.isCancelled else { return }
             fail(error.localizedDescription)
             return
         }
@@ -351,7 +444,14 @@ public final class AppSession {
             Self.deleteSelection(for: departing)
             NotificationService.shared.removeDelivered(forAccount: departing)
         }
-        if let departing { accounts.remove(departing) }
+        if let departing {
+            // Roster removal and the active credential are separate stores: report a
+            // roster failure without hiding it behind the credential removal below.
+            // The entry stays on failure, so forgetting can simply be tried again.
+            do { try accounts.remove(departing) }
+            catch { sessionWarning = Self.persistenceWarning }
+            DownloadCenter.shared.forget(account: departing)
+        }
         activeAccountID = nil
         refreshRoster()
         do { try credentials.remove() }
@@ -359,7 +459,7 @@ public final class AppSession {
         isBusy = false
         status = LocalizedString.string("session.status.signInAgain")
         // Another saved account takes over instead of dropping back to the sign-in screen.
-        if let next = savedAccounts.first { switchAccount(to: next.id) }
+        if sessionWarning == nil, let next = savedAccounts.first(where: { $0.id != departing }) { switchAccount(to: next.id) }
     }
 
     // MARK: Hosted web login
@@ -367,6 +467,12 @@ public final class AppSession {
     /// Opens Discord's own login page in a sheet, for what the native form cannot finish: a
     /// security key or passkey, or a step such as a new password.
     public func presentWebLogin() {
+        guard loginAllowed() else { return }
+        guard !proxyNeedsKeychain else { fail(LocalizedString.string("proxy.unavailable")); return }
+        guard model == nil, !webLoginPresented, switchingTo == nil else { return }
+        // Retire QR/MFA before opening a second path. Dismissal leaves an idle
+        // form instead of starting another network request behind the sheet.
+        usePasswordSignIn()
         webLoginPresented = true
     }
 
@@ -375,8 +481,11 @@ public final class AppSession {
     }
 
     /// The hosted page produced a session token. It connects like any other sign-in.
-    public func completeWebLogin(token: String) {
-        guard webLoginPresented, WebLoginToken.isPlausible(token) else { return }
+    /// Trust boundary, kept separate from the native password and QR methods: this
+    /// path depends on the hosted page exposing its session credential to the web
+    /// view. Removing it is a product decision, not taken here.
+    public func completeWebLogin(token: String, generation: UUID) {
+        guard generation == attempt, webLoginPresented, WebLoginToken.isPlausible(token) else { return }
         let adding = isAddingAccount
         let generation = resetAttempt()
         isAddingAccount = adding
@@ -388,15 +497,43 @@ public final class AppSession {
     // MARK: Connection
 
     /// Skips the reconnect back-off: the same nudge a network change gives the gateway.
+    /// After the gateway loop stopped for good there is nothing left to nudge, so the
+    /// session starts over explicitly (one fresh loop, never two).
     public func reconnectNow() {
+        if gatewayStopped {
+            retry()
+            return
+        }
         client?.systemEvent(event: .networkChanged)
         connectionStatus = LocalizedString.string("session.connection.reconnecting")
     }
 
     /// Puts a changed proxy in effect and reconnects the running account through it.
-    public func applyProxyChange() {
-        ProxySettingsStore.system.activate()
-        guard model != nil, let id = activeAccountID, let account = accounts.account(id), let token = sessionToken else { return }
+    /// On the sign-in surface there is no account to reconnect: the in-flight attempt
+    /// is dropped instead, so its client (built with the old route) cannot be the one
+    /// that finishes signing in under the new settings.
+    public func applyProxyChange(_ settings: ProxySettings = ProxySettingsStore.system.load()) {
+        guard settings.isComplete else { error = LocalizedString.string("proxy.unavailable"); return }
+        DiscordSound.retireDownloads()
+        NetworkProxy.current = settings.proxy
+        proxyNeedsKeychain = false
+        if isRestoring {
+            restored = false
+            restore()
+            return
+        }
+        if let pending = switchingTo {
+            switchAccount(to: pending.id)
+            return
+        }
+        guard model != nil, let id = activeAccountID, let account = accounts.account(id), let token = sessionToken else {
+            if signInMethod == .password {
+                usePasswordSignIn()
+            } else {
+                signIn()
+            }
+            return
+        }
         fallbackAccount = nil
         beginLoading(account: account, token: token)
     }
@@ -435,10 +572,13 @@ public final class AppSession {
     /// if it fails the previous account comes back and a toast says why.
     public func switchAccount(to id: Snowflake) {
         guard id != activeAccountID || model == nil, let target = accounts.account(id) else { return }
+        guard model != nil || loginAllowed() else { return }
         let token: String
         do {
             guard let stored = try accounts.tokens.token(for: id) else {
-                accounts.remove(id); refreshRoster()
+                // No token behind this entry: forget it. A removal failure keeps the
+                // entry (and the failure stays visible via the toast below).
+                try accounts.remove(id); refreshRoster()
                 toasts.show(LocalizedString.string("accounts.switchFailed", target.displayName), kind: .error)
                 return
             }
@@ -451,6 +591,23 @@ public final class AppSession {
             fallbackAccount = (current, currentToken)
         }
         beginLoading(account: target, token: token)
+    }
+
+    func bindSecurity(_ security: AccountSecurityModel, account: Snowflake?) {
+        let generation = attempt
+        let valid = { [weak self] in
+            guard let self, let account else { return false }
+            return self.attempt == generation && self.activeAccountID == account && self.switchingTo == nil
+        }
+        security.tokenRotated = { [weak self] token in
+            if valid() { self?.storeRotatedToken(token) }
+        }
+        security.accountRemoved = { [weak self] in
+            if valid() { self?.signOut() }
+        }
+        security.finished = { [weak self] in
+            if valid() { self?.adoptRotatedToken() }
+        }
     }
 
     /// Saves a token Discord issued after a password or two-factor change. The running
@@ -479,7 +636,9 @@ public final class AppSession {
         if let departing = activeAccountID {
             NotificationService.shared.removeDelivered(forAccount: departing)
         }
-        try? credentials.save(token)
+        // The active credential is persisted only after the account itself connects
+        // (see `connect`): saving the target here would make a failed switch look
+        // like the active choice, and `try?` hid exactly the failures that matter.
         let generation = resetAttempt()
         activeAccountID = nil
         status = LocalizedString.string("session.status.loadingAccount")
@@ -516,19 +675,53 @@ public final class AppSession {
     /// removed locally, so its sessions stay listed under Settings → Sessions until revoked.
     public func removeAccount(_ id: Snowflake) {
         if id == activeAccountID { signOut(); return }
-        accounts.remove(id)
+        do {
+            // The active slot should contain only the current session. A stale
+            // value may also predate rotation of the forgotten roster token.
+            if let stored = try credentials.persistedCredential(),
+               try stored == accounts.tokens.token(for: id) ||
+                   (sessionToken != nil && stored != sessionToken && stored != rotatedToken) {
+                try credentials.remove()
+                if let replacement = rotatedToken ?? sessionToken, replacement != stored {
+                    do { try credentials.save(replacement) }
+                    catch { sessionWarning = Self.persistenceWarning }
+                }
+            }
+            try accounts.remove(id)
+        }
+        catch {
+            // The credential could not be removed, so the account stays listed and
+            // nothing of theirs is purged yet: forgetting can be retried as a whole.
+            sessionWarning = Self.persistenceWarning
+            refreshRoster()
+            return
+        }
+        DownloadCenter.shared.forget(account: id)
         Self.deleteSelection(for: id)
         mediaPipeline.purgeNamespace(Self.mediaNamespace(account: id))
         NotificationService.shared.removeDelivered(forAccount: id)
         refreshRoster()
     }
 
+    /// Waits for the retired client's shutdown to finish — its session stopped and,
+    /// on logout, its cache cleared — before this attempt creates or starts a client
+    /// against the same cache directory.
+    private func drainRetiringClient() async {
+        guard let retiringClient else { return }
+        // Keep the barrier visible to every attempt that arrives while we suspend.
+        await retiringClient.value
+        if self.retiringClient == retiringClient { self.retiringClient = nil }
+    }
+
     @discardableResult private func resetAttempt(logout: Bool = false, clearMedia: Bool? = nil) -> UUID {
         lifecycle.stop()
         rotatedToken = nil
         CaptchaCenter.shared.cancelAll()
-        DownloadCenter.shared.cancelAll()
+        DownloadCenter.shared.activate(account: nil)
         gatewayState = "idle"
+        if let departing = activeAccountID, NotificationService.shared.currentAccount == departing {
+            NotificationService.shared.currentAccount = nil
+        }
         webLoginPresented = false
         signInProblem = nil
         // A quit or switch keeps the account's namespaced disk cache for its next launch;
@@ -566,9 +759,21 @@ public final class AppSession {
         pendingAccountRefresh = nil
         qrLogin?.cancel()
         qrLogin = nil
+        gatewayStopped = false
         if let client {
             client.cancelRequests()
-            Task { await client.shutdown(logout: logout) }
+            // Tracked, not fire-and-forget: the next attempt waits for this shutdown
+            // (cache close and clear included) before it may open the same database.
+            let previous = retiringClient
+            retiringClient = Task { [toasts] in
+                await previous?.value
+                await client.shutdown(logout: logout)
+                if logout {
+                    for key in Diagnostics.logoutWarnings(client.takeSessionDiagnostics()) {
+                        toasts.show(LocalizedString.string(key), kind: .error)
+                    }
+                }
+            }
         }
         client = nil
         qrCode = nil
@@ -584,6 +789,14 @@ public final class AppSession {
             if let prewarmed { let core = await prewarmed.value; await core.shutdown(logout: false) }
             return
         }
+        // The previous client still owns the cache until its shutdown lands; opening
+        // the same database now is how one account's clear meets another's writes.
+        await drainRetiringClient()
+        guard attempt == generation, !Task.isCancelled else {
+            if let prewarmed { let core = await prewarmed.value; await core.shutdown(logout: false) }
+            return
+        }
+        guard await prepareProxy(for: generation) else { return }
         status = LocalizedString.string("session.status.loadingAccount")
         // Opening the SQLite cache and restoring the cached projection is synchronous Rust
         // work proportional to the account size, so it runs off the main thread.
@@ -600,6 +813,7 @@ public final class AppSession {
         let timeout = Task {
             do { try await Task.sleep(for: .seconds(40)) }
             catch { return }
+            guard attempt == generation else { return }
             await core.shutdown(logout: false)
         }
         defer { timeout.cancel() }
@@ -608,11 +822,19 @@ public final class AppSession {
                 try core.start(token: token)
                 return core.hasCachedStartup()
             }.value
-            guard attempt == generation, !Task.isCancelled else { await core.shutdown(logout: false); return }
+            guard attempt == generation, !Task.isCancelled else { return }
             sessionToken = token
             lifecycle.start { [weak core] event in core?.systemEvent(event: event) }
             // A validated cache can render the account before the gateway reaches READY.
+            // The cache already proved this token is the cached account's, so the
+            // active credential is persisted here too — with failures surfaced, not
+            // swallowed (the live path below does the same after READY).
             if cachedStartup {
+                guard let owner = core.currentUserId(), owner != 0,
+                      switchingTo == nil || switchingTo?.id == owner else { throw SessionFailure.unavailable }
+                do { try credentials.save(token) }
+                catch { sessionWarning = Self.persistenceWarning }
+                if credentials.requiresLoginAfterRestart { sessionWarning = Self.persistenceWarning }
                 recordIdentityProfile()
                 startMedia(core: core)
                 install(core: core, generation: generation, offline: true)
@@ -621,23 +843,32 @@ public final class AppSession {
             // The REST token check runs beside the gateway instead of in front of it, so
             // READY is not held back by a serial GET /users/@me. A failed check shuts the
             // core down, which ends the loop below, and its error is rethrown there.
-            let validation = Task.detached(priority: .userInitiated) {
-                do { _ = try await core.accountUser() }
-                catch { await core.shutdown(logout: false); throw error }
+            let validation = Task {
+                do {
+                    let user = try await core.accountUser()
+                    guard !user.bot else { throw SessionFailure.unavailable }
+                    return user.id
+                }
+                catch {
+                    if attempt == generation, !Task.isCancelled { await core.shutdown(logout: false) }
+                    throw error
+                }
             }
             defer { validation.cancel() }
             var ready = false
             while let batch = await core.nextChanges() {
-                guard attempt == generation, !Task.isCancelled else { await core.shutdown(logout: false); return }
+                guard attempt == generation, !Task.isCancelled else { return }
                 for change in batch.changes {
+                    if case .connection(.connected) = change { ready = true }
                     if case .authInvalid = change { throw CoreError.AuthInvalid }
                     if case .sessionInvalid(let reason) = change { throw SessionFailure.gateway(reason) }
                 }
-                if core.currentUserId() != nil { ready = true; break }
+                if ready { break }
             }
-            try await validation.value
-            guard ready else { throw SessionFailure.unavailable }
-            guard attempt == generation, !Task.isCancelled else { await core.shutdown(logout: false); return }
+            let owner = try await validation.value
+            guard ready, owner != 0, owner == core.currentUserId(),
+                  switchingTo == nil || switchingTo?.id == owner else { throw SessionFailure.unavailable }
+            guard attempt == generation, !Task.isCancelled else { return }
             do { try credentials.save(token) }
             catch { sessionWarning = Self.persistenceWarning }
             recordIdentityProfile()
@@ -645,14 +876,32 @@ public final class AppSession {
             startMedia(core: core)
             install(core: core, generation: generation, offline: false)
         } catch {
-            if attempt == generation { lifecycle.stop() }
+            guard attempt == generation else { return }
+            lifecycle.stop()
             await core.shutdown(logout: false)
             guard attempt == generation, !Task.isCancelled else { return }
             if case CoreError.AuthInvalid = error {
-                try? credentials.remove()
-                if let target = switchingTo { accounts.remove(target.id); refreshRoster() }
+                // Until the target connects the active slot still holds the previous
+                // account. Never delete that credential on a rejected switch.
+                if fallbackAccount == nil {
+                    do { try credentials.remove() }
+                    catch { sessionWarning = Self.persistenceWarning }
+                }
+                if let target = switchingTo {
+                    do { try accounts.remove(target.id) }
+                    catch { toasts.show(Self.persistenceWarning, kind: .error) }
+                    refreshRoster()
+                }
             }
-            if recoverFromFailedSwitch(error) { return }
+            // A terminal Gateway rejection or a server wait also stops automatic
+            // fallback to another account. Only a deliberate retry may start it.
+            if case CoreError.RateLimited(let ms, _) = error {
+                let seconds = max(1, ms / 1000 + (ms % 1000 == 0 ? 0 : 1))
+                loginDeadline = .now + .seconds(Int64(UInt32(clamping: seconds)))
+                fallbackAccount = nil
+            } else if case SessionFailure.gateway = error {
+                fallbackAccount = nil
+            } else if recoverFromFailedSwitch(error) { return }
             switchingTo = nil
             fail(Self.message(for: error))
         }
@@ -673,22 +922,28 @@ public final class AppSession {
         return digest.map { String(format: "%02x", $0) }.joined().prefix(32).description
     }
 
+    @ObservationIgnored var windowRegistry = WindowModelRegistry.shared
+
     func consume(_ batch: ChangeBatch, model: AppModel) {
         let trace = PerformanceTrace.begin(.consume)
         defer { PerformanceTrace.end(.consume, trace) }
         if let epoch = changeEpoch, batch.epoch < epoch { return }
+        let windows = windowRegistry.projections(for: model)
         let reset = (changeEpoch != nil && changeEpoch != batch.epoch) || batch.changes.contains(where: { if case .reset = $0 { return true }; return false })
         if reset {
             projectionTask?.cancel()
             projectionTask = nil
             pendingAccountRefresh = nil
-            model.handleSessionReset(reconcilingSameAccount: Self.reconcilesSameAccount(shown: model.currentUser?.id, live: client?.currentUserId()))
+            let live = client?.currentUserId()
+            for window in windows {
+                window.handleSessionReset(reconcilingSameAccount: Self.reconcilesSameAccount(shown: window.currentUser?.id, live: live))
+            }
             if let token = sessionToken {
                 do { try credentials.save(token) }
                 catch { sessionWarning = Self.persistenceWarning }
             }
             if let client { startMedia(core: client) }
-            connectionStatus = nil
+            if !gatewayStopped { connectionStatus = nil }
         }
         changeEpoch = batch.epoch
         var userIDs: Set<Snowflake> = []
@@ -701,11 +956,12 @@ public final class AppSession {
         for change in batch.changes {
             switch change {
             case .connection(let state):
+                guard !gatewayStopped else { continue }
                 gatewayState = "\(state)"
                 // Connection changes can coalesce to just "connected" after a resume.
                 model.gifFavorites.reset(account: model.currentUser?.id)
                 switch state {
-                case .connected: connectionStatus = nil
+                case .connected: connectionStatus = nil; gatewayStopped = false
                 case .connecting, .resuming, .reconnecting: connectionStatus = LocalizedString.string("session.connection.reconnecting")
                 case .disconnected: connectionStatus = LocalizedString.string("session.connection.closed")
                 }
@@ -722,40 +978,42 @@ public final class AppSession {
             case .voiceChannelEffect(let effect):
                 model.receiveVoiceChannelEffect(CoreDiscordClient.voiceChannelEffect(effect))
             case .channelsChanged(let guild):
-                Task { await model.refreshProjectedChannels(guild: guild) }
+                for window in windows { Task { await window.refreshProjectedChannels(guild: guild) } }
             case .forumPostActivity(let activity):
-                model.receiveForumActivity(ForumActivity(
+                let update = ForumActivity(
                     guildID: activity.guild, forumID: activity.forum, threadID: activity.thread,
                     latestMessageID: activity.latestMessage, replyCount: activity.replyCount,
                     pinned: activity.pinned, archived: activity.archived, removed: activity.removed, visible: activity.visible,
                     mayInsert: activity.mayInsert, needsRefresh: activity.needsRefresh
-                ))
+                )
+                for window in windows { window.receiveForumActivity(update) }
             case .memberListChanged(let guild):
-                Task { await model.handleMemberListChanged(guild: guild) }
+                for window in windows { Task { await window.handleMemberListChanged(guild: guild) } }
             case .membersChanged(let guild, let complete):
-                Task { await model.handleMembersChanged(guild: guild, complete: complete) }
+                for window in windows { Task { await window.handleMembersChanged(guild: guild, complete: complete) } }
             case .guildEmojisChanged(let guild):
-                model.invalidateEmoji(guild: guild)
+                for window in windows { window.invalidateEmoji(guild: guild) }
             case .scheduledEventsChanged(let guild):
-                Task { await model.handleScheduledEventsChanged(guild: guild) }
+                for window in windows { Task { await window.handleScheduledEventsChanged(guild: guild) } }
             case .typingState(let channel, let generation, let updates):
                 guard client?.channelTypingGeneration(channel: channel) == generation else { continue }
-                model.receiveTypingChanges(channel: channel, started: updates.filter(\.active).map(\.user), stopped: updates.filter { !$0.active }.map(\.user))
+                for window in windows { window.receiveTypingChanges(channel: channel, started: updates.filter(\.active).map(\.user), stopped: updates.filter { !$0.active }.map(\.user)) }
             case .notification(let event):
                 model.handleNotification(IncomingNotification(
                     channel: event.channel, message: event.message, guild: event.guild,
                     authorID: event.author, authorName: event.authorName, content: event.content,
                     mentionsMe: event.mentionsMe, isDM: event.isDm, desktopEligible: event.desktopEligible))
             case .messages(let channel, let ops):
-                guard channel == model.selectedChannelID else { continue }
+                let viewers = windows.filter { $0.selectedChannelID == channel }
+                guard !viewers.isEmpty else { continue }
                 // The core collapsed a burst it could not hand over op by op: re-read
                 // the newest window instead of applying a partial list.
                 if ops.contains(where: { if case .windowReplaced = $0 { true } else { false } }) {
-                    model.selectedTimeline?.resync()
+                    for viewer in viewers { viewer.selectedTimeline?.resync() }
                     continue
                 }
                 var spoken: [Message] = []
-                model.selectedTimeline?.apply(ops.compactMap { op in
+                let mutations: [ChannelTimeline.Mutation] = ops.compactMap { op in
                     switch op {
                     case .upsert(let message):
                         let projected = CoreDiscordClient.message(message)
@@ -764,9 +1022,10 @@ public final class AppSession {
                     case .remove(let id): return .remove(id)
                     default: return nil
                     }
-                })
-                // Read aloud after the row is in place, so a spoken message is also visible.
-                for message in spoken { model.announceSpoken(message) }
+                }
+                for viewer in viewers { viewer.selectedTimeline?.apply(mutations) }
+                // A message visible in two windows must only be spoken once.
+                for message in spoken { viewers.first?.announceSpoken(message) }
             case .authInvalid:
                 // The old token was retired by the account's own security change.
                 if rotatedToken != nil { adoptRotatedToken(); return }
@@ -774,23 +1033,50 @@ public final class AppSession {
                 _ = resetAttempt(clearMedia: true)
                 model.clearTyping()
                 self.model = nil
-                try? credentials.remove()
-                if let revoked { accounts.remove(revoked); activeAccountID = nil; refreshRoster() }
+                do { try credentials.remove() }
+                catch { sessionWarning = Self.persistenceWarning }
+                if let revoked {
+                    do { try accounts.remove(revoked) }
+                    catch { sessionWarning = Self.persistenceWarning }
+                    DownloadCenter.shared.forget(account: revoked)
+                    activeAccountID = nil
+                    refreshRoster()
+                }
                 fail(LocalizedString.string("session.connection.revoked"))
                 return
-            case .sessionInvalid:
+            case .sessionInvalid(let reason):
+                // The gateway may have stopped for good (spent invalid-session
+                // budget): remember it so `reconnectNow` starts fresh instead of
+                // nudging a dead loop. Ordinary invalidations clear on live READY.
+                lifecycle.stop()
+                gatewayStopped = true
                 model.gifFavorites.reset(account: model.currentUser?.id)
-                connectionStatus = LocalizedString.string("session.connection.startFailed")
+                connectionStatus = LocalizedString.string(reason == "rate_limited_4008"
+                    ? "session.connection.rateLimited" : "session.connection.startFailed")
             default: break
             }
         }
         syncActiveAccountProfile(model)
         if allReadStates || !readIDs.isEmpty {
-            Task { await model.refreshReadStates(ids: readIDs, all: allReadStates) }
+            for window in windows { Task { await window.refreshReadStates(ids: readIDs, all: allReadStates) } }
         }
-        if broad || allUsers || !userIDs.isEmpty { model.scheduleFriendsRefresh() }
+        if broad || allUsers || !userIDs.isEmpty { for window in windows { window.scheduleFriendsRefresh() } }
         if broad || allUsers || privateChanged || callsChanged || !userIDs.isEmpty {
             scheduleAccountRefresh(AccountRefresh(ids: userIDs, all: allUsers, privateChanged: privateChanged, broad: broad, callsChanged: callsChanged), model: model)
+        }
+    }
+
+    /// Keep a route for menu-bar-only sessions after the last window closes.
+    public func installNotificationFallback(showWindow: @escaping @MainActor () -> Void) {
+        NotificationService.shared.onAction = { [weak self] intent, account in
+            guard let self, let account, intent != .ignore, self.model != nil,
+                  self.activeAccountID == account || self.accounts.account(account) != nil else { return }
+            if case .open = intent { showWindow() }
+            let generation = self.attempt
+            Task { [weak self] in
+                guard let self, self.attempt == generation else { return }
+                await self.routeNotification(intent: intent, account: account)
+            }
         }
     }
 
@@ -803,17 +1089,26 @@ public final class AppSession {
             await model.performNotificationAction(intent)
             return
         }
+        if activeAccountID == account {
+            await performPendingNotification((intent, account), model: model)
+            return
+        }
         guard accounts.account(account) != nil else { return }
-        pendingNotification = (intent, account)
         switchAccount(to: account)
+        // Recorded only after the switch's reset, which clears older intents: the
+        // intent then belongs to this attempt (and its install), fires exactly once
+        // on that account, and a cancelled switch drops it with the reset.
+        if switchingTo?.id == account { pendingNotification = (intent, account) }
     }
 
     /// Waits for the switched-to account's model to name that account, then applies
     /// the pending intent. A switch that never lands drops the intent.
     private func performPendingNotification(_ pending: (intent: NotificationIntent, account: Snowflake), model: AppModel) async {
-        let deadline = Date().addingTimeInterval(30)
-        while Date() < deadline {
-            if model.currentUser?.id == pending.account {
+        guard self.model === model else { return }
+        if model.currentUser == nil, !model.isBootstrapping { await model.refreshAccount() }
+        let deadline = ContinuousClock.now + .seconds(30)
+        while self.model === model, !Task.isCancelled, ContinuousClock.now < deadline {
+            if model.currentUser?.id == pending.account, !model.isBootstrapping {
                 await model.performNotificationAction(pending.intent)
                 return
             }
@@ -830,7 +1125,10 @@ public final class AppSession {
         projectionTask = Task { [weak self] in
             while let self, !Task.isCancelled, let next = self.pendingAccountRefresh {
                 self.pendingAccountRefresh = nil
-                await model.refreshAccountChanges(ids: next.ids, all: next.all, privateChanged: next.privateChanged, broad: next.broad, callsChanged: next.callsChanged)
+                for window in self.windowRegistry.projections(for: model) {
+                    guard !Task.isCancelled else { return }
+                    await window.refreshAccountChanges(ids: next.ids, all: next.all, privateChanged: next.privateChanged, broad: next.broad, callsChanged: next.callsChanged)
+                }
             }
             if !Task.isCancelled { self?.projectionTask = nil }
         }
@@ -906,6 +1204,8 @@ public final class AppSession {
     private func startMedia(core: PaneClient) {
         guard !mediaStarted else { return }
         mediaStarted = true
+        DownloadCenter.shared.activate(account: core.currentUserId())
+        PluginHost.shared.resumeAccountScripts()
         let namespace = core.currentUserId().flatMap { $0 == 0 ? nil : Self.mediaNamespace(account: $0) }
         mediaPipeline.beginAccount(namespace: namespace)
         mediaPipeline.urlRefresher = { [weak core] urls in
@@ -955,14 +1255,13 @@ public final class AppSession {
         let cacheDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
             .appendingPathComponent("app.panecord.PaneCord/Core-v1", isDirectory: true).path ?? ""
         let config = ClientConfig(locale: Locale.current.identifier, cacheDir: cacheDir)
-        let http = URLSessionHttpTransport()
-        let ws = URLSessionWsTransport()
-        // Discord traffic rides the Chromium handshake via the factory; the URLSession
-        // transports stay as upload/fallback carriage. A configured manual proxy
-        // travels as a URL; when it cannot be expressed as one, keep the old
-        // transports whole rather than silently dropping the proxy.
-        if NetworkProxy.current == nil || NetworkProxy.current?.urlString != nil {
-            return createPaneClient(config: config, http: http, ws: ws, proxyUrl: NetworkProxy.current?.urlString)
+        // A concurrent settings change must not split one client across routes.
+        let route = NetworkProxy.current
+        let http = URLSessionHttpTransport(proxy: route)
+        let ws = URLSessionWsTransport(proxy: route)
+        let proxyURL = route?.urlString
+        if route == nil || proxyURL != nil {
+            return createPaneClient(config: config, http: http, ws: ws, proxyUrl: proxyURL)
         }
         return PaneClient(config: config, http: http, ws: ws)
     }
@@ -976,8 +1275,10 @@ public final class AppSession {
     }
     private static func message(for error: Error) -> String {
         if error is KeychainFailure { return error.localizedDescription }
-        if case CoreError.RateLimited(let milliseconds, _) = error { return LocalizedString.string("session.load.rateLimited", Int64(max(1, milliseconds / 1000))) }
-        if case SessionFailure.gateway = error { return LocalizedString.string("session.load.gateway") }
+        if case CoreError.RateLimited(let milliseconds, _) = error { return LocalizedString.string("session.load.rateLimited", Int64(max(1, milliseconds / 1000 + (milliseconds % 1000 == 0 ? 0 : 1)))) }
+        if case SessionFailure.gateway(let reason) = error {
+            return LocalizedString.string(reason == "rate_limited_4008" ? "session.connection.rateLimited" : "session.load.gateway")
+        }
         if case CoreError.AuthInvalid = error { return LocalizedString.string("session.load.authInvalid") }
         return LocalizedString.string("session.load.generic")
     }

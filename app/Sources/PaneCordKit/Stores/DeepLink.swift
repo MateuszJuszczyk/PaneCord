@@ -53,3 +53,27 @@ extension Message {
         return URL(string: "https://discord.com/channels/\(segment)/\(channelID)/\(id)")
     }
 }
+
+/// Only the newest link is relevant while a window is waiting for its projection.
+/// A failed switch changes the attempt even when it restores the same account.
+public struct PendingWindowLink: Equatable {
+    private var pending: DeepLink?
+    private var owner: Snowflake?
+    private var attempt: UUID?
+
+    public init() {}
+
+    public mutating func receive(_ link: DeepLink, attempt: UUID, account: Snowflake?) {
+        self.pending = link
+        self.attempt = attempt
+        owner = account
+    }
+
+    public mutating func take(attempt: UUID, readyAccount: Snowflake?) -> DeepLink? {
+        guard let pending else { return nil }
+        guard self.attempt == attempt else { self = Self(); return nil }
+        guard let readyAccount else { return nil }
+        defer { self = Self() }
+        return owner == nil || owner == readyAccount ? pending : nil
+    }
+}

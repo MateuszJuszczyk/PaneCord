@@ -369,6 +369,21 @@ impl AuxNetwork {
     }
 
     #[cfg(feature = "panecord-require-dave")]
+    fn refresh_dave_stats(&self, camera: &crate::driver::camera::CameraMedia) {
+        let protocol = self.dave_protocol_version.load(Ordering::Acquire);
+        if protocol == 0 || !self.dave_pending_transitions.is_empty() {
+            camera.clear_dave();
+            return;
+        }
+        let session = self.dave_session.read().unwrap();
+        let code = session
+            .as_ref()
+            .filter(|session| session.is_ready())
+            .and_then(davey::DaveSession::voice_privacy_code);
+        camera.record_dave(protocol, code);
+    }
+
+    #[cfg(feature = "panecord-require-dave")]
     async fn send_camera_announcement(
         &mut self,
         camera: &crate::driver::camera::CameraMedia,
@@ -415,6 +430,7 @@ impl AuxNetwork {
         #[cfg(feature = "panecord-require-dave")]
         if let Some(camera) = &transition_camera {
             camera.transition(true);
+            camera.clear_dave();
         }
         match value {
             GatewayEvent::Speaking(ev) => {
@@ -459,12 +475,7 @@ impl AuxNetwork {
                                 (self.last_heartbeat_sent.take(), self.ws_client.1.as_ref())
                             {
                                 camera.record_heartbeat_rtt(sent.elapsed());
-                                let protocol = self.dave_protocol_version.load(Ordering::Acquire);
-                                let session = self.dave_session.read().unwrap();
-                                let code = session
-                                    .as_ref()
-                                    .and_then(davey::DaveSession::voice_privacy_code);
-                                camera.record_dave(protocol, code);
+                                self.refresh_dave_stats(camera);
                             }
                         }
                         trace!("Heartbeat ACK received.");
@@ -622,6 +633,11 @@ impl AuxNetwork {
         #[cfg(feature = "panecord-require-dave")]
         if let Some(camera) = transition_camera {
             camera.transition(!self.dave_pending_transitions.is_empty());
+            // Report the DAVE state at the moment it changes, not at the
+            // next heartbeat ACK: while a transition is pending or no
+            // protocol is negotiated the previous group's facts are gone,
+            // and a completed transition publishes the new group at once.
+            self.refresh_dave_stats(&camera);
             if camera.announcing() && camera.can_announce() {
                 self.send_camera_announcement(&camera).await?;
             }

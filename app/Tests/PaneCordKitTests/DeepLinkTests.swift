@@ -273,3 +273,20 @@ private func link(_ text: String) -> DeepLink? {
         #expect(message.permalink(in: .home) == nil)
     }
 }
+
+@Test func pendingWindowLinkWaitsForProjectionAndNeverCrossesAttempts() {
+    var links = PendingWindowLink()
+    let a = UUID(), b = UUID()
+    links.receive(.guild(10), attempt: a, account: nil)
+    #expect(links.take(attempt: a, readyAccount: nil) == nil)
+    #expect(links.take(attempt: a, readyAccount: 1) == .guild(10))
+    #expect(links.take(attempt: a, readyAccount: 1) == nil)
+    links.receive(.guild(20), attempt: b, account: 2)
+    #expect(links.take(attempt: a, readyAccount: 1) == nil)
+    #expect(links.take(attempt: b, readyAccount: 2) == nil)
+    links.receive(.guild(20), attempt: b, account: 2)
+    #expect(links.take(attempt: b, readyAccount: 1) == nil)
+    links.receive(.guild(30), attempt: b, account: 2)
+    links.receive(.guild(40), attempt: b, account: 2)
+    #expect(links.take(attempt: b, readyAccount: 2) == .guild(40))
+}

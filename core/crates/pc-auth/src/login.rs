@@ -10,6 +10,13 @@
 //!
 //! Passwords, codes and tickets are never logged and never copied into an error. Failures are
 //! fixed labels, never remote text.
+//!
+//! Trust boundary: the password and any second-factor code cross this process to
+//! Discord's login endpoint over TLS and nowhere else. They are not stored, not
+//! persisted across attempts, and a challenge (captcha, MFA) is only ever answered
+//! by the user. The QR method in `lib.rs` never sees a password; the hosted
+//! WebView sign-in in the Swift app is a third, separate path whose credential
+//! handling is a product decision, not something this module relies on.
 
 use pc_transport::{Http, HttpHeader, HttpRequest};
 use serde_json::{Value, json};
@@ -221,12 +228,34 @@ pub enum LoginError {
     Protocol,
 }
 
-/// One answer from the login routes: the status, the body, and the two things a refusal can
-/// carry outside the body.
+/// The longest positive server wait wins, including on a non-JSON rejection.
+pub(crate) fn retry_seconds(headers: &[HttpHeader], bytes: &[u8]) -> u32 {
+    let json = if bytes.len() <= MAX_LOGIN_BYTES {
+        serde_json::from_slice::<Value>(bytes).ok()
+    } else {
+        None
+    };
+    headers
+        .iter()
+        .filter(|h| {
+            h.name.eq_ignore_ascii_case("retry-after")
+                || h.name.eq_ignore_ascii_case("x-ratelimit-reset-after")
+        })
+        .filter_map(|h| h.value.trim().parse::<f64>().ok())
+        .chain(
+            json.as_ref()
+                .and_then(|v| v.get("retry_after"))
+                .and_then(Value::as_f64),
+        )
+        .filter(|s| s.is_finite())
+        .fold(1.0_f64, f64::max)
+        .ceil() as u32
+}
+
+/// The status, response body and content type of a sign-in response.
 struct Answer {
     status: u16,
     bytes: Vec<u8>,
-    retry_after: Option<f64>,
     /// Cloudflare answers a blocked client with a page, not the API's JSON.
     page: bool,
 }
@@ -537,17 +566,15 @@ impl LoginClient {
             .send(request)
             .await
             .map_err(|_| LoginError::Network)?;
+        if response.status == 429 {
+            return Err(LoginError::RateLimited(retry_seconds(
+                &response.headers,
+                &response.body,
+            )));
+        }
         if response.body.len() > MAX_LOGIN_BYTES {
             return Err(LoginError::Protocol);
         }
-        let header = |name: &str| {
-            response
-                .headers
-                .iter()
-                .find(|header| header.name.eq_ignore_ascii_case(name))
-                .and_then(|header| header.value.parse::<f64>().ok())
-        };
-        let retry_after = header("retry-after").or_else(|| header("x-ratelimit-reset-after"));
         let page = response
             .headers
             .iter()
@@ -558,7 +585,6 @@ impl LoginClient {
         Ok(Answer {
             status: response.status,
             bytes: response.body,
-            retry_after,
             page,
         })
     }
@@ -685,19 +711,6 @@ fn rejected(answer: &Answer) -> Result<(), LoginError> {
     } else {
         serde_json::from_slice(&answer.bytes).unwrap_or(Value::Null)
     };
-    // The wait comes first, whatever else the answer carries or however it is formatted.
-    if answer.status == 429 {
-        let seconds = body
-            .get("retry_after")
-            .and_then(Value::as_f64)
-            .into_iter()
-            .chain(answer.retry_after)
-            .filter(|seconds| seconds.is_finite())
-            .fold(1.0_f64, f64::max);
-        return Err(LoginError::RateLimited(
-            seconds.ceil().clamp(1.0, 86_400.0) as u32
-        ));
-    }
     if answer.page {
         return Err(LoginError::Blocked);
     }

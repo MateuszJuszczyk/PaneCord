@@ -70,23 +70,28 @@ struct ConversationCallView: View {
 
                 HStack(spacing: 6) {
                     if active {
+                        let controls = model.callControlAccessibility
                         CallBannerIconButton(
                             symbol: voice.muted ? "mic.slash.fill" : "mic.fill",
-                            label: LocalizedString.string(voice.muted ? "sidebar.panel.unmute" : "sidebar.panel.mute"),
+                            label: controls.mic.label,
                             activeColor: voice.muted ? .red : nil,
                             disabled: !voice.canPreview
                         ) {
                             voice.setControls(muted: !voice.muted, deafened: voice.deafened)
                         }
+                        .accessibilityValue(controls.mic.value)
+                        .accessibilityAddTraits(controls.mic.isSelected ? .isSelected : [])
 
                         CallBannerIconButton(
                             symbol: voice.deafened ? "speaker.slash.fill" : "headphones",
-                            label: LocalizedString.string(voice.deafened ? "sidebar.panel.undeafen" : "sidebar.panel.deafen"),
+                            label: controls.headphones.label,
                             activeColor: voice.deafened ? .red : nil,
                             disabled: !voice.canPreview
                         ) {
                             voice.setControls(muted: voice.muted, deafened: !voice.deafened)
                         }
+                        .accessibilityValue(controls.headphones.value)
+                        .accessibilityAddTraits(controls.headphones.isSelected ? .isSelected : [])
 
                         if model.isRinging(channel.id) {
                             CallBannerPillButton(

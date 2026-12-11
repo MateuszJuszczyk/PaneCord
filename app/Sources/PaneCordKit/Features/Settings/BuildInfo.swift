@@ -12,8 +12,12 @@ struct BuildInfo {
         self.values = values
     }
 
+    var releaseVersion: String? {
+        nonemptyString("PaneCordReleaseVersion") ?? nonemptyString("CFBundleShortVersionString")
+    }
+
     var displayString: String {
-        let version = nonemptyString("CFBundleShortVersionString")
+        let version = releaseVersion
             .map { LocalizedString.string("settings.about.version", $0) }
             ?? LocalizedString.string("settings.about.developmentBuild")
         guard let revision = nonemptyString("PaneCordGitRevision"),
@@ -23,7 +27,8 @@ struct BuildInfo {
             return LocalizedString.string("settings.about.revisionUnknown", version)
         }
         let configuration = nonemptyString("PaneCordBuildConfiguration")
-        let parts = [version, String(revision.prefix(12)), dirty ? LocalizedString.string("settings.about.modified") : nil, configuration]
+        let number = nonemptyString("CFBundleVersion").map { "#\($0)" }
+        let parts = [version, number, String(revision.prefix(12)), dirty ? LocalizedString.string("settings.about.modified") : nil, configuration]
         return parts.compactMap { $0 }.joined(separator: " · ")
     }
 

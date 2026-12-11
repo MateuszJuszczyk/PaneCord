@@ -42,9 +42,7 @@ public final class MentionInboxStore {
     /// The persisted key for one account's inbox.
     static func storageKey(_ account: Snowflake) -> String { "\(key).\(account)" }
 
-    /// Switches to another account's inbox, or to none while signed out. The first account
-    /// to activate inherits the pre-account global blob (`key`), which is then deleted, so
-    /// the old entries land with exactly one account instead of leaking to every switch.
+    /// Never assign the legacy global history to an unverified owner.
     func activate(account: Snowflake?) {
         guard account != self.account else { return }
         self.account = account
@@ -53,13 +51,7 @@ public final class MentionInboxStore {
         if let data = defaults.data(forKey: Self.storageKey(account)),
            let decoded = try? JSONDecoder().decode([MentionInboxEntry].self, from: data) {
             entries = Array(decoded.prefix(Self.limit))
-            return
         }
-        guard let legacy = defaults.data(forKey: Self.key) else { return }
-        defaults.removeObject(forKey: Self.key)
-        guard let decoded = try? JSONDecoder().decode([MentionInboxEntry].self, from: legacy) else { return }
-        entries = Array(decoded.prefix(Self.limit))
-        save()
     }
 
     public var unreadCount: Int { entries.reduce(0) { $0 + ($1.isUnread ? 1 : 0) } }

@@ -108,15 +108,35 @@ struct VoiceFrameAssembler {
         pending.removeFirst(complete * Self.samplesPerFrame)
         return frames
     }
+
+    /// Drops a partial frame, so samples captured before the gate closed
+    /// cannot complete (and prepend) a frame after it reopens.
+    mutating func reset() {
+        pending.removeAll(keepingCapacity: true)
+    }
 }
 
 /// Lock-free capture gate shared between the main actor and the input tap.
 final class VoiceCaptureGate: @unchecked Sendable {
-    private let open = Atomic<Bool>(true)
+    // Odd values identify distinct open intervals, even values mean closed.
+    // Reapplying the same controls must not discard partial frames.
+    private let state = Atomic<UInt64>(1)
 
-    func set(_ gate: PushToTalkGate) { open.store(gate.forwards, ordering: .relaxed) }
+    func set(_ gate: PushToTalkGate) {
+        var current = state.load(ordering: .relaxed)
+        while (current & 1 == 1) != gate.forwards {
+            let result = state.compareExchange(expected: current, desired: current &+ 1, ordering: .relaxed)
+            if result.exchanged { return }
+            current = result.original
+        }
+    }
 
-    var isOpen: Bool { open.load(ordering: .relaxed) }
+    var openInterval: UInt64? {
+        let value = state.load(ordering: .relaxed)
+        return value & 1 == 1 ? value : nil
+    }
+
+    var isOpen: Bool { openInterval != nil }
 }
 
 /// What a call was asked to run on: the devices the saved selection resolves to right now and
@@ -160,7 +180,7 @@ public final class VoiceAudioEngine: @unchecked Sendable {
     /// over a shared AUHAL unit.
     private var playbackEngine: AVAudioEngine?
     private let playback = VoicePlayback()
-    private let captureQueue = DispatchQueue(label: "PaneCord.voice.capture")
+    private let captureQueue: DispatchQueue
     private let stateLock = NSLock()
     private let captureGate = VoiceCaptureGate()
     private var generation = 0
@@ -174,7 +194,12 @@ public final class VoiceAudioEngine: @unchecked Sendable {
     public private(set) var deviceError: String?
     private let onCapture: @Sendable ([Int16]) -> Void
 
-    public init(onCapture: @escaping @Sendable ([Int16]) -> Void) {
+    public convenience init(onCapture: @escaping @Sendable ([Int16]) -> Void) {
+        self.init(captureQueue: DispatchQueue(label: "PaneCord.voice.capture"), onCapture: onCapture)
+    }
+
+    init(captureQueue: DispatchQueue, onCapture: @escaping @Sendable ([Int16]) -> Void) {
+        self.captureQueue = captureQueue
         self.onCapture = onCapture
     }
 
@@ -384,7 +409,7 @@ public final class VoiceAudioEngine: @unchecked Sendable {
         let inputFormat = input.outputFormat(forBus: 0)
         guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0,
               let outputFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48_000, channels: 2, interleaved: true),
-              let processor = CaptureProcessor(inputFormat: inputFormat, outputFormat: outputFormat, callback: { [conditioner, onCapture] frame in
+              let processor = CaptureProcessor(inputFormat: inputFormat, outputFormat: outputFormat, gate: captureGate, callback: { [conditioner, onCapture] frame in
                   if let admitted = conditioner.process(frame) { onCapture(admitted) }
               }) else {
             throw VoiceAudioError.unsupportedFormat
@@ -395,8 +420,8 @@ public final class VoiceAudioEngine: @unchecked Sendable {
         stateLock.unlock()
         let gate = captureGate
         input.installTap(onBus: 0, bufferSize: 1024, format: tapFormat == .explicit ? inputFormat : nil) { [weak self] buffer, _ in
-            guard gate.isOpen else { return }
-            self?.accept(buffer, generation: currentGeneration, processor: processor)
+            guard let interval = gate.openInterval else { return }
+            self?.accept(buffer, interval: interval, generation: currentGeneration, processor: processor)
         }
     }
 
@@ -450,7 +475,7 @@ public final class VoiceAudioEngine: @unchecked Sendable {
         playback.screen.append(samples)
     }
 
-    private func accept(_ buffer: AVAudioPCMBuffer, generation: Int, processor: CaptureProcessor) {
+    func accept(_ buffer: AVAudioPCMBuffer, interval: UInt64, generation: Int, processor: CaptureProcessor) {
         stateLock.lock()
         guard self.generation == generation, pendingBuffers < 8 else { stateLock.unlock(); return }
         pendingBuffers += 1
@@ -472,7 +497,7 @@ public final class VoiceAudioEngine: @unchecked Sendable {
             self.stateLock.lock()
             let active = self.generation == generation
             self.stateLock.unlock()
-            if active { processor.process(copy) }
+            if active { processor.process(copy, acceptedDuring: interval) }
             self.stateLock.lock(); self.pendingBuffers -= 1; self.stateLock.unlock()
         }
     }
@@ -484,6 +509,9 @@ final class CaptureProcessor: @unchecked Sendable {
     private var converter: AVAudioConverter
     private let outputFormat: AVAudioFormat
     private let callback: @Sendable ([Int16]) -> Void
+    /// The capture gate, rechecked on the worker: a buffer the tap accepted
+    /// while the gate was open must not be emitted after it closed.
+    private let gate: VoiceCaptureGate?
     private var assembler = VoiceFrameAssembler()
 
     /// Maps mono or multi-channel discrete hardware formats (such as Apple Silicon VPIO's
@@ -499,21 +527,36 @@ final class CaptureProcessor: @unchecked Sendable {
         return converter
     }
 
-    init?(inputFormat: AVAudioFormat, outputFormat: AVAudioFormat, callback: @escaping @Sendable ([Int16]) -> Void) {
+    init?(inputFormat: AVAudioFormat, outputFormat: AVAudioFormat, gate: VoiceCaptureGate? = nil,
+          callback: @escaping @Sendable ([Int16]) -> Void) {
         guard let converter = Self.makeConverter(from: inputFormat, to: outputFormat) else { return nil }
         self.converter = converter
         self.outputFormat = outputFormat
+        self.gate = gate
         self.callback = callback
     }
 
-    init(converter: AVAudioConverter, outputFormat: AVAudioFormat, callback: @escaping @Sendable ([Int16]) -> Void) {
+    init(converter: AVAudioConverter, outputFormat: AVAudioFormat, gate: VoiceCaptureGate? = nil,
+         callback: @escaping @Sendable ([Int16]) -> Void) {
         converter.channelMap = Self.stereoChannelMap(forInputChannels: converter.inputFormat.channelCount)
         self.converter = converter
         self.outputFormat = outputFormat
+        self.gate = gate
         self.callback = callback
     }
 
-    func process(_ input: AVAudioPCMBuffer) {
+    private var lastInterval: UInt64?
+
+    func process(_ input: AVAudioPCMBuffer, acceptedDuring interval: UInt64? = nil) {
+        let current = gate?.openInterval
+        if gate != nil {
+            guard let current, interval == nil || interval == current else { return }
+            if current != lastInterval {
+                if lastInterval != nil { converter.reset() }
+                assembler.reset()
+                lastInterval = current
+            }
+        }
         if input.format != converter.inputFormat,
            let rebuilt = Self.makeConverter(from: input.format, to: outputFormat) {
             converter = rebuilt
@@ -528,7 +571,10 @@ final class CaptureProcessor: @unchecked Sendable {
         guard status != .error, error == nil, output.frameLength > 0,
               let data = output.int16ChannelData?[0] else { return }
         let samples = Array(UnsafeBufferPointer(start: data, count: Int(output.frameLength) * 2))
-        for frame in assembler.append(samples) { callback(frame) }
+        for frame in assembler.append(samples) {
+            guard gate?.openInterval == current else { return }
+            callback(frame)
+        }
     }
 }
 

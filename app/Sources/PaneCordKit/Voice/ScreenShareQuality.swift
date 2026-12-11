@@ -97,13 +97,11 @@ struct ScreenShareQuality: Hashable, Codable, Sendable {
 /// level 1 to 720p60, level 2 and 3 to 1080p60. Nitro Basic adds nothing for streaming. Nitro
 /// Classic allows 1080p60; Nitro allows every preset including Source.
 enum ScreenShareQualityPolicy {
-    /// Offers every preset regardless of the account while a plugin (FakeNitro) unlocks stream
-    /// quality. Off unless such a plugin is enabled; tests replace it.
-    @MainActor static var isUnlockedOverride: @MainActor () -> Bool = { PluginHost.shared.isStreamQualityUnlocked }
-
-    @MainActor
+    /// The offered presets come only from the account's confirmed
+    /// entitlement. A plugin declaring a stream-quality unlock must not
+    /// widen this list: what Discord accepts is decided by the account and
+    /// the server boost, never by an add-on's say-so.
     static func allowedPresets(premiumType: Int, guildBoostTier: Int) -> [ScreenShareQuality] {
-        if isUnlockedOverride() { return ScreenShareQuality.all }
         let limit = ceiling(premiumType: premiumType, guildBoostTier: guildBoostTier)
         return ScreenShareQuality.all.filter {
             $0.resolution.rank <= limit.resolution.rank && $0.frameRate <= limit.frameRate

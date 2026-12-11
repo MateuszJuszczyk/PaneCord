@@ -1,8 +1,27 @@
 import AppKit
+import ImageIO
+import UniformTypeIdentifiers
 import SwiftUI
 
 /// What ⌘V should attach instead of typing: copied files, or a copied picture.
 enum ComposerPaste {
+    /// Pixel ceiling for a pasted picture converted here. The dimensions are read from
+    /// the image header before any full decode, so a hostile or accidental giant TIFF
+    /// cannot force a huge decode (and PNG re-encode) inside the key-event handler.
+    static let maximumImagePixels = 16_777_216
+
+    static func exceedsPixelBudget(width: Int, height: Int) -> Bool {
+        width <= 0 || height <= 0 || width > maximumImagePixels / height
+    }
+
+    /// Header dimensions without decoding the pixels, or nil when unreadable.
+    static func imageDimensions(_ data: Data) -> (width: Int, height: Int)? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int else { return nil }
+        return (width, height)
+    }
     enum Content: Equatable {
         case files([URL])
         case image(Data, fileExtension: String)
@@ -24,21 +43,53 @@ enum ComposerPaste {
         if let jpeg = pasteboard.data(forType: NSPasteboard.PasteboardType("public.jpeg")) {
             return .image(jpeg, fileExtension: "jpg")
         }
-        if let tiff = pasteboard.data(forType: .tiff),
-           let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
-            return .image(png, fileExtension: "png")
-        }
+        if let tiff = pasteboard.data(forType: .tiff) { return .image(tiff, fileExtension: "tiff") }
         return nil
     }
 
+    /// Serialize large conversions across windows to bound peak decoded memory.
+    actor ImageWriter {
+        static let shared = ImageWriter()
+
+        func prepare(_ data: Data, fileExtension: String, limit: Int) throws -> URL {
+            try Task.checkCancellation()
+            let tiff = fileExtension == "tiff"
+            guard data.count <= (tiff ? 80 * 1024 * 1024 : limit) else { throw AttachmentDraftStore.Failure.fileTooLarge }
+            guard let dimensions = imageDimensions(data) else { throw AttachmentDraftStore.Failure.unreadable }
+            guard !exceedsPixelBudget(width: dimensions.width, height: dimensions.height) else {
+                throw AttachmentDraftStore.Failure.fileTooLarge
+            }
+            if !tiff { return try temporaryFile(data, fileExtension: fileExtension) }
+            let png = NSMutableData()
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+                  let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+                  let destination = CGImageDestinationCreateWithData(png, UTType.png.identifier as CFString, 1, nil)
+            else { throw AttachmentDraftStore.Failure.unreadable }
+            try Task.checkCancellation()
+            CGImageDestinationAddImage(destination, image, nil)
+            guard CGImageDestinationFinalize(destination) else { throw AttachmentDraftStore.Failure.unreadable }
+            guard png.length <= limit else { throw AttachmentDraftStore.Failure.fileTooLarge }
+            try Task.checkCancellation()
+            return try temporaryFile(png as Data, fileExtension: "png")
+        }
+    }
+
     /// Writes a pasted picture where it can be staged like any file. The caller removes the
-    /// returned file's folder once it has been read.
-    static func temporaryFile(_ data: Data, fileExtension: String) throws -> URL {
+    /// returned file's folder once it has been read. On failure the folder created for
+    /// this paste is removed again — the caller never learns its path to clean up.
+    static func temporaryFile(_ data: Data, fileExtension: String,
+                              write: (Data, URL) throws -> Void = { try PrivateCacheFile.write($0, to: $1, options: []) }) throws -> URL {
         let folder = FileManager.default.temporaryDirectory.appending(path: "app.panecord.paste-\(UUID().uuidString)")
-        try PrivateCacheFile.ensureDirectory(folder)
-        let file = folder.appending(path: "image.\(fileExtension)")
-        try PrivateCacheFile.write(data, to: file, options: [])
-        return file
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        do {
+            let file = folder.appending(path: "image.\(fileExtension)")
+            try write(data, file)
+            return file
+        } catch {
+            try? FileManager.default.removeItem(at: folder)
+            throw error
+        }
     }
 }
 

@@ -18,6 +18,97 @@ import Testing
         return host
     }
 
+    @Test func stopDuringQueuedStartupDiscardsOldHooks() async throws {
+        let host = install("let n = 0; module.exports.onSend = () => String(++n);")
+        let starts = host.starts(for: "sample")
+        starts.queue.suspend()
+        let switching = Task { @MainActor in
+            host.clearAccountData()
+            host.resumeAccountScripts()
+            starts.queue.resume()
+        }
+        let first = await host.prepareSend(OutgoingMessage(content: "old"), context: context)
+        await switching.value
+        #expect(first == nil)
+        async let a = host.prepareSend(OutgoingMessage(content: "a"), context: context)
+        async let b = host.prepareSend(OutgoingMessage(content: "b"), context: context)
+        let values = await [a?.content, b?.content]
+        #expect(Set(values.compactMap { $0 }) == ["1", "2"])
+    }
+
+    @Test func timedOutStartupKeepsItsSlotUntilTheQueueReturns() async throws {
+        let url = makeTemporaryDirectory().appendingPathComponent("main.js")
+        try "PaneCord.log('wait')".write(to: url, atomically: true, encoding: .utf8)
+        let starts = EngineStarts()
+        let gate = DispatchSemaphore(value: 0)
+        defer { gate.signal() }
+        do {
+            _ = try await starts.make(url: url, onSet: { _, _ in }, onLog: { _ in
+                _ = gate.wait(timeout: .now() + 8)
+            })
+            Issue.record("Startup should time out")
+        } catch { #expect(error as? JavaScriptPluginError == .timedOut) }
+        try "module.exports.onEdit = () => 'ok'".write(to: url, atomically: true, encoding: .utf8)
+        let replacement = try await starts.make(url: url, onSet: { _, _ in }, onLog: { _ in })
+        do {
+            _ = try await starts.make(url: url, onSet: { _, _ in }, onLog: { _ in })
+            Issue.record("A third live engine should be refused")
+        } catch { #expect(error as? JavaScriptPluginError == .timedOut) }
+        #expect(replacement.hooks.contains("onEdit"))
+    }
+
+    @Test func burstBoundsPendingContentAndRetriesEvictedRows() async throws {
+        let host = install("module.exports.renderContent = text => text + '!';")
+        _ = await host.prepareEdit("wait", context: context)
+        let plugin = try #require(host.script("sample"))
+        let content = String(repeating: "x", count: 512)
+        func row(_ id: Snowflake) -> Message {
+            Message(id: id, channelID: 10, author: User(id: 3, username: "u", displayName: "u", avatarHue: 0),
+                    content: content, timestamp: Date())
+        }
+        let before = ProcessFootprint.currentBytes()
+        for id in 1...2_000 { _ = host.displayMessage(row(Snowflake(id))) }
+        let pending = plugin.displayInFlight
+        let bytes = plugin.queuedContentBytes
+        let after = ProcessFootprint.currentBytes()
+        #expect(pending == JavaScriptPlugin.displayLimit)
+        #expect(bytes == JavaScriptPlugin.displayLimit * 512)
+        let start = ContinuousClock.now
+        for _ in 0..<500 where plugin.displayInFlight > 0 { try await Task.sleep(for: .milliseconds(5)) }
+        print("Plugin burst: 2000 draws, pending", pending, "UTF-8 bytes", bytes,
+              "process footprint before/after", before, after, "drain", start.duration(to: .now))
+        #expect(plugin.displayInFlight == 0)
+        #expect(host.landedDisplayMessageIDs.contains(2_000))
+        #expect(!host.landedDisplayMessageIDs.contains(2))
+        #expect(host.displayMessage(row(2)).content == content)
+        for _ in 0..<100 where plugin.displayInFlight > 0 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(host.displayMessage(row(2)).content == content + "!")
+        _ = host.displayMessage(row(3))
+        host.clearAccountData()
+        #expect(plugin.displayInFlight == 0)
+        #expect(host.landedDisplayMessageIDs.isEmpty)
+    }
+
+    @Test func switchingAccountsRecreatesScriptGlobals() async {
+        let host = install("""
+        let previous = "fresh";
+        module.exports.onSend = function (message) {
+            const result = previous;
+            previous = message.content;
+            return result;
+        };
+        """)
+        #expect(await host.prepareSend(OutgoingMessage(content: "A"), context: context)?.content == "fresh")
+        #expect(await host.prepareSend(OutgoingMessage(content: "B"), context: context)?.content == "A")
+        host.clearAccountData()
+        host.setEnabled("sample", false)
+        host.setEnabled("sample", true)
+        #expect(await host.prepareSend(OutgoingMessage(content: "between"), context: context)?.content == "between")
+        host.clearAccountData()
+        host.resumeAccountScripts()
+        #expect(await host.prepareSend(OutgoingMessage(content: "C"), context: context)?.content == "fresh")
+    }
+
     @Test func sendAndEditHooksRewriteContentWithSettings() async {
         let host = install("""
         module.exports.onSend = function (message, context) {
@@ -72,7 +163,7 @@ import Testing
     }
 
     @Test func runawayScriptIsStoppedAndDisabled() async {
-        let host = install("module.exports.onSend = function () { while (true) {} };")
+        let host = install("module.exports.onSend = function () { const end = Date.now() + 750; while (Date.now() < end) {} throw Error('late'); };")
         let started = Date()
         #expect(await host.prepareSend(OutgoingMessage(content: "hi"), context: context)?.content == "hi")
         #expect(Date().timeIntervalSince(started) < 10)
@@ -81,7 +172,7 @@ import Testing
     }
 
     @Test func timedOutEngineIsReplacedOnReenable() async {
-        let host = install("module.exports.onSend = function (message) { if (message.content === 'hang') { while (true) {} } return message.content + '!'; };")
+        let host = install("module.exports.onSend = function (message) { if (message.content === 'hang') { const end = Date.now() + 750; while (Date.now() < end) {} throw Error('late'); } return message.content + '!'; };")
         // The hang times out (VM limit interrupt) and switches the plugin off, wedging
         // its engine: every later call on that engine would fail at once.
         #expect(await host.prepareSend(OutgoingMessage(content: "hang"), context: context)?.content == "hang")
@@ -93,18 +184,19 @@ import Testing
         #expect(host.isEnabled("sample"))
     }
 
-    @Test func runawayTopLevelScriptIsNotEvaluatedUntilEnabled() {
+    @Test func runawayTopLevelScriptIsNotEvaluatedUntilEnabled() async {
         let root = makeTemporaryDirectory()
         let folder = root.appendingPathComponent("sample", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try? #"{"id":"sample","name":"Sample"}"#.write(to: folder.appendingPathComponent("manifest.json"), atomically: true, encoding: .utf8)
-        try? "while (true) {}".write(to: folder.appendingPathComponent("main.js"), atomically: true, encoding: .utf8)
+        try? "const end = Date.now() + 750; while (Date.now() < end) {} throw Error('late');".write(to: folder.appendingPathComponent("main.js"), atomically: true, encoding: .utf8)
         // Loading only parses the manifest: the busy loop has not run yet.
         let host = PluginHost(defaults: makeDefaults(), directory: root, builtIns: { [] })
         #expect(host.entries.first?.manifest != nil)
         #expect(host.entries.first?.error == nil)
         // Enabling evaluates the script, which times out and switches the plugin off.
         host.setEnabled("sample", true)
+        _ = await host.prepareEdit("wait", context: context)
         #expect(!host.isEnabled("sample"))
         #expect(host.entries.first?.error != nil)
     }
@@ -173,7 +265,7 @@ import Testing
         #expect(host.displayMessage(message).content == "a 🐈")
     }
 
-    @Test func brokenFoldersAreListedWithAnError() {
+    @Test func brokenFoldersAreListedWithAnError() async {
         let root = makeTemporaryDirectory()
         let bad = root.appendingPathComponent("bad", isDirectory: true)
         try? FileManager.default.createDirectory(at: bad, withIntermediateDirectories: true)
@@ -197,6 +289,7 @@ import Testing
         #expect(syntaxEntry?.manifest != nil)
         #expect(syntaxEntry?.error == nil)
         host.setEnabled("syntax", true)
+        _ = await host.prepareEdit("wait", context: context)
         #expect(!host.isEnabled("syntax"))
         #expect(host.entries.first { $0.id == "syntax" }?.error?.isEmpty == false)
     }

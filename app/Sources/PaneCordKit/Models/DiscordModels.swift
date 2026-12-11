@@ -462,12 +462,14 @@ public struct BulkRoleResult: Equatable, Sendable {
     public var succeeded: [Snowflake]
     /// The members the service refused, in the order they were attempted.
     public var failed: [Snowflake]
-    public init(succeeded: [Snowflake] = [], failed: [Snowflake] = []) {
-        self.succeeded = succeeded; self.failed = failed
+    /// Members never attempted because the run was cancelled or its context changed.
+    public var notAttempted: [Snowflake]
+    public init(succeeded: [Snowflake] = [], failed: [Snowflake] = [], notAttempted: [Snowflake] = []) {
+        self.succeeded = succeeded; self.failed = failed; self.notAttempted = notAttempted
     }
 
     /// Whether every member was updated.
-    public var isComplete: Bool { failed.isEmpty }
+    public var isComplete: Bool { failed.isEmpty && notAttempted.isEmpty }
     /// How many members were attempted.
     public var attempted: Int { succeeded.count + failed.count }
 }
@@ -497,12 +499,16 @@ public struct BulkModerationResult: Equatable, Sendable {
     public var succeeded: [Snowflake]
     /// The members the service refused, in the order they were attempted.
     public var failed: [Snowflake]
-    public init(succeeded: [Snowflake] = [], failed: [Snowflake] = []) {
-        self.succeeded = succeeded; self.failed = failed
+    /// Members never attempted because the run was stopped, cancelled, or its
+    /// guild/account context changed underneath it. Kept apart from `failed` so a
+    /// stopped run never reads as a refusal.
+    public var notAttempted: [Snowflake]
+    public init(succeeded: [Snowflake] = [], failed: [Snowflake] = [], notAttempted: [Snowflake] = []) {
+        self.succeeded = succeeded; self.failed = failed; self.notAttempted = notAttempted
     }
 
     /// Whether every member was updated.
-    public var isComplete: Bool { failed.isEmpty }
+    public var isComplete: Bool { failed.isEmpty && notAttempted.isEmpty }
     /// How many members were attempted.
     public var attempted: Int { succeeded.count + failed.count }
 }

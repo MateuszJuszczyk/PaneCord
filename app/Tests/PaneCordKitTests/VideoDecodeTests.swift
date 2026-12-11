@@ -18,7 +18,7 @@ private actor VideoReceiveService: VoiceClientService {
     func startScreenSession(generation: UInt64, watching: UInt64?) async throws {
         state.watchingScreen = watching
     }
-    func stopScreenSession(generation: UInt64, watching: Bool) async {
+    func stopScreenSession(generation: UInt64, watching: Bool) async throws {
         if watching { state.watchingScreen = nil }
     }
     func receiveScreenFrames(generation: UInt64) async -> [VoiceRemoteVideoFrame] {
@@ -298,10 +298,17 @@ private final class FakeDecoderFactory: @unchecked Sendable {
         #expect(controller.screenTile?.user == 11)
         #expect(factory.decoders.map(\.decodedFrames) == [[Data([1])], [Data([4])]])
 
+        #expect(controller.videoTiles.first?.user == 11)
+        controller.expireStaleVideo(now: .now + .seconds(3))
+        #expect(controller.screenTile == nil)
+        await service.queueScreen([frame(user: 11, payload: 5)])
+        for _ in 0..<120 where controller.screenTile == nil {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(controller.screenTile?.user == 11)
         controller.stopWatchingScreen()
         #expect(controller.screenTile == nil)
-        #expect(controller.videoTiles.first?.user == 11)
-        #expect(factory.decoders.map(\.stopCount) == [0, 1])
+        #expect(factory.decoders.map(\.stopCount) == [1, 1])
     }
 
     @Test func theDrainDoesNothingWithoutALiveCall() async throws {
@@ -358,6 +365,148 @@ private final class FakeDecoderFactory: @unchecked Sendable {
         let picture = try #require(decoder.decode(Self.hevcKeyframe, at: time, codec: .h265))
         #expect(CVPixelBufferGetWidth(picture) == 320)
         #expect(CVPixelBufferGetHeight(picture) == 240)
+    }
+
+    @Test func hevcResizesAndReturnsToTheOriginalFormat() throws {
+        // Black 640x360 IDR, libx265 with info=0, Annex B.
+        let large = Self.hevcFixture("0000000140010c01ffff01600000030090000003000003003f9598090000000142010101600000030090000003000003003fa00502016965959a4932bc05a02000000300200000030321000000014401c172b462400000012801af1d316ad63170f7015bfff24efec7001fd1329415a2269200000301cba971ca05188127800000030007cc930d9420000003000003000c1887000003000003000003001cf00000030000030000030008680000030000030000030000030000030000030000030000030070c0")
+        let decoder = VideoDecoder()
+        defer { decoder.stop() }
+        for (index, data) in [Self.hevcKeyframe, large, Self.hevcKeyframe].enumerated() {
+            let time = CMTime(value: Int64(index), timescale: 30)
+            let picture = try #require(decoder.decode(data, at: time, codec: .h265))
+            #expect(CVPixelBufferGetWidth(picture) == (index == 1 ? 640 : 320))
+            #expect(CVPixelBufferGetHeight(picture) == (index == 1 ? 360 : 240))
+        }
+    }
+
+    /// Synchronous main-actor occupancy is the delay seen by a control
+    /// queued at batch entry. No AppKit events or camera input are needed.
+    @Test func measureDecodeBatchWithConcurrentScreen() throws {
+        let camera = try encodedH264Keyframe(width: 640, height: 360)
+        let screen = try encodedH264Keyframe(width: 1280, height: 720)
+        for count in [1, 4, 8] {
+            let decoders = (0...count).map { _ in VideoDecoder() }
+            defer { decoders.forEach { $0.stop() } }
+            var times: [Duration] = []
+            let cpuStart = clock()
+            for tick in 0...20 {
+                let started = ContinuousClock.now
+                let time = CMTime(value: Int64(tick), timescale: 30)
+                for (index, decoder) in decoders.enumerated() {
+                    let picture = decoder.decode(index == count ? screen : camera, at: time, codec: .h264)
+                    try #require(picture != nil)
+                }
+                if tick != 0 { times.append(started.duration(to: .now)) }
+            }
+            let cpu = Double(clock() - cpuStart) / Double(CLOCKS_PER_SEC)
+            print("VideoDecode \(count) cameras + screen, p95 \(times.sorted()[18]), process CPU \(cpu)s incl warmup")
+        }
+    }
+
+    /// One real H.264 keyframe from VideoToolbox at the given size.
+    private func encodedH264Keyframe(width: Int, height: Int) throws -> Data {
+        final class FrameBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var storage: [VideoEncodedFrame] = []
+            func append(_ frame: VideoEncodedFrame) {
+                lock.lock(); storage.append(frame); lock.unlock()
+            }
+            var frames: [VideoEncodedFrame] { lock.lock(); defer { lock.unlock() }; return storage }
+        }
+        let box = FrameBox()
+        let encoder = VideoEncoder { box.append($0) }
+        let config = VideoEncoderConfiguration(width: width, height: height, frameRate: 30,
+                                               bitrate: 1_000_000, keyframeInterval: 60)
+        #expect(encoder.start(config) == nil)
+        var buffer: CVPixelBuffer?
+        #expect(CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, nil, &buffer) == kCVReturnSuccess)
+        encoder.encode(try #require(buffer), at: CMTime(value: 0, timescale: 90_000))
+        encoder.stop()
+        return try #require(box.frames.first).data
+    }
+
+    @Test func aResolutionChangeUnderTheSameCodecRebuildsTheSession() throws {
+        let small = try encodedH264Keyframe(width: 320, height: 240)
+        let large = try encodedH264Keyframe(width: 640, height: 360)
+        let decoder = VideoDecoder()
+        defer { decoder.stop() }
+        let time = CMTime(value: 0, timescale: 90_000)
+        let first = try #require(decoder.decode(small, at: time, codec: .h264))
+        #expect(CVPixelBufferGetWidth(first) == 320)
+        #expect(CVPixelBufferGetHeight(first) == 240)
+        let again = try #require(decoder.decode(small, at: time, codec: .h264))
+        #expect(CVPixelBufferGetWidth(again) == 320)
+        // Same codec, new parameter sets: the session must be rebuilt, not reused.
+        let resized = try #require(decoder.decode(large, at: time, codec: .h264))
+        #expect(CVPixelBufferGetWidth(resized) == 640)
+        #expect(CVPixelBufferGetHeight(resized) == 360)
+    }
+
+    @Test func parameterFingerprintTracksH265SetsAndIgnoresIncompleteOnes() {
+        let sets = [Self.hevcVPS, Self.hevcSPS, Self.hevcPPS]
+        let fingerprint = VideoDecoder.parameterFingerprint(from: sets, codec: .h265)
+        #expect(fingerprint != nil)
+        #expect(VideoDecoder.parameterFingerprint(from: sets, codec: .h265) == fingerprint)
+        var changed = Self.hevcSPS
+        changed[changed.count - 1] ^= 0xFF
+        #expect(VideoDecoder.parameterFingerprint(from: [Self.hevcVPS, changed, Self.hevcPPS], codec: .h265) != fingerprint)
+        #expect(VideoDecoder.parameterFingerprint(from: [Self.hevcSPS, Self.hevcPPS], codec: .h265) == nil)
+        #expect(VideoDecoder.parameterFingerprint(from: [], codec: .h264) == nil)
+    }
+
+    @Test func staleCameraFrameCannotAllocateADecoderOrPublishATile() async throws {
+        let service = VideoReceiveService(), factory = FakeDecoderFactory()
+        let controller = try await connected(service: service, audio: VideoDecodeAudio(), factory: factory)
+        defer { controller.stop() }
+        var stale = frame(user: 1, payload: 4)
+        stale.generation = 6
+        controller.applyVideoFrames([stale])
+        #expect(controller.videoTiles.isEmpty)
+        #expect(factory.decoders.isEmpty)
+    }
+
+    @Test func aFrozenTileExpiresOnGoodFramesOnlyAndReturns() async throws {
+        let service = VideoReceiveService(), audio = VideoDecodeAudio(), factory = FakeDecoderFactory()
+        let controller = try await connected(service: service, audio: audio, factory: factory)
+        defer { controller.stop() }
+        factory.broken.breakPayload(Data([9]))
+        await service.queue([frame(user: 11, payload: 1)])
+        await controller.drainVideoFrames()
+        #expect(controller.videoTiles.map(\.user) == [11])
+
+        // Two seconds of nothing but undecodable packets: the picture is
+        // frozen, so the tile must go on the good-frame clock, not restart
+        // its lease on every broken packet.
+        let deadline = ContinuousClock.now + .seconds(3)
+        while ContinuousClock.now < deadline, !controller.videoTiles.isEmpty {
+            await service.queue([frame(user: 11, payload: 9)])
+            await controller.drainVideoFrames()
+            controller.expireStaleVideo()
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        #expect(controller.videoTiles.isEmpty, "the frozen tile expired despite arriving packets")
+
+        await service.queue([frame(user: 11, payload: 1)])
+        await controller.drainVideoFrames()
+        #expect(controller.videoTiles.map(\.user) == [11], "a good frame brings the tile back without rejoining")
+    }
+
+    @Test func theDecoderBudgetIsIndependentOfTheTileCeilingAndReleasesOnLeave() async throws {
+        let service = VideoReceiveService(), audio = VideoDecodeAudio(), factory = FakeDecoderFactory()
+        let controller = try await connected(service: service, audio: audio, factory: factory)
+        // One user who only ever fails must not starve the budget forever.
+        factory.broken.breakPayload(Data([9]))
+        await service.queue([frame(user: 99, payload: 9)])
+        await controller.drainVideoFrames()
+        // More good users than the ceiling: live decoders stay within budget.
+        await service.queue((1...8).map { frame(user: Snowflake($0), payload: 1) })
+        await controller.drainVideoFrames()
+        #expect(factory.decoders.filter(\.isRunning).count <= VideoTileRule.maximumTiles)
+        #expect(controller.videoTiles.count == VideoTileRule.maximumTiles)
+
+        controller.stop()
+        #expect(factory.decoders.allSatisfy { !$0.isRunning }, "every decoder is released on leave")
     }
 
     @Test func hevcAndH264FramesDoNotShareASession() throws {

@@ -36,6 +36,7 @@ public final class ChannelTimeline {
         precondition(!preventsEviction)
         isRetired = true
         generation += 1
+        pendingDrafts.removeAll()
         unconfirmedCachedIDs.removeAll()
         retentionDidChange = nil
     }
@@ -74,8 +75,20 @@ public final class ChannelTimeline {
     @ObservationIgnored private var unconfirmedCachedIDs: Set<Snowflake> = []
     @ObservationIgnored private var confirmedNonces: Set<String> = []
     @ObservationIgnored private var pendingUploads: [String: RetainedUpload] = [:]
+    /// The exact draft of every unresolved send (text too), so a retry replays the original
+    /// `@silent`/`/tts` flags and nonce instead of reconstructing them from the visible row.
+    /// Pruned in `commit` once the row is sent or removed.
+    @ObservationIgnored private var pendingDrafts: [String: MessageDraft] = [:]
+    /// Process-wide nonce sequence: two timelines of one session (two windows) sharing a
+    /// frozen clock must still mint different nonces for the same channel.
+    @ObservationIgnored private static var nonceSequence: UInt64 = 0
+    private static func nextNonce(at date: Date) -> String {
+        nonceSequence &+= 1
+        return String(SnowflakeCodec.make(date: date, sequence: nonceSequence))
+    }
     @ObservationIgnored private let uploadBudget: UploadRetentionBudget
     @ObservationIgnored private var uploadGeneration: UInt64 = 0
+    @ObservationIgnored private var sendDate: () -> Date = Date.init
     @ObservationIgnored private var localSequence: UInt64 = 0
     // Retain deletions only while older snapshots or sends can still complete.
     @ObservationIgnored private(set) var outstandingSnapshots = 0
@@ -98,13 +111,15 @@ public final class ChannelTimeline {
         self.calendar = calendar
     }
 
-    init(channelID: Snowflake, service: any DiscordClientService, uploadBudget: UploadRetentionBudget) {
+    init(channelID: Snowflake, service: any DiscordClientService, uploadBudget: UploadRetentionBudget, sendDate: @escaping () -> Date = Date.init) {
+        self.sendDate = sendDate
         self.channelID = channelID; self.service = service; self.uploadBudget = uploadBudget
         self.pageSize = 50; self.messageLimit = 1_500; self.calendar = .current
     }
     public func discardUploadPayloads() {
         uploadGeneration &+= 1
         pendingUploads.removeAll()
+        pendingDrafts = pendingDrafts.filter { $0.value.files.isEmpty }
         var updated = messages
         var changed = false
         for index in updated.indices where updated[index].uploadProgress != nil {
@@ -453,8 +468,8 @@ public final class ChannelTimeline {
         }
         lastError = nil
         localSequence += 1
-        let now = Date()
-        let nonce = String(SnowflakeCodec.make(date: now, sequence: localSequence))
+        let now = sendDate()
+        let nonce = Self.nextNonce(at: now)
         let localID = SnowflakeCodec.make(date: max(now, (messages.last?.timestamp ?? now).addingTimeInterval(0.001)), sequence: 0x3F_0000 + localSequence)
         let reply = replyTo.map { id in
             messages.first(where: { $0.id == id }).map { ReplyPreview(messageID: id, author: $0.author, excerpt: $0.content, hasMedia: !$0.attachments.isEmpty) }
@@ -463,6 +478,7 @@ public final class ChannelTimeline {
         var pending = Message(id: localID, channelID: channelID, author: author, content: spoken, timestamp: now, reply: reply, nonce: nonce, delivery: .sending)
         pending.pendingUploadNames = files.map(\.filename)
         let draft = MessageDraft(content: spoken, nonce: nonce, replyTo: replyTo, files: files, silent: silent, tts: tts)
+        pendingDrafts[nonce] = draft
         if let lease {
             pendingUploads[nonce] = RetainedUpload(draft: draft, lease: lease)
             pending.uploadProgress = PendingUploadProgress(draft: draft)
@@ -478,8 +494,8 @@ public final class ChannelTimeline {
         guard !isRetired, contextTarget == nil else { return false }
         lastError = nil
         localSequence += 1
-        let now = Date()
-        let nonce = String(SnowflakeCodec.make(date: now, sequence: localSequence))
+        let now = sendDate()
+        let nonce = Self.nextNonce(at: now)
         let localID = SnowflakeCodec.make(date: max(now, (messages.last?.timestamp ?? now).addingTimeInterval(0.001)), sequence: 0x3F_0000 + localSequence)
         let pending = Message(id: localID, channelID: channelID, author: author, content: "", timestamp: now, nonce: nonce, delivery: .sending, stickers: [sticker])
         commit(messages + [pending], change: .append(fromMe: true))
@@ -505,7 +521,11 @@ public final class ChannelTimeline {
         updated[index].delivery = .sending
         updated[index].uploadProgress = upload.map { PendingUploadProgress(draft: $0.draft) }
         commit(updated, change: .update)
-        return await deliver(upload?.draft ?? MessageDraft(content: updated[index].content, nonce: nonce, replyTo: updated[index].reply?.messageID), upload: upload, progress: updated[index].uploadProgress)
+        // Replay the retained original draft (flags and all); the reconstruction is only a
+        // fallback for rows that somehow have no retained draft.
+        let original = pendingDrafts[nonce] ?? upload?.draft
+            ?? MessageDraft(content: updated[index].content, nonce: nonce, replyTo: updated[index].reply?.messageID)
+        return await deliver(original, upload: upload, progress: updated[index].uploadProgress)
     }
 
     @discardableResult
@@ -1026,9 +1046,10 @@ public final class ChannelTimeline {
             }.reversed()
             messages = Array(retained)
         }
-        if !pendingUploads.isEmpty {
+        if !pendingUploads.isEmpty || !pendingDrafts.isEmpty {
             let retainedNonces = Set(messages.filter { $0.delivery != .sent }.compactMap(\.nonce))
             pendingUploads = pendingUploads.filter { retainedNonces.contains($0.key) }
+            pendingDrafts = pendingDrafts.filter { retainedNonces.contains($0.key) }
         }
         // Pruned sent rows are now older remote history, even if a prior page exhausted it.
         if messages.count < newMessages.count { hasMoreOlder = true }

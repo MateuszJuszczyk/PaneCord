@@ -4,6 +4,61 @@ import Testing
 @testable import PaneCordKit
 
 @Suite struct VoiceAudioEngineTests {
+    @Test func stalledCaptureWorkerBoundsCopiesAndRejectsAnOldPress() throws {
+        let queue = DispatchQueue(label: "VoiceAudioEngineTests.capture")
+        let engine = VoiceAudioEngine(captureQueue: queue) { _ in }
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+        let output = try #require(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48_000,
+                                                channels: 2, interleaved: true))
+        let gate = VoiceCaptureGate()
+        let received = CapturedVoiceFrames()
+        let processor = try #require(CaptureProcessor(inputFormat: format, outputFormat: output, gate: gate) {
+            received.append($0)
+        })
+        let input = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 960))
+        input.frameLength = 960
+        let samples = try #require(input.floatChannelData?[0])
+        samples.update(repeating: 0.25, count: 960)
+        let open = PushToTalkGate(mode: .pushToTalk, held: true)
+        gate.set(open)
+        let interval = try #require(gate.openInterval)
+        for close in [true, false] {
+            let press = try #require(gate.openInterval)
+            queue.suspend()
+            for _ in 0..<100 {
+                engine.accept(input, interval: press, generation: 0, processor: processor)
+            }
+            if close { gate.set(.closed); gate.set(open) }
+            queue.resume()
+            queue.sync {}
+            #expect(received.snapshot().count == (close ? 0 : 8))
+        }
+        engine.accept(input, interval: interval, generation: 0, processor: processor)
+        engine.accept(input, interval: try #require(gate.openInterval), generation: 1, processor: processor)
+        queue.sync {}
+        #expect(received.snapshot().count == 8)
+    }
+
+    @Test(arguments: [44_100, 48_000], [1, 2])
+    func converterMaintainsTwentyMillisecondCadence(rate: Int, channels: Int) throws {
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: Double(rate), channels: UInt32(channels)))
+        let output = try #require(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48_000,
+                                                channels: 2, interleaved: true))
+        let received = CapturedVoiceFrames()
+        let processor = try #require(CaptureProcessor(inputFormat: format, outputFormat: output) { received.append($0) })
+        let size = AVAudioFrameCount(rate / 50)
+        let input = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: size))
+        input.frameLength = size
+        for index in 0..<channels {
+            let channel = try #require(input.floatChannelData?[index])
+            channel.update(repeating: 0.25, count: Int(size))
+        }
+        for tick in 0..<51 where tick != 17 { processor.process(input) }
+        let frames = received.snapshot()
+        #expect((49...50).contains(frames.count))
+        #expect(frames.allSatisfy { $0.count == 1_920 && $0.contains { $0 != 0 } })
+    }
+
     @Test func assemblerPreservesPartialAndMultipleFrames() {
         var assembler = VoiceFrameAssembler()
         #expect(assembler.append(Array(repeating: 1, count: 100)).isEmpty)
@@ -15,6 +70,46 @@ import Testing
         let tail = assembler.append(Array(repeating: 3, count: 1_760))
         #expect(tail.count == 1)
         #expect(tail[0].prefix(160).allSatisfy { $0 == 2 })
+    }
+
+    @Test func aBufferAcceptedBeforeTheGateClosedNeverEmitsAfterwards() throws {
+        let inputFormat = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+        let outputFormat = try #require(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48_000, channels: 2, interleaved: true))
+        let converter = try #require(AVAudioConverter(from: inputFormat, to: outputFormat))
+        let gate = VoiceCaptureGate()
+        gate.set(.closed)
+        let received = CapturedVoiceFrames()
+        let processor = CaptureProcessor(converter: converter, outputFormat: outputFormat, gate: gate) { received.append($0) }
+        func buffer(_ value: Float, frames: Int) throws -> AVAudioPCMBuffer {
+            let buffer = try #require(AVAudioPCMBuffer(pcmFormat: inputFormat, frameCapacity: AVAudioFrameCount(frames)))
+            buffer.frameLength = AVAudioFrameCount(frames)
+            let channel = try #require(buffer.floatChannelData?[0])
+            for index in 0..<frames { channel[index] = value }
+            return buffer
+        }
+
+        // Accepted by the tap while open, processed after the gate closed:
+        // the worker-side recheck drops it (the release tail stays silent).
+        gate.set(PushToTalkGate(mode: .pushToTalk, held: true))
+        let accepted = try #require(gate.openInterval)
+        processor.process(try buffer(0.5, frames: 480), acceptedDuring: accepted)
+        #expect(received.snapshot().isEmpty, "960 samples are only half a frame so far")
+        gate.set(.closed)
+        processor.process(try buffer(0.5, frames: 480))
+        #expect(received.snapshot().isEmpty, "nothing emits after the gate closed")
+
+        // The pre-close partial frame was discarded with the drop: after
+        // reopening, a full new frame's worth of samples is needed again.
+        gate.set(PushToTalkGate(mode: .pushToTalk, held: true))
+        processor.process(try buffer(0.5, frames: 960), acceptedDuring: accepted)
+        #expect(received.snapshot().isEmpty, "reopening must not admit queued audio from a previous press")
+        processor.process(try buffer(0.25, frames: 480))
+        #expect(received.snapshot().isEmpty, "stale partial samples do not complete a frame")
+        processor.process(try buffer(0.25, frames: 480))
+        let frames = received.snapshot()
+        #expect(frames.count == 1)
+        #expect(frames.first?.count == 1_920)
+        #expect(frames.first?.allSatisfy { $0 > 7_000 && $0 < 9_000 } == true)
     }
 
     @Test func converterProducesStereoTwentyMillisecondFrames() throws {

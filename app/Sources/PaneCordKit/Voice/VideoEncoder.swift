@@ -328,11 +328,6 @@ enum VideoAnnexB {
     }
 }
 
-/// A pixel buffer crossing onto the encode queue. CoreVideo buffers are not marked Sendable.
-private struct VideoPixelBufferBox: @unchecked Sendable {
-    let buffer: CVPixelBuffer
-}
-
 /// Receives the session's output on VideoToolbox's own thread and forwards it to the caller. The
 /// session holds it unretained through the refcon, so the encoder keeps it alive until the session
 /// is invalidated.
@@ -372,7 +367,9 @@ private let videoEncoderOutputCallback: VTCompressionOutputCallback = { refcon, 
 /// Call start and stop from the same control context.
 public final class VideoEncoder: @unchecked Sendable {
     private let lock = NSLock()
-    private let queue = DispatchQueue(label: "PaneCord.video.encode")
+    private let queue: DispatchQueue
+    private var waiting: [(CVPixelBuffer, CMTime)] = []
+    private var accepting = false
     private let onFrame: @Sendable (VideoEncodedFrame) -> Void
     private var machine = VideoEncoderStateMachine()
     private var session: VTCompressionSession?
@@ -380,12 +377,18 @@ public final class VideoEncoder: @unchecked Sendable {
     private var pacing: VideoFramePacing?
     private var forceNextKeyframe = false
 
-    public init(onFrame: @escaping @Sendable (VideoEncodedFrame) -> Void) {
+    public convenience init(onFrame: @escaping @Sendable (VideoEncodedFrame) -> Void) {
+        self.init(queue: DispatchQueue(label: "PaneCord.video.encode"), onFrame: onFrame)
+    }
+
+    init(queue: DispatchQueue, onFrame: @escaping @Sendable (VideoEncodedFrame) -> Void) {
+        self.queue = queue
         self.onFrame = onFrame
     }
 
     deinit {
-        stop()
+        // The last reference can belong to a work item on the encode queue.
+        invalidateSession()
     }
 
     /// The encoder's lifecycle, safe to read from any thread.
@@ -426,6 +429,7 @@ public final class VideoEncoder: @unchecked Sendable {
         self.output = output
         self.pacing = VideoFramePacing(frameRate: configuration.frameRate)
         self.forceNextKeyframe = false
+        accepting = true
         _ = machine.finishConfiguration()
         lock.unlock()
         return nil
@@ -435,7 +439,14 @@ public final class VideoEncoder: @unchecked Sendable {
     /// is invalidated so nothing outlives the encoder. A failure reason is kept, so the caller
     /// still knows why the encoder stopped.
     public func stop() {
+        lock.lock()
+        accepting = false
+        lock.unlock()
         queue.sync {}
+        invalidateSession()
+    }
+
+    private func invalidateSession() {
         lock.lock()
         let session = self.session
         let output = self.output
@@ -468,8 +479,20 @@ public final class VideoEncoder: @unchecked Sendable {
     /// The frame is encoded on the encode queue, so the capture callback returns without waiting
     /// for VideoToolbox.
     public func encode(_ buffer: CVPixelBuffer, at timestamp: CMTime) {
-        let box = VideoPixelBufferBox(buffer: buffer)
-        queue.async { self.encodeNow(box.buffer, at: timestamp) }
+        lock.lock(); defer { lock.unlock() }
+        guard accepting, machine.state == .running else { return }
+        // Keep at most three queued buffers. Reuse the oldest pending work
+        // item on overflow so even a stalled encoder cannot accumulate jobs.
+        let full = waiting.count == 3
+        if full { waiting.removeFirst() }
+        waiting.append((buffer, timestamp))
+        guard !full else { return }
+        queue.async {
+            self.lock.lock()
+            let next = self.waiting.removeFirst()
+            self.lock.unlock()
+            self.encodeNow(next.0, at: next.1)
+        }
     }
 
     private func encodeNow(_ buffer: CVPixelBuffer, at timestamp: CMTime) {

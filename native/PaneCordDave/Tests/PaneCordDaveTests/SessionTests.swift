@@ -94,7 +94,9 @@ private func fixtureData(_ make: (UnsafeMutablePointer<UnsafeMutablePointer<UInt
     #expect(Set(try b.processWelcome(welcome)) == Set(members))
     #expect(throws: DaveError.notReady) { try a.opusSender(userID: bID, ssrc: 1) }
     let voiceA = try a.voiceSender(userID: aID, ssrc: 1)
-    #expect(throws: DaveError.notReady) { try a.voiceSender(userID: aID, ssrc: 3) }
+    // The generation's one sender slot is taken: the error names that, so a
+    // caller knows a new session generation is required rather than a retry.
+    #expect(throws: DaveError.voiceSenderAlreadyReserved) { try a.voiceSender(userID: aID, ssrc: 3) }
     let voiceB = try b.voiceReceiver(userID: aID)
     let voiceBSender = try b.voiceSender(userID: bID, ssrc: 2)
     let voiceAReceiver = try a.voiceReceiver(userID: bID)

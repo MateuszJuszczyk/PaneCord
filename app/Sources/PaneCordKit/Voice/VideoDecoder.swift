@@ -207,6 +207,11 @@ public final class VideoDecoder: @unchecked Sendable {
     private var machine = VideoDecoderStateMachine()
     private var session: VTDecompressionSession?
     private var format: CMVideoFormatDescription?
+    /// Fingerprint of the parameter sets `format` was built from. A keyframe
+    /// whose sets fingerprint differently (a resolution or profile change
+    /// under the same codec) retires the format and session; frames without
+    /// parameter sets never disturb a running stream.
+    private var parameterFingerprint: Data?
     private var codec: VideoCodec = .h264
 
     /// Whether this Mac has a hardware HEVC decoder. The voice core only offers
@@ -267,6 +272,7 @@ public final class VideoDecoder: @unchecked Sendable {
         let session = self.session
         self.session = nil
         format = nil
+        parameterFingerprint = nil
         if !machine.stop() { _ = machine.reset() }
         lock.unlock()
         guard let session else { return }
@@ -298,17 +304,61 @@ public final class VideoDecoder: @unchecked Sendable {
 
     /// The format description the frame's parameter sets describe, built once per stream. A frame
     /// without both sets cannot start a session, so it is dropped until a keyframe carrying them
-    /// arrives.
+    /// arrives. A keyframe whose parameter sets differ from the ones the live
+    /// format was built from (the same codec at a new resolution) retires the
+    /// session and is read with a fresh format description instead.
     private func format(for units: [Data]) -> CMVideoFormatDescription? {
+        let codec = currentCodec
+        let candidateFingerprint = Self.parameterFingerprint(from: units, codec: codec)
         lock.lock()
         let existing = format
+        let existingFingerprint = parameterFingerprint
         lock.unlock()
-        if let existing { return existing }
-        guard let created = Self.formatDescription(from: units, codec: currentCodec) else { return nil }
+        if let existing {
+            guard let candidateFingerprint, candidateFingerprint != existingFingerprint else {
+                return existing
+            }
+            guard let created = Self.formatDescription(from: units, codec: codec) else {
+                return existing
+            }
+            stop()
+            lock.lock()
+            format = created
+            parameterFingerprint = candidateFingerprint
+            lock.unlock()
+            return created
+        }
+        guard let created = Self.formatDescription(from: units, codec: codec) else { return nil }
         lock.lock()
         format = created
+        parameterFingerprint = candidateFingerprint
         lock.unlock()
         return created
+    }
+
+    /// Length-prefixed concatenation of the parameter sets a frame carries,
+    /// or nil when it carries none complete enough to build a format from.
+    /// Internal so a test can exercise the change detection without a session.
+    static func parameterFingerprint(from units: [Data], codec: VideoCodec) -> Data? {
+        let sets: [Data]
+        switch codec {
+        case .h264:
+            guard let sps = units.first(where: { VideoNALUnits.type($0) == 7 }),
+                  let pps = units.first(where: { VideoNALUnits.type($0) == 8 }) else { return nil }
+            sets = [sps, pps]
+        case .h265:
+            guard let vps = units.first(where: { VideoNALUnits.hevcType($0) == 32 }),
+                  let sps = units.first(where: { VideoNALUnits.hevcType($0) == 33 }),
+                  let pps = units.first(where: { VideoNALUnits.hevcType($0) == 34 }) else { return nil }
+            sets = [vps, sps, pps]
+        }
+        var fingerprint = Data()
+        for set in sets {
+            var length = UInt32(set.count).bigEndian
+            fingerprint.append(Data(bytes: &length, count: 4))
+            fingerprint.append(set)
+        }
+        return fingerprint
     }
 
     /// The session for the format description, built once per stream.

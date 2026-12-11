@@ -78,6 +78,39 @@ private func form(_ inputs: [ModalInput] = [ModalInput(customID: "reason", label
         #expect(input?.minLength == ModalInput.maximumLength, "the minimum cannot exceed the maximum")
     }
 
+    @Test func aRepeatedInputIdInOneRowRejectsTheForm() {
+        let payload: [String: Any] = [
+            "custom_id": "report",
+            "components": [["type": 1, "components": [
+                ["type": 4, "custom_id": "detail", "label": "Detail"],
+                ["type": 4, "custom_id": "detail", "label": "Detail again"],
+            ]]],
+        ]
+        #expect(ModalForm.parse(payload, application: 1, channel: 2, guild: nil) == nil)
+    }
+
+    @Test func aRepeatedInputIdAcrossRowsRejectsTheForm() {
+        let payload: [String: Any] = [
+            "custom_id": "report",
+            "components": [
+                ["type": 1, "components": [["type": 4, "custom_id": "detail", "label": "Detail"]]],
+                ["type": 1, "components": [["type": 4, "custom_id": "detail", "label": "Detail"]]],
+            ],
+        ]
+        #expect(ModalForm.parse(payload, application: 1, channel: 2, guild: nil) == nil)
+    }
+
+    @Test func distinctInputsKeepTheirOrder() {
+        let payload: [String: Any] = [
+            "custom_id": "report",
+            "components": [
+                ["type": 1, "components": [["type": 4, "custom_id": "b", "label": "B"]]],
+                ["type": 1, "components": [["type": 4, "custom_id": "a", "label": "A"]]],
+            ],
+        ]
+        #expect(ModalForm.parse(payload, application: 1, channel: 2, guild: nil)?.inputs.map(\.customID) == ["b", "a"])
+    }
+
     @Test func anUntitledFormFallsBackToACataloguedTitle() {
         let untitled = ModalForm(applicationID: 1, channel: 2, title: "", customID: "x",
                                  inputs: [ModalInput(customID: "a", label: "A")])
@@ -171,6 +204,17 @@ private let modalBody = #"{"type":9,"data":{"custom_id":"report","title":"Report
         _ = await model.invokeApplicationCommand(modalCommand, guild: nil, channel: 10, options: [])
     }
 
+    @Test func duplicateModalFieldsProduceANoticeInsteadOfASheet() async {
+        let field = #"{"type":4,"custom_id":"reason","label":"Reason"}"#
+        let body = modalBody.replacingOccurrences(of: field, with: field + "," + field)
+        let model = AppModel(service: ModalService(recorder: ModalRecorder(), body: body),
+                             persistsAppearance: false, persistsDrafts: false)
+        await open(model)
+        #expect(model.modalForm == nil)
+        #expect(model.interactionNotice?.channel == 10)
+        #expect(model.interactionNotice?.text.isEmpty == false)
+    }
+
     @Test func aValidSubmitReachesTheServiceAndClosesTheForm() async {
         let (model, recorder) = model()
         await open(model)
@@ -212,5 +256,54 @@ private let modalBody = #"{"type":9,"data":{"custom_id":"report","title":"Report
         await model.submitModal(["reason": "spam"])
         #expect(model.interactionNotice?.text == "submitted")
         #expect(model.interactionNotice?.ephemeral == true)
+    }
+
+    @Test func aSlowAnswerDoesNotCloseAReopenedIdenticalForm() async {
+        // The second form is value-identical to the first, so only the presentation
+        // token can tell the late answer apart from the new sheet's own result.
+        let recorder = ModalRecorder()
+        let gated = ModalGateService(recorder: recorder, body: modalBody)
+        let model = AppModel(service: gated, persistsAppearance: false)
+        await open(model)
+        let first = Task { await model.submitModal(["reason": "spam"]) }
+        await gated.waitForSubmit()
+        model.dismissModal()
+        await open(model)
+        let reopened = model.modalForm
+        #expect(reopened != nil)
+        await gated.releaseSubmit()
+        await first.value
+        #expect(model.modalForm == reopened, "the stale answer must not close the new form")
+        #expect(model.commandError == nil, "the stale answer must not overwrite the new form's state")
+    }
+}
+
+/// Holds a modal submit until the test lets it through.
+private actor ModalGateService: DiscordClientService {
+    let recorder: ModalRecorder
+    var body: String
+    private var waiter: CheckedContinuation<Void, Never>?
+    private var entered: CheckedContinuation<Void, Never>?
+    init(recorder: ModalRecorder, body: String) { self.recorder = recorder; self.body = body }
+    func waitForSubmit() async {
+        if waiter != nil { return }
+        await withCheckedContinuation { entered = $0 }
+    }
+    func releaseSubmit() { waiter?.resume(); waiter = nil }
+    func currentUser() async throws -> User { User(id: 1, username: "fixed", displayName: "Fixed", avatarHue: 0) }
+    func guilds() async throws -> [GuildNode] { [] }
+    func channels(guild: Snowflake) async throws -> [Channel] { [] }
+    func privateChannels() async throws -> [PrivateChannel] { [] }
+    func messages(channel: Snowflake, before: Snowflake?, limit: Int) async throws -> [Message] { [] }
+    func members(guild: Snowflake) async throws -> [Member] { [] }
+    func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message {
+        throw DiscordServiceError.sendFailed("no transport")
+    }
+    func invokeApplicationCommand(_ command: ApplicationCommand, guild: Snowflake?, channel: Snowflake,
+                                  options: [CommandOptionValue]) async throws -> String { body }
+    func submitModal(_ form: ModalForm, values: [ModalInputValue]) async throws -> String {
+        recorder.submitted = (form, values)
+        await withCheckedContinuation { waiter = $0; entered?.resume(); entered = nil }
+        return #"{"type":4,"data":{"content":"submitted","flags":64}}"#
     }
 }

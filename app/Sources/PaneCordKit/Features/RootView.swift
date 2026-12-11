@@ -135,11 +135,13 @@ public struct RootView: View {
             if isSearchExpanded || search.isPanelVisible { collapseSearch() }
         }
         .task {
-            NotificationService.shared.onAction = { intent, account in
+            // Per-window registration: closing this window removes only its own handler,
+            // and the service falls back to the next live window instead of going deaf.
+            NotificationService.shared.registerActionHandler(id: ObjectIdentifier(model)) { intent, account in
                 Task { @MainActor in await model.performNotificationAction(intent, account: account) }
             }
         }
-        .onDisappear { NotificationService.shared.onAction = nil }
+        .onDisappear { NotificationService.shared.unregisterActionHandler(id: ObjectIdentifier(model)) }
         .onChange(of: search.focusRequest) { expandSearch() }
         .onChange(of: isSearchFocused) { _, focused in
             // Keep the query and results when focus moves to the conversation.

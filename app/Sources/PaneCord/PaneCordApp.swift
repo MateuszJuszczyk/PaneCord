@@ -15,6 +15,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @main
+enum PaneCordMain {
+    @MainActor static func main() {
+        if CommandLine.arguments.dropFirst().first == "--check-bundle" {
+            // Validate the installed app on a machine without an account, network
+            // or capture devices. Do not initialize a session or activate a window.
+            NSApplication.shared.setActivationPolicy(.prohibited)
+            guard let png = SignInNotice.bundlePreview() else { exit(EXIT_FAILURE) }
+            FileHandle.standardOutput.write(png)
+            return
+        }
+        PaneCordApp.main()
+    }
+}
+
 struct PaneCordApp: App {
     @Environment(\.openWindow) private var openWindow
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
@@ -33,7 +47,7 @@ struct PaneCordApp: App {
     init() {
         let enabled = UserDefaults.standard.bool(forKey: "PaneCordMock") || ProcessInfo.processInfo.environment["PANECORD_MOCK"] == "1"
         let mock = enabled ? AppModel(service: MockDiscordClient(), persistsAppearance: false) : nil
-        let session = AppSession()
+        let session = AppSession(requireSignInNotice: mock == nil)
         if mock == nil {
             // Overlap Keychain read and Rust SQLite cache hydration with initial window creation.
             session.restore()
@@ -75,6 +89,10 @@ struct PaneCordApp: App {
         let menuShortcuts = shortcuts.menuShortcuts
         WindowGroup("PaneCord", id: MenuBarItem.mainWindow) {
             MainWindowRoot(session: session, mockModel: mockModel, language: localization.language)
+                .onAppear {
+                    guard mockModel == nil else { return }
+                    session.installNotificationFallback { [openWindow] in MenuBarItem.showMainWindow(openWindow) }
+                }
         }
         .defaultSize(width: 1320, height: 820)
         .windowToolbarStyle(.unified)
@@ -100,7 +118,7 @@ struct PaneCordApp: App {
                 Button(LocalizedString.string("app.menu.signOut")) { session.signOut() }
                     .disabled(session.model == nil || mockModel != nil)
                 Divider()
-                ForEach(session.savedAccounts.filter { $0.id != session.activeAccountID }) { account in
+                ForEach(session.savedAccounts.filter { !session.requiresSignInNotice && $0.id != session.activeAccountID }) { account in
                     Button(LocalizedString.string("accounts.switchTo", account.title)) { session.switchAccount(to: account.id) }
                         .disabled(mockModel != nil)
                 }
@@ -200,19 +218,38 @@ private struct MainWindowRoot: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var windowID = UUID()
     @State private var windowModel: AppModel?
+    @State private var links = PendingWindowLink()
+    @State private var resolvedPrimary: ObjectIdentifier?
+
+    private var readyAccount: Snowflake? {
+        guard let primaryModel, resolvedPrimary == ObjectIdentifier(primaryModel),
+              let windowModel, !windowModel.isBootstrapping else { return nil }
+        return windowModel.currentUser?.id
+    }
 
     private var primaryModel: AppModel? { mockModel ?? session.model }
+
+    private var webLoginAction: (() -> Void)? {
+        #if DEBUG
+        { session.presentWebLogin() }
+        #else
+        nil
+        #endif
+    }
 
     var body: some View {
         Group {
             if primaryModel != nil {
-                if let windowModel {
+                if let windowModel, resolvedPrimary == primaryModel.map(ObjectIdentifier.init) {
                     RootView(connectionStatus: session.connectionStatus ?? session.sessionWarning,
                              onReconnect: mockModel == nil ? { session.reconnectNow() } : nil)
                         .environment(windowModel)
+                        .id(ObjectIdentifier(windowModel))
                         .onAppear { windowModel.applyAppearanceMode() }
                         .transition(.opacity)
                 }
+            } else if session.requiresSignInNotice {
+                SignInNotice(onContinue: session.acknowledgeSignInNotice)
             } else if let target = session.switchingTo {
                 AccountSwitchingView(account: target, status: session.status).transition(.opacity)
             } else if session.isRestoring {
@@ -229,7 +266,7 @@ private struct MainWindowRoot: View {
                     onRequestSms: { Task { await session.requestSmsCode() } },
                     onUseQr: { session.signIn() },
                     problem: session.signInProblem,
-                    onWebLogin: { session.presentWebLogin() }
+                    onWebLogin: webLoginAction
                 )
                 .safeAreaInset(edge: .bottom) { SignInAccountsBar(session: session) }
                 .transition(.opacity)
@@ -243,7 +280,7 @@ private struct MainWindowRoot: View {
                     }
                 }, onUsePassword: {
                     session.usePasswordSignIn()
-                }, onWebLogin: { session.presentWebLogin() })
+                }, onWebLogin: webLoginAction)
                 .safeAreaInset(edge: .bottom) { SignInAccountsBar(session: session) }
                 .transition(.opacity)
             }
@@ -251,24 +288,44 @@ private struct MainWindowRoot: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: SessionSurface(model: primaryModel != nil, switching: session.switchingTo?.id, restoring: session.isRestoring, password: session.signInMethod == .password))
         .environment(\.accountSession, mockModel == nil ? session : nil)
         .captchaSheet()
+        #if DEBUG
         .webLoginSheet(session)
+        #endif
         .updateSheet()
+        .id(language)
         .task { if mockModel == nil { session.restore() } }
         .task(id: primaryModel.map(ObjectIdentifier.init)) { resolveModel() }
+        .onChange(of: readyAccount) { deliverLink() }
         .onOpenURL { url in
             guard let link = DeepLink.parse(url) else { return }
-            Task { await windowModel?.open(link: link) }
+            links.receive(link, attempt: session.navigationAttempt,
+                          account: session.switchingTo?.id ?? session.activeAccountID)
+            deliverLink()
         }
         .onDisappear { WindowModelRegistry.shared.release(windowID) }
-        .id(language)
+    }
+
+    private func deliverLink() {
+        let attempt = session.navigationAttempt
+        guard let windowModel, let link = links.take(attempt: attempt, readyAccount: readyAccount) else { return }
+        Task { @MainActor in
+            guard attempt == session.navigationAttempt, self.windowModel === windowModel else { return }
+            await windowModel.open(link: link)
+        }
     }
 
     private func resolveModel() {
         guard let primaryModel else {
             windowModel = nil
+            resolvedPrimary = nil
+            // No session in this window: release every registered secondary model so
+            // nothing from the departed account stays alive behind a closed login.
+            WindowModelRegistry.shared.releaseAll()
             return
         }
         windowModel = WindowModelRegistry.shared.model(for: windowID, primary: primaryModel)
+        resolvedPrimary = ObjectIdentifier(primaryModel)
+        deliverLink()
     }
 }
 

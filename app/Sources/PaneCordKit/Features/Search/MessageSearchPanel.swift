@@ -73,9 +73,11 @@ struct MessageSearchPanel: View {
 
     private func title(_ search: MessageSearchModel) -> String {
         switch search.phase {
-        case .loading where search.results.isEmpty: "Searching…"
-        case .failed: "Search"
-        default: search.totalResults == 1 ? "1 Result" : "\(search.totalResults.formatted()) Results"
+        case .loading where search.results.isEmpty: LocalizedString.string("search.title.searching")
+        case .failed: LocalizedString.string("search.title.failed")
+        default: search.totalResults == 1
+            ? LocalizedString.string("search.resultOne")
+            : LocalizedString.string("search.resultsCount", search.totalResults)
         }
     }
 
@@ -84,7 +86,7 @@ struct MessageSearchPanel: View {
             switch search.phase {
             case .failed(let message, let unavailable):
                 ContentUnavailableView {
-                    Label(unavailable ? "Search not available yet" : "Search failed", systemImage: unavailable ? "magnifyingglass" : "exclamationmark.triangle")
+                    Label(LocalizedString.string(unavailable ? "search.unavailableTitle" : "search.failedTitle"), systemImage: unavailable ? "magnifyingglass" : "exclamationmark.triangle")
                 } description: {
                     Text(message)
                 } actions: {
@@ -99,7 +101,7 @@ struct MessageSearchPanel: View {
                 .transition(.opacity)
             case .loading where search.results.isEmpty:
                 ProgressView().controlSize(.small).transition(.opacity)
-            case .loaded where search.results.isEmpty:
+            case .loaded where search.results.isEmpty && !search.hasMore && !search.needsNarrowerQuery:
                 ContentUnavailableView.search(text: search.query.rawValue).transition(.opacity)
             default:
                 ResultList(search: search).transition(.opacity)
@@ -112,7 +114,7 @@ struct MessageSearchPanel: View {
         switch search.phase {
         case .failed: 0
         case .loading where search.results.isEmpty: 1
-        case .loaded where search.results.isEmpty: 2
+        case .loaded where search.results.isEmpty && !search.hasMore && !search.needsNarrowerQuery: 2
         default: 3
         }
     }
@@ -124,12 +126,14 @@ private struct ResultList: View {
 
     var body: some View {
         let showsChannels: Bool = if case .guild = search.scope { true } else { false }
-        let terms = search.query.terms
+        // Highlight with the terms of the query that produced these rows, not a newer
+        // query still loading above them.
+        let terms = (search.resultsQuery ?? search.query).terms
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(search.results.enumerated()), id: \.element.id) { index, message in
                     if showsChannels, index == 0 || search.results[index - 1].channelID != message.channelID {
-                        Label(model.channelName(message.channelID) ?? "unknown", systemImage: "number")
+                        Label(model.channelName(message.channelID) ?? LocalizedString.string("search.unknownChannel"), systemImage: "number")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.secondary)
                             .labelStyle(ChannelLabelStyle())
@@ -140,7 +144,22 @@ private struct ResultList: View {
                         Task { await model.openSearchResult(message) }
                     }
                 }
-                if search.hasMore || search.isLoadingMore {
+                if let loadMoreError = search.loadMoreError {
+                    VStack(spacing: 6) {
+                        Text(loadMoreError).font(.caption).foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                        Button(LocalizedString.string("common.retry")) {
+                            Task { await search.loadMore() }
+                        }
+                        .buttonStyle(.link)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 6)
+                } else if search.needsNarrowerQuery {
+                    Label(LocalizedString.string("search.historyLimit"),
+                          systemImage: "line.3.horizontal.decrease.circle")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else if search.hasMore || search.isLoadingMore {
                     Button {
                         Task { await search.loadMore() }
                     } label: {
@@ -159,6 +178,8 @@ private struct ResultList: View {
             .padding(.bottom, 12)
         }
         .scrollEdgeEffectStyle(.soft, for: .vertical)
+        .disabled(search.phase == .loading)
+        .accessibilityHidden(search.phase == .loading)
         .opacity(search.phase == .loading ? 0.55 : 1)
         .paneMotion(value: search.phase == .loading, duration: 0.15)
     }
@@ -170,7 +191,7 @@ private struct ChannelLabelStyle: LabelStyle {
     }
 }
 
-private struct ResultRow: View {
+struct ResultRow: View {
     @Environment(AppModel.self) private var model
     var message: Message
     var terms: [String]
@@ -223,13 +244,15 @@ private struct ResultRow: View {
         .paneMotion(value: hovering, duration: 0.12)
         .help(LocalizedString.string("chat.pins.jump"))
         .accessibilityElement(children: .combine)
-        .accessibilityHint("Opens the conversation")
+        .accessibilityHint(LocalizedString.string("search.result.openHint"))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     /// Plain-text excerpt with `<@id>` mentions resolved and every search term highlighted.
+    /// The content may be a server-side excerpt cut mid-spoiler, so it is previewed as
+    /// possibly truncated: hidden text must not leak into the snippet or VoiceOver.
     static func snippet(_ message: Message, terms: [String], highlight: Color) -> AttributedString {
-        var plain = SpoilerParser.preview(message.content)
+        var plain = SpoilerParser.preview(message.content, mayBeTruncated: true)
         for user in message.mentions { plain = plain.replacingOccurrences(of: "<@\(user.id)>", with: "@\(user.displayName)") }
         // Drop code-fence lines; the excerpt is plain text.
         plain = plain.split(separator: "\n", omittingEmptySubsequences: false)
@@ -271,12 +294,12 @@ private struct FilterControls: View {
         HStack(spacing: 6) {
             sortMenu
             dateMenu
-            toggle("Pinned", symbol: "pin", active: query.pinned == true,
-                   help: query.pinned == true ? "Show any message" : "Show only pinned messages") {
+            toggle(LocalizedString.string("search.filter.pinned"), symbol: "pin", active: query.pinned == true,
+                   help: LocalizedString.string(query.pinned == true ? "search.filter.pinnedHelpShowAll" : "search.filter.pinnedHelpOnly")) {
                 apply(query.pinned == true ? nil : .pinned(true), "pinned")
             }
             toggle("NSFW", symbol: "eye", active: query.includeNSFW == true,
-                   help: query.includeNSFW == true ? "Hide NSFW results" : "Include NSFW results") {
+                   help: LocalizedString.string(query.includeNSFW == true ? "search.filter.nsfwHelpHide" : "search.filter.nsfwHelpInclude")) {
                 apply(query.includeNSFW == true ? nil : .nsfw(true), "nsfw")
             }
             Spacer(minLength: 0)
@@ -285,16 +308,16 @@ private struct FilterControls: View {
 
     private var sortMenu: some View {
         Menu {
-            Picker("Sort by", selection: field) {
+            Picker(LocalizedString.string("search.sortBy"), selection: field) {
                 Text(LocalizedString.string("search.sort.default")).tag(SearchSortField?.none)
                 ForEach(SearchSortField.allCases, id: \.self) { Text($0.title).tag(SearchSortField?.some($0)) }
             }
-            Picker("Order", selection: direction) {
+            Picker(LocalizedString.string("search.sortOrder"), selection: direction) {
                 Text(LocalizedString.string("search.sort.default")).tag(SearchSortDirection?.none)
                 ForEach(SearchSortDirection.allCases, id: \.self) { Text($0.title).tag(SearchSortDirection?.some($0)) }
             }
         } label: {
-            pill(query.sortBy?.title ?? "Sort", symbol: sortSymbol, active: query.sortBy != nil || query.sortOrder != nil)
+            pill(query.sortBy?.title ?? LocalizedString.string("search.sortPill"), symbol: sortSymbol, active: query.sortBy != nil || query.sortOrder != nil)
         }
         .menuIndicator(.hidden)
         .buttonStyle(.plain)
@@ -405,8 +428,8 @@ private enum DateBound: String, CaseIterable, Identifiable {
 private extension SearchSortField {
     var title: String {
         switch self {
-        case .relevance: "Relevance"
-        case .timestamp: "Timestamp"
+        case .relevance: LocalizedString.string("search.sortField.relevance")
+        case .timestamp: LocalizedString.string("search.sortField.timestamp")
         }
     }
 }
@@ -414,8 +437,8 @@ private extension SearchSortField {
 private extension SearchSortDirection {
     var title: String {
         switch self {
-        case .descending: "Newest first"
-        case .ascending: "Oldest first"
+        case .descending: LocalizedString.string("search.sortDirection.newest")
+        case .ascending: LocalizedString.string("search.sortDirection.oldest")
         }
     }
 }

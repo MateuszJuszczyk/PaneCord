@@ -323,3 +323,88 @@ async fn exchange_soundshare(mode: CryptoMode) {
     assert_eq!(&received[..2], &[0x90, 120]);
     scheduled_tx.send(MixerMessage::Poison).unwrap();
 }
+
+#[tokio::test]
+async fn epoch_gap_suppresses_camera_sends_and_screen_audio_queue() {
+    let (mut publisher, _viewer, commit) = prepare_group();
+    publisher.process_commit(&commit).unwrap();
+    let publisher = publisher;
+    let camera = Arc::new(CameraMedia::new(Some(true)));
+    camera.observe(
+        2,
+        &json!({"ssrc": AUDIO_SSRC, "streams": [{"ssrc": VIDEO_SSRC}]}),
+    );
+    camera.observe(4, &json!({"video_codec": "H264"}));
+    let (mut mixer, _listeners) = Mixer::mock(tokio::runtime::Handle::current(), false);
+    let mut conn = mixer.conn_active.take().unwrap();
+    // Camera packets are really UDP-sent; aim them at a bound local socket.
+    let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
+    sender.connect(receiver.local_addr().unwrap()).unwrap();
+    conn.udp_tx = sender;
+    *conn.dave_session.write().unwrap() = Some(publisher);
+    let (ws_tx, _ws_rx) = flume::unbounded();
+    camera.install(CameraTransport {
+        socket: conn.udp_tx.try_clone().unwrap(),
+        cipher: conn.cipher.clone(),
+        nonce: conn.crypto_state.clone(),
+        dave: conn.dave_session.clone(),
+        version: conn.dave_protocol_version.clone(),
+        ws: ws_tx.downgrade(),
+    });
+    mixer.conn_active = Some(conn);
+    let handle = Camera::screen(true);
+    handle.attach(camera.clone());
+
+    let frame = [0, 0, 0, 1, 0x65, 0x88, 0x80];
+    let send = |camera: &Arc<CameraMedia>| {
+        camera
+            .send(&frame, |ssrc, encrypted| {
+                let mut packet = vec![0x80, H264_PAYLOAD_TYPE, 0, 1, 0, 0, 0, 0];
+                packet.extend_from_slice(&ssrc.to_be_bytes());
+                packet.extend_from_slice(encrypted);
+                Some(vec![packet])
+            })
+            .unwrap()
+    };
+    camera.record_announcement(true);
+    assert_eq!(send(&camera), 1, "a ready group sends camera frames");
+    assert!(camera.status().1);
+    let epoch = camera.screen_audio_epoch().expect("screen audio armed");
+    let tone = [3_i16; STEREO_FRAME_SIZE];
+    assert!(handle.enqueue_screen_audio(epoch, &tone));
+    assert!(camera.take_screen_audio().is_some());
+
+    // The gap: transition pending and a fresh, unready session. Every
+    // sender is suppressed and queued screen audio from before is gone.
+    assert!(handle.enqueue_screen_audio(epoch, &tone));
+    camera.transition(true);
+    assert!(!camera.status().1);
+    assert_eq!(send(&camera), 0, "no camera frame leaves during the gap");
+    assert_eq!(camera.take_screen_audio(), None, "pre-gap screen audio is discarded");
+    assert!(!handle.enqueue_screen_audio(epoch, &tone));
+    camera.transition(false);
+    let version = NonZeroU16::new(davey::DAVE_PROTOCOL_VERSION).unwrap();
+    *mixer
+        .conn_active
+        .as_ref()
+        .unwrap()
+        .dave_session
+        .write()
+        .unwrap() = Some(davey::DaveSession::new(version, 1, CHANNEL, None).unwrap());
+    assert_eq!(send(&camera), 0, "an unready successor session still sends nothing");
+
+    // The new group is established: re-announce, then sending resumes.
+    let (mut publisher, _viewer, commit) = prepare_group();
+    publisher.process_commit(&commit).unwrap();
+    let publisher = publisher;
+    *mixer
+        .conn_active
+        .as_ref()
+        .unwrap()
+        .dave_session
+        .write()
+        .unwrap() = Some(publisher);
+    camera.record_announcement(true);
+    assert_eq!(send(&camera), 1);
+}

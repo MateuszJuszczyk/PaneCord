@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import PaneCordCore
 @testable import PaneCordKit
 
 /// A mock account whose moderation writes fail for a chosen set of members, so the bulk
@@ -177,7 +178,7 @@ private func others(_ model: AppModel, _ guild: Snowflake, count: Int = 2) throw
 }
 
 @MainActor
-@Test func aRefusedNicknameIsReportedAndTheRestStillApply() async throws {
+@Test func bulkRefusedNicknameIsReportedAndTheRestStillApply() async throws {
     let service = ModerationFailingService()
     let (model, guild) = try await scopedModel(service)
     let members = try others(model, guild)
@@ -223,7 +224,7 @@ private func others(_ model: AppModel, _ guild: Snowflake, count: Int = 2) throw
 }
 
 @MainActor
-@Test func aRefusedTimeoutIsReported() async throws {
+@Test func bulkRefusedTimeoutIsReported() async throws {
     let service = ModerationFailingService()
     let (model, guild) = try await scopedModel(service)
     let members = try others(model, guild)
@@ -255,7 +256,7 @@ private func others(_ model: AppModel, _ guild: Snowflake, count: Int = 2) throw
 }
 
 @MainActor
-@Test func aRefusedKickIsReportedAndTheRestStillGo() async throws {
+@Test func bulkRefusedKickIsReportedAndTheRestStillGo() async throws {
     let service = ModerationFailingService()
     let (model, guild) = try await scopedModel(service)
     let members = try others(model, guild)
@@ -267,7 +268,7 @@ private func others(_ model: AppModel, _ guild: Snowflake, count: Int = 2) throw
 }
 
 @MainActor
-@Test func aRefusedBanIsReportedAndTheRestStillGo() async throws {
+@Test func bulkRefusedBanIsReportedAndTheRestStillGo() async throws {
     let service = ModerationFailingService()
     let (model, guild) = try await scopedModel(service)
     let members = try others(model, guild)
@@ -292,19 +293,224 @@ private func others(_ model: AppModel, _ guild: Snowflake, count: Int = 2) throw
 @Test func everyBulkActionFailsOutsideAGuildScope() async {
     let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
     let member = Member(user: User(id: 5, username: "a", displayName: "A", avatarHue: 0), roles: [])
-    #expect(await model.applyNickname("x", to: [member]).failed == [5])
-    #expect(await model.applyTimeout(nil, to: [member]).failed == [5])
-    #expect(await model.kick([member]).failed == [5])
-    #expect(await model.ban([member]).failed == [5])
+    // Outside a guild nothing is attempted, and "not attempted" is not a refusal.
+    let nickname = await model.applyNickname("x", to: [member])
+    #expect(nickname.failed.isEmpty && nickname.notAttempted == [5])
+    #expect(nickname.isComplete == false)
+    #expect(await model.applyTimeout(nil, to: [member]).notAttempted == [5])
+    #expect(await model.kick([member]).notAttempted == [5])
+    #expect(await model.ban([member]).notAttempted == [5])
 }
+
+/// Holds every ban/kick response until released, recording the members it was asked about.
+private actor GatedModerationService: DiscordClientService {
+    private let base = MockDiscordClient()
+    private var expired = false
+    private var known = true
+    private var permitted = true
+    func expire() { expired = true }
+    func configure(known: Bool, permitted: Bool) {
+        self.known = known
+        self.permitted = permitted
+    }
+    func guildStanding() async -> [Snowflake: GuildStanding] {
+        guard known else { return [:] }
+        return await base.guildStanding()
+    }
+    func guildPermissions() async -> [Snowflake: UInt64] {
+        guard permitted else { return [:] }
+        return await base.guildPermissions()
+    }
+    private var held = true
+    private var waiter: CheckedContinuation<Void, Never>?
+    private var entered: CheckedContinuation<Void, Never>?
+    private(set) var banCalls: [Snowflake] = []
+    private var refused: Set<Snowflake> = []
+    func refuse(_ users: Set<Snowflake>) { refused = users }
+    func waitForBan() async {
+        if waiter != nil { return }
+        await withCheckedContinuation { entered = $0 }
+    }
+    func release() { held = false; waiter?.resume(); waiter = nil }
+    private func gate() async {
+        if held { await withCheckedContinuation { waiter = $0; entered?.resume(); entered = nil } }
+    }
+    func currentUser() async throws -> User { try await base.currentUser() }
+    func guilds() async throws -> [GuildNode] { try await base.guilds() }
+    func channels(guild: Snowflake) async throws -> [Channel] { try await base.channels(guild: guild) }
+    func privateChannels() async throws -> [PrivateChannel] { try await base.privateChannels() }
+    func messages(channel: Snowflake, before: Snowflake?, limit: Int) async throws -> [Message] {
+        try await base.messages(channel: channel, before: before, limit: limit)
+    }
+    func members(guild: Snowflake) async throws -> [Member] { try await base.members(guild: guild) }
+    func guildRoles(guild: Snowflake) async throws -> [Role] { try await base.guildRoles(guild: guild) }
+    func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message {
+        try await base.sendMessage(channel: channel, draft: draft)
+    }
+    func kickGuildMember(guild: Snowflake, user: Snowflake) async throws {
+        permitted = false
+        try await base.kickGuildMember(guild: guild, user: user)
+    }
+    func timeoutGuildMember(guild: Snowflake, user: Snowflake, until: Date?) async throws -> Member {
+        permitted = false
+        return try await base.timeoutGuildMember(guild: guild, user: user, until: until)
+    }
+    func addGuildMemberRole(guild: Snowflake, user: Snowflake, role: Snowflake) async throws {
+        permitted = false
+        try await base.addGuildMemberRole(guild: guild, user: user, role: role)
+    }
+    func banGuildMember(guild: Snowflake, user: Snowflake, deleteMessageSeconds: Int?) async throws {
+        banCalls.append(user)
+        await gate()
+        if expired { throw CoreError.AuthInvalid }
+        if refused.contains(user) { throw DiscordServiceError.sendFailed("ban refused") }
+        try await base.banGuildMember(guild: guild, user: user, deleteMessageSeconds: deleteMessageSeconds)
+    }
+}
+
+@MainActor
+@Test func bulkStoppingASeriesLeavesTheRestNotAttempted() async throws {
+    let service = GatedModerationService()
+    let (model, guild) = try await scopedModel(service)
+    let members = try others(model, guild, count: 3)
+    #expect(members.count == 3)
+
+    let series = Task { await model.ban(members) }
+    await service.waitForBan()
+    model.cancelBulkSeries()
+    await service.release()
+    let result = await series.value
+    #expect(result.succeeded == [members[0].id], "the member already in flight stays done")
+    #expect(result.failed.isEmpty)
+    #expect(result.notAttempted == [members[1].id, members[2].id])
+    #expect(await service.banCalls == [members[0].id], "no further requests after the stop")
+}
+
+@MainActor
+@Test func bulkRefusalBeforeTheStopStaysFailedAndTheRestNotAttempted() async throws {
+    let service = GatedModerationService()
+    let (model, guild) = try await scopedModel(service)
+    let members = try others(model, guild, count: 3)
+    await service.refuse([members[0].id])
+
+    let series = Task { await model.ban(members) }
+    await service.waitForBan()
+    model.cancelBulkSeries()
+    await service.release()
+    let result = await series.value
+    #expect(result.succeeded.isEmpty)
+    #expect(result.failed == [members[0].id], "a per-member refusal is reported, not hidden")
+    #expect(result.notAttempted == [members[1].id, members[2].id])
+}
+
+@MainActor
+@Test func bulkCancellingTheTaskStopsTheSeriesBetweenMembers() async throws {
+    let service = GatedModerationService()
+    let (model, guild) = try await scopedModel(service)
+    let members = try others(model, guild, count: 3)
+
+    let series = Task { await model.ban(members) }
+    await service.waitForBan()
+    series.cancel()
+    await service.release()
+    let result = await series.value
+    #expect(result.succeeded == [members[0].id])
+    #expect(result.notAttempted == [members[1].id, members[2].id])
+}
+
+@MainActor
+@Test func bulkSeriesConfirmedForAnotherGuildAppliesNowhere() async throws {
+    let service = GatedModerationService()
+    let (model, guild) = try await scopedModel(service)
+    let members = try others(model, guild, count: 2)
+    await service.release()
+
+    let result = await model.ban(members, guild: guild + 999)
+    #expect(result.succeeded.isEmpty && result.failed.isEmpty)
+    #expect(result.notAttempted == members.map(\.id))
+    #expect(await service.banCalls.isEmpty)
+
+    // The matching guild applies as before.
+    let applied = await model.ban(members, guild: guild)
+    #expect(applied.succeeded == members.map(\.id))
+}
+
+@MainActor
+@Test func bulkSwitchingGuildMidSeriesStopsTheRest() async throws {
+    let service = GatedModerationService()
+    let (model, guild) = try await scopedModel(service)
+    let members = try others(model, guild, count: 3)
+
+    let series = Task { await model.ban(members, guild: guild) }
+    await service.waitForBan()
+    await model.select(scope: .home)
+    await service.release()
+    let result = await series.value
+    #expect(result.succeeded == [members[0].id], "the in-flight member completes on the captured guild")
+    #expect(result.failed.isEmpty)
+    #expect(result.notAttempted == [members[1].id, members[2].id])
+    #expect(await service.banCalls == [members[0].id])
+}
+
 
 // MARK: - The sheet's duration labels
 
-@Test func everyTimeoutChoiceHasALabel() {
+@MainActor
+@Test func bulkModerationTimeoutChoicesHaveLabels() {
     #expect(MemberListView.timeoutChoices == [1, 5, 10, 60, 1_440, 10_080])
     for minutes in MemberListView.timeoutChoices {
         let title = MemberListView.durationTitle(minutes)
         #expect(!title.isEmpty)
         #expect(title.contains("\(minutes < 60 ? minutes : minutes < 1_440 ? minutes / 60 : minutes / 1_440)"))
     }
+}
+
+@MainActor
+@Test func bulkModerationStopsOnInvalidSession() async throws {
+    let service = GatedModerationService()
+    let (model, guild) = try await scopedModel(service)
+    let members = try others(model, guild)
+    await service.release()
+    await service.expire()
+    let result = await model.ban(members, guild: guild)
+    #expect(await service.banCalls == [members[0].id])
+    #expect(result.failed == [members[0].id])
+    #expect(result.notAttempted == [members[1].id])
+}
+
+@MainActor
+@Test func bulkModerationRechecksStandingAndPermissionBetweenWrites() async throws {
+    let service = GatedModerationService()
+    let (model, guild) = try await scopedModel(service)
+    let members = try others(model, guild)
+    await service.configure(known: false, permitted: true)
+    #expect(await model.ban(members, guild: guild).notAttempted == members.map(\.id))
+    await service.configure(known: true, permitted: true)
+    let task = Task { await model.ban(members, guild: guild) }
+    await service.waitForBan()
+    await service.configure(known: true, permitted: false)
+    await service.release()
+    let result = await task.value
+    #expect(result.succeeded == [members[0].id])
+    #expect(result.notAttempted == [members[1].id])
+    #expect(await service.banCalls == [members[0].id])
+}
+
+@MainActor
+@Test func bulkPermissionLossStopsRolesTimeoutAndKickAfterOneWrite() async throws {
+    let service = GatedModerationService()
+    let (model, guild) = try await scopedModel(service)
+    let members = try others(model, guild)
+    let role = try #require(model.assignableRoles(guild: guild).first)
+    let roles = await model.applyRole(role, to: members, adding: true, guild: guild)
+    #expect(roles.succeeded == [members[0].id])
+    #expect(roles.notAttempted == [members[1].id])
+    await service.configure(known: true, permitted: true)
+    let timeout = await model.applyTimeout(nil, to: members, guild: guild)
+    #expect(timeout.succeeded == [members[0].id])
+    #expect(timeout.notAttempted == [members[1].id])
+    await service.configure(known: true, permitted: true)
+    let kick = await model.kick(members, guild: guild)
+    #expect(kick.succeeded == [members[0].id])
+    #expect(kick.notAttempted == [members[1].id])
 }

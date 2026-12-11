@@ -26,9 +26,11 @@ private final class FakeFeed: @unchecked Sendable {
     }
 }
 
-private func release(_ tag: String, page: String = "https://github.com/MateuszJuszczyk/PaneCord/releases/tag/x",
-                     asset: String = "https://github.com/MateuszJuszczyk/PaneCord/releases/download/x/PaneCord.zip") -> String {
-    #"{"tag_name":"\#(tag)","name":"","body":"- fixes","html_url":"\#(page)","draft":false,"assets":[{"name":"PaneCord.zip","browser_download_url":"\#(asset)"}]}"#
+private func release(_ tag: String, page: String? = nil,
+                     asset: String? = nil) -> String {
+    let page = page ?? "https://github.com/MateuszJuszczyk/PaneCord/releases/tag/\(tag)"
+    let asset = asset ?? "https://github.com/MateuszJuszczyk/PaneCord/releases/download/\(tag)/PaneCord.zip"
+    return #"{"tag_name":"\#(tag)","name":"","body":"- fixes","html_url":"\#(page)","draft":false,"assets":[{"name":"PaneCord.zip","browser_download_url":"\#(asset)"}]}"#
 }
 
 private func scratchDefaults() -> UserDefaults {
@@ -79,9 +81,9 @@ private func scratchDefaults() -> UserDefaults {
 }
 
 @MainActor @Test func onlyGitHubLinksAreEverOffered() {
-    #expect(UpdateChecker.release(from: Data(release("v1", page: "https://evil.example/release").utf8)) == nil)
-    #expect(UpdateChecker.release(from: Data(release("v1", page: "http://github.com/x").utf8)) == nil)
-    let value = UpdateChecker.release(from: Data(release("v1", asset: "https://evil.example/PaneCord.zip").utf8))
+    #expect(UpdateChecker.release(from: Data(release("v1.0", page: "https://evil.example/release").utf8)) == nil)
+    #expect(UpdateChecker.release(from: Data(release("v1.0", page: "http://github.com/x").utf8)) == nil)
+    let value = UpdateChecker.release(from: Data(release("v1.0", asset: "https://evil.example/PaneCord.zip").utf8))
     #expect(value?.download == nil)
 }
 
@@ -138,4 +140,23 @@ private func scratchDefaults() -> UserDefaults {
     // GitHub answers 404 for a private repository too, so the 404 message must not say
     // that nothing has been published.
     #expect(!LocalizedString.string("updates.noReleases").contains("published yet"))
+}
+
+@MainActor @Test func updateLinksMustMatchProjectAndVersion() {
+    let other = release("v1.2", page: "https://github.com/other/PaneCord/releases/tag/v1.2")
+    #expect(UpdateChecker.release(from: Data(other.utf8)) == nil)
+    let stale = release("v1.2", asset: "https://github.com/MateuszJuszczyk/PaneCord/releases/download/v1.0/PaneCord.zip")
+    #expect(UpdateChecker.release(from: Data(stale.utf8))?.download == nil)
+}
+
+@MainActor @Test func failedUpdateCheckRetriesBeforeTomorrow() async {
+    let defaults = scratchDefaults()
+    let feed = FakeFeed([("", 500), (release("v2.0"), 200)])
+    for elapsed in [0, 60, 901] {
+        let checker = UpdateChecker(currentVersion: "1.0", defaults: defaults,
+            now: { Date(timeIntervalSince1970: 1_700_000_000 + Double(elapsed)) },
+            fetch: { try await feed.fetch($0) })
+        await checker.checkIfDue()
+    }
+    #expect(feed.requests.count == 2)
 }

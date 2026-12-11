@@ -49,3 +49,18 @@ private func write(_ count: Int, to url: URL) throws {
         "Signed in: yes", "Gateway: connected", "Proxy: socks5", "Media cache: 5 MB", "Message cache: 1 MB",
     ])
 }
+
+@Test func diagnosticsPreviewOnlyRendersKnownCategories() {
+    let line = #"{"rel_ms":3,"phase":"voice","transport":"chromium","close":"","outcome":"join_queued","queue_len":2,"token":"never-export","message":"private"}"#
+    let unknown = line.replacingOccurrences(of: "join_queued", with: "https://private.invalid")
+    #expect(Diagnostics.eventLines("[\(line),\(unknown)]") == ["+3ms voice chromium join_queued queue=2"])
+    #expect(Diagnostics.eventLines("not json").isEmpty)
+    #expect(Diagnostics.eventLines("[" + Array(repeating: line, count: 250).joined(separator: ",") + "]").count == 200)
+}
+
+@Test func logoutSeparatesCacheAndRemoteFailures() {
+    #expect(Diagnostics.logoutWarnings(#"[{"phase":"logout","outcome":"confirmed"}]"#).isEmpty)
+    #expect(Diagnostics.logoutWarnings(#"[{"phase":"cache","outcome":"clear_failed"},{"phase":"logout","outcome":"rejected"}]"#)
+        == ["session.clearFailed", "session.logoutUnknown"])
+    #expect(Diagnostics.logoutWarnings("[]") == ["session.logoutUnknown"])
+}

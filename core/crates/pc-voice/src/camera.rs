@@ -443,6 +443,47 @@ mod tests {
     }
 
     #[test]
+    fn dave_group_change_blocks_video_and_opus_and_rejects_old_ciphertext() {
+        use davey::{Codec, MediaType};
+
+        let (mut sender, mut receiver) = dave_pair();
+        let video = [0, 0, 0, 1, 0x65, 0x88, 0x84, 0x7d, 0x7d, 0x7d];
+        let opus = [0xf8, 0x82, 0x41, 0x73, 0x56];
+        let old_video = sender
+            .encrypt(MediaType::VIDEO, Codec::H264, &video)
+            .unwrap()
+            .into_owned();
+        let old_audio = sender.encrypt_opus(&opus).unwrap().into_owned();
+        let version = sender.protocol_version();
+        sender.reinit(version, 41, 12, None).unwrap();
+        receiver.reinit(version, 42, 12, None).unwrap();
+        assert!(!sender.is_ready());
+        for _ in 0..10 {
+            assert!(sender.encrypt_opus(&opus).is_err());
+            assert!(
+                sender
+                    .encrypt(MediaType::VIDEO, Codec::H264, &video)
+                    .is_err()
+            );
+        }
+        assert!(receiver.decrypt(41, MediaType::VIDEO, &old_video).is_err());
+        assert!(receiver.decrypt(41, MediaType::AUDIO, &old_audio).is_err());
+
+        let (mut sender, mut receiver) = dave_pair();
+        assert!(receiver.decrypt(41, MediaType::VIDEO, &old_video).is_err());
+        assert!(receiver.decrypt(41, MediaType::AUDIO, &old_audio).is_err());
+        let next = sender.encrypt_opus(&opus).unwrap();
+        assert_eq!(receiver.decrypt(41, MediaType::AUDIO, &next).unwrap(), opus);
+        let next = sender
+            .encrypt(MediaType::VIDEO, Codec::H264, &video)
+            .unwrap();
+        assert_eq!(
+            receiver.decrypt(41, MediaType::VIDEO, &next).unwrap(),
+            video
+        );
+    }
+
+    #[test]
     fn dave_authenticates_the_h264_access_unit_after_rtp_reassembly() {
         use davey::{Codec, MediaType};
 

@@ -24,11 +24,13 @@ import Testing
         #expect(allowed(premium: 2) == ScreenShareQuality.all)
     }
 
-    @Test func overrideUnlocksEverythingForAPlugin() {
-        let original = ScreenShareQualityPolicy.isUnlockedOverride
-        defer { ScreenShareQualityPolicy.isUnlockedOverride = original }
-        ScreenShareQualityPolicy.isUnlockedOverride = { true }
-        #expect(allowed() == ScreenShareQuality.all)
+    @Test func pluginUnlockCannotWidenTheOfferedPresets() {
+        // No plugin state is consulted any more: a free account gets exactly
+        // the standard ceiling, whatever an add-on declares.
+        #expect(allowed() == ScreenShareQuality.all.filter {
+            $0.resolution == .p720 && $0.frameRate <= 30
+        })
+        #expect(!allowed().contains(ScreenShareQuality(resolution: .source, frameRate: 60)))
     }
 
     @Test func aSavedChoiceFallsBackToTheBestAllowedOne() {

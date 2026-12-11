@@ -87,10 +87,14 @@ private func writing(_ contents: String) -> DownloadCenter.Transfer {
     #expect(center.downloads.first?.state == .failed)
     #expect(try FileManager.default.contentsOfDirectory(atPath: place.folder.path).isEmpty)
     #expect(toasts.visible.map(\.kind) == [.error])
+    let occupied = place.folder.appending(path: "report.pdf")
+    try Data("other".utf8).write(to: occupied)
     center.retry(id)
     let again = try #require(center.downloads.first)
     #expect(center.downloads.count == 1)
     await center.wait(again.id)
+    #expect(try Data(contentsOf: occupied) == Data("other".utf8))
+    #expect(center.downloads.first?.filename == "report 2.pdf")
     #expect(center.downloads.first?.state == .finished)
 }
 
@@ -144,4 +148,92 @@ private func pasteboard(_ items: [(NSPasteboard.PasteboardType, Data)]) -> NSPas
     defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
     #expect(file.lastPathComponent == "image.png")
     #expect(try Data(contentsOf: file) == png)
+}
+
+@MainActor @Test func downloadCollisionDuringTransferPreservesBothFiles() async throws {
+    let place = try scratch()
+    defer { discard(place) }
+    let folder = place.folder
+    let original = folder.appending(path: "report.pdf")
+    let center = DownloadCenter(defaults: place.defaults, folder: folder, toasts: ToastCenter(), accountScoped: true) { _, staged, _ in
+        try Data("mine".utf8).write(to: original)
+        try Data("download".utf8).write(to: staged)
+    }
+    center.activate(account: 10)
+    let id = center.save(source, filename: "report.pdf")
+    await center.wait(id)
+    let saved = try #require(center.downloads.first)
+    #expect(saved.filename == "report 2.pdf")
+    #expect(try String(contentsOf: original, encoding: .utf8) == "mine")
+    #expect(try String(contentsOf: saved.destination, encoding: .utf8) == "download")
+    center.activate(account: 11)
+    #expect(center.downloads.isEmpty)
+    center.activate(account: 10)
+    #expect(center.downloads.first?.destination == saved.destination)
+    #expect(center.downloads.first?.source == nil)
+    center.activate(account: nil)
+    center.forget(account: 10)
+    center.activate(account: 10)
+    #expect(center.downloads.isEmpty)
+    #expect(FileManager.default.fileExists(atPath: saved.destination.path))
+}
+
+@Test func downloadNamesWithLongExtensionsStayVisible() {
+    let name = DownloadCenter.safeName("x." + String(repeating: "a", count: 210))
+    #expect(!name.isEmpty && !name.hasPrefix(".") && name.utf8.count <= 200)
+}
+
+@MainActor @Test func saveAsReplacesOnlyTheConfirmedFile() async throws {
+    let place = try scratch()
+    defer { discard(place) }
+    let target = place.folder.appending(path: "chosen.pdf")
+    try Data("old".utf8).write(to: target)
+    let center = DownloadCenter(defaults: place.defaults, folder: place.folder, toasts: ToastCenter()) { _, staging, _ in
+        try Data("new".utf8).write(to: staging)
+        try Data("someone else's edit".utf8).write(to: target, options: .atomic)
+    }
+    await center.wait(center.save(source, to: target))
+    #expect(center.downloads.first?.state == .failed)
+    #expect(try Data(contentsOf: target) == Data("someone else's edit".utf8))
+}
+
+@MainActor @Test func downloadRetryRequiresFreshConsentForSavePanelTargets() async throws {
+    let place = try scratch()
+    defer { discard(place) }
+    let center = DownloadCenter(defaults: place.defaults, folder: place.folder,
+                                toasts: ToastCenter(), transfer: writing("retried"))
+    let file = place.folder.appending(path: "chosen.pdf")
+    let id = center.save(source, to: file)
+    center.cancel(id)
+    try Data("other".utf8).write(to: file)
+    center.retry(id)
+    #expect(center.downloads.first?.state == .cancelled)
+    let other = place.folder.appending(path: "another.pdf")
+    center.retry(id, confirmedDestination: other)
+    let retry = try #require(center.downloads.first)
+    await center.wait(retry.id)
+    #expect(try Data(contentsOf: file) == Data("other".utf8))
+    #expect(try Data(contentsOf: other) == Data("retried".utf8))
+    center.retry(id, confirmedDestination: file)
+    #expect(center.downloads.count == 1)
+}
+
+@MainActor @Test func downloadCollisionAfterCancellationKeepsEmojiNameWithinBudget() async throws {
+    let place = try scratch()
+    defer { discard(place) }
+    let center = DownloadCenter(defaults: place.defaults, folder: place.folder,
+                                toasts: ToastCenter(), transfer: writing("new"))
+    let name = String(repeating: "🌊", count: 60) + ".png"
+    let id = center.save(source, filename: name)
+    center.cancel(id)
+    let first = try #require(center.downloads.first?.destination)
+    try Data("existing".utf8).write(to: first)
+    center.retry(id)
+    let retry = try #require(center.downloads.first)
+    await center.wait(retry.id)
+    let saved = try #require(center.downloads.first)
+    #expect(saved.state == .finished)
+    #expect(saved.filename.utf8.count <= 200 && saved.filename.hasSuffix(" 2.png"))
+    #expect(try Data(contentsOf: first) == Data("existing".utf8))
+    #expect(DownloadCenter.safeName("...") == "attachment")
 }

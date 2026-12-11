@@ -255,6 +255,7 @@ final class MediaPipeline: @unchecked Sendable {
         }
         inFlight.values.forEach { $0.task.cancel() }
         byteTasks.values.forEach { $0.cancel() }
+        transport.invalidate()
         inFlight.removeAll()
         byteTasks.removeAll()
         memory.removeAllObjects()

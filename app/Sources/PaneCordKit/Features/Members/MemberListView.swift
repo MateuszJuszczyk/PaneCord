@@ -25,6 +25,8 @@ struct MemberListView: View {
     @State private var bulkTimeoutMinutes = 10
     @State private var bulkTimeoutClears = false
     @State private var applyingModeration = false
+    @State private var bulkToken = UUID()
+    @State private var moderationTask: Task<Void, Never>?
     @State private var cachedSections: [Section] = []
 
     /// What the list shows where there are no sections to draw. A nil presentation for a
@@ -186,7 +188,9 @@ struct MemberListView: View {
         }
         .onChange(of: results) { _, updated in cachedSections = Self.sections(updated ?? model.currentMembers) }
         .onChange(of: query) { _, value in scheduleSearch(value) }
-        .onDisappear { searchTask?.cancel() }
+        .onChange(of: model.scope) { resetBulkSelection() }
+        .onChange(of: model.currentUser?.id) { resetBulkSelection() }
+        .onDisappear { searchTask?.cancel(); resetBulkSelection() }
         .sheet(item: $bulkAction) { action in bulkSheet(action) }
         // The inspector container (RootView) draws the `.panel` veil once for both this list and
         // the search panel, so crossfading them never doubles or dips the veil.
@@ -237,20 +241,25 @@ struct MemberListView: View {
                     .controlSize(.small)
                     .disabled(selection.isEmpty || applyingRole || applyingModeration)
                 }
-                Button(LocalizedString.string("members.list.bulkClear")) { selection = [] }
-                    .controlSize(.small)
-                    .disabled(selection.isEmpty)
+                if applyingRole {
+                    Button(LocalizedString.string("members.list.bulkStopRemaining")) { stopModeration() }
+                } else {
+                    Button(LocalizedString.string("members.list.bulkClear")) { selection = [] }
+                        .controlSize(.small)
+                        .disabled(selection.isEmpty || applyingModeration)
+                }
             }
             if let bulkResult {
-                Text(bulkResult.isComplete
+                Text(!bulkResult.notAttempted.isEmpty
+                     ? LocalizedString.string("members.list.bulkStopped", bulkResult.succeeded.count,
+                                              bulkResult.failed.count, bulkResult.notAttempted.count)
+                     : bulkResult.isComplete
                      ? LocalizedString.string("members.list.bulkAllApplied", bulkResult.succeeded.count)
                      : LocalizedString.string("members.list.bulkPartial", bulkResult.succeeded.count, bulkResult.failed.count))
                     .font(.caption).foregroundStyle(.secondary)
             }
             if let moderationResult {
-                Text(moderationResult.isComplete
-                     ? LocalizedString.string("members.list.bulkAllDone", moderationResult.succeeded.count)
-                     : LocalizedString.string("members.list.bulkPartialDone", moderationResult.succeeded.count, moderationResult.failed.count))
+                Text(Self.moderationResultText(moderationResult))
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -288,22 +297,61 @@ struct MemberListView: View {
         }
     }
 
+    /// Stopped members are neither done nor refused; they are reported as such.
+    static func moderationResultText(_ result: BulkModerationResult) -> String {
+        if result.isComplete {
+            return LocalizedString.string("members.list.bulkAllDone", result.succeeded.count)
+        }
+        if !result.notAttempted.isEmpty {
+            return LocalizedString.string("members.list.bulkStopped",
+                                          result.succeeded.count, result.failed.count, result.notAttempted.count)
+        }
+        return LocalizedString.string("members.list.bulkPartialDone",
+                                      result.succeeded.count, result.failed.count)
+    }
+
     private func toggle(_ member: Member) {
+        guard !applyingRole, !applyingModeration else { return }
         if selection.contains(member.id) { selection.remove(member.id) } else { selection.insert(member.id) }
+        bulkResult = nil
+        moderationResult = nil
+    }
+
+    private func resetBulkSelection() {
+        bulkToken = UUID()
+        moderationTask?.cancel()
+        moderationTask = nil
+        bulkAction = nil
+        applyingRole = false
+        applyingModeration = false
+        selection = []
         bulkResult = nil
         moderationResult = nil
     }
 
     private func apply(_ role: Role, adding: Bool) {
         let members = selectedMembers
-        guard !members.isEmpty else { return }
+        guard !members.isEmpty, case .guild(let guild) = model.scope, let account = model.currentUser?.id else { return }
+        let token = UUID()
+        bulkToken = token
         applyingRole = true
-        Task {
-            let result = await model.applyRole(role, to: members, adding: adding)
-            applyingRole = false
+        moderationTask = Task {
+            defer { if token == bulkToken { applyingRole = false; moderationTask = nil } }
+            guard token == bulkToken, account == model.currentUser?.id, model.scope == .guild(guild) else { return }
+            let result = await model.applyRole(role, to: members, adding: adding, guild: guild)
+            guard token == bulkToken, account == model.currentUser?.id, model.scope == .guild(guild) else { return }
             bulkResult = result
-            // A member the service refused stays selected so the failure is visible.
             selection = Set(result.failed)
+        }
+    }
+
+    private func ready(_ action: BulkAction) -> Bool {
+        guard case .guild(let guild) = model.scope, model.guildStandings[guild] != nil else { return false }
+        switch action {
+        case .nickname: return model.can(.manageNicknames, in: guild)
+        case .timeout: return model.can(.moderateMembers, in: guild)
+        case .kick: return model.can(.kickMembers, in: guild)
+        case .ban: return model.can(.banMembers, in: guild)
         }
     }
 
@@ -315,30 +363,44 @@ struct MemberListView: View {
     }
 
     private func perform(_ action: BulkAction) {
+        // The confirmed set and its guild are frozen here: navigating to another server
+        // before the series starts applies nowhere instead of landing on the new scope.
         let members = selectedMembers
         guard !members.isEmpty else { return }
+        guard ready(action), case .guild(let guild) = model.scope, let account = model.currentUser?.id else { return }
+        let token = UUID()
+        bulkToken = token
+        let nickname = bulkNickname
+        let until = bulkTimeoutClears ? nil : Date().addingTimeInterval(TimeInterval(bulkTimeoutMinutes * 60))
         applyingModeration = true
-        Task {
+        moderationTask?.cancel()
+        moderationTask = Task {
+            defer { if token == bulkToken { applyingModeration = false; moderationTask = nil } }
+            guard token == bulkToken, account == model.currentUser?.id, model.scope == .guild(guild) else { return }
             let result: BulkModerationResult
             switch action {
             case .nickname:
-                result = await model.applyNickname(bulkNickname, to: members)
+                result = await model.applyNickname(nickname, to: members, guild: guild)
             case .timeout:
-                let until = bulkTimeoutClears
-                    ? nil
-                    : Date().addingTimeInterval(TimeInterval(bulkTimeoutMinutes * 60))
-                result = await model.applyTimeout(until, to: members)
+                result = await model.applyTimeout(until, to: members, guild: guild)
             case .kick:
-                result = await model.kick(members)
+                result = await model.kick(members, guild: guild)
             case .ban:
-                result = await model.ban(members)
+                result = await model.ban(members, guild: guild)
             }
-            applyingModeration = false
+            guard token == bulkToken, account == model.currentUser?.id, model.scope == .guild(guild) else { return }
             moderationResult = result
             bulkAction = nil
-            // A member the service refused stays selected so the failure is visible.
+            // Stopped targets require an explicit new selection.
             selection = Set(result.failed)
         }
+    }
+
+    /// Stops the series between members. Members already done stay done; closing the
+    /// sheet never promised to undo them.
+    private func stopModeration() {
+        model.cancelBulkSeries()
+        moderationTask?.cancel()
     }
 
     /// The bulk moderation sheet. A nickname and a timeout take a value; a kick and a ban
@@ -372,21 +434,28 @@ struct MemberListView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack {
-                Button(LocalizedString.string("members.list.bulkCancel")) { bulkAction = nil }
-                    .keyboardShortcut(.cancelAction)
+                if applyingModeration {
+                    Button(LocalizedString.string("members.list.bulkStopRemaining")) { stopModeration() }
+                        .keyboardShortcut(.cancelAction)
+                } else {
+                    Button(LocalizedString.string("members.list.bulkCancel")) { bulkAction = nil }
+                        .keyboardShortcut(.cancelAction)
+                }
                 Spacer()
-                if applyingModeration { ProgressView().controlSize(.mini) }
+                if applyingModeration || !ready(action) { ProgressView().controlSize(.mini) }
                 Button(role: action == .kick || action == .ban ? .destructive : nil) {
                     perform(action)
                 } label: {
                     Text(LocalizedString.string(confirmTitle(for: action)))
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(applyingModeration)
+                .disabled(applyingModeration || !ready(action) || selectedMembers.isEmpty)
             }
         }
         .padding(16)
         .frame(width: 340)
+        .interactiveDismissDisabled(applyingModeration)
+        .task { await model.refreshMenuState() }
     }
 
     private func title(for action: BulkAction) -> String {

@@ -7,6 +7,8 @@
 #   PANECORD_UPDATES_ENABLED  true|false: whether the app checks GitHub for newer releases.
 #                             Default: false while the repository is private (GitHub answers 404
 #                             to the unauthenticated check). Set true once releases are public.
+#   PANECORD_REGISTER_APP    Set to 0 for temporary verification builds.
+#   PANECORD_BUILD_NUMBER    Positive integer, defaults to the revision count.
 #   PANECORD_CODESIGN_IDENTITY  Signing identity (default: ad-hoc).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -18,6 +20,8 @@ case "$configuration" in
 esac
 bundle_id="app.panecord.PaneCord"
 version="$(scripts/resolve-version.sh)"
+short_version="${version%%-*}"
+if [[ "$short_version" =~ ^[0-9]+\.[0-9]+$ ]]; then short_version="$short_version.0"; fi
 updates_enabled="${PANECORD_UPDATES_ENABLED:-false}"
 case "$(printf '%s' "$updates_enabled" | tr '[:upper:]' '[:lower:]')" in
   true|1|yes) updates_enabled=true ;;
@@ -38,7 +42,12 @@ if [[ -n "$source_status_before" || -n "$source_status_after" || "$revision" != 
 else
   dirty=false
 fi
-app="$out_dir/PaneCord.app"
+mkdir -p "$out_dir"
+stage="$(mktemp -d "$out_dir/.panecord-stage.XXXXXXXX")"
+trap 'rm -rf "$stage"' EXIT
+app="$stage/PaneCord.app"
+build_number="${PANECORD_BUILD_NUMBER:-$(git rev-list --count HEAD)}"
+[[ "$build_number" =~ ^[1-9][0-9]*$ ]] || { echo "Invalid build number" >&2; exit 2; }
 mkdir -p "$app/Contents/"{MacOS,Resources}
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -59,14 +68,18 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>LSMinimumSystemVersion</key><string>26.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>LSApplicationCategoryType</key><string>public.app-category.social-networking</string>
-<key>CFBundleShortVersionString</key><string>$version</string>
+<key>CFBundleVersion</key><string>$build_number</string>
+<key>CFBundleShortVersionString</key><string>$short_version</string>
+<key>PaneCordReleaseVersion</key><string>$version</string>
 <key>PaneCordUpdatesEnabled</key><$updates_enabled/>
 <key>PaneCordGitRevision</key><string>$revision</string>
 <key>PaneCordGitDirty</key><$dirty/>
 <key>PaneCordBuildConfiguration</key><string>$configuration</string>
 </dict></plist>
 PLIST
-cp THIRD_PARTY_VOICE_NOTICES.txt "$app/Contents/Resources/"
+plutil -lint "$app/Contents/Info.plist"
+cp LICENSE THIRD_PARTY_{VOICE,TRANSPORT,ARTWORK}_NOTICES.txt "$app/Contents/Resources/"
+python3 scripts/collect-notices.py > "$app/Contents/Resources/THIRD_PARTY_RUST_NOTICES.txt"
 # Rendered from app/Icon/PaneCord.icon by scripts/build-icon.sh.
 cp app/Icon/AppIcon.icns "$app/Contents/Resources/"
 # Replace the executable atomically (new inode), so a running copy is never modified in place.
@@ -75,29 +88,33 @@ if [[ "$configuration" == "release" ]]; then
   strip -x "$app/Contents/MacOS/.PaneCord.new"
 fi
 mv -f "$app/Contents/MacOS/.PaneCord.new" "$app/Contents/MacOS/PaneCord"
-# SwiftPM emits one resource bundle per target that declares resources. The
-# generated accessor looks for it beside the executable, so a bundle left in the
-# build directory makes the app trap on launch.
-for bundle in "$bin_dir"/*.bundle; do
-  [[ -d "$bundle" ]] || continue
-  rm -rf "$app/Contents/Resources/$(basename "$bundle")"
-  cp -R "$bundle" "$app/Contents/Resources/"
-done
+# Copy only the resource bundle declared by the app. A prior build may have
+# left other targets or test fixtures in the same SwiftPM products directory.
+cp -R "$bin_dir/PaneCord_PaneCordKit.bundle" "$app/Contents/Resources/"
 # Keep codesign's default designated requirement. An identifier-only requirement
 # lets unrelated ad-hoc binaries claim the same Keychain identity.
 # Supply an existing certificate identity for stable identity across local builds.
 signing_identity="${PANECORD_CODESIGN_IDENTITY:--}"
-codesign --force --sign "$signing_identity" "$app"
-codesign --verify --strict "$app"
+if [[ "$configuration" == release ]]; then
+  flags=(--options runtime --entitlements scripts/PaneCord.entitlements)
+  if [[ "$signing_identity" != "-" ]]; then flags+=(--timestamp); fi
+  codesign --force --sign "$signing_identity" "${flags[@]}" "$app"
+else
+  codesign --force --sign "$signing_identity" "$app"
+fi
+scripts/verify-bundle.sh "$app"
 requirements="$(codesign -d -r- "$app" 2>&1)"
 printf '%s\n' "$requirements"
 if printf '%s\n' "$requirements" | /usr/bin/grep -Eq '^(# )?designated => identifier "[^"]+"[[:space:]]*$'; then
   echo "Refusing identifier-only designated requirement" >&2
   exit 1
 fi
+# Same-volume atomic swap. The EXIT trap removes the old bundle only after success.
+scripts/swiftw scripts/install-bundle.swift "$app" "$out_dir/PaneCord.app"
+app="$out_dir/PaneCord.app"
 # Refresh bundle timestamp and LaunchServices so Finder and Dock pick up updated icons.
 touch "$app"
 lsregister="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
-if [[ -x "$lsregister" ]]; then
+if [[ "${PANECORD_REGISTER_APP:-1}" != 0 && -x "$lsregister" ]]; then
   "$lsregister" -f "$app" >/dev/null 2>&1 || true
 fi
