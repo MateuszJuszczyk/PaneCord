@@ -13,6 +13,12 @@ import Testing
         return value
     }
 
+    @Test func speechConcealsCompleteAndTruncatedSpoilers() {
+        for text in ["jawne ||ukryte||", "jawne ||ukryte"] {
+            #expect(SpokenMessage.text(for: message(1, content: text)) == "jawne [Spoiler]")
+        }
+    }
+
     @Test func aSpokenMessageFromSomeoneElseIsRead() {
         #expect(SpokenMessage().shouldSpeak(message(1), me: 1, enabled: true))
     }

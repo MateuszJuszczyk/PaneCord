@@ -18,15 +18,24 @@ public struct NetworkProxy: Equatable, Sendable {
         self.username = username; self.password = password
     }
 
-    /// A host name or address without a scheme, path or spaces, and a usable port.
+    private var endpointHost: String {
+        if host.hasPrefix("["), host.hasSuffix("]") { return String(host.dropFirst().dropLast()) }
+        return host
+    }
+
+    /// Normalize IPv6 brackets for the two different host APIs. A port, escaped
+    /// delimiter or malformed literal must not be interpreted as a different host.
     public var isValid: Bool {
-        !host.isEmpty && host.utf8.count <= 253 && port > 0
-            && !host.contains(where: { $0.isWhitespace || "/?#@".contains($0) }) && !host.contains("://")
+        guard !host.isEmpty, host.utf8.count <= 253, port > 0,
+              !host.contains(where: { $0.isWhitespace || "/?#@%\\".contains($0) }),
+              !host.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else { return false }
+        if host.contains(":") { return IPv6Address(endpointHost) != nil }
+        return !host.contains("[") && !host.contains("]")
     }
 
     var networkConfiguration: Network.ProxyConfiguration? {
         guard isValid, let port = NWEndpoint.Port(rawValue: port) else { return nil }
-        let endpoint = NWEndpoint.hostPort(host: NWEndpoint.Host(host), port: port)
+        let endpoint = NWEndpoint.hostPort(host: NWEndpoint.Host(endpointHost), port: port)
         var configuration: Network.ProxyConfiguration = switch kind {
         case .http: Network.ProxyConfiguration(httpCONNECTProxy: endpoint)
         case .socks5: Network.ProxyConfiguration(socksv5Proxy: endpoint)
@@ -47,7 +56,7 @@ public struct NetworkProxy: Equatable, Sendable {
         var components = URLComponents()
         // socks5h: hostnames resolve at the proxy, not locally (no DNS leak).
         components.scheme = kind == .http ? "http" : "socks5h"
-        components.host = host
+        components.host = host.contains(":") ? "[\(endpointHost)]" : host
         components.port = Int(port)
         if let username, !username.isEmpty {
             components.user = username

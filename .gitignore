@@ -3,6 +3,7 @@
 
 # Rust
 /core/target/
+/core/vendor/songbird/target/
 **/*.rs.bk
 
 # Xcode

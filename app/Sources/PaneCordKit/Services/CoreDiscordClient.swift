@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import PaneCordCore
 
 /// UI projection of the account data owned and fetched by Rust.
@@ -20,13 +21,61 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
         return Int(clamping: try await client.acknowledgeBulk(states: inputs))
     }
     public nonisolated let client: PaneClient
-    private var openChannel: Snowflake?
-    public init(client: PaneClient) { self.client = client; client.enableNarrowAccountChanges() }
-    public func activate(channel: Snowflake?) async {
-        if let old = openChannel { client.closeChannel(channel: old) }
-        openChannel = channel
-        if let channel { client.openChannel(channel: channel) }
+    // Rust replaces the typing generation on open and forgets the message cache
+    // on close. Serialize both transitions with the window selections, including
+    // synchronous registry teardown while an activation is queued.
+    private struct Selection: Sendable {
+        var channel: Snowflake?
+        var visible = true
+        var active: Snowflake? { visible ? channel : nil }
     }
+    private final class Subscriptions: Sendable {
+        let windows = Mutex<[UUID: Selection]>([:])
+    }
+    private nonisolated let subscriptions: Subscriptions
+    private nonisolated let window = UUID()
+
+    public init(client: PaneClient) {
+        self.client = client
+        subscriptions = Subscriptions()
+        client.enableNarrowAccountChanges()
+        subscriptions.windows.withLock { $0[window] = Selection() }
+    }
+
+    private init(sharing primary: CoreDiscordClient) {
+        client = primary.client
+        subscriptions = primary.subscriptions
+        subscriptions.windows.withLock { $0[window] = Selection() }
+    }
+
+    nonisolated func windowClient() -> CoreDiscordClient { CoreDiscordClient(sharing: self) }
+
+    private nonisolated func updateSelection(_ change: (inout Selection?) -> Void) {
+        subscriptions.windows.withLock { windows in
+            guard let previous = windows.removeValue(forKey: window) else { return }
+            var next: Selection? = previous
+            change(&next)
+            if previous.active != next?.active {
+                if let old = previous.active, !windows.values.contains(where: { $0.active == old }) {
+                    client.closeChannel(channel: old)
+                }
+                if let new = next?.active, !windows.values.contains(where: { $0.active == new }) {
+                    client.openChannel(channel: new)
+                }
+            }
+            windows[window] = next
+        }
+    }
+
+    public func activate(channel: Snowflake?) async {
+        guard !Task.isCancelled else { return }
+        updateSelection { $0?.channel = channel }
+    }
+
+    nonisolated func setWindowVisible(_ visible: Bool) { updateSelection { $0?.visible = visible } }
+    nonisolated func releaseWindow() { updateSelection { $0 = nil } }
+    deinit { releaseWindow() }
+
     public func currentUser() async throws -> User {
         if let cached = client.accountProjection().user, cached.username != "Unknown user" { return Self.user(cached) }
         return Self.user(try await client.accountUser())

@@ -362,36 +362,55 @@ public final class SpotifyPresence {
         self.autostarts = autostarts
     }
 
+    /// Serial of the latest `configure` call. Account changes arrive as fire-and-forget
+    /// tasks, so a slow earlier call must never resume over a newer teardown and
+    /// resurrect the departed account's polling, observer, or token.
+    @ObservationIgnored private var configureSerial = 0
+
     /// Called when the account or its chosen status changes. Invisible stops polling,
     /// drops the token and clears the published track.
     func configure(account: Snowflake?, visible: Bool) async {
+        configureSerial += 1
+        let serial = configureSerial
         if self.account != account {
             await tearDown(publishingClearFor: self.account)
+            guard serial == configureSerial else { return }
             self.account = account
             enabled = account.flatMap { storedChoice(for: $0) } ?? false
         }
+        guard serial == configureSerial else { return }
         self.visible = visible && account != nil
         if self.visible {
             reconcile()
             // No stored choice: the default depends on the connection, so resolve it
             // against the linked connections before deciding to poll.
             if account != nil, storedChoice(for: account!) == nil {
-                await resolveLinkedDefault()
+                await resolveLinkedDefault(serial: serial)
             }
         } else {
             await tearDown(publishingClearFor: account)
         }
     }
 
+    /// Explicit sign-out teardown: stops the observer and loop, drops the token, and
+    /// invalidates any in-flight configure/poll started for the departed account.
+    func tearDownForSignOut() async {
+        configureSerial += 1
+        await tearDown(publishingClearFor: account)
+        account = nil
+        visible = false
+        enabled = false
+    }
+
     /// Applies the no-choice default: on when a linked connection exists, off while
     /// only the local Spotify app could feed the presence. Nothing is stored, so a
     /// user who later links or unlinks Spotify gets the matching default, while an
     /// explicit choice (stored by `setEnabled`) is never overridden.
-    private func resolveLinkedDefault() async {
+    private func resolveLinkedDefault(serial: Int) async {
         guard let account, storedChoice(for: account) == nil else { return }
         let generation = self.generation
         let state = await connection(generation: generation, at: now())
-        guard generation == self.generation, self.account == account,
+        guard serial == configureSerial, generation == self.generation, self.account == account,
               storedChoice(for: account) == nil else { return }
         if case .linked = state {
             enabled = true
@@ -424,8 +443,12 @@ public final class SpotifyPresence {
     private func reconcile() {
         guard enabled, visible, account != nil else { return }
         guard loopTask == nil, autostarts else { return }
+        let observedGeneration = generation
         stopObserving = observeLocal { [weak self] track in
-            Task { @MainActor in await self?.localChanged(track) }
+            Task { @MainActor in
+                guard let self, self.generation == observedGeneration else { return }
+                await self.localChanged(track)
+            }
         }
         loopTask = Task { [weak self] in
             while let self, !Task.isCancelled {
@@ -465,7 +488,8 @@ public final class SpotifyPresence {
     func localChanged(_ track: SpotifyTrack?) async {
         latestLocal = track
         guard enabled, visible, let account else { return }
-        let desired = linkedTrack ?? (connectionState == .blocked ? nil : track)
+        guard connectionsCheckedAt != nil, connectionState != .unknown, connectionState != .blocked else { return }
+        let desired = linkedTrack ?? track
         await offer(desired, account: account)
     }
 
@@ -547,9 +571,9 @@ public final class SpotifyPresence {
                 if case .unauthorized = outcome { return .cleared }
             }
             return map(outcome, at: current)
-        case .absent, .unknown:
+        case .absent:
             return .nothing
-        case .blocked:
+        case .blocked, .unknown:
             return .blocked
         }
     }
@@ -580,11 +604,16 @@ public final class SpotifyPresence {
     private func connection(generation: Int, at current: Date) async -> ConnectionState {
         let fresh = connectionsCheckedAt.map { current.timeIntervalSince($0) < 60 } ?? false
         if connectionState != .unknown, fresh { return connectionState }
+        connectionsCheckedAt = nil
         let connections: [AccountConnection]
         do {
             connections = try await loadConnections()
         } catch {
-            return connectionState
+            guard generation == self.generation else { return .unknown }
+            connectionState = .unknown
+            accessToken = nil
+            hasLinkedConnection = false
+            return .unknown
         }
         guard generation == self.generation else { return connectionState }
         connectionsCheckedAt = current

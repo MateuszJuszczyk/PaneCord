@@ -37,6 +37,10 @@ enum GIFSearchPreviewLoader {
         return source
     }()
 
+    private static let transport = BoundedMediaDownload()
+    private static let cacheLock = NSLock()
+    nonisolated(unsafe) private static var generation = UUID()
+
     /// One shared configuration, so every preview reuses the same pooled session.
     private static let configuration: URLSessionConfiguration = {
         let configuration = URLSessionConfiguration.ephemeral
@@ -52,7 +56,13 @@ enum GIFSearchPreviewLoader {
     static func cached(_ url: URL) -> CGImage? { cache.object(forKey: url as NSURL) }
 
     /// Drops every decoded preview, for logout or backgrounding.
-    static func clear() { cache.removeAllObjects() }
+    static func clear() {
+        cacheLock.withLock {
+            generation = UUID()
+            transport.invalidate()
+            cache.removeAllObjects()
+        }
+    }
 
     static func store(_ frame: CGImage, for url: URL) {
         _ = memoryPressure
@@ -61,13 +71,17 @@ enum GIFSearchPreviewLoader {
 
     @concurrent static func load(_ url: URL) async -> CGImage? {
         guard allowed(url) else { return nil }
+        let owner = cacheLock.withLock { generation }
         if let hit = cached(url) { return hit }
-        guard case .data(let data) = await BoundedMediaDownload.fetch(url, limit: 2 << 20,
-                                                                      configuration: configuration, allowsURL: allowed),
+        guard case .data(let data) = await transport.fetch(url, limit: 2 << 20,
+                                                      configuration: configuration, allowsURL: allowed),
               !Task.isCancelled else { return nil }
         guard let frame = MediaPipeline.decode(data, maxPixel: 192, animated: false)?.first else { return nil }
-        store(frame, for: url)
-        return frame
+        return cacheLock.withLock {
+            guard owner == generation, !Task.isCancelled else { return nil }
+            store(frame, for: url)
+            return frame
+        }
     }
 }
 

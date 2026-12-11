@@ -41,6 +41,9 @@ private struct ProxySection: View {
                     .autocorrectionDisabled()
                 SecureField(LocalizedString.string("proxy.password"), text: $settings.password)
                     .disabled(settings.username.isEmpty)
+                    .onChange(of: settings.password) { _, value in
+                        if !value.isEmpty { settings.passwordUnavailable = false }
+                    }
             }
             LabeledContent {
                 Button(LocalizedString.string("proxy.apply")) { apply() }
@@ -48,6 +51,15 @@ private struct ProxySection: View {
             } label: {
                 Text(LocalizedString.string(settings.mode == .system ? "proxy.detail.system" : "proxy.detail.custom"))
                     .font(.caption).foregroundStyle(.secondary)
+            }
+            if settings.passwordUnavailable {
+                Label(LocalizedString.string("proxy.unavailable"), systemImage: "lock.trianglebadge.exclamationmark")
+                    .font(.caption).foregroundStyle(.red)
+                Button(LocalizedString.string("common.retry")) {
+                    settings = store.load()
+                    saved = settings
+                    failure = nil
+                }
             }
             if let failure {
                 Label(failure, systemImage: "exclamationmark.triangle")
@@ -64,13 +76,17 @@ private struct ProxySection: View {
     private func apply() {
         do {
             try store.save(settings)
-            saved = settings
             failure = nil
-            // Signed out, there is nothing to reconnect: the next connection picks it up.
-            if let session { session.applyProxyChange() } else { store.activate() }
         } catch {
-            failure = LocalizedString.string("proxy.saveFailed")
+            // Deleting an old secret can fail after the new route was committed.
+            guard store.load() == settings else {
+                failure = LocalizedString.string("proxy.saveFailed")
+                return
+            }
+            failure = LocalizedString.string("proxy.cleanupFailed")
         }
+        saved = settings
+        if let session { session.applyProxyChange(settings) } else { NetworkProxy.current = settings.proxy }
     }
 }
 
@@ -146,25 +162,54 @@ private struct StorageSection: View {
 
 private struct DiagnosticsSection: View {
     @Environment(\.accountSession) private var session
+    @State private var preview = ""
+    @State private var showingPreview = false
+    @State private var preparing = false
     @State private var copied = false
 
     var body: some View {
         Section(LocalizedString.string("diagnostics.section")) {
             LabeledContent {
-                Button(LocalizedString.string(copied ? "diagnostics.copied" : "diagnostics.copy")) { Task { await copy() } }
+                Button(LocalizedString.string("members.widget.preview")) {
+                    preparing = true
+                    Task { await preparePreview() }
+                }
+                .disabled(preparing)
             } label: {
                 Text(LocalizedString.string("diagnostics.detail"))
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
+        .sheet(isPresented: $showingPreview, onDismiss: { preview = "" }) {
+            VStack(alignment: .leading, spacing: 16) {
+                Text(LocalizedString.string("diagnostics.section")).font(.headline)
+                ScrollView {
+                    Text(verbatim: preview).font(.system(.caption, design: .monospaced))
+                        .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                HStack {
+                    Button(LocalizedString.string("common.done")) { showingPreview = false }
+                        .keyboardShortcut(.cancelAction)
+                    Spacer()
+                    Button(LocalizedString.string(copied ? "diagnostics.copied" : "diagnostics.copy")) {
+                        NSPasteboard.general.clearContents()
+                        copied = NSPasteboard.general.setString(preview, forType: .string)
+                    }
+                }
+            }
+            .padding(20).frame(minWidth: 480, idealWidth: 580, minHeight: 320)
+        }
     }
 
-    private func copy() async {
+    private func preparePreview() async {
+        defer { preparing = false }
+        let attempt = session?.navigationAttempt
         let usage: StorageUsage? = if let root = StorageUsage.cacheRoot {
             await Task.detached(priority: .utility) { StorageUsage.measure(in: root) }.value
         } else {
             nil
         }
+        guard !Task.isCancelled, attempt == session?.navigationAttempt else { return }
         let report = Diagnostics(
             build: BuildInfo(bundle: .main).displayString,
             client: ClientIdentity(clientIdentity()).machineString,
@@ -172,11 +217,12 @@ private struct DiagnosticsSection: View {
             language: LocalizationStore.shared.language ?? Locale.current.identifier,
             signedIn: session?.model != nil,
             gateway: session?.gatewayState ?? "demo",
-            proxy: ProxySettingsStore.system.load().mode,
+            proxy: ProxySettingsStore.system.storedMode,
             usage: usage,
             activity: activityCounters()
         ).report
-        NSPasteboard.general.clearContents()
-        copied = NSPasteboard.general.setString(report, forType: .string)
+        preview = ([report] + (session?.takeDiagnosticEvents() ?? [])).joined(separator: "\n")
+        copied = false
+        showingPreview = true
     }
 }

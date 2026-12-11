@@ -11,7 +11,7 @@ How to build, run and test PaneCord from a fresh checkout. For the code layout a
 | **Swift 6.2 or later** | `swift-tools-version: 6.2` in `app/Package.swift` and `app/PaneCordCore/Package.swift`. Either full **Xcode** or the **Command Line Tools** (CLT) is enough; there is no Xcode project, everything builds with SwiftPM. |
 | **Rust (stable, via rustup)** with `rustfmt` and `clippy` | The workspace uses edition 2024 and let-chains, so use a recent stable toolchain (1.88 or newer). There is no `rust-toolchain` file; CI uses the latest stable. |
 
-No other dependencies are required: Rust crates and UniFFI are fetched by Cargo, and the Swift packages have no remote dependencies.
+Install CMake and pkg-config for native dependencies and Python 3.9+ for bundle notices. Cargo fetches the locked Rust dependencies. The first build also downloads and verifies the pinned Opus archive. Both Swift packages use local dependencies.
 
 ## Build
 
@@ -34,7 +34,7 @@ open build/PaneCord.app
 ./scripts/swiftw run --package-path app PaneCord # optional: run the bare executable
 ```
 
-`build-core.sh` sets `MACOSX_DEPLOYMENT_TARGET=26.0` (unless already set), runs `cargo build -p pc-ffi --release`, runs the `uniffi-bindgen` crate and copies its output into `app/PaneCordCore`:
+`build-core.sh` sets `MACOSX_DEPLOYMENT_TARGET=26.0` (unless already set), runs `cargo rustc --locked -p pc-ffi --release --lib --crate-type=staticlib`, runs the `uniffi-bindgen` crate and copies its output into `app/PaneCordCore`:
 
 - `lib/libpc_ffi.a`
 - `Sources/PaneCordFFI/include/pc_ffiFFI.h` and `module.modulemap`
@@ -58,19 +58,19 @@ With Xcode installed, `swiftw` passes everything straight through to `swift`. If
 - By default, the bundle is signed **ad hoc** using codesign’s default designated requirement for local use only. It is **not** signed with a Developer ID and **not** notarized. A copy downloaded from elsewhere would be blocked by Gatekeeper; builds are meant to be produced locally from source.
 - The Keychain item is tied to the app's code signature. Because every ad-hoc build has a new signature, macOS may ask for permission to access the stored session after a rebuild. Allowing it, or signing out and in again, resolves it. (Exact behaviour depends on the macOS version and has not been systematically tested.)
 - To use an existing signing certificate, set `PANECORD_CODESIGN_IDENTITY` when running `scripts/bundle-app.sh`. The script does not create certificates or modify the Keychain. Do not restore the old identifier-only designated requirement to avoid rebuild prompts: unrelated binaries can claim that identifier.
-- **Existing session entries:** the app runtime reads data and attributes together. An entry without `kSecAttrGeneric = Data("acl-v2".utf8)` is deleted and recreated once, under the current signed app's default ACL. Ordinary marked saves update only the token. The marker records successful creation by this implementation; it is not an ACL inspection or protection against another process editing metadata. A failed migration keeps the token in process memory and warns after login if persistence still fails; a later successful save clears that state. Failed deletion leaves the old entry untouched and unmarked; failed recreation can leave no disk entry. No automatic rollback recreates the weak ACL.
+- Legacy session migration uses a single in-place Keychain update. It pairs the schema marker with a fresh access object and includes the new token when saving a replacement. A failed migration keeps the prior entry intact. A memory fallback allows a retry and the app warns if persistence still fails. The marker records the schema and cannot independently verify an ACL.
 - **macOS API semantics:** this is the file-based Keychain (no data-protection entitlement or `kSecUseDataProtectionKeychain`). `WhenUnlockedThisDeviceOnly` is supplied on creation but is not an enforced accessibility guarantee on this backend; the default app ACL is the relevant protection. See Apple's [TN3137](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains), [ACL overview](https://developer.apple.com/documentation/security/access-control-lists) and [return dictionary rules](https://developer.apple.com/documentation/security/item-return-result-keys). The macOS 26 SDK `Security/SecItem.h` also limits `kSecAttrAccessible` to synchronizable/data-protection items. Migration and prompts have only fake-backend coverage, not live Keychain validation.
 - For a stable local identity, the user can create a **Code Signing** certificate in **Keychain Access → Certificate Assistant → Create a Certificate**, then run `PANECORD_CODESIGN_IDENTITY="<certificate name>" ./scripts/bundle-app.sh debug`. This is a manual user operation; agents must not create certificates or test certificate identities. Ad-hoc signing uses a cdhash requirement that changes on rebuild; a certificate identity can remain stable. The bundle script verifies the signature strictly, displays the designated requirement and rejects an identifier-only requirement.
-- Developer ID signing is required before any distribution release. Notarization, DMG, Sparkle and Homebrew are planned (see `plan.md`, D12) but not set up.
+- For distribution, see [Developer ID signing, notarization and ZIP export](releasing.md).
 
 ## Run and sign in
 
-1. Open `build/PaneCord.app`.
+1. Open `build/PaneCord.app` and read the first-launch account warning before continuing.
 2. Scan the QR code with the **official Discord mobile app** (already signed in) and approve the login on the phone.
 3. After READY, the session is saved in the macOS Keychain and restored on the next launch without a QR code.
 4. **Account → Sign Out** signs out: it removes the local session and attempts a remote logout.
 
-The app never asks for a password or a pasted token. Do not paste tokens into the app, issues, logs or assistants. See [`architecture.md`](architecture.md#qr-sign-in-and-session-lifecycle) for the full lifecycle, including revocation and Keychain failures.
+The [native password form](native-sign-in.md) is an alternative to QR. The hosted login sheet is available only in debug builds. Do not paste tokens into the app, issues, logs or assistants. See [`architecture.md`](architecture.md#qr-sign-in-and-session-lifecycle) for the full lifecycle, including revocation and Keychain failures.
 
 ### Mock mode (no account)
 

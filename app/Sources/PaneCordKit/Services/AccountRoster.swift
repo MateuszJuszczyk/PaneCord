@@ -92,7 +92,18 @@ struct SystemKeychainBackend: SessionKeychainBackend {
     }
     func add(_ attributes: [String: Any]) -> OSStatus { SecItemAdd(attributes as CFDictionary, nil) }
     func update(_ query: [String: Any], values: [String: Any]) -> OSStatus {
-        SecItemUpdate(query as CFDictionary, values as CFDictionary)
+        var attributes = values
+        if values[kSecAttrGeneric as String] as? Data == SessionKeychain.aclSchema {
+            // The marker alone does not migrate a legacy file-based Keychain ACL.
+            // Apply the default access for this app in the same update. If the
+            // backend refuses, leave the original item and report the failure.
+            var access: SecAccess?
+            let status = SecAccessCreate("PaneCord session" as CFString, nil, &access)
+            guard status == errSecSuccess else { return status }
+            guard let access else { return errSecParam }
+            attributes[kSecAttrAccess as String] = access
+        }
+        return SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
     }
     func delete(_ query: [String: Any]) -> OSStatus { SecItemDelete(query as CFDictionary) }
 }
@@ -100,6 +111,9 @@ struct SystemKeychainBackend: SessionKeychainBackend {
 /// The signed-in accounts a person can switch between, at most `maximum` like Discord.
 /// The list (public profile facts only) is stored in `UserDefaults`; tokens in `tokens`.
 public final class AccountRoster: @unchecked Sendable {
+    // Keep a token mutation and its local mark together without holding the
+    // roster read lock across a potentially slow credential-store operation.
+    private let tokenMutation = NSLock()
     public static let maximum = 5
     private static let key = "PaneCordAccountsV1"
 
@@ -150,32 +164,59 @@ public final class AccountRoster: @unchecked Sendable {
         }
     }
 
-    public func remove(_ id: Snowflake) {
+    /// Forgets one account. The token goes first: if that removal fails, the roster
+    /// entry and its mark stay, so the person can simply try forgetting it again
+    /// instead of being left with a live credential under no entry.
+    public func remove(_ id: Snowflake) throws {
+        tokenMutation.lock()
+        defer { tokenMutation.unlock() }
+        try tokens.remove(id)
         lock.withLock {
             storeLocked(decodeLocked().filter { $0.id != id })
             var marks = defaults.dictionary(forKey: Self.markKey) as? [String: String] ?? [:]
             marks[String(id)] = nil
             defaults.set(marks, forKey: Self.markKey)
+            verifiedIDs.remove(id)
         }
-        try? tokens.remove(id)
     }
 
     /// Saves the token for `id`, unless this Mac already saved exactly this one. The check uses
     /// a digest kept in `UserDefaults`, so an unchanged token never touches the Keychain: with a
     /// changed code signature every Keychain access asks for the login password.
     public func rememberToken(_ token: String, for id: Snowflake) throws {
+        tokenMutation.lock()
+        defer { tokenMutation.unlock() }
         let mark = Self.digest(token)
-        let unchanged = lock.withLock {
-            (defaults.dictionary(forKey: Self.markKey) as? [String: String])?[String(id)] == mark
+        let (unchanged, verified) = lock.withLock {
+            (((defaults.dictionary(forKey: Self.markKey) as? [String: String])?[String(id)] == mark),
+             verifiedIDs.contains(id))
         }
-        if unchanged { return }
+        if unchanged {
+            if verified { return }
+            // The mark can outlive a removed or replaced item. A read failure
+            // must propagate without erasing the mark or overwriting that item.
+            if try tokens.token(for: id) == token {
+                _ = lock.withLock { verifiedIDs.insert(id) }
+                return
+            }
+            lock.withLock {
+                var marks = defaults.dictionary(forKey: Self.markKey) as? [String: String] ?? [:]
+                marks[String(id)] = nil
+                defaults.set(marks, forKey: Self.markKey)
+            }
+        }
         try tokens.save(token, for: id)
         lock.withLock {
             var marks = defaults.dictionary(forKey: Self.markKey) as? [String: String] ?? [:]
             marks[String(id)] = mark
             defaults.set(marks, forKey: Self.markKey)
+            verifiedIDs.insert(id)
         }
     }
+
+    /// Accounts whose stored token this process has confirmed exists (see
+    /// `rememberToken`); guarded by `lock`.
+    private var verifiedIDs: Set<Snowflake> = []
 
     private static let markKey = "PaneCordAccountTokenMarksV1"
     private static func digest(_ token: String) -> String {

@@ -96,6 +96,10 @@ public final class AttachmentDraftStore {
         failure = nil
     }
 
+    /// Records a staging failure that happens before the store itself is involved
+    /// (for example a pasted picture that could not be written to its temporary file).
+    public func reportFailure(_ failure: Failure) { self.failure = failure }
+
     /// Marks or unmarks one staged file as a spoiler. The prefix only changes the outgoing
     /// name; the source file on disk is untouched.
     public func setSpoiler(_ on: Bool, for id: UUID) {

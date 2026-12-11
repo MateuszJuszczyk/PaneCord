@@ -66,7 +66,7 @@ struct VoiceRemoteVideoFrame: Equatable, Sendable {
 
 protocol VoiceClientService: Sendable {
     func joinVoice(guild: UInt64, channel: UInt64) async throws
-    func leaveVoice() async
+    func leaveVoice() async throws
     func setVoiceControls(muted: Bool, deafened: Bool) async throws
     func voiceState() async -> VoiceSessionState
     func submitVoicePCM(generation: UInt64, samples: [Int16]) async throws
@@ -83,7 +83,10 @@ protocol VoiceClientService: Sendable {
     /// Tells Discord whether the camera is on, so the roster shows the truth.
     func setSelfVideo(generation: UInt64, selfVideo: Bool) async throws
     func startScreenSession(generation: UInt64, watching: UInt64?) async throws
-    func stopScreenSession(generation: UInt64, watching: Bool) async
+    /// Throws when the stop could not be signalled: local capture has
+    /// already stopped by then, and the caller reports that distinction
+    /// instead of treating the stop as fully confirmed.
+    func stopScreenSession(generation: UInt64, watching: Bool) async throws
     func receiveScreenFrames(generation: UInt64) async -> [VoiceRemoteVideoFrame]
     func receiveScreenPCM(generation: UInt64, watchSerial: UInt64) async -> [Int16]
     /// Blocks until screen PCM is available or `timeoutMilliseconds` elapses. Empty on timeout
@@ -113,7 +116,7 @@ extension VoiceClientService {
     func startScreenSession(generation: UInt64, watching: UInt64?) async throws {
         throw DiscordServiceError.sendFailed("Screen sharing is unavailable")
     }
-    func stopScreenSession(generation: UInt64, watching: Bool) async {}
+    func stopScreenSession(generation: UInt64, watching: Bool) async throws {}
     func receiveScreenFrames(generation: UInt64) async -> [VoiceRemoteVideoFrame] { [] }
     func receiveScreenPCM(generation: UInt64, watchSerial: UInt64) async -> [Int16] { [] }
     /// Services without a blocking receive wait out the timeout, then report whatever the
@@ -146,7 +149,7 @@ extension CoreDiscordClient: VoiceClientService {
         client.setVoiceHevcReceive(enabled: VideoDecoder.hevcHardwareDecodeSupported)
         try client.joinVoice(guild: guild, channel: channel)
     }
-    func leaveVoice() async { try? await client.leaveVoice() }
+    func leaveVoice() async throws { try await client.leaveVoice() }
     func setVoiceControls(muted: Bool, deafened: Bool) async throws {
         try client.setVoiceControls(muted: muted, deafened: deafened)
     }
@@ -197,8 +200,8 @@ extension CoreDiscordClient: VoiceClientService {
     func startScreenSession(generation: UInt64, watching: UInt64?) async throws {
         try client.startVoiceScreen(generation: generation, watchUser: watching)
     }
-    func stopScreenSession(generation: UInt64, watching: Bool) async {
-        try? client.stopVoiceScreen(generation: generation, watching: watching)
+    func stopScreenSession(generation: UInt64, watching: Bool) async throws {
+        try client.stopVoiceScreen(generation: generation, watching: watching)
     }
     func submitScreenFrame(generation: UInt64, frame: Data) async throws -> UInt32 {
         try client.submitVoiceScreenFrame(generation: generation, frame: frame)

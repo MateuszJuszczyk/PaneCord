@@ -996,6 +996,113 @@ impl Mixer {
 #[cfg(all(test, feature = "panecord-require-dave"))]
 mod panecord_tests {
     use super::*;
+    use openmls::prelude::{tls_codec::Serialize as _, *};
+    use openmls_basic_credential::SignatureKeyPair;
+    use openmls_rust_crypto::OpenMlsRustCrypto;
+    use std::num::NonZeroU16;
+
+    /// One established local DAVE group: its publisher session is ready.
+    fn ready_session() -> davey::DaveSession {
+        let version = NonZeroU16::new(davey::DAVE_PROTOCOL_VERSION).unwrap();
+        let mut publisher = davey::DaveSession::new(version, 1, 3, None).unwrap();
+        let mut viewer = davey::DaveSession::new(version, 2, 3, None).unwrap();
+        let signer = SignatureKeyPair::new(SignatureScheme::ECDSA_SECP256R1_SHA256).unwrap();
+        let external_sender = ExternalSender::new(
+            signer.public().to_vec().into(),
+            BasicCredential::new(b"local mixer test".to_vec()).into(),
+        )
+        .tls_serialize_detached()
+        .unwrap();
+        publisher.set_external_sender(&external_sender).unwrap();
+        viewer.set_external_sender(&external_sender).unwrap();
+        let provider = OpenMlsRustCrypto::default();
+        let key_package = viewer.create_key_package().unwrap();
+        let key_package = KeyPackageIn::tls_deserialize_exact_bytes(&key_package)
+            .unwrap()
+            .validate(provider.crypto(), ProtocolVersion::Mls10)
+            .unwrap();
+        let group = publisher.group().unwrap();
+        let proposal = ExternalProposal::new_add::<OpenMlsRustCrypto>(
+            key_package,
+            group.group_id().clone(),
+            group.epoch(),
+            &signer,
+            SenderExtensionIndex::new(0),
+        )
+        .unwrap()
+        .tls_serialize_detached()
+        .unwrap();
+        let proposals = VLBytes::new(proposal).tls_serialize_detached().unwrap();
+        let result = publisher
+            .process_proposals(
+                davey::ProposalsOperationType::APPEND,
+                &proposals,
+                Some(&[1, 2]),
+            )
+            .unwrap()
+            .unwrap();
+        viewer.process_welcome(&result.welcome.unwrap()).unwrap();
+        publisher.process_commit(&result.commit).unwrap();
+        publisher
+    }
+
+    #[tokio::test]
+    async fn epoch_gap_suppresses_microphone_and_screen_audio_until_ready_again() {
+        let (mut mixer, _listeners) = Mixer::mock(tokio::runtime::Handle::current(), false);
+        let mut packet = vec![0; 4096];
+        let conn = mixer.conn_active.as_mut().unwrap();
+        conn.dave_protocol_version
+            .store(davey::DAVE_PROTOCOL_VERSION, Ordering::Relaxed);
+        *conn.dave_session.write().unwrap() = Some(ready_session());
+        let mic = mixer
+            .prep_packet(PacketAudio::Tracks(&MixType::Passthrough(3)), &mut packet)
+            .unwrap();
+        assert!(mic > 0, "a ready group sends microphone audio");
+        let tone = [7_i16; STEREO_FRAME_SIZE];
+        let screen = mixer
+            .prep_packet(PacketAudio::Soundshare(&tone), &mut packet)
+            .unwrap();
+        assert!(screen > 0, "a ready group sends screen-share audio");
+
+        // The epoch turns over: a fresh session has no group yet, so both
+        // senders are suppressed at the packet boundary — zero bytes out,
+        // no samples from the previous epoch replayed afterwards.
+        let version = NonZeroU16::new(davey::DAVE_PROTOCOL_VERSION).unwrap();
+        *mixer
+            .conn_active
+            .as_mut()
+            .unwrap()
+            .dave_session
+            .write()
+            .unwrap() = Some(davey::DaveSession::new(version, 1, 3, None).unwrap());
+        assert_eq!(
+            mixer
+                .prep_packet(PacketAudio::Tracks(&MixType::Passthrough(3)), &mut packet)
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            mixer
+                .prep_packet(PacketAudio::Soundshare(&tone), &mut packet)
+                .unwrap(),
+            0
+        );
+
+        // The new group is established: sending resumes with fresh samples.
+        *mixer
+            .conn_active
+            .as_mut()
+            .unwrap()
+            .dave_session
+            .write()
+            .unwrap() = Some(ready_session());
+        assert!(
+            mixer
+                .prep_packet(PacketAudio::Tracks(&MixType::Passthrough(3)), &mut packet)
+                .unwrap()
+                > 0
+        );
+    }
     #[tokio::test]
     async fn actual_packet_builder_suppresses_missing_unready_and_zero_dave() {
         let (mut mixer, _listeners) = Mixer::mock(tokio::runtime::Handle::current(), false);

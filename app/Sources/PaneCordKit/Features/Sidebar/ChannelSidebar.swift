@@ -581,10 +581,15 @@ struct UserPanel: View {
             }
             Spacer(minLength: 0)
             HStack(spacing: 1) {
+                let controls = model.callControlAccessibility
                 PanelButton(symbol: model.micMuted ? "mic.slash.fill" : "mic.fill", active: model.micMuted,
-                            help: LocalizedString.string(model.micMuted ? "sidebar.panel.unmute" : "sidebar.panel.mute")) { model.voice.setControls(muted: !model.micMuted, deafened: model.deafened) }.disabled(!model.voice.isActive)
+                            help: controls.mic.label) { model.voice.setControls(muted: !model.micMuted, deafened: model.deafened) }.disabled(!model.voice.isActive)
+                    .accessibilityValue(controls.mic.value)
+                    .accessibilityAddTraits(controls.mic.isSelected ? .isSelected : [])
                 PanelButton(symbol: model.deafened ? "headphones.slash" : "headphones", active: model.deafened,
-                            help: LocalizedString.string(model.deafened ? "sidebar.panel.undeafen" : "sidebar.panel.deafen")) { model.voice.setControls(muted: model.micMuted, deafened: !model.deafened) }.disabled(!model.voice.isActive)
+                            help: controls.headphones.label) { model.voice.setControls(muted: model.micMuted, deafened: !model.deafened) }.disabled(!model.voice.isActive)
+                    .accessibilityValue(controls.headphones.value)
+                    .accessibilityAddTraits(controls.headphones.isSelected ? .isSelected : [])
                 PanelButton(symbol: "gearshape.fill", active: false, help: LocalizedString.string("sidebar.panel.settings")) { openSettings() }
             }
         }

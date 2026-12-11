@@ -155,6 +155,19 @@ private actor GateVoiceService: VoiceClientService {
         monitor.stop(); untrusted.stop()
     }
 
+    @Test func lossOfFocusAlsoCancelsAnOutstandingReleaseDelay() {
+        let monitor = PushToTalkKeyMonitor(isTrusted: { false })
+        defer { monitor.stop() }
+        _ = monitor.start(shortcut: .control) { _ in }
+        var closures = 0
+        monitor.onForceRelease = { closures += 1 }
+        monitor.applicationDidResignActive()
+        #expect(closures == 1)
+        monitor.stop()
+        monitor.forceRelease()
+        #expect(closures == 1)
+    }
+
     @Test func callEndClosesTheGate() async throws {
         let suite = "PaneCord.PushToTalkTests.\(UUID().uuidString)"
         let store = try #require(UserDefaults(suiteName: suite))
@@ -206,6 +219,62 @@ private actor GateVoiceService: VoiceClientService {
         let replacement = devices[1]
         #expect(replacement.openAtStart == false)
         #expect(replacement.lastGate?.forwards == false)
+    }
+
+    @Test func losingActivationInAppOnlyModeEndsThePressAndRequiresANewOne() {
+        let control = NSEvent.ModifierFlags.control.rawValue
+        let monitor = PushToTalkKeyMonitor(isTrusted: { false })
+        var states: [Bool] = []
+        var forced = 0
+        monitor.start(shortcut: .control) { states.append($0) }
+        monitor.onForceRelease = { forced += 1 }
+        defer { monitor.stop() }
+
+        // In-app-only monitoring (untrusted, accessibility-needing shortcut):
+        // a press is held, then activation is lost with no keyUp to come.
+        monitor.noteInput(.modifiersChanged(control))
+        #expect(states == [true])
+        monitor.applicationDidResignActive()
+        #expect(states == [true, false], "the press ends at resign, not on a keyUp that never arrives")
+        #expect(forced == 1, "the owner closes at once, skipping any release delay")
+        // Back in the app, no stale held state: only a fresh press reopens.
+        monitor.noteInput(.modifiersChanged(0))
+        #expect(states == [true, false])
+        monitor.noteInput(.modifiersChanged(control))
+        #expect(states == [true, false, true])
+    }
+
+    @Test func trustedGlobalMonitoringKeepsThePressAcrossActivationLoss() {
+        let control = NSEvent.ModifierFlags.control.rawValue
+        let monitor = PushToTalkKeyMonitor(isTrusted: { true })
+        var states: [Bool] = []
+        monitor.start(shortcut: .control) { states.append($0) }
+        defer { monitor.stop() }
+
+        monitor.noteInput(.modifiersChanged(control))
+        monitor.applicationDidResignActive()
+        #expect(states == [true], "a global monitor still receives the keyUp elsewhere")
+        // System sleep stops events in every mode, so it always releases.
+        monitor.forceRelease()
+        #expect(states == [true, false])
+    }
+
+    @Test func forceReleaseDuringAPendingDelayedReleaseStillClosesImmediately() {
+        let control = NSEvent.ModifierFlags.control.rawValue
+        let monitor = PushToTalkKeyMonitor(isTrusted: { true })
+        var states: [Bool] = []
+        var forced = 0
+        monitor.start(shortcut: .control) { states.append($0) }
+        monitor.onForceRelease = { forced += 1 }
+        defer { monitor.stop() }
+
+        monitor.noteInput(.modifiersChanged(control))
+        monitor.noteInput(.modifiersChanged(0))
+        #expect(states == [true, false])
+        // The owner may still be inside its release delay (gate open until
+        // its timer fires); a forced release must reach it regardless.
+        monitor.forceRelease()
+        #expect(forced == 1)
     }
 
     @Test func deviceFailureIsReportedThroughTheController() async throws {

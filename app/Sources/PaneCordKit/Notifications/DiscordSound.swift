@@ -74,7 +74,8 @@ enum DiscordSound: CaseIterable {
             return task
         }()
         let box = await task.value
-        Self.loading[self] = nil
+        guard !task.isCancelled else { return nil }
+        if Self.loading[self] == task { Self.loading[self] = nil }
         if let sound = Self.loaded[self] { return sound }
         Self.loaded[self] = box?.sound
         return box?.sound
@@ -86,11 +87,13 @@ enum DiscordSound: CaseIterable {
         init(_ sound: NSSound) { self.sound = sound }
     }
 
-    private static let session: URLSession = {
-        let configuration = URLSessionConfiguration.ephemeral
-        NetworkProxy.current?.apply(to: configuration)
-        return URLSession(configuration: configuration)
-    }()
+    private nonisolated static let downloads = BoundedMediaDownload()
+
+    static func retireDownloads() {
+        for task in loading.values { task.cancel() }
+        loading.removeAll()
+        downloads.invalidate()
+    }
 
     /// File checks, download, disk write and decoding, all off the main actor.
     private nonisolated static func fetch(_ asset: String) async -> SoundBox? {
@@ -99,8 +102,12 @@ enum DiscordSound: CaseIterable {
         let folder = caches.appending(path: "PaneCord/Sounds")
         let file = folder.appending(path: "\(asset).mp3")
         if !FileManager.default.fileExists(atPath: file.path) {
-            guard let (data, response) = try? await session.data(from: source),
-                  (response as? HTTPURLResponse)?.statusCode == 200, data.count < 1_000_000 else { return nil }
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.urlCredentialStorage = nil
+            configuration.httpShouldSetCookies = false
+            let result = await downloads.fetch(source, limit: 999_999, configuration: configuration,
+                                               allowsURL: { $0 == source })
+            guard case .data(let data) = result, !data.isEmpty, !Task.isCancelled else { return nil }
             try? PrivateCacheFile.ensureDirectory(folder)
             try? PrivateCacheFile.write(data, to: file)
         }

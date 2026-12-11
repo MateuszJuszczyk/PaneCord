@@ -39,6 +39,20 @@ private actor ScreenSendService: VoiceClientService {
     private var holdNextVoiceState = false
     private var heldVoiceState: CheckedContinuation<Void, Never>?
     var hasHeldVoiceState: Bool { heldVoiceState != nil }
+    private var tier = 0
+    func setTier(_ value: Int) { tier = value }
+    func voiceQualityEntitlement(guild: UInt64) async -> VoiceQualityEntitlement {
+        VoiceQualityEntitlement(guildBoostTier: tier)
+    }
+    private var qualityWaiter: CheckedContinuation<Void, Never>?
+    private var pauseQuality = false
+    var settingQuality: Bool { qualityWaiter != nil }
+    func holdQuality() { pauseQuality = true }
+    func releaseQuality() { qualityWaiter?.resume(); qualityWaiter = nil }
+    func setScreenQuality(_ configuration: VideoEncoderConfiguration) async throws {
+        if pauseQuality { await withCheckedContinuation { qualityWaiter = $0 } }
+    }
+
     func setPacketCount(_ count: UInt32) { packetCount = count }
     func setReady(_ ready: Bool) { state.canShareScreen = ready }
     func deferPublishStopAcknowledgement() { requiresPublishStopAcknowledgement = true }
@@ -46,6 +60,8 @@ private actor ScreenSendService: VoiceClientService {
 
     func setFailSelfStream(_ value: Bool) { failSelfStream = value }
     func setFailFrames(_ value: Bool) { failFrames = value }
+    private var failStop = false
+    func setFailStop(_ value: Bool) { failStop = value }
 
     func joinVoice(guild: UInt64, channel: UInt64) async throws {
         state.guild = guild
@@ -101,7 +117,8 @@ private actor ScreenSendService: VoiceClientService {
         state.sharingScreen = true
         selfStreamCalls.append(true)
     }
-    func stopScreenSession(generation: UInt64, watching: Bool) async {
+    func stopScreenSession(generation: UInt64, watching: Bool) async throws {
+        if failStop { throw ScreenSendFailure.transport }
         if watching {
             if holdNextWatchStop {
                 holdNextWatchStop = false
@@ -146,14 +163,18 @@ private actor ScreenSendService: VoiceClientService {
     var callSamples: [Int16] = []
     var screenSamples: [Int16] = []
     var deviceError: String?
+    private(set) var gates: [PushToTalkGate] = []
+    var lastGate: PushToTalkGate? { gates.last }
+    /// Whether playback was cleared, from deafen or a stop.
+    private(set) var clearCount = 0
     func start() throws { starts += 1 }
     func stop() { stops += 1 }
-    func clearPlayback() { callSamples = []; clearScreenPlayback() }
+    func clearPlayback() { callSamples = []; clearScreenPlayback(); clearCount += 1 }
     func enqueuePlayback(_ samples: [Int16]) { callSamples += samples }
     func clearScreenPlayback() { screenSamples = [] }
     func enqueueScreenPlayback(_ samples: [Int16]) { screenSamples += samples }
     func apply(_ settings: VoiceDeviceSettings) -> String? { deviceError }
-    func setCaptureGate(_ gate: PushToTalkGate) {}
+    func setCaptureGate(_ gate: PushToTalkGate) { gates.append(gate) }
 }
 
 /// A screen that delivers frames on demand, the way the stream's queue would.
@@ -166,6 +187,23 @@ private actor ScreenSendService: VoiceClientService {
     private(set) var stops = 0
     /// Whether a start leaves the stream running, so a refused stream can be exercised.
     var startsCapture = true
+    /// When set, the next prepare suspends until `releasePrepare`, so a
+    /// cancel landing mid-preparation can be exercised deterministically.
+    var holdPrepare = false
+    private var heldPrepare: CheckedContinuation<Bool, Never>?
+    var hasHeldPrepare: Bool { heldPrepare != nil }
+    func releasePrepare(_ value: Bool) {
+        heldPrepare?.resume(returning: value)
+        heldPrepare = nil
+    }
+
+    func prepareForSharing() async -> Bool {
+        if holdPrepare {
+            holdPrepare = false
+            return await withCheckedContinuation { heldPrepare = $0 }
+        }
+        return !isRunning
+    }
 
     func start() async {
         starts += 1
@@ -593,13 +631,136 @@ private final class FakeScreenEncoder: VideoFrameEncoding, @unchecked Sendable {
 
     @Test func denyingScreenPermissionDoesNotOpenAGoLiveSession() async throws {
         let service = ScreenSendService()
-        let controller = try await connected(service: service, audio: ScreenSendAudio(), encoder: FakeScreenEncoder())
+        let encoder = FakeScreenEncoder()
+        let controller = try await connected(service: service, audio: ScreenSendAudio(), encoder: encoder)
         defer { controller.stop() }
         let screen = ScreenCapture(preflight: { false }, requestAccess: { false })
         await controller.setScreenEnabled(true, screen: screen)
         #expect(screen.state == .denied)
         #expect(!controller.isSharingScreen)
         #expect(await service.selfStreamCalls.isEmpty)
+        #expect(encoder.starts == 0, "no capture or encoding starts on a denied picker")
+    }
+
+    @Test func aFailedScreenStopSurfacesTheErrorAfterLocalStop() async throws {
+        let service = ScreenSendService(), screen = FakeScreen()
+        let controller = try await connected(service: service, audio: ScreenSendAudio(), encoder: FakeScreenEncoder())
+        defer { controller.stop() }
+        await controller.setScreenEnabled(true, screen: screen)
+        #expect(controller.isSharingScreen)
+
+        await service.setFailStop(true)
+        controller.stopScreenShare()
+        #expect(!controller.isSharingScreen, "local capture stops first, whatever signalling does")
+        #expect(!screen.isRunning)
+        for _ in 0..<200 where controller.screenError == nil {
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        #expect(controller.screenError != nil, "the failed stop is reported to the user, not swallowed")
+    }
+
+    @Test func aChoiceTheAccountNoLongerAllowsDoesNotStart() async throws {
+        let service = ScreenSendService()
+        let controller = try await connected(service: service, audio: ScreenSendAudio(), encoder: FakeScreenEncoder())
+        defer { controller.stop() }
+        // The fake service reports no premium entitlement, so 1080p60 is not
+        // allowed any more: the start is refused and the allowed variant named.
+        let rejected = await controller.resolveScreenQualityForStart(
+            ScreenShareQuality(resolution: .p1080, frameRate: 60))
+        #expect(rejected == nil)
+        #expect(controller.screenError?.contains("720p") == true)
+        #expect(!controller.isSharingScreen)
+
+        let allowed = await controller.resolveScreenQualityForStart(.standard)
+        #expect(allowed == .standard)
+    }
+
+    @Test func boostLostDuringSourcePreparationRequiresANewChoice() async throws {
+        let service = ScreenSendService(), screen = FakeScreen()
+        let controller = try await connected(service: service, audio: ScreenSendAudio(), encoder: FakeScreenEncoder())
+        defer { controller.stop() }
+        await service.setTier(2)
+        let chosen = ScreenShareQuality(resolution: .p1080, frameRate: 60)
+        #expect(await controller.resolveScreenQualityForStart(chosen) == chosen)
+        screen.holdPrepare = true
+        let operation = Task {
+            await controller.setScreenEnabled(true, screen: screen,
+                                              configuration: chosen.encoderConfiguration(sourceSize: nil), quality: chosen)
+        }
+        for _ in 0..<200 where !screen.hasHeldPrepare { try await Task.sleep(for: .milliseconds(2)) }
+        #expect(screen.hasHeldPrepare)
+        await service.setTier(0)
+        screen.releasePrepare(true)
+        await operation.value
+        #expect(await service.selfStreamCalls.isEmpty)
+        #expect(!controller.isSharingScreen)
+        #expect(controller.screenError?.contains("720p") == true)
+    }
+
+    @Test func cancellingWhileSettingQualityNeverStartsTheStream() async throws {
+        let service = ScreenSendService(), screen = FakeScreen()
+        let controller = try await connected(service: service, audio: ScreenSendAudio(), encoder: FakeScreenEncoder())
+        defer { controller.stop() }
+        await service.holdQuality()
+        let operation = Task { await controller.setScreenEnabled(true, screen: screen) }
+        for _ in 0..<200 where await !service.settingQuality { try await Task.sleep(for: .milliseconds(2)) }
+        #expect(await service.settingQuality)
+        operation.cancel()
+        for _ in 0..<200 where controller.isSharingScreen { try await Task.sleep(for: .milliseconds(2)) }
+        await service.releaseQuality()
+        await operation.value
+        #expect(!controller.isSharingScreen)
+        #expect(await service.selfStreamCalls.isEmpty)
+        #expect(screen.starts == 0)
+    }
+
+    @Test func cancellingBeforeSignallingLeavesNoActiveStream() async throws {
+        let service = ScreenSendService(), screen = FakeScreen(), encoder = FakeScreenEncoder()
+        let controller = try await connected(service: service, audio: ScreenSendAudio(), encoder: encoder)
+        defer { controller.stop() }
+        screen.holdPrepare = true
+        let operation = Task { await controller.setScreenEnabled(true, screen: screen) }
+        for _ in 0..<200 where !screen.hasHeldPrepare {
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        #expect(screen.hasHeldPrepare)
+        // The user backs out while preparation is still running.
+        controller.stopScreenShare()
+        screen.releasePrepare(true)
+        await operation.value
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(!controller.isSharingScreen)
+        #expect(await service.selfStreamCalls.isEmpty, "nothing was signalled to Discord")
+        #expect(screen.starts == 0)
+        #expect(encoder.starts == 0)
+    }
+
+    @Test func deafenSilencesMicAndPlaybackButNotThePublication() async throws {
+        let service = ScreenSendService(), audio = ScreenSendAudio(), screen = FakeScreen()
+        let encoder = FakeScreenEncoder()
+        let controller = try await connected(service: service, audio: audio, encoder: encoder)
+        defer { controller.stop() }
+        await controller.setScreenEnabled(true, screen: screen)
+        #expect(controller.isSharingScreen)
+        screen.deliver(at: CMTime(value: 0, timescale: 600))
+        for _ in 0..<200 where await service.frames.isEmpty {
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        #expect(await service.frames.count == 1)
+        let clearsBefore = audio.clearCount
+
+        controller.setControls(muted: false, deafened: true)
+        #expect(controller.deafened)
+        #expect(audio.lastGate?.forwards == false, "the microphone gate closes with deafen")
+        #expect(audio.clearCount > clearsBefore, "queued playback is dropped")
+        #expect(controller.isSharingScreen, "the publication itself is not stopped")
+
+        screen.deliver(at: CMTime(value: 240, timescale: 600))
+        for _ in 0..<200 where await service.frames.count < 2 {
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        #expect(await service.frames.count == 2, "published frames keep flowing while deafened")
+        #expect(controller.isSharingScreen)
     }
 
     @Test func aQueuedLocalPreviewCannotTurnIntoAGoLiveShare() async throws {

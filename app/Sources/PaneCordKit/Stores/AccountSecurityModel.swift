@@ -114,6 +114,7 @@ final class AccountSecurityModel {
     /// Receives the token a write rotated, before anything else happens with it.
     @ObservationIgnored var tokenRotated: (String) -> Void = { _ in }
     /// Called after the account was disabled or deleted.
+    @ObservationIgnored var finished: () -> Void = {}
     @ObservationIgnored var accountRemoved: () -> Void = {}
 
     init(service: (any AccountSecurityService)?) {

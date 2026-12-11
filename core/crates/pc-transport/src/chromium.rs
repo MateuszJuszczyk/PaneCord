@@ -395,10 +395,18 @@ async fn collect_response(r: wreq::Response) -> Result<HttpResponse, TransportEr
             value: String::from_utf8_lossy(v.as_bytes()).into_owned(),
         })
         .collect();
+    // Collect chunk by chunk so the body budget bites during the read, after
+    // decompression, instead of after the whole answer is already in memory.
+    let mut body = Vec::new();
+    use futures_util::TryStreamExt as _;
+    let mut chunks = r.bytes_stream();
+    while let Some(chunk) = chunks.try_next().await.map_err(http_err)? {
+        append_body_chunk(&mut body, &chunk)?;
+    }
     Ok(HttpResponse {
         status,
         headers,
-        body: r.bytes().await.map_err(http_err)?.to_vec(),
+        body,
     })
 }
 

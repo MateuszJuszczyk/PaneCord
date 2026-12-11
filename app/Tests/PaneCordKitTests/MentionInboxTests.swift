@@ -183,7 +183,7 @@ struct MentionInboxPersistenceTests {
         #expect(inbox.unreadCount == 1)
     }
 
-    @Test func legacyGlobalBlobMigratesToTheFirstAccountOnly() throws {
+    @Test func legacyGlobalBlobStaysUnassigned() throws {
         let defaults = suiteDefaults()
         let entry = MentionInboxEntry(channel: 10, message: 5, guild: 1, authorID: 99,
                                       authorName: "Ada", preview: "hey @you", isUnread: true)
@@ -191,13 +191,11 @@ struct MentionInboxPersistenceTests {
 
         let inbox = MentionInboxStore(defaults: defaults)
         inbox.activate(account: 1)
-        #expect(inbox.entries.map(\.message) == [5])
-        #expect(defaults.data(forKey: MentionInboxStore.key) == nil, "the global blob is deleted after migration")
-        #expect(defaults.data(forKey: MentionInboxStore.storageKey(1)) != nil)
+        #expect(inbox.entries.isEmpty)
+        #expect(defaults.data(forKey: MentionInboxStore.key) != nil)
+        #expect(defaults.data(forKey: MentionInboxStore.storageKey(1)) == nil)
         inbox.activate(account: 2)
-        #expect(inbox.entries.isEmpty, "the migrated entries belong to the first account only")
-        inbox.activate(account: 1)
-        #expect(inbox.entries.map(\.message) == [5])
+        #expect(inbox.entries.isEmpty)
     }
 }
 
@@ -229,7 +227,7 @@ struct AccountLocalStateTests {
         #expect(!model.inbox.entries.contains { $0.message == 6 })
     }
 
-    @Test func legacyDraftsAndInboxMigrateToTheFirstAccountOnly() async throws {
+    @Test func legacyDraftsAndInboxWithoutAnOwnerStayPrivate() async throws {
         let defaults = suiteDefaults()
         defaults.set(try JSONEncoder().encode(["10": "legacy draft"]), forKey: "PaneCordDraftsV1")
         let entry = MentionInboxEntry(channel: 10, message: 5, guild: 1, authorID: 99,
@@ -239,15 +237,108 @@ struct AccountLocalStateTests {
         let model = AppModel(service: MockDiscordClient(), persistsAppearance: false,
                              persistsDrafts: true, localStateDefaults: defaults)
         await model.bootstrap()
-        #expect(model.draft(for: 10) == "legacy draft")
-        #expect(model.inbox.entries.contains { $0.message == 5 })
-        #expect(defaults.data(forKey: "PaneCordDraftsV1") == nil)
-        #expect(defaults.data(forKey: MentionInboxStore.key) == nil)
+        #expect(model.draft(for: 10).isEmpty)
+        #expect(!model.inbox.entries.contains { $0.message == entry.message })
+        #expect(defaults.data(forKey: "PaneCordDraftsV1") != nil)
+        let legacy = try #require(defaults.data(forKey: MentionInboxStore.key))
+        #expect(try JSONDecoder().decode([MentionInboxEntry].self, from: legacy) == [entry])
 
         let first = try #require(model.currentUser).id
         model.activateAccountLocalState(first + 1000)
         #expect(model.draft(for: 10).isEmpty)
         #expect(model.inbox.entries.isEmpty)
+    }
+
+    @Test func twoWindowsShareDraftsWithoutClobberingEachOther() async throws {
+        let defaults = suiteDefaults()
+        let make = {
+            AppModel(service: MockDiscordClient(), persistsAppearance: false,
+                     persistsDrafts: true, localStateDefaults: defaults)
+        }
+        let first = make()
+        let second = make()
+        await first.bootstrap()
+        await second.bootstrap()
+        let account = try #require(first.currentUser).id
+
+        first.setDraft("from first window", for: 10)
+        second.setDraft("from second window", for: 11)
+        // Flush in the opposite order to editing: neither flush may erase the other's channel.
+        second.flushDrafts()
+        first.flushDrafts()
+        #expect(first.draft(for: 10) == "from first window")
+        #expect(first.draft(for: 11) == "from second window")
+        #expect(second.draft(for: 10) == "from first window")
+
+        // Same channel: the last edit wins, not the last flush.
+        first.setDraft("edited first", for: 10)
+        second.setDraft("edited second", for: 10)
+        first.flushDrafts()
+        second.flushDrafts()
+        first.clearDraft(ifMatching: "from first window", for: 10)
+        #expect(first.draft(for: 10) == "edited second")
+
+        let stored = try #require(defaults.data(forKey: AppModel.draftsStorageKey(account)))
+        let decoded = try JSONDecoder().decode([String: String].self, from: stored)
+        #expect(decoded == ["10": "edited second", "11": "from second window"])
+    }
+
+    @Test func aPendingSaveFromTheOtherWindowCannotResurrectClearedDrafts() async throws {
+        let defaults = suiteDefaults()
+        let make = {
+            AppModel(service: MockDiscordClient(), persistsAppearance: false,
+                     persistsDrafts: true, localStateDefaults: defaults)
+        }
+        let first = make()
+        let second = make()
+        await first.bootstrap()
+        await second.bootstrap()
+        let account = try #require(first.currentUser).id
+
+        second.setDraft("stale", for: 10)
+        first.setDraft("to clear", for: 11)
+        first.flushDrafts()
+        first.clearLocalDrafts()
+        // The second window's debounced save (300 ms) fires after the clear, during
+        // the sign-out itself; let the real timer run instead of flushing by hand.
+        try await Task.sleep(for: .milliseconds(450))
+        #expect(defaults.data(forKey: AppModel.draftsStorageKey(account)) == nil)
+
+        // Signing back in to the same account shows no resurrected drafts anywhere.
+        second.activateAccountLocalState(account)
+        #expect(second.draft(for: 10).isEmpty)
+        #expect(second.draft(for: 11).isEmpty)
+        first.setDraft("new session", for: 12)
+        second.setDraft("late edit", for: 12)
+        second.clearLocalDrafts()
+        second.flushDrafts()
+        #expect(first.draft(for: 12) == "new session")
+        first.activateAccountLocalState(account)
+        #expect(first.draft(for: 10).isEmpty)
+        #expect(account != 0)
+    }
+
+    @Test func aNumericAliasKeyDoesNotDestroyValidDrafts() async throws {
+        let defaults = suiteDefaults()
+        let account = try await MockDiscordClient().currentUser().id
+        let payload = #"{"10":"valid","010":"alias","abc":"junk","0":"zero","11":"also valid"}"#
+        defaults.set(Data(payload.utf8), forKey: AppModel.draftsStorageKey(account))
+        let model = AppModel(service: MockDiscordClient(), persistsAppearance: false,
+                             persistsDrafts: true, localStateDefaults: defaults)
+        await model.bootstrap()
+        #expect(model.draft(for: 10) == "valid")
+        #expect(model.draft(for: 11) == "also valid")
+    }
+
+    @Test func damagedLegacyDraftsAreNotDeletedUnread() async throws {
+        let defaults = suiteDefaults()
+        defaults.set(Data("not json".utf8), forKey: "PaneCordDraftsV1")
+        let model = AppModel(service: MockDiscordClient(), persistsAppearance: false,
+                             persistsDrafts: true, localStateDefaults: defaults)
+        await model.bootstrap()
+        #expect(model.currentUser != nil)
+        #expect(defaults.data(forKey: "PaneCordDraftsV1") != nil, "undecodable legacy data stays for inspection")
+        #expect(model.draft(for: 10).isEmpty)
     }
 }
 

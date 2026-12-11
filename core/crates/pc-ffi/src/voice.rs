@@ -100,6 +100,14 @@ struct State {
     region: Option<String>,
     muted: bool,
     deafened: bool,
+    /// Local control flags whose voice-state update could not be queued yet.
+    /// Only the newest flags are kept, for the current generation; a later
+    /// successful join, camera or stream command — or the scheduled sync —
+    /// carries them instead of replaying each intermediate toggle.
+    controls_pending: bool,
+    /// A bounded task is already waiting for queue capacity to flush
+    /// `controls_pending`, so repeated toggles do not stack sync tasks.
+    controls_sync_scheduled: bool,
     /// The legacy stream flag from set_self_stream, carried beside Go Live state.
     streaming: bool,
     /// Whether the app can hardware-decode HEVC, reported by Swift before a
@@ -209,7 +217,14 @@ fn connection_info(s: &State) -> VoiceConnectionInfo {
         ping_ms: stats.gateway_rtt_ms,
         endpoint,
         encryption_mode: stats.encryption_mode,
-        dave_protocol: stats.dave_protocol,
+        // Only a ready group is reported as end-to-end encrypted: while a
+        // transition is negotiating (or none is negotiated) the panel must
+        // not present the previous group's protocol or privacy code.
+        dave_protocol: if stats.dave_ready {
+            stats.dave_protocol
+        } else {
+            0
+        },
         privacy_code: stats.privacy_code,
     }
 }
@@ -265,6 +280,8 @@ impl VoiceCoordinator {
         s.region = None;
         // A new call starts with no screen share, whatever the last one was doing.
         s.streaming = false;
+        s.controls_pending = false;
+        s.controls_sync_scheduled = false;
         s.camera_announced = None;
         s.screen = screen::ScreenSessions::default();
         s.error = None;
@@ -272,6 +289,7 @@ impl VoiceCoordinator {
     pub(crate) fn reset(&self) {
         Self::clear(&mut self.state.lock_recover());
     }
+    #[cfg(test)]
     fn reset_if_generation(&self, generation: u64) {
         let mut state = self.state.lock_recover();
         if state.generation == generation {
@@ -303,6 +321,98 @@ impl VoiceCoordinator {
                 }
             }
         }));
+    }
+    /// The one voice-state update carrying the current local control flags.
+    fn controls_command(s: &State, guild: Option<u64>, channel: u64) -> pc_gateway::VoiceCommand {
+        pc_gateway::VoiceCommand {
+            self_video: s.camera_announced,
+            ..command(
+                guild,
+                Some(channel),
+                s.muted,
+                s.deafened,
+                s.streaming || s.screen.advertised(),
+            )
+        }
+    }
+    /// Closes the local microphone gate under the state lock, before any
+    /// signalling is attempted. `submit_voice_pcm` checks the same flags
+    /// under the same lock, so no frame submitted after this call can reach
+    /// the runtime. Queued microphone samples are dropped by `runtime.mute`;
+    /// deafening also drops queued playback and disables watched-screen PCM
+    /// without stopping the separate Go Live publication audio.
+    fn apply_controls_locked(s: &mut State, muted: bool, deafened: bool) {
+        let was_deafened = s.deafened;
+        s.muted = muted;
+        s.deafened = deafened;
+        if let Some(runtime) = &mut s.runtime {
+            runtime.mute(muted || deafened);
+            if deafened || was_deafened {
+                while runtime.try_receive_pcm().is_some() {}
+                while runtime.try_receive_pcm_per_user().is_some() {}
+            }
+        }
+        if was_deafened != deafened {
+            s.screen.set_pcm_enabled(!deafened);
+        }
+    }
+    /// Tries to queue the newest pending control flags at once. A queued
+    /// command clears the pending marker because it carries the full flags.
+    fn try_flush_controls_locked(
+        s: &mut State,
+        commands: &tokio::sync::mpsc::Sender<Vec<pc_gateway::VoiceCommand>>,
+    ) -> bool {
+        if !s.controls_pending {
+            return true;
+        }
+        let Some((guild, channel, _)) = s.target else {
+            s.controls_pending = false;
+            return true;
+        };
+        match commands.try_send(vec![Self::controls_command(s, guild, channel)]) {
+            Ok(()) => {
+                s.controls_pending = false;
+                true
+            }
+            Err(_) => false,
+        }
+    }
+    /// Waits a bounded time for queue capacity, then sends the flags that are
+    /// newest at send time — never a captured intermediate toggle. On timeout
+    /// or a closed queue the pending marker stays, so the next explicit
+    /// controls, camera or stream update reschedules the sync.
+    fn schedule_controls_sync(
+        self: &Arc<Self>,
+        s: &mut State,
+        commands: tokio::sync::mpsc::Sender<Vec<pc_gateway::VoiceCommand>>,
+    ) {
+        if !s.controls_pending || s.controls_sync_scheduled {
+            return;
+        }
+        s.controls_sync_scheduled = true;
+        let generation = s.generation;
+        let coordinator = Arc::downgrade(self);
+        rt().spawn(async move {
+            let permit =
+                tokio::time::timeout(std::time::Duration::from_secs(5), commands.reserve()).await;
+            let Some(owner) = coordinator.upgrade() else {
+                return;
+            };
+            let mut s = owner.state.lock_recover();
+            if s.generation != generation {
+                return;
+            }
+            s.controls_sync_scheduled = false;
+            if !s.controls_pending {
+                return;
+            }
+            if let Ok(Ok(permit)) = permit
+                && let Some((guild, channel, _)) = s.target
+            {
+                permit.send(vec![Self::controls_command(&s, guild, channel)]);
+                s.controls_pending = false;
+            }
+        });
     }
     pub(crate) fn dispatch(self: &Arc<Self>, kind: &str, d: &serde_json::Value) {
         self.dispatch_inner(kind, d, true);
@@ -682,6 +792,18 @@ impl PaneClient {
         });
         self.voice.join_locked(&mut state, guild, channel, user);
         permit.send(batch);
+        self.diagnostics
+            .record_event(crate::diagnostics::DiagEvent {
+                rel_ms: 0,
+                phase: "voice",
+                attempt: None,
+                transport: "",
+                status: None,
+                close: "",
+                queue_len: session.voice_commands.max_capacity()
+                    - session.voice_commands.capacity(),
+                outcome: "join_queued",
+            });
         drop(state);
         self.voice.note(format!(
             "join: voice state update queued for a {} call",
@@ -694,38 +816,37 @@ impl PaneClient {
         Ok(())
     }
     pub async fn leave_voice(&self) -> Result<(), CoreError> {
-        let (sender, generation) = {
+        let (sender, generation, batch) = {
             let lifecycle = self.lifecycle.lock_recover();
             let mut state = self.voice.state.lock_recover();
-            self.voice.stop_screen_locked(&mut state, true, None);
-            self.voice.stop_screen_locked(&mut state, false, None);
-            (
-                lifecycle.session.as_ref().map(|s| s.voice_commands.clone()),
-                state.generation,
-            )
-        };
-        let Some(sender) = sender else {
-            self.voice.reset_if_generation(generation);
-            return Ok(());
-        };
-        let permit = sender.reserve().await;
-        let lifecycle = self.lifecycle.lock_recover();
-        let mut state = self.voice.state.lock_recover();
-        // A join may have replaced this call while queue capacity was awaited.
-        if state.generation != generation {
-            return Ok(());
-        }
-        if let (Some(session), Some((guild, _, _))) = (&lifecycle.session, state.target)
-            && session.voice_commands.same_channel(&sender)
-        {
             let mut batch: Vec<_> = state.screen.stops().collect();
-            batch.push(command(guild, None, state.muted, state.deafened, false));
+            if let Some((guild, _, _)) = state.target {
+                batch.push(command(guild, None, state.muted, state.deafened, false));
+            }
+            // Never keep capture alive while waiting for queue capacity, even if
+            // the caller cancels this future during the wait.
             VoiceCoordinator::clear(&mut state);
-            permit
-                .map_err(|_| invalid("Voice command queue unavailable"))?
-                .send(batch);
-        } else {
-            VoiceCoordinator::clear(&mut state);
+            let Some(session) = &lifecycle.session else {
+                return Ok(());
+            };
+            if batch.is_empty() {
+                return Ok(());
+            }
+            (session.voice_commands.clone(), state.generation, batch)
+        };
+        let permit = tokio::time::timeout(std::time::Duration::from_secs(5), sender.reserve())
+            .await
+            .map_err(|_| invalid("Voice command queue unavailable"))?
+            .map_err(|_| invalid("Voice command queue unavailable"))?;
+        let lifecycle = self.lifecycle.lock_recover();
+        let state = self.voice.state.lock_recover();
+        if state.generation == generation
+            && lifecycle
+                .session
+                .as_ref()
+                .is_some_and(|session| session.voice_commands.same_channel(&sender))
+        {
+            permit.send(batch);
         }
         Ok(())
     }
@@ -735,44 +856,35 @@ impl PaneClient {
     pub fn set_voice_hevc_receive(&self, enabled: bool) {
         self.voice.state.lock_recover().hevc_receive = enabled;
     }
+    /// Applies the control flags locally first, then tries to signal them.
+    /// A full or closed command queue (or a stopped gateway) therefore can
+    /// never leave the microphone live: the local gate closes under the
+    /// state lock and only the synchronisation is deferred. The returned
+    /// error then means "applied locally, signalling pending", never
+    /// "not applied" — callers must not read it as permission to unmute.
     pub fn set_voice_controls(&self, muted: bool, deafened: bool) -> Result<(), CoreError> {
-        let lifecycle = self.lifecycle.lock_recover();
-        let session = lifecycle
-            .session
-            .as_ref()
-            .ok_or_else(|| invalid("Gateway is not running"))?;
+        let sender = {
+            let lifecycle = self.lifecycle.lock_recover();
+            lifecycle
+                .session
+                .as_ref()
+                .map(|session| session.voice_commands.clone())
+        };
         let mut s = self.voice.state.lock_recover();
-        if let Some((guild, channel, _)) = s.target {
-            session
-                .voice_commands
-                .try_send(vec![pc_gateway::VoiceCommand {
-                    self_video: s.camera_announced,
-                    ..command(
-                        guild,
-                        Some(channel),
-                        muted,
-                        deafened,
-                        s.streaming || s.screen.advertised(),
-                    )
-                }])
-                .map_err(|_| invalid("Voice command queue unavailable"))?;
+        VoiceCoordinator::apply_controls_locked(&mut s, muted, deafened);
+        s.controls_pending = s.target.is_some();
+        if !s.controls_pending {
+            return Ok(());
         }
-        if s.deafened
-            && !deafened
-            && let Some(runtime) = &mut s.runtime
-        {
-            while runtime.try_receive_pcm().is_some() {}
-            while runtime.try_receive_pcm_per_user().is_some() {}
+        if let Some(sender) = sender {
+            if VoiceCoordinator::try_flush_controls_locked(&mut s, &sender) {
+                return Ok(());
+            }
+            self.voice.schedule_controls_sync(&mut s, sender);
         }
-        if s.deafened != deafened {
-            s.screen.set_pcm_enabled(!deafened);
-        }
-        s.muted = muted;
-        s.deafened = deafened;
-        if let Some(runtime) = &mut s.runtime {
-            runtime.mute(muted || deafened);
-        }
-        Ok(())
+        Err(invalid(
+            "Voice controls applied locally; synchronisation is pending",
+        ))
     }
     /// Tell Discord whether the screen is being shared. The flag rides the same
     /// voice state update as the mute flags, so it is sent only while a call is
@@ -798,6 +910,8 @@ impl PaneClient {
                     )
                 }])
                 .map_err(|_| invalid("Voice command queue unavailable"))?;
+            // This update carried the full current control flags too.
+            s.controls_pending = false;
         }
         s.streaming = self_stream;
         Ok(())
@@ -818,12 +932,29 @@ impl PaneClient {
         {
             return Err(invalid("Gateway is not ready"));
         }
-        self.voice.begin_screen(
+        let result = self.voice.begin_screen(
             generation,
             watch_user,
             &session.voice_commands,
             &self.account,
-        )
+        );
+        self.diagnostics
+            .record_event(crate::diagnostics::DiagEvent {
+                rel_ms: 0,
+                phase: "go_live",
+                attempt: None,
+                transport: "",
+                status: None,
+                close: "",
+                queue_len: session.voice_commands.max_capacity()
+                    - session.voice_commands.capacity(),
+                outcome: if result.is_ok() {
+                    "start_accepted"
+                } else {
+                    "start_rejected"
+                },
+            });
+        result
     }
 
     /// Sets what the next Go Live stream announces. Call before `start_voice_screen`; a
@@ -842,6 +973,7 @@ impl PaneClient {
             return Ok(());
         }
         self.voice.stop_screen_locked(&mut s, !watching, None);
+        self.diagnostics.record("go_live", "stopped_locally");
         Ok(())
     }
 
@@ -1012,8 +1144,21 @@ impl PaneClient {
             .map_err(|_| invalid("Voice audio queue unavailable"))
     }
     /// Announce the camera on the voice WebSocket, scoped to this call generation.
+    ///
+    /// Turning the camera off stops the local sender first and records the
+    /// new announced flag for this generation only; if the command queue has
+    /// no room, that stop stays pending (shared with the controls sync) and
+    /// is reported as an error instead of a false success. Turning it on
+    /// requires both queue room and a ready camera transport, and a failed
+    /// start leaves the announced flag untouched.
     pub fn set_voice_camera(&self, generation: u64, enabled: bool) -> Result<(), CoreError> {
-        let lifecycle = self.lifecycle.lock_recover();
+        let sender = {
+            let lifecycle = self.lifecycle.lock_recover();
+            lifecycle
+                .session
+                .as_ref()
+                .map(|session| session.voice_commands.clone())
+        };
         let mut s = self.voice.state.lock_recover();
         let target = s
             .target
@@ -1025,35 +1170,52 @@ impl PaneClient {
                 Ok(())
             };
         };
-        let session = lifecycle
-            .session
-            .as_ref()
-            .ok_or_else(|| invalid("Gateway is not running"))?;
-        let permit = session.voice_commands.try_reserve();
-        if enabled && permit.is_err() {
-            return Err(invalid("Voice command queue unavailable"));
+        if enabled {
+            let Some(sender) = sender else {
+                return Err(invalid("Gateway is not running"));
+            };
+            let permit = sender
+                .try_reserve()
+                .map_err(|_| invalid("Voice command queue unavailable"))?;
+            let announced = s
+                .runtime
+                .as_ref()
+                .is_some_and(|runtime| runtime.set_camera(true));
+            if !announced {
+                return Err(invalid("Camera signalling is not ready"));
+            }
+            s.camera_announced = Some(true);
+            permit.send(vec![VoiceCoordinator::controls_command(&s, guild, channel)]);
+            s.controls_pending = false;
+            return Ok(());
         }
-        let announced = s
+        // Local stop first: late frames from the old source find no sender.
+        let _ = s
             .runtime
             .as_ref()
-            .is_some_and(|runtime| runtime.set_camera(enabled));
-        if enabled && !announced {
-            return Err(invalid("Camera signalling is not ready"));
+            .is_some_and(|runtime| runtime.set_camera(false));
+        s.camera_announced = Some(false);
+        let Some(sender) = sender else {
+            s.controls_pending = true;
+            return Err(invalid(
+                "Camera stopped locally; synchronisation is pending",
+            ));
+        };
+        let reserved = sender.try_reserve();
+        match reserved {
+            Ok(permit) => {
+                permit.send(vec![VoiceCoordinator::controls_command(&s, guild, channel)]);
+                s.controls_pending = false;
+                Ok(())
+            }
+            Err(_) => {
+                s.controls_pending = true;
+                self.voice.schedule_controls_sync(&mut s, sender.clone());
+                Err(invalid(
+                    "Camera stopped locally; synchronisation is pending",
+                ))
+            }
         }
-        s.camera_announced = Some(enabled);
-        if let Ok(permit) = permit {
-            permit.send(vec![pc_gateway::VoiceCommand {
-                self_video: s.camera_announced,
-                ..command(
-                    guild,
-                    Some(channel),
-                    s.muted,
-                    s.deafened,
-                    s.streaming || s.screen.advertised(),
-                )
-            }]);
-        }
-        Ok(())
     }
 
     /// Encrypt one H.264 access unit with DAVE and send its RTP packets.
@@ -1360,6 +1522,186 @@ mod tests {
             assert!(!batch[0].self_stream);
             client.voice.reset();
         });
+    }
+    #[test]
+    fn local_mute_applies_at_a_full_queue_and_syncs_only_the_newest_flags() {
+        rt().block_on(async {
+            let (client, mut commands) = client_with_session();
+            client.join_voice(1, 2).unwrap();
+            commands.try_recv().unwrap();
+            let generation = client.voice_snapshot().generation;
+            for _ in 0..16 {
+                client
+                    .lifecycle
+                    .lock_recover()
+                    .session
+                    .as_ref()
+                    .unwrap()
+                    .voice_commands
+                    .try_send(vec![pc_gateway::VoiceCommand::default()])
+                    .unwrap();
+            }
+            // A full queue must not leave the microphone live.
+            let error = client.set_voice_controls(true, false).unwrap_err();
+            assert!(
+                matches!(&error, CoreError::InvalidState { message } if message.contains("pending")),
+                "{error:?}"
+            );
+            assert!(client.voice_snapshot().muted);
+            for _ in 0..10 {
+                assert!(client
+                    .submit_voice_pcm(generation, vec![1; 1920])
+                    .is_err());
+            }
+            // Rapid toggles while still full coalesce to the newest flags.
+            assert!(client.set_voice_controls(false, false).is_err());
+            assert!(client.set_voice_controls(true, true).is_err());
+            let snapshot = client.voice_snapshot();
+            assert!(snapshot.muted && snapshot.deafened);
+            assert!(client
+                .submit_voice_pcm(generation, vec![1; 1920])
+                .is_err());
+
+            // Once room frees, exactly one update arrives, with the newest flags.
+            let mut batches = Vec::new();
+            while batches.len() < 17 {
+                match tokio::time::timeout(std::time::Duration::from_secs(2), commands.recv()).await
+                {
+                    Ok(Some(batch)) => batches.push(batch),
+                    _ => break,
+                }
+            }
+            let controls: Vec<_> = batches
+                .iter()
+                .flatten()
+                .filter(|command| command.channel_id.is_some())
+                .collect();
+            assert_eq!(controls.len(), 1, "{batches:?}");
+            assert!(controls[0].self_mute && controls[0].self_deaf);
+            assert!(!client.voice.state.lock_recover().controls_pending);
+            assert!(
+                tokio::time::timeout(std::time::Duration::from_millis(100), commands.recv())
+                    .await
+                    .is_err(),
+                "no intermediate toggle is replayed"
+            );
+            client.voice.reset();
+        });
+    }
+    #[test]
+    fn local_mute_applies_at_a_closed_queue_and_a_channel_change_drops_the_pending_sync() {
+        rt().block_on(async {
+            let (client, mut commands) = client_with_session();
+            client.join_voice(1, 2).unwrap();
+            commands.try_recv().unwrap();
+            let generation = client.voice_snapshot().generation;
+            // Close the queue: the local gate still closes.
+            drop(commands);
+            assert!(client.set_voice_controls(true, false).is_err());
+            assert!(client.voice_snapshot().muted);
+            assert!(client.submit_voice_pcm(generation, vec![1; 1920]).is_err());
+            assert!(client.voice.state.lock_recover().controls_pending);
+            // A channel change starts a new generation; the pending sync of
+            // the old one must not be sent into the new call.
+            client.voice.join(Some(1), 9, 3);
+            assert!(!client.voice.state.lock_recover().controls_pending);
+            assert!(
+                client.voice_snapshot().muted,
+                "flags carry into the new call"
+            );
+        });
+    }
+    #[test]
+    fn camera_stop_at_a_full_queue_is_local_first_and_start_stays_unsignalled() {
+        rt().block_on(async {
+            let (client, mut commands) = client_with_session();
+            client.join_voice(1, 2).unwrap();
+            commands.try_recv().unwrap();
+            let generation = client.voice_snapshot().generation;
+            let sender = client
+                .lifecycle
+                .lock_recover()
+                .session
+                .as_ref()
+                .unwrap()
+                .voice_commands
+                .clone();
+            // Start with room but no camera transport: refused, flag untouched.
+            let error = client.set_voice_camera(generation, true).unwrap_err();
+            assert!(
+                matches!(&error, CoreError::InvalidState { message } if message.contains("not ready")),
+                "{error:?}"
+            );
+            assert_eq!(client.voice.state.lock_recover().camera_announced, None);
+            // Fill the queue, then stop: local flag drops first, signalling pends.
+            for _ in 0..16 {
+                sender
+                    .try_send(vec![pc_gateway::VoiceCommand::default()])
+                    .unwrap();
+            }
+            let error = client.set_voice_camera(generation, false).unwrap_err();
+            assert!(
+                matches!(&error, CoreError::InvalidState { message } if message.contains("pending")),
+                "{error:?}"
+            );
+            assert_eq!(
+                client.voice.state.lock_recover().camera_announced,
+                Some(false),
+                "the local stop is recorded for this generation"
+            );
+            // A start at the same full queue must not announce or take the flag.
+            assert!(client.set_voice_camera(generation, true).is_err());
+            assert_eq!(client.voice.state.lock_recover().camera_announced, Some(false));
+            // A stale generation can stop silently but never start.
+            assert!(client.set_voice_camera(generation + 1, false).is_ok());
+            assert!(client.set_voice_camera(generation + 1, true).is_err());
+            client.voice.reset();
+        });
+    }
+    #[tokio::test(start_paused = true)]
+    async fn leave_at_a_full_queue_times_out_and_ends_the_local_generation() {
+        let (client, mut commands) = client_with_session();
+        client.join_voice(1, 2).unwrap();
+        commands.try_recv().unwrap();
+        let sender = client
+            .lifecycle
+            .lock_recover()
+            .session
+            .as_ref()
+            .unwrap()
+            .voice_commands
+            .clone();
+        for _ in 0..16 {
+            sender
+                .try_send(vec![pc_gateway::VoiceCommand::default()])
+                .unwrap();
+        }
+        let leave = client.leave_voice();
+        tokio::pin!(leave);
+        tokio::select! {
+            biased;
+            _ = &mut leave => panic!("a full queue should initially block signalling"),
+            _ = tokio::task::yield_now() => {}
+        }
+        assert_eq!(
+            client.voice_snapshot().phase,
+            "idle",
+            "the local generation ends before the wait"
+        );
+        tokio::time::advance(std::time::Duration::from_secs(5)).await;
+        let result = tokio::time::timeout(std::time::Duration::from_millis(1), leave)
+            .await
+            .expect("the leave wait is bounded");
+        assert!(
+            result.is_err(),
+            "the unqueueable leave reports instead of hanging"
+        );
+        assert_eq!(
+            client.voice_snapshot().phase,
+            "idle",
+            "the local generation ended despite the queued-out leave"
+        );
+        client.voice.reset();
     }
     #[test]
     fn direct_message_handshake_matches_the_channel_alone() {

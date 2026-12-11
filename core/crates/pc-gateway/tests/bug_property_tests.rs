@@ -214,7 +214,7 @@ async fn prop_gateway_ready_backpressure_and_liveness_probe() {
     );
     // ACK the probe, then release projection.
     send_json(&in1, json!({"op": 11, "d": null})).await;
-    let _ = projection_ack.send(());
+    let _ = projection_ack.send(Ok(()));
 
     // Ask gateway to reconnect (op 7): it should dial the validated resume host and send RESUME (op 6).
     send_json(&in1, json!({"op": 7, "d": null})).await;

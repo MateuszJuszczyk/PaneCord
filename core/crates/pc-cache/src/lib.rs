@@ -15,6 +15,11 @@ use std::{
 };
 
 pub const SCHEMA_VERSION: i64 = 1;
+/// Snapshot keys that describe this device, not an account. Owner changes and account
+/// clears preserve them; everything else in `snapshots` belongs to the current owner.
+pub const DEVICE_SNAPSHOT_KEYS: [&str; 2] = ["device_installation_id", "last_gateway_connect_ms"];
+const ACCOUNT_HASH_KEY: &str = "account_hash";
+const ACCOUNT_USER_ID_KEY: &str = "account_user_id";
 /// Large accounts send READY payloads well above 8 MiB; a smaller bound silently disabled
 /// the cache-first start for exactly the accounts that need it most. Writes run on the
 /// cache writer thread, so the size does not stall the gateway.
@@ -25,6 +30,8 @@ pub const MAX_CHANNELS: usize = 64;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("cache owner changed")]
+    OwnerChanged,
     #[error("sqlite: {0}")]
     Sqlite(#[from] rusqlite::Error),
     #[error("io: {0}")]
@@ -36,6 +43,7 @@ pub enum Error {
 }
 
 pub struct CacheStore {
+    session_owner: std::sync::OnceLock<(String, String)>,
     conn: Mutex<Connection>,
     /// Read-only WAL reader, so history and snapshot reads never wait behind a large write
     /// on `conn`. `None` when it could not be opened; reads then use `conn`.
@@ -71,17 +79,62 @@ impl CacheStore {
         .ok()
         .map(Mutex::new);
         Ok(Self {
+            session_owner: Default::default(),
             conn: Mutex::new(conn),
             reader,
             path,
         })
     }
 
+    /// Bind one client handle for life. An overlapping session may change the
+    /// database owner, but this handle cannot follow it to the new account.
+    pub fn bind_session(&self, hash: &str) -> Result<bool, Error> {
+        let mut conn = self.conn.lock_recover();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let same_owner = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM meta WHERE key = ?1 AND value = ?2)",
+            params![ACCOUNT_HASH_KEY, hash],
+            |row| row.get::<_, bool>(0),
+        )?;
+        if !same_owner {
+            clear_account_content(&tx)?;
+            set_owner(&tx, hash, None)?;
+        }
+        // A token hash alone cannot distinguish two launches of the same account.
+        let lease = tx.query_row(
+            "INSERT OR REPLACE INTO meta(key,value) VALUES('session_lease', hex(randomblob(16))) RETURNING value",
+            [], |row| row.get::<_, String>(0),
+        )?;
+        self.session_owner
+            .set((hash.to_owned(), lease))
+            .map_err(|_| Error::OwnerChanged)?;
+        tx.commit()?;
+        Ok(same_owner)
+    }
+
+    fn verify_session(&self, tx: &Connection) -> Result<(), Error> {
+        if let Some((owner, lease)) = self.session_owner.get() {
+            verify_owner(tx, owner)?;
+            if !tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM meta WHERE key='session_lease' AND value=?1)",
+                [lease],
+                |row| row.get::<_, bool>(0),
+            )? {
+                return Err(Error::OwnerChanged);
+            }
+        }
+        Ok(())
+    }
+
     /// Runs a read on the dedicated reader, falling back to the writer connection.
     fn read<R>(&self, f: impl FnOnce(&Connection) -> Option<R>) -> Option<R> {
         let lock = self.reader.as_ref().unwrap_or(&self.conn);
         let conn = lock.lock_recover();
-        f(&conn)
+        let tx = conn.unchecked_transaction().ok()?;
+        self.verify_session(&tx).ok()?;
+        let result = f(&tx);
+        tx.commit().ok()?;
+        result
     }
 
     pub fn path(&self) -> &Path {
@@ -93,6 +146,23 @@ impl CacheStore {
         conn.query_row("PRAGMA user_version", [], |row| row.get(0))
             .ok()
             .unwrap_or(0)
+    }
+
+    /// Read both halves and the optional legacy owner id in the same SQLite
+    /// snapshot as the session check. Reject oversized rows before copying them.
+    pub fn ready_pair(&self) -> Option<(String, String, Option<String>)> {
+        self.read(|conn| {
+            conn.query_row(
+                "SELECT a.value, n.value, (SELECT value FROM meta WHERE key = ?1)
+                 FROM snapshots a CROSS JOIN snapshots n
+                 WHERE a.key = 'account' AND n.key = 'navigation'
+                 AND length(CAST(a.value AS BLOB)) <= ?2
+                 AND length(CAST(n.value AS BLOB)) <= ?2",
+                params![ACCOUNT_USER_ID_KEY, MAX_SNAPSHOT_BYTES as i64],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .ok()
+        })
     }
 
     pub fn get_snapshot(&self, key: &str) -> Option<String> {
@@ -112,20 +182,32 @@ impl CacheStore {
         if value.len() > MAX_SNAPSHOT_BYTES {
             return Err(Error::SnapshotTooLarge);
         }
-        let conn = self.conn.lock_recover();
-        conn.execute(
+        let mut conn = self.conn.lock_recover();
+        let tx = conn.transaction()?;
+        self.verify_session(&tx)?;
+        tx.execute(
             "INSERT INTO snapshots(key, value, updated_at) VALUES(?1, ?2, ?3)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
             params![key, value, now()],
         )?;
+        tx.commit()?;
         Ok(())
     }
 
     pub fn account_hash(&self) -> Option<String> {
+        self.meta_value(ACCOUNT_HASH_KEY)
+    }
+
+    /// The user id recorded with the current owner, when a READY was written.
+    pub fn account_user_id(&self) -> Option<String> {
+        self.meta_value(ACCOUNT_USER_ID_KEY)
+    }
+
+    fn meta_value(&self, key: &str) -> Option<String> {
         self.read(|conn| {
             conn.query_row(
-                "SELECT value FROM meta WHERE key = 'account_hash'",
-                [],
+                "SELECT value FROM meta WHERE key = ?1",
+                params![key],
                 |row| row.get(0),
             )
             .optional()
@@ -136,11 +218,56 @@ impl CacheStore {
 
     pub fn set_account_hash(&self, hash: &str) -> Result<(), Error> {
         let conn = self.conn.lock_recover();
+        if self.session_owner.get().is_some() {
+            return Err(Error::OwnerChanged);
+        }
         conn.execute(
             "INSERT INTO meta(key, value) VALUES('account_hash', ?1)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![hash],
         )?;
+        Ok(())
+    }
+
+    /// Atomically drops everything the previous owner left and records the new owner.
+    /// One transaction: a failure midway keeps the old owner and content untouched, so a
+    /// later retry (or a disabled cache for this session) never exposes a half-swapped
+    /// database. Device snapshots survive.
+    pub fn replace_owner(&self, hash: &str, user_id: Option<&str>) -> Result<(), Error> {
+        let mut conn = self.conn.lock_recover();
+        if self.session_owner.get().is_some() {
+            return Err(Error::OwnerChanged);
+        }
+        let tx = conn.transaction()?;
+        clear_account_content(&tx)?;
+        set_owner(&tx, hash, user_id)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Refresh both READY snapshots for the claimed owner without losing history.
+    pub fn write_ready(
+        &self,
+        hash: &str,
+        user_id: Option<&str>,
+        account: &str,
+        navigation: &str,
+    ) -> Result<(), Error> {
+        if account.len() > MAX_SNAPSHOT_BYTES || navigation.len() > MAX_SNAPSHOT_BYTES {
+            return Err(Error::SnapshotTooLarge);
+        }
+        let mut conn = self.conn.lock_recover();
+        let tx = conn.transaction()?;
+        verify_owner(&tx, hash)?;
+        self.verify_session(&tx)?;
+        let stamp = now();
+        tx.execute(
+            "INSERT INTO snapshots(key, value, updated_at) VALUES('account', ?1, ?2), ('navigation', ?3, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+            params![account, stamp, navigation],
+        )?;
+        set_owner(&tx, hash, user_id)?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -173,6 +300,7 @@ impl CacheStore {
     ) -> Result<(), Error> {
         let mut conn = self.conn.lock_recover();
         let tx = conn.transaction()?;
+        self.verify_session(&tx)?;
         let mut wrote = false;
         {
             let mut upsert = tx.prepare_cached(
@@ -240,21 +368,68 @@ impl CacheStore {
     /// Drops cached history and snapshots, keeps which account they belong to, and gives
     /// the space back to the file system.
     pub fn clear_content(&self) -> Result<(), Error> {
-        let conn = self.conn.lock_recover();
-        conn.execute_batch(
-            "DELETE FROM messages; DELETE FROM channels; DELETE FROM snapshots;
-             VACUUM; PRAGMA wal_checkpoint(TRUNCATE);",
-        )?;
+        let mut conn = self.conn.lock_recover();
+        let tx = conn.transaction()?;
+        self.verify_session(&tx)?;
+        tx.execute_batch("DELETE FROM messages; DELETE FROM channels; DELETE FROM snapshots;")?;
+        tx.commit()?;
+        conn.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")?;
         Ok(())
     }
 
     pub fn clear(&self) -> Result<(), Error> {
-        let conn = self.conn.lock_recover();
-        conn.execute_batch(
-            "DELETE FROM messages; DELETE FROM channels; DELETE FROM snapshots; DELETE FROM meta;",
-        )?;
+        let mut conn = self.conn.lock_recover();
+        let tx = conn.transaction()?;
+        self.verify_session(&tx)?;
+        clear_account_content(&tx)?;
+        tx.commit()?;
         Ok(())
     }
+}
+
+fn verify_owner(tx: &Connection, hash: &str) -> Result<(), Error> {
+    let matches: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM meta WHERE key = ?1 AND value = ?2)",
+        params![ACCOUNT_HASH_KEY, hash],
+        |row| row.get(0),
+    )?;
+    if matches {
+        Ok(())
+    } else {
+        Err(Error::OwnerChanged)
+    }
+}
+
+/// Deletes messages, channels, account snapshots and owner marks in the caller's
+/// transaction. Device snapshots (installation id, last connect) are not account data
+/// and survive an owner change or a sign-out clear.
+fn clear_account_content(tx: &rusqlite::Transaction<'_>) -> Result<(), Error> {
+    tx.execute_batch("DELETE FROM messages; DELETE FROM channels; DELETE FROM meta;")?;
+    tx.execute(
+        "DELETE FROM snapshots WHERE key NOT IN (?1, ?2)",
+        params![DEVICE_SNAPSHOT_KEYS[0], DEVICE_SNAPSHOT_KEYS[1]],
+    )?;
+    Ok(())
+}
+
+fn set_owner(
+    tx: &rusqlite::Transaction<'_>,
+    hash: &str,
+    user_id: Option<&str>,
+) -> Result<(), Error> {
+    tx.execute(
+        "INSERT INTO meta(key, value) VALUES(?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![ACCOUNT_HASH_KEY, hash],
+    )?;
+    if let Some(user_id) = user_id {
+        tx.execute(
+            "INSERT INTO meta(key, value) VALUES(?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![ACCOUNT_USER_ID_KEY, user_id],
+        )?;
+    }
+    Ok(())
 }
 
 fn create_private_dir(dir: &str) -> Result<(), Error> {
@@ -537,6 +712,124 @@ mod tests {
         assert_eq!(cache.get_snapshot("account"), None);
         assert_eq!(cache.account_hash().as_deref(), Some("owner"));
         assert!(size() < 1024 * 1024);
+    }
+
+    #[test]
+    fn replace_owner_drops_the_previous_accounts_content_but_keeps_device_keys() {
+        let dir = temp_dir();
+        let cache = CacheStore::open(dir.to_str().unwrap()).unwrap();
+        cache.set_account_hash("old").unwrap();
+        cache.put_snapshot("account", "{}").unwrap();
+        cache.put_snapshot("navigation", "{}").unwrap();
+        cache.upsert_message(1, 1, "{}").unwrap();
+        cache
+            .put_snapshot("device_installation_id", "device-1")
+            .unwrap();
+        cache.replace_owner("new", Some("42")).unwrap();
+        assert_eq!(cache.account_hash().as_deref(), Some("new"));
+        assert_eq!(cache.account_user_id().as_deref(), Some("42"));
+        assert_eq!(cache.get_snapshot("account"), None);
+        assert_eq!(cache.get_snapshot("navigation"), None);
+        assert_eq!(cache.messages(1, 10).len(), 0);
+        assert_eq!(
+            cache.get_snapshot("device_installation_id").as_deref(),
+            Some("device-1")
+        );
+        // Reopening serves the new owner only.
+        drop(cache);
+        let reopened = CacheStore::open(dir.to_str().unwrap()).unwrap();
+        assert_eq!(reopened.account_hash().as_deref(), Some("new"));
+        assert_eq!(reopened.get_snapshot("account"), None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn old_logout_cannot_clear_a_returning_account_or_rotated_token() {
+        let dir = temp_dir();
+        let open = || CacheStore::open(dir.to_str().unwrap()).unwrap();
+        let old = open();
+        assert!(!old.bind_session("a").unwrap());
+        old.upsert_message(1, 1, "first").unwrap();
+        for token in ["b", "a", "rotated", "a"] {
+            let next = open();
+            assert!(!next.bind_session(token).unwrap());
+            assert!(next.messages(1, 10).is_empty());
+            next.upsert_message(1, 2, "current").unwrap();
+            assert!(old.clear().is_err());
+            assert!(old.replace_owner("a", None).is_err());
+            assert!(old.set_account_hash("a").is_err());
+            assert!(old.upsert_message(1, 3, "stale").is_err());
+            assert!(old.messages(1, 10).is_empty());
+            let reopened = open();
+            assert!(reopened.bind_session(token).unwrap());
+            assert!(next.clear().is_err());
+            assert_eq!(reopened.account_hash().as_deref(), Some(token));
+            assert_eq!(reopened.messages(1, 10), vec![(2, "current".into())]);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn interrupted_owner_change_rolls_back_history_and_lease() {
+        let dir = temp_dir();
+        let old = CacheStore::open(dir.to_str().unwrap()).unwrap();
+        old.bind_session("a").unwrap();
+        old.upsert_message(1, 1, "original").unwrap();
+        old.conn.lock_recover().execute_batch("CREATE TRIGGER broken BEFORE INSERT ON meta BEGIN SELECT RAISE(ABORT,'fixture'); END;").unwrap();
+        let new = CacheStore::open(dir.to_str().unwrap()).unwrap();
+        assert!(new.bind_session("b").is_err());
+        assert_eq!(old.account_hash().as_deref(), Some("a"));
+        assert_eq!(old.messages(1, 10), vec![(1, "original".into())]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn write_ready_lands_both_snapshots_and_the_owner_together() {
+        let dir = temp_dir();
+        let cache = CacheStore::open(dir.to_str().unwrap()).unwrap();
+        cache.replace_owner("hash-a", None).unwrap();
+        cache
+            .write_ready("hash-a", Some("1"), "acc-a", "nav-a")
+            .unwrap();
+        // An oversized navigation half is rejected before the transaction, so the
+        // previous pair and owner stay readable together instead of half-swapping.
+        let too_large = "x".repeat(MAX_SNAPSHOT_BYTES + 1);
+        assert!(matches!(
+            cache.write_ready("hash-b", Some("2"), "acc-b", &too_large),
+            Err(Error::SnapshotTooLarge)
+        ));
+        assert_eq!(cache.account_hash().as_deref(), Some("hash-a"));
+        assert_eq!(cache.get_snapshot("account").as_deref(), Some("acc-a"));
+        assert_eq!(cache.get_snapshot("navigation").as_deref(), Some("nav-a"));
+        cache.upsert_message(1, 1, "{}").unwrap();
+        cache
+            .write_ready("hash-a", Some("1"), "new", "nav")
+            .unwrap();
+        assert_eq!(cache.messages(1, 1).len(), 1);
+        let old = CacheStore::open(dir.to_str().unwrap()).unwrap();
+        old.bind_session("hash-a").unwrap();
+        cache.replace_owner("hash-b", None).unwrap();
+        cache
+            .write_ready("hash-b", Some("2"), "acc-b", "nav-b")
+            .unwrap();
+        assert!(matches!(
+            old.write_ready("hash-a", Some("1"), "old", "old"),
+            Err(Error::OwnerChanged)
+        ));
+        assert!(old.upsert_message(1, 1, "old").is_err());
+        assert!(old.get_snapshot("account").is_none());
+        assert!(old.ready_pair().is_none());
+        assert_eq!(
+            cache.ready_pair(),
+            Some(("acc-b".into(), "nav-b".into(), Some("2".into())))
+        );
+        assert!(old.clear().is_err());
+        assert!(old.clear_content().is_err());
+        assert_eq!(cache.account_hash().as_deref(), Some("hash-b"));
+        assert_eq!(cache.account_user_id().as_deref(), Some("2"));
+        assert_eq!(cache.get_snapshot("account").as_deref(), Some("acc-b"));
+        assert_eq!(cache.get_snapshot("navigation").as_deref(), Some("nav-b"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

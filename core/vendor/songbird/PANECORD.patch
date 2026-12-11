@@ -79,7 +79,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
      }
 --- a/src/driver/camera.rs
 +++ b/src/driver/camera.rs
-@@ -0,0 +1,1132 @@
+@@ -0,0 +1,1173 @@
 +//! PaneCord's H.264 camera extension to the existing Discord voice connection.
 +use super::{crypto::Cipher, tasks::message::WsMessage, CryptoState};
 +use crate::constants::STEREO_FRAME_SIZE;
@@ -385,6 +385,11 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 +    pub encryption_mode: Option<String>,
 +    /// The negotiated DAVE protocol version; zero when end-to-end encryption is off.
 +    pub dave_protocol: u16,
++    /// The negotiated DAVE state is ready to report as end-to-end encrypted:
++    /// a protocol is negotiated *and* the current MLS group has a privacy
++    /// code. False while negotiating and through a group gap, so no stale
++    /// code from the previous group is ever presented as current.
++    pub dave_ready: bool,
 +    /// The DAVE voice privacy code of the current MLS group, when one is established.
 +    pub privacy_code: Option<String>,
 +}
@@ -422,7 +427,22 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 +    pub(crate) fn record_dave(&self, protocol: u16, privacy_code: Option<&str>) {
 +        let mut stats = self.stats.lock().unwrap();
 +        stats.dave_protocol = protocol;
-+        stats.privacy_code = privacy_code.map(str::to_owned);
++        stats.dave_ready = protocol != 0 && privacy_code.is_some();
++        stats.privacy_code = if stats.dave_ready {
++            privacy_code.map(str::to_owned)
++        } else {
++            None
++        };
++    }
++
++    /// Drops every DAVE fact at once, for the moment the group changes or
++    /// the protocol goes away: the previous group's code must vanish from
++    /// the reported stats immediately, not at the next heartbeat ACK.
++    pub(crate) fn clear_dave(&self) {
++        let mut stats = self.stats.lock().unwrap();
++        stats.dave_protocol = 0;
++        stats.dave_ready = false;
++        stats.privacy_code = None;
 +    }
 +
 +    pub(crate) fn with_quality(mut self, quality: VideoQuality) -> Self {
@@ -1068,8 +1088,29 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 +        assert_eq!(stats.gateway_rtt_ms, Some(42));
 +        assert_eq!(stats.encryption_mode.as_deref(), Some("aead_aes256_gcm_rtpsize"));
 +        assert_eq!((stats.dave_protocol, stats.privacy_code.as_deref()), (1, Some("12345 67890")));
++        assert!(stats.dave_ready);
 +        camera.record_dave(0, None);
 +        assert_eq!(camera.stats().privacy_code, None);
++        assert!(!camera.stats().dave_ready);
++    }
++
++    #[test]
++    fn a_group_gap_clears_the_old_privacy_code_immediately() {
++        let camera = CameraMedia::new(None);
++        camera.record_dave(1, Some("12345 67890"));
++        assert!(camera.stats().dave_ready);
++        // Negotiating the next group: a version is named, no group yet. The
++        // old code is not current and must not be reported.
++        camera.record_dave(1, None);
++        let stats = camera.stats();
++        assert!(!stats.dave_ready);
++        assert_eq!(stats.privacy_code, None);
++        // The explicit gap signal drops even the negotiated version.
++        camera.record_dave(1, Some("99999 00000"));
++        camera.clear_dave();
++        let stats = camera.stats();
++        assert_eq!((stats.dave_protocol, stats.dave_ready), (0, false));
++        assert_eq!(stats.privacy_code, None);
 +    }
 +
 +    #[test]
@@ -2005,7 +2046,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
              interconnect,
              mix_rx,
              muted: false,
-@@ -508,7 +525,7 @@
+@@ -508,16 +525,53 @@
      }
  
      pub fn crypto_mode(&self) -> CryptoMode {
@@ -2014,10 +2055,10 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
          if cfg!(not(test)) {
              mode.expect("Shouldn't be mixing packets without access to a cipher + UDP dest.")
          } else {
-@@ -516,8 +533,45 @@
-         }
-     }
- 
+             mode.unwrap_or_else(|| self.config.crypto_mode)
++        }
++    }
++
 +    pub(crate) fn has_media_source(&self) -> bool {
 +        !self.tracks.is_empty() || self.is_screen_publisher()
 +    }
@@ -2038,7 +2079,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 +    fn mix_screen_audio(&mut self, packet: &mut [u8]) -> Result<usize> {
 +        if self.muted || self.config.mix_mode != MixMode::Stereo {
 +            return Ok(0);
-+        }
+         }
 +        let Some((epoch, frame)) = self.screen_publisher().and_then(CameraMedia::take_screen_audio)
 +        else {
 +            return Ok(0);
@@ -2048,8 +2089,8 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 +            self.screen_audio_epoch = Some(epoch);
 +        }
 +        self.prep_packet(PacketAudio::Soundshare(&frame), packet)
-+    }
-+
+     }
+
      #[inline]
      pub fn mix_and_build_packet(&mut self, packet: &mut [u8]) -> Result<usize> {
 +        #[cfg(feature = "panecord-require-dave")]
@@ -2209,16 +2250,121 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
              let now = now.unwrap_or_else(Instant::now);
              if now >= self.keepalive_deadline {
                  conn.udp_tx.send(&self.keepalive_packet)?;
-@@ -880,5 +990,23 @@
-         }
- 
+@@ -882,3 +992,128 @@
          MixType::MixedPcm(len)
-+    }
-+}
+     }
+ }
 +
 +#[cfg(all(test, feature = "panecord-require-dave"))]
 +mod panecord_tests {
 +    use super::*;
++    use openmls::prelude::{tls_codec::Serialize as _, *};
++    use openmls_basic_credential::SignatureKeyPair;
++    use openmls_rust_crypto::OpenMlsRustCrypto;
++    use std::num::NonZeroU16;
++
++    /// One established local DAVE group: its publisher session is ready.
++    fn ready_session() -> davey::DaveSession {
++        let version = NonZeroU16::new(davey::DAVE_PROTOCOL_VERSION).unwrap();
++        let mut publisher = davey::DaveSession::new(version, 1, 3, None).unwrap();
++        let mut viewer = davey::DaveSession::new(version, 2, 3, None).unwrap();
++        let signer = SignatureKeyPair::new(SignatureScheme::ECDSA_SECP256R1_SHA256).unwrap();
++        let external_sender = ExternalSender::new(
++            signer.public().to_vec().into(),
++            BasicCredential::new(b"local mixer test".to_vec()).into(),
++        )
++        .tls_serialize_detached()
++        .unwrap();
++        publisher.set_external_sender(&external_sender).unwrap();
++        viewer.set_external_sender(&external_sender).unwrap();
++        let provider = OpenMlsRustCrypto::default();
++        let key_package = viewer.create_key_package().unwrap();
++        let key_package = KeyPackageIn::tls_deserialize_exact_bytes(&key_package)
++            .unwrap()
++            .validate(provider.crypto(), ProtocolVersion::Mls10)
++            .unwrap();
++        let group = publisher.group().unwrap();
++        let proposal = ExternalProposal::new_add::<OpenMlsRustCrypto>(
++            key_package,
++            group.group_id().clone(),
++            group.epoch(),
++            &signer,
++            SenderExtensionIndex::new(0),
++        )
++        .unwrap()
++        .tls_serialize_detached()
++        .unwrap();
++        let proposals = VLBytes::new(proposal).tls_serialize_detached().unwrap();
++        let result = publisher
++            .process_proposals(
++                davey::ProposalsOperationType::APPEND,
++                &proposals,
++                Some(&[1, 2]),
++            )
++            .unwrap()
++            .unwrap();
++        viewer.process_welcome(&result.welcome.unwrap()).unwrap();
++        publisher.process_commit(&result.commit).unwrap();
++        publisher
++    }
++
++    #[tokio::test]
++    async fn epoch_gap_suppresses_microphone_and_screen_audio_until_ready_again() {
++        let (mut mixer, _listeners) = Mixer::mock(tokio::runtime::Handle::current(), false);
++        let mut packet = vec![0; 4096];
++        let conn = mixer.conn_active.as_mut().unwrap();
++        conn.dave_protocol_version
++            .store(davey::DAVE_PROTOCOL_VERSION, Ordering::Relaxed);
++        *conn.dave_session.write().unwrap() = Some(ready_session());
++        let mic = mixer
++            .prep_packet(PacketAudio::Tracks(&MixType::Passthrough(3)), &mut packet)
++            .unwrap();
++        assert!(mic > 0, "a ready group sends microphone audio");
++        let tone = [7_i16; STEREO_FRAME_SIZE];
++        let screen = mixer
++            .prep_packet(PacketAudio::Soundshare(&tone), &mut packet)
++            .unwrap();
++        assert!(screen > 0, "a ready group sends screen-share audio");
++
++        // The epoch turns over: a fresh session has no group yet, so both
++        // senders are suppressed at the packet boundary — zero bytes out,
++        // no samples from the previous epoch replayed afterwards.
++        let version = NonZeroU16::new(davey::DAVE_PROTOCOL_VERSION).unwrap();
++        *mixer
++            .conn_active
++            .as_mut()
++            .unwrap()
++            .dave_session
++            .write()
++            .unwrap() = Some(davey::DaveSession::new(version, 1, 3, None).unwrap());
++        assert_eq!(
++            mixer
++                .prep_packet(PacketAudio::Tracks(&MixType::Passthrough(3)), &mut packet)
++                .unwrap(),
++            0
++        );
++        assert_eq!(
++            mixer
++                .prep_packet(PacketAudio::Soundshare(&tone), &mut packet)
++                .unwrap(),
++            0
++        );
++
++        // The new group is established: sending resumes with fresh samples.
++        *mixer
++            .conn_active
++            .as_mut()
++            .unwrap()
++            .dave_session
++            .write()
++            .unwrap() = Some(ready_session());
++        assert!(
++            mixer
++                .prep_packet(PacketAudio::Tracks(&MixType::Passthrough(3)), &mut packet)
++                .unwrap()
++                > 0
++        );
++    }
 +    #[tokio::test]
 +    async fn actual_packet_builder_suppresses_missing_unready_and_zero_dave() {
 +        let (mut mixer, _listeners) = Mixer::mock(tokio::runtime::Handle::current(), false);
@@ -2231,8 +2377,8 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 +            mixer.conn_active.as_ref().unwrap().dave_protocol_version.store(version, Ordering::Relaxed);
 +            assert_eq!(mixer.prep_packet(PacketAudio::Tracks(&MixType::Passthrough(3)), &mut packet).unwrap(), 0);
 +        }
-     }
- }
++    }
++}
 --- a/src/driver/tasks/mod.rs
 +++ b/src/driver/tasks/mod.rs
 @@ -207,6 +207,7 @@
@@ -2827,7 +2973,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
  }
 --- a/src/driver/tasks/ws/soundshare_tests.rs
 +++ b/src/driver/tasks/ws/soundshare_tests.rs
-@@ -0,0 +1,325 @@
+@@ -0,0 +1,410 @@
 +use super::*;
 +use crate::{
 +    constants::{RTP_PROFILE_TYPE, RTP_VERSION, STEREO_FRAME_SIZE, VOICE_PACKET_MAX},
@@ -3153,6 +3299,91 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 +    assert_eq!(&received[..2], &[0x90, 120]);
 +    scheduled_tx.send(MixerMessage::Poison).unwrap();
 +}
++
++#[tokio::test]
++async fn epoch_gap_suppresses_camera_sends_and_screen_audio_queue() {
++    let (mut publisher, _viewer, commit) = prepare_group();
++    publisher.process_commit(&commit).unwrap();
++    let publisher = publisher;
++    let camera = Arc::new(CameraMedia::new(Some(true)));
++    camera.observe(
++        2,
++        &json!({"ssrc": AUDIO_SSRC, "streams": [{"ssrc": VIDEO_SSRC}]}),
++    );
++    camera.observe(4, &json!({"video_codec": "H264"}));
++    let (mut mixer, _listeners) = Mixer::mock(tokio::runtime::Handle::current(), false);
++    let mut conn = mixer.conn_active.take().unwrap();
++    // Camera packets are really UDP-sent; aim them at a bound local socket.
++    let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
++    let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
++    sender.connect(receiver.local_addr().unwrap()).unwrap();
++    conn.udp_tx = sender;
++    *conn.dave_session.write().unwrap() = Some(publisher);
++    let (ws_tx, _ws_rx) = flume::unbounded();
++    camera.install(CameraTransport {
++        socket: conn.udp_tx.try_clone().unwrap(),
++        cipher: conn.cipher.clone(),
++        nonce: conn.crypto_state.clone(),
++        dave: conn.dave_session.clone(),
++        version: conn.dave_protocol_version.clone(),
++        ws: ws_tx.downgrade(),
++    });
++    mixer.conn_active = Some(conn);
++    let handle = Camera::screen(true);
++    handle.attach(camera.clone());
++
++    let frame = [0, 0, 0, 1, 0x65, 0x88, 0x80];
++    let send = |camera: &Arc<CameraMedia>| {
++        camera
++            .send(&frame, |ssrc, encrypted| {
++                let mut packet = vec![0x80, H264_PAYLOAD_TYPE, 0, 1, 0, 0, 0, 0];
++                packet.extend_from_slice(&ssrc.to_be_bytes());
++                packet.extend_from_slice(encrypted);
++                Some(vec![packet])
++            })
++            .unwrap()
++    };
++    camera.record_announcement(true);
++    assert_eq!(send(&camera), 1, "a ready group sends camera frames");
++    assert!(camera.status().1);
++    let epoch = camera.screen_audio_epoch().expect("screen audio armed");
++    let tone = [3_i16; STEREO_FRAME_SIZE];
++    assert!(handle.enqueue_screen_audio(epoch, &tone));
++    assert!(camera.take_screen_audio().is_some());
++
++    // The gap: transition pending and a fresh, unready session. Every
++    // sender is suppressed and queued screen audio from before is gone.
++    assert!(handle.enqueue_screen_audio(epoch, &tone));
++    camera.transition(true);
++    assert!(!camera.status().1);
++    assert_eq!(send(&camera), 0, "no camera frame leaves during the gap");
++    assert_eq!(camera.take_screen_audio(), None, "pre-gap screen audio is discarded");
++    assert!(!handle.enqueue_screen_audio(epoch, &tone));
++    camera.transition(false);
++    let version = NonZeroU16::new(davey::DAVE_PROTOCOL_VERSION).unwrap();
++    *mixer
++        .conn_active
++        .as_ref()
++        .unwrap()
++        .dave_session
++        .write()
++        .unwrap() = Some(davey::DaveSession::new(version, 1, CHANNEL, None).unwrap());
++    assert_eq!(send(&camera), 0, "an unready successor session still sends nothing");
++
++    // The new group is established: re-announce, then sending resumes.
++    let (mut publisher, _viewer, commit) = prepare_group();
++    publisher.process_commit(&commit).unwrap();
++    let publisher = publisher;
++    *mixer
++        .conn_active
++        .as_ref()
++        .unwrap()
++        .dave_session
++        .write()
++        .unwrap() = Some(publisher);
++    camera.record_announcement(true);
++    assert_eq!(send(&camera), 1);
++}
 --- a/src/driver/tasks/ws.rs
 +++ b/src/driver/tasks/ws.rs
 @@ -42,6 +42,8 @@
@@ -3246,10 +3477,13 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
                              if self.speaking.contains(SpeakingState::MICROPHONE) != is_speaking && !self.dont_send {
                                  self.speaking.set(SpeakingState::MICROPHONE, is_speaking);
                                  info!("Changing to {:?}", self.speaking);
-@@ -172,10 +212,22 @@
-                                 }
-                             }
-                         },
+@@ -169,6 +209,17 @@
+                                         true
+                                     },
+                                     _ => false,
++                                }
++                            }
++                        },
 +                        #[cfg(feature = "panecord-require-dave")]
 +                        Ok(WsMessage::Camera) => {
 +                            let camera = self.ws_client.camera().cloned().filter(|_| !self.dont_send);
@@ -3258,10 +3492,10 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 +                                    should_reconnect = ws_error_is_not_final(&e);
 +                                    ws_reason = Some((&e).into());
 +                                    ws_error = true;
-+                                }
-+                            }
-+                        },
-                         Ok(WsMessage::Deliver(msg)) => {
+                                 }
+                             }
+                         },
+@@ -176,6 +227,7 @@
                              ws_error |= match self.process_ws(interconnect, msg).await {
                                  Err(e) => {
                                      should_reconnect = ws_error_is_not_final(&e);
@@ -3337,7 +3571,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
          // Discord have suddenly, mysteriously, started rejecting
          // ints-as-strings. Keep JS happy here, I suppose...
          const JS_MAX_INT: u64 = (1u64 << 53) - 1;
-@@ -238,15 +322,75 @@
+@@ -238,15 +322,90 @@
              Uniform::new(0, JS_MAX_INT).expect("uniform range is finite and nonempty");
          let nonce = rand::rng().sample(nonce_range);
          self.last_heartbeat_nonce = Some(nonce);
@@ -3389,6 +3623,21 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 +    }
 +
 +    #[cfg(feature = "panecord-require-dave")]
++    fn refresh_dave_stats(&self, camera: &crate::driver::camera::CameraMedia) {
++        let protocol = self.dave_protocol_version.load(Ordering::Acquire);
++        if protocol == 0 || !self.dave_pending_transitions.is_empty() {
++            camera.clear_dave();
++            return;
++        }
++        let session = self.dave_session.read().unwrap();
++        let code = session
++            .as_ref()
++            .filter(|session| session.is_ready())
++            .and_then(davey::DaveSession::voice_privacy_code);
++        camera.record_dave(protocol, code);
++    }
++
++    #[cfg(feature = "panecord-require-dave")]
 +    async fn send_camera_announcement(
 +        &mut self,
 +        camera: &crate::driver::camera::CameraMedia,
@@ -3416,7 +3665,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
          Ok(())
      }
  
-@@ -255,12 +399,28 @@
+@@ -255,12 +414,29 @@
          interconnect: &Interconnect,
          value: GatewayEvent,
      ) -> Result<(), WsError> {
@@ -3436,6 +3685,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 +        #[cfg(feature = "panecord-require-dave")]
 +        if let Some(camera) = &transition_camera {
 +            camera.transition(true);
++            camera.clear_dave();
 +        }
          match value {
              GatewayEvent::Speaking(ev) => {
@@ -3448,7 +3698,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
                  }
  
                  drop(interconnect.events.send(EventMessage::FireCoreEvent(
-@@ -268,13 +428,16 @@
+@@ -268,13 +444,16 @@
                  )));
              },
              GatewayEvent::ClientConnect(ev) => {
@@ -3468,7 +3718,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
  
                  self.recognized_user_ids.remove(&ev.user_id);
  
-@@ -286,8 +449,24 @@
+@@ -286,8 +465,19 @@
                  self.recognized_user_ids.extend(&ev.user_ids);
              },
              GatewayEvent::HeartbeatAck(ev) => {
@@ -3483,18 +3733,13 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 +                                (self.last_heartbeat_sent.take(), self.ws_client.1.as_ref())
 +                            {
 +                                camera.record_heartbeat_rtt(sent.elapsed());
-+                                let protocol = self.dave_protocol_version.load(Ordering::Acquire);
-+                                let session = self.dave_session.read().unwrap();
-+                                let code = session
-+                                    .as_ref()
-+                                    .and_then(davey::DaveSession::voice_privacy_code);
-+                                camera.record_dave(protocol, code);
++                                self.refresh_dave_stats(camera);
 +                            }
 +                        }
                          trace!("Heartbeat ACK received.");
                      } else {
                          warn!(
-@@ -298,12 +477,19 @@
+@@ -298,12 +488,19 @@
                  }
              },
              GatewayEvent::DavePrepareTransition(ev) => {
@@ -3514,7 +3759,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
                      if let Some(ref mut dave_session) = *self.dave_session.write().unwrap() {
                          dave_session.set_passthrough_mode(true, Some(120));
                      }
-@@ -319,16 +505,29 @@
+@@ -319,16 +516,29 @@
              GatewayEvent::DaveExecuteTransition(ev) => {
                  self.execute_dave_transition(ev.transition_id);
              },
@@ -3553,7 +3798,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
              },
              GatewayEvent::DaveMlsExternalSender(ev) => {
                  if let Some(ref mut dave_session) = *self.dave_session.write().unwrap() {
-@@ -390,18 +589,7 @@
+@@ -390,18 +600,7 @@
                      },
                      Some(Err(e)) => {
                          warn!("MLS commit errored: {e:?}");
@@ -3573,7 +3818,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
                      },
                      Some(Ok(())) | None => {},
                  }
-@@ -422,18 +610,7 @@
+@@ -422,18 +621,7 @@
  
                  Some(Err(e)) => {
                      warn!("MLS welcome errored: {e:?}");
@@ -3593,13 +3838,18 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
                  },
                  Some(Ok(())) | None => {},
              },
-@@ -442,6 +619,13 @@
+@@ -442,6 +630,18 @@
              },
          }
  
 +        #[cfg(feature = "panecord-require-dave")]
 +        if let Some(camera) = transition_camera {
 +            camera.transition(!self.dave_pending_transitions.is_empty());
++            // Report the DAVE state at the moment it changes, not at the
++            // next heartbeat ACK: while a transition is pending or no
++            // protocol is negotiated the previous group's facts are gone,
++            // and a completed transition publishes the new group at once.
++            self.refresh_dave_stats(&camera);
 +            if camera.announcing() && camera.can_announce() {
 +                self.send_camera_announcement(&camera).await?;
 +            }
@@ -3607,7 +3857,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
          Ok(())
      }
  
-@@ -465,6 +649,28 @@
+@@ -465,6 +665,28 @@
          Some(dave_session.process_welcome(welcome))
      }
  
@@ -3636,7 +3886,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
      async fn reinit_dave_session(&mut self) -> Result<(), DaveReinitError> {
          let protocol_version = self.dave_protocol_version.load(Ordering::Relaxed);
  
-@@ -493,6 +699,7 @@
+@@ -493,6 +715,7 @@
                  .await?;
          } else if let Some(ref mut dave_session) = *self.dave_session.write().unwrap() {
              dave_session.reset()?;
@@ -3644,7 +3894,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
              dave_session.set_passthrough_mode(true, Some(10));
          }
  
-@@ -504,12 +711,20 @@
+@@ -504,12 +727,20 @@
              warn!("Received DaveExecuteTransition for unknown transition ID {transition_id}");
              return;
          };
@@ -3665,7 +3915,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
          if transition_id > 0 && old_version == 0 && new_version != 0 {
              if let Some(ref mut dave_session) = *self.dave_session.write().unwrap() {
                  dave_session.set_passthrough_mode(true, Some(10));
-@@ -529,29 +744,49 @@
+@@ -529,24 +760,31 @@
  
  fn ws_error_is_not_final(err: &WsError) -> bool {
      match err {
@@ -3701,11 +3951,10 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
              _ => true,
          },
          e => {
-             debug!("Error sending/receiving ws {:?}.", e);
-             true
+@@ -555,3 +793,16 @@
          },
-+    }
-+}
+     }
+ }
 +
 +#[cfg(all(test, feature = "panecord-require-dave", feature = "tungstenite"))]
 +mod soundshare_tests;
@@ -3717,8 +3966,8 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 +        assert!(!super::ws_error_is_not_final(
 +            &crate::ws::Error::DaveRequired
 +        ));
-     }
- }
++    }
++}
 --- a/src/driver/test_impls.rs
 +++ b/src/driver/test_impls.rs
 @@ -84,9 +84,11 @@

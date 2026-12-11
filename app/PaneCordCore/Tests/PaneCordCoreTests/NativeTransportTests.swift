@@ -6,6 +6,12 @@ private final class StubProtocol: URLProtocol, @unchecked Sendable {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
+        if request.url!.path == "/empty" {
+            let response = HTTPURLResponse(url: request.url!, statusCode: 204, httpVersion: "HTTP/1.1", headerFields: nil)!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
         if request.url!.path == "/timeout" {
             client?.urlProtocol(self, didFailWithError: URLError(.timedOut))
             return
@@ -73,4 +79,26 @@ func nativeRemoteAuthProducesQrCode() async throws {
     default: Issue.record("Unexpected remote auth state")
     }
     await client.shutdown(logout: false)
+}
+
+@Test func nativeHttpPreservesEmptySuccess() async throws {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [StubProtocol.self]
+    let session = URLSession(configuration: configuration)
+    defer { session.invalidateAndCancel() }
+    let request = HttpRequest(method: "DELETE", url: "https://test.invalid/empty", headers: [], body: nil, timeoutMs: 1000)
+    let response = try await URLSessionHttpTransport(session: session).send(request: request)
+    #expect(response.status == 204)
+    #expect(response.body.isEmpty)
+}
+
+@Test func networkProxyAcceptsIPv6WithOrWithoutBracketsAndRejectsAuthorityFragments() {
+    for host in ["::1", "[::1]"] {
+        let proxy = NetworkProxy(kind: .socks5, host: host, port: 1080)
+        #expect(proxy.urlString == "socks5h://[::1]:1080")
+        #expect(proxy.networkConfiguration != nil)
+    }
+    for host in ["proxy:8080", "a%40b", "proxy\\host", "[fake]", "[::1", "x\u{0}x"] {
+        #expect(!NetworkProxy(kind: .http, host: host, port: 8080).isValid)
+    }
 }

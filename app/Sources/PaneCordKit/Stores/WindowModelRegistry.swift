@@ -16,31 +16,65 @@ public final class WindowModelRegistry {
 
     private var primaryWindowID: UUID?
     private var secondaryModels: [UUID: AppModel] = [:]
-    private var secondaryServiceID: ObjectIdentifier?
+    private weak var secondaryOwner: AppModel?
+
+    func projections(for primary: AppModel) -> [AppModel] {
+        guard secondaryOwner === primary else { return [primary] }
+        return [primary] + secondaryModels.values
+    }
 
     init() {}
 
     /// The model for one window: the session's model for the first window, a secondary
     /// model sharing its service for every later one.
     public func model(for windowID: UUID, primary: AppModel, persistsAppearance: Bool = true) -> AppModel {
-        if primaryWindowID == nil {
+        if secondaryOwner !== primary {
+            releaseSubscriptions()
+            (primary.service as? CoreDiscordClient)?.setWindowVisible(true)
+            secondaryOwner = primary
+        }
+        if primaryWindowID == nil, secondaryModels[windowID] == nil {
             primaryWindowID = windowID
+            (primary.service as? CoreDiscordClient)?.setWindowVisible(true)
         }
         guard windowID != primaryWindowID else { return primary }
-        let serviceID = ObjectIdentifier(primary.service as AnyObject)
-        if secondaryServiceID != serviceID {
-            secondaryModels.removeAll()
-            secondaryServiceID = serviceID
-        }
         if let existing = secondaryModels[windowID] {
+            // The primary's router may have been installed after this secondary was made.
+            existing.notificationAccountRouter = primary.notificationAccountRouter
             return existing
         }
-        let model = AppModel(service: primary.service, persistsAppearance: persistsAppearance,
-                             sharedVoice: primary.voice)
+        let service = (primary.service as? CoreDiscordClient)?.windowClient() ?? primary.service
+        let model = AppModel(service: service, persistsAppearance: persistsAppearance,
+                             sharedVoice: primary.voice,
+                             sharedSessionServices: (custom: primary.customPresence,
+                                                     spotify: primary.spotifyPresence,
+                                                     ipc: primary.richPresenceIPC),
+                             sharedInbox: primary.inbox)
         model.isMemberListVisible = primary.isMemberListVisible
         model.restoredSelection = nil
+        // The secondary model never gets AppSession's install step, which is where the
+        // notification account-switch router is attached to the primary model. Copy it
+        // so a notification stamped for another account still routes (or is ignored)
+        // correctly from this window.
+        model.notificationAccountRouter = primary.notificationAccountRouter
         secondaryModels[windowID] = model
         return model
+    }
+
+    private func releaseSubscriptions() {
+        (secondaryOwner?.service as? CoreDiscordClient)?.setWindowVisible(false)
+        for model in secondaryModels.values {
+            (model.service as? CoreDiscordClient)?.releaseWindow()
+        }
+        secondaryModels.removeAll()
+    }
+
+    /// Releases every registered model, called at the end of a session (sign-out with
+    /// windows still open) so no secondary model — or its client tasks — outlives it.
+    public func releaseAll() {
+        primaryWindowID = nil
+        releaseSubscriptions()
+        secondaryOwner = nil
     }
 
     /// Releases one window's registration. Closing the primary window frees the slot,
@@ -48,10 +82,10 @@ public final class WindowModelRegistry {
     public func release(_ windowID: UUID) {
         if primaryWindowID == windowID {
             primaryWindowID = nil
+            (secondaryOwner?.service as? CoreDiscordClient)?.setWindowVisible(false)
         }
-        secondaryModels[windowID] = nil
-        if secondaryModels.isEmpty {
-            secondaryServiceID = nil
+        if let model = secondaryModels.removeValue(forKey: windowID) {
+            (model.service as? CoreDiscordClient)?.releaseWindow()
         }
     }
 }

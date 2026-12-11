@@ -149,7 +149,8 @@ struct ChannelPermissionsView: View {
         }
         .buttonStyle(.plain)
         .disabled(busy)
-        .accessibilityLabel("\(name(for: overwrite)), \(overwrite.isRole ? "role" : "member") overwrite")
+        .accessibilityLabel(LocalizedString.string("permissions.overwriteLabel", name(for: overwrite),
+                                                   LocalizedString.string(overwrite.isRole ? "permissions.overwriteKind.role" : "permissions.overwriteKind.member")))
     }
 
     private func editor(_ overwrite: PermissionOverwrite) -> some View {

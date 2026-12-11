@@ -73,7 +73,7 @@ private struct DownloadRow: View {
                 button("magnifyingglass.circle", "downloads.showInFinder") { center.reveal(download) }
             case .failed, .cancelled:
                 if download.source != nil {
-                    button("arrow.clockwise.circle", "common.retry") { center.retry(download.id) }
+                    button("arrow.clockwise.circle", "common.retry") { retry() }
                 }
             }
         }
@@ -87,6 +87,18 @@ private struct DownloadRow: View {
                 Button(LocalizedString.string("downloads.showInFinder")) { center.reveal(download) }
             }
             Button(LocalizedString.string("downloads.remove")) { center.remove(download.id) }
+        }
+    }
+
+    private func retry() {
+        guard download.chosenByUser else { center.retry(download.id); return }
+        let panel = NSSavePanel()
+        panel.directoryURL = download.destination.deletingLastPathComponent()
+        panel.nameFieldStringValue = download.filename
+        panel.begin { response in
+            guard response == .OK, let target = panel.url else { return }
+            // The row may already have disappeared during an account switch.
+            center.retry(download.id, confirmedDestination: target)
         }
     }
 

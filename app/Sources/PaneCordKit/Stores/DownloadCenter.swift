@@ -15,12 +15,13 @@ public struct Download: Identifiable, Equatable, Sendable {
     }
 
     public let id: UUID
-    public let filename: String
-    public let destination: URL
+    public fileprivate(set) var filename: String
+    public fileprivate(set) var destination: URL
     /// The signed media address. Kept only while the app runs, for Retry; never stored.
     public let source: URL?
     public var state: State
     public let date: Date
+    fileprivate(set) var chosenByUser = false
 
     /// Done, from 0 to 1, when the size is known.
     public var fraction: Double? {
@@ -37,7 +38,8 @@ public final class DownloadCenter {
     public typealias Transfer = @Sendable (_ source: URL, _ staging: URL,
                                            _ progress: @escaping @Sendable (Int64, Int64?) -> Void) async throws -> Void
 
-    public static let shared = DownloadCenter()
+    public static let shared = DownloadCenter(accountScoped: true)
+    private var historyKey: String?
     static let historyKey = "PaneCordDownloadHistory"
     static let historyLimit = 50
 
@@ -53,12 +55,31 @@ public final class DownloadCenter {
                 folder: URL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
                     ?? FileManager.default.homeDirectoryForCurrentUser.appending(path: "Downloads"),
                 toasts: ToastCenter = .shared,
-                transfer: @escaping Transfer = DownloadTransfer.fetch) {
+                accountScoped: Bool = false, transfer: @escaping Transfer = DownloadTransfer.fetch) {
         self.defaults = defaults
         self.folder = folder
         self.toasts = toasts
         self.transfer = transfer
-        downloads = (defaults.array(forKey: Self.historyKey) as? [[String: Any]] ?? []).compactMap { entry in
+        historyKey = accountScoped ? nil : Self.historyKey
+        restoreHistory()
+    }
+
+    func activate(account: Snowflake?) {
+        let key = account.map { Self.historyKey + "." + String($0) }
+        guard key != historyKey || account == nil else { return }
+        cancelAll()
+        historyKey = key
+        downloads.removeAll()
+        restoreHistory()
+    }
+
+    func forget(account: Snowflake) {
+        defaults.removeObject(forKey: Self.historyKey + "." + String(account))
+    }
+
+    private func restoreHistory() {
+        guard let historyKey else { return }
+        downloads = (defaults.array(forKey: historyKey) as? [[String: Any]] ?? []).compactMap { entry in
             guard let name = entry["name"] as? String, let path = entry["path"] as? String,
                   let date = entry["date"] as? Date else { return nil }
             return Download(id: UUID(), filename: name, destination: URL(filePath: path), source: nil, state: .finished, date: date)
@@ -80,7 +101,7 @@ public final class DownloadCenter {
     /// Saves to a place the person chose in a save panel, which already asked about replacing.
     @discardableResult
     public func save(_ source: URL, to destination: URL) -> UUID {
-        start(source, destination: destination)
+        start(source, destination: destination, chosenByUser: true)
     }
 
     public func cancel(_ id: Download.ID) {
@@ -93,11 +114,13 @@ public final class DownloadCenter {
         for id in Array(tasks.keys) { cancel(id) }
     }
 
-    public func retry(_ id: Download.ID) {
+    /// Never reuse a previous save panel's consent, even for the same path.
+    public func retry(_ id: Download.ID, confirmedDestination: URL? = nil) {
         guard let download = downloads.first(where: { $0.id == id }), let source = download.source,
-              !download.state.isRunning else { return }
+              download.state == .cancelled || download.state == .failed,
+              download.chosenByUser == (confirmedDestination != nil) else { return }
         downloads.removeAll { $0.id == id }
-        start(source, destination: download.destination)
+        start(source, destination: confirmedDestination ?? download.destination, chosenByUser: download.chosenByUser)
     }
 
     /// Takes a row off the list. The file itself is left alone.
@@ -127,23 +150,61 @@ public final class DownloadCenter {
     /// Waits for one download, for tests.
     func wait(_ id: Download.ID) async { await tasks[id]?.value }
 
+    /// A save-panel confirmation applies to the selected file as it was at selection.
+    private struct FileStamp: Equatable {
+        let device: dev_t
+        let inode: ino_t
+        let seconds: Int
+        let nanos: Int
+
+        init?(_ url: URL) {
+            var info = stat()
+            guard lstat(url.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return nil }
+            device = info.st_dev
+            inode = info.st_ino
+            seconds = info.st_ctimespec.tv_sec
+            nanos = info.st_ctimespec.tv_nsec
+        }
+    }
+
     @discardableResult
-    private func start(_ source: URL, destination: URL) -> UUID {
+    private func start(_ source: URL, destination: URL, chosenByUser: Bool = false) -> UUID {
+        let replacing = chosenByUser ? FileStamp(destination) : nil
         let id = UUID()
         downloads.insert(Download(id: id, filename: destination.lastPathComponent, destination: destination,
-                                  source: source, state: .running(received: 0, total: nil), date: Date()), at: 0)
+                                  source: source, state: .running(received: 0, total: nil), date: Date(), chosenByUser: chosenByUser), at: 0)
         let transfer = transfer
         let report: @Sendable (Int64, Int64?) -> Void = { [weak self] received, total in
             guard let self else { return }
             Task { @MainActor in self.progressed(id, received: received, total: total) }
         }
         tasks[id] = Task { [weak self] in
-            let staging = FileManager.default.temporaryDirectory.appending(path: "app.panecord.download-\(id.uuidString)")
-            defer { try? FileManager.default.removeItem(at: staging) }
             do {
-                try await transfer(source, staging, report)
+                // Place partial bytes on the target volume. Publishing is then a rename,
+                // including when the save panel points at an external drive.
                 try Task.checkCancellation()
-                try Self.publish(staging, to: destination)
+                let directory = try await Self.stagingDirectory(for: destination)
+                defer { try? FileManager.default.removeItem(at: directory) }
+                let staging = directory.appending(path: "app.panecord.download-\(id.uuidString)")
+                try Task.checkCancellation()
+                try await transfer(source, staging, report)
+                try await Self.quarantine(staging)
+                try Task.checkCancellation()
+                var target = destination
+                var suffix = 1
+                while true {
+                    do {
+                        try Self.publish(staging, to: target, replacing: replacing)
+                        break
+                    } catch let error as CocoaError where error.code == .fileWriteFileExists && !chosenByUser {
+                        suffix += 1
+                        target = destination.deletingLastPathComponent().appending(path: Self.numbered(destination.lastPathComponent, suffix))
+                    }
+                }
+                self?.update(id) {
+                    $0.destination = target
+                    $0.filename = target.lastPathComponent
+                }
                 self?.finish(id, succeeded: true)
             } catch {
                 self?.finish(id, succeeded: false)
@@ -169,7 +230,10 @@ public final class DownloadCenter {
         if succeeded {
             persist()
             toasts.show(LocalizedString.string("downloads.done", download.filename), kind: .success,
-                        actionTitle: LocalizedString.string("downloads.showInFinder")) { [weak self] in self?.reveal(download) }
+                        actionTitle: LocalizedString.string("downloads.showInFinder")) { [weak self] in
+                guard let self, downloads.contains(where: { $0.id == id }) else { return }
+                reveal(download)
+            }
         } else {
             toasts.show(LocalizedString.string("downloads.failedToast", download.filename), kind: .error)
         }
@@ -181,20 +245,19 @@ public final class DownloadCenter {
     }
 
     private func persist() {
+        guard let historyKey else { return }
         let history = downloads.filter { $0.state == .finished }.prefix(Self.historyLimit)
         defaults.set(history.map { ["name": $0.filename, "path": $0.destination.path, "date": $0.date] as [String: Any] },
-                     forKey: Self.historyKey)
+                     forKey: historyKey)
     }
 
     private func freeDestination(for name: String) -> URL {
         let taken = Set(downloads.filter(\.state.isRunning).map(\.destination.lastPathComponent))
-        let stem = (name as NSString).deletingPathExtension
-        let ext = (name as NSString).pathExtension
         var candidate = name
         var number = 1
         while taken.contains(candidate) || FileManager.default.fileExists(atPath: folder.appending(path: candidate).path) {
             number += 1
-            candidate = ext.isEmpty ? "\(stem) \(number)" : "\(stem) \(number).\(ext)"
+            candidate = Self.numbered(name, number)
         }
         return folder.appending(path: candidate)
     }
@@ -208,21 +271,47 @@ public final class DownloadCenter {
             .trimmingCharacters(in: .whitespaces)
         while name.hasPrefix(".") { name.removeFirst() }
         guard !name.isEmpty else { return "attachment" }
-        let ext = (name as NSString).pathExtension
-        var stem = (name as NSString).deletingPathExtension
-        while stem.utf8.count + ext.utf8.count > 200, !stem.isEmpty { stem.removeLast() }
-        return ext.isEmpty ? stem : "\(stem).\(ext)"
+        return numbered(name, 1)
     }
 
-    nonisolated private static func publish(_ staging: URL, to destination: URL) throws {
+    private nonisolated static func numbered(_ name: String, _ number: Int) -> String {
+        let ext = (name as NSString).pathExtension
+        let suffix = number == 1 ? "" : " \(number)"
+        let ending = ext.isEmpty || ext.utf8.count > 180 ? "" : "." + ext
+        let budget = 200 - suffix.utf8.count - ending.utf8.count
+        var stem = ""
+        for character in (name as NSString).deletingPathExtension {
+            guard stem.utf8.count + character.utf8.count <= budget else { break }
+            stem.append(character)
+        }
+        return (stem.isEmpty ? String("attachment".prefix(budget)) : stem) + suffix + ending
+    }
+
+    @concurrent private static func stagingDirectory(for destination: URL) async throws -> URL {
+        try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                    appropriateFor: destination, create: true)
+    }
+
+    @concurrent private static func quarantine(_ staging: URL) async throws {
+        try Task.checkCancellation()
         var file = staging
         var values = URLResourceValues()
         values.quarantineProperties = [kLSQuarantineTypeKey as String: kLSQuarantineTypeWebDownload as String]
         try file.setResourceValues(values)
-        if FileManager.default.fileExists(atPath: destination.path) {
+    }
+
+    // Only the final same-volume commit is serialized with cancellation and account changes.
+    private static func publish(_ staging: URL, to destination: URL, replacing: FileStamp?) throws {
+        if let replacing {
+            guard FileStamp(destination) == replacing else { throw CocoaError(.fileWriteFileExists) }
             _ = try FileManager.default.replaceItemAt(destination, withItemAt: staging)
         } else {
-            try FileManager.default.moveItem(at: staging, to: destination)
+            // Exclusive rename closes the race between choosing a name and publishing.
+            guard renamex_np(staging.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {
+                let code = errno
+                if code == EEXIST { throw CocoaError(.fileWriteFileExists) }
+                throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+            }
         }
     }
 }

@@ -14,25 +14,37 @@ private func scratchDefaults() -> UserDefaults {
 private final class MemoryProxyKeychain: SessionKeychainBackend, @unchecked Sendable {
     private let lock = NSLock()
     private var items: [String: Data] = [:]
+    var copyStatus = errSecSuccess
+    var addStatus = errSecSuccess
+    var updateStatus = errSecSuccess
+    var deleteStatus = errSecSuccess
     var values: [Data] { lock.withLock { Array(items.values) } }
     func copy(_ query: [String: Any]) -> (OSStatus, Any?) {
         lock.withLock {
+            if copyStatus != errSecSuccess { return (copyStatus, nil) }
             guard let data = items[key(query)] else { return (errSecItemNotFound, nil) }
             return (errSecSuccess, data)
         }
     }
     func add(_ attributes: [String: Any]) -> OSStatus {
-        lock.withLock { items[key(attributes)] = attributes[kSecValueData as String] as? Data; return errSecSuccess }
+        lock.withLock {
+            if addStatus != errSecSuccess { return addStatus }
+            items[key(attributes)] = attributes[kSecValueData as String] as? Data; return errSecSuccess
+        }
     }
     func update(_ query: [String: Any], values: [String: Any]) -> OSStatus {
         lock.withLock {
+            if updateStatus != errSecSuccess { return updateStatus }
             guard items[key(query)] != nil else { return errSecItemNotFound }
             items[key(query)] = values[kSecValueData as String] as? Data
             return errSecSuccess
         }
     }
     func delete(_ query: [String: Any]) -> OSStatus {
-        lock.withLock { items.removeValue(forKey: key(query)) == nil ? errSecItemNotFound : errSecSuccess }
+        lock.withLock {
+            if deleteStatus != errSecSuccess { return deleteStatus }
+            return items.removeValue(forKey: key(query)) == nil ? errSecItemNotFound : errSecSuccess
+        }
     }
     private func key(_ query: [String: Any]) -> String {
         "\(query[kSecAttrService as String] as? String ?? "")/\(query[kSecAttrAccount as String] as? String ?? "")"
@@ -58,6 +70,92 @@ private final class MemoryProxyKeychain: SessionKeychainBackend, @unchecked Send
     settings.password = ""
     try store.save(settings)
     #expect(keychain.values.isEmpty)
+}
+
+private func proxySettings(host: String, username: String, password: String) -> ProxySettings {
+    var settings = ProxySettings()
+    settings.mode = .socks5
+    settings.host = host
+    settings.port = "1080"
+    settings.username = username
+    settings.password = password
+    return settings
+}
+
+@Test func aFailedProxySaveKeepsThePreviousConsistentConfiguration() throws {
+    let defaults = scratchDefaults()
+    let keychain = MemoryProxyKeychain()
+    let store = ProxySettingsStore(defaults: defaults, backend: keychain)
+    let previous = proxySettings(host: "old.example.com", username: "me", password: "old-secret")
+    try store.save(previous)
+    keychain.addStatus = errSecAuthFailed
+    let attempted = proxySettings(host: "new.example.com", username: "you", password: "new-secret")
+    #expect(throws: KeychainFailure.self) { try store.save(attempted) }
+    #expect(store.load() == previous, "host, user and password must stay the old trio")
+}
+
+@Test func anUnreadableProxyPasswordIsReportedAndNeverOverwritten() throws {
+    let defaults = scratchDefaults()
+    let keychain = MemoryProxyKeychain()
+    let store = ProxySettingsStore(defaults: defaults, backend: keychain)
+    let saved = proxySettings(host: "proxy.example.com", username: "me", password: "kept-secret")
+    try store.save(saved)
+    keychain.copyStatus = errSecInteractionNotAllowed
+    let loaded = store.load()
+    #expect(loaded.password.isEmpty)
+    #expect(loaded.passwordUnavailable, "denied must not look like an empty password")
+    #expect(throws: KeychainFailure.self) { try store.save(loaded) }
+    keychain.copyStatus = errSecSuccess
+    #expect(store.load() == saved, "the stored password survived the refused save")
+}
+
+@Test func clearingAProxyPasswordWithAFailingDeleteStaysConsistent() throws {
+    let defaults = scratchDefaults()
+    let keychain = MemoryProxyKeychain()
+    let store = ProxySettingsStore(defaults: defaults, backend: keychain)
+    try store.save(proxySettings(host: "proxy.example.com", username: "me", password: "old-secret"))
+    keychain.deleteStatus = errSecAuthFailed
+    let cleared = proxySettings(host: "proxy.example.com", username: "me", password: "")
+    #expect(throws: KeychainFailure.self) { try store.save(cleared) }
+    let loaded = store.load()
+    #expect(loaded.password.isEmpty && !loaded.passwordUnavailable,
+            "after the commit loads read no password, never the orphaned previous one")
+}
+
+@Test func clearingALegacyProxyCannotPairAnOldSecretWithANewHost() throws {
+    let defaults = scratchDefaults()
+    let keychain = MemoryProxyKeychain()
+    defaults.set(["mode": "socks5", "host": "old.example.com", "port": "1080",
+                  "username": "old"], forKey: "PaneCordProxyV1")
+    let status = keychain.add([kSecAttrService as String: "app.panecord.proxy",
+                               kSecAttrAccount as String: "password",
+                               kSecValueData as String: Data("legacy".utf8)])
+    #expect(status == errSecSuccess)
+    let store = ProxySettingsStore(defaults: defaults, backend: keychain)
+    #expect(store.load().password == "legacy")
+    keychain.deleteStatus = errSecAuthFailed
+    let cleared = proxySettings(host: "new.example.com", username: "new", password: "")
+    #expect(throws: KeychainFailure.self) { try store.save(cleared) }
+    #expect(ProxySettingsStore(defaults: defaults, backend: keychain).load() == cleared)
+}
+
+@Test func missingReferencedProxyPasswordRequiresRepair() throws {
+    let defaults = scratchDefaults()
+    let store = ProxySettingsStore(defaults: defaults, backend: MemoryProxyKeychain())
+    try store.save(proxySettings(host: "proxy.example.com", username: "me", password: "secret"))
+    let restarted = ProxySettingsStore(defaults: defaults, backend: MemoryProxyKeychain())
+    #expect(restarted.load().passwordUnavailable)
+}
+
+@Test func webSocketCloseReasonsStayValidUTF8Within123Bytes() {
+    let emoji = URLSessionWsTransport.closeReasonData(String(repeating: "😀", count: 60))
+    #expect(emoji.count == 120)
+    #expect(String(data: emoji, encoding: .utf8) == String(repeating: "😀", count: 30))
+    let boundary = URLSessionWsTransport.closeReasonData(String(repeating: "a", count: 122) + "😀")
+    #expect(boundary.count == 122)
+    #expect(URLSessionWsTransport.closeReasonData("").isEmpty)
+    #expect(URLSessionWsTransport.closeReasonData("bye") == Data("bye".utf8))
+    #expect(URLSessionWsTransport.closeReasonData(String(repeating: "x", count: 200)).count == 123)
 }
 
 @Test func incompleteProxySettingsAreNotApplied() {
@@ -122,4 +220,22 @@ private final class ProxyProbe: @unchecked Sendable {
     _ = try? await socket.receive()
     #expect(probe.seen.contains { $0.hasPrefix("CONNECT proxied.invalid:443") }, "saw \(probe.seen)")
     #expect(probe.seen.contains { $0.hasPrefix("CONNECT gateway.invalid:443") }, "saw \(probe.seen)")
+}
+
+@Test func proxyRetriesOldSecretCleanupWithoutMixingAccounts() throws {
+    let defaults = scratchDefaults()
+    let keychain = MemoryProxyKeychain()
+    let store = ProxySettingsStore(defaults: defaults, backend: keychain)
+    try store.save(proxySettings(host: "a.invalid", username: "A", password: "first"))
+    keychain.deleteStatus = errSecInteractionNotAllowed
+    let second = proxySettings(host: "b.invalid", username: "B", password: "second")
+    #expect(throws: KeychainFailure.self) { try store.save(second) }
+    let restarted = ProxySettingsStore(defaults: defaults, backend: keychain)
+    #expect(restarted.load() == second)
+    #expect(keychain.values.count == 2)
+    keychain.deleteStatus = errSecSuccess
+    try restarted.save(second)
+    #expect(keychain.values == [Data("second".utf8)])
+    keychain.copyStatus = errSecInteractionNotAllowed
+    #expect(!restarted.load().isComplete)
 }

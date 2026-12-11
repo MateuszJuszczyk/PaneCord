@@ -15,6 +15,8 @@ struct SpotifyPresenceTests {
         var outcomes: [SpotifyPlayerOutcome] = []
         var connectionRows: [AccountConnection] = []
         var connectionCalls = 0
+        var observeStarts = 0
+        var observeStops = 0
         init(now: Date) { self.now = now }
     }
 
@@ -328,6 +330,54 @@ struct SpotifyPresenceTests {
         #expect(box.published == [track()])
     }
 
+    @Test func anAccountSwitchDuringARequestStopsTheOldAccountsLoop() async {
+        let suite = "spotify-switch-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        defaults.set(true, forKey: "spotifyAsStatus.7")
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let box = Box(now: epoch)
+        box.connectionRows = [linkedConnection()]
+        box.outcomes = [.playing(track())]
+        let gate = SpotifyGate()
+        let presence = SpotifyPresence(defaults: defaults, minimumPublishInterval: 0,
+            connections: {
+                await gate.wait()
+                return box.connectionRows
+            },
+            accessToken: { _ in "token" },
+            player: { token in
+                box.playerTokens.append(token)
+                return .playing(track())
+            },
+            observeLocal: { _ in
+                box.observeStarts += 1
+                return { box.observeStops += 1 }
+            },
+            publish: { _, track in box.published.append(track) },
+            now: { box.now })
+
+        let switching = Task { await presence.configure(account: 7, visible: true) }
+        await gate.waitForEntry()
+        await presence.localChanged(track())
+        #expect(box.published.compactMap { $0 }.isEmpty)
+        #expect(box.observeStarts == 1, "the local observer started with the loop")
+
+        // Switch away (sign-out) while the connection fetch is still in flight.
+        await presence.configure(account: nil, visible: false)
+        await gate.release()
+        await switching.value
+
+        #expect(box.observeStops == 1, "sign-out stops the local observer")
+        #expect(box.published.isEmpty)
+        #expect(presence.currentTrack == nil)
+        #expect(!presence.enabled)
+        _ = await presence.pollOnce()
+        #expect(box.playerTokens.isEmpty, "the departed account is never polled again")
+        await presence.tearDownForSignOut()
+    }
+
     @Test func storedChoiceIsKeptWhenLinked() async {
         let suite = "spotify-defaults-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
@@ -350,4 +400,20 @@ struct SpotifyPresenceTests {
         _ = await presence.pollOnce()
         #expect(box.published.isEmpty)
     }
+}
+
+/// Holds a fetch until the test releases it, so an account switch can land mid-request.
+private actor SpotifyGate {
+    private var held = true
+    private var waiter: CheckedContinuation<Void, Never>?
+    private var entered: CheckedContinuation<Void, Never>?
+
+    func wait() async {
+        if held { await withCheckedContinuation { waiter = $0; entered?.resume(); entered = nil } }
+    }
+    func waitForEntry() async {
+        if waiter != nil { return }
+        await withCheckedContinuation { entered = $0 }
+    }
+    func release() { held = false; waiter?.resume(); waiter = nil }
 }

@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Observation
+import PaneCordCore
 
 /// What the sidebar is showing: Home (DMs) or a guild.
 public enum SidebarScope: Hashable, Sendable {
@@ -12,6 +13,7 @@ public enum SidebarScope: Hashable, Sendable {
 @MainActor @Observable
 public final class AppModel {
     public let service: any DiscordClientService
+    private let ownsSessionServices: Bool
     @ObservationIgnored let readStates = ReadStateStore()
     @ObservationIgnored private weak var activeForum: ForumModel?
 
@@ -118,10 +120,17 @@ public final class AppModel {
     public private(set) var currentUser: User? {
         didSet {
             if currentUser?.id != oldValue?.id {
+                cancelBulkSeries()
                 gifFavorites.reset(account: currentUser?.id)
                 channelList.activate(account: currentUser?.id)
                 activateAccountLocalState(currentUser?.id)
+                guard ownsSessionServices else { return }
+                // Banners of the departing account are pulled down and late posts for it
+                // are dropped by the service's account guard.
+                NotificationService.shared.currentAccount = currentUser?.id
+                if let departed = oldValue?.id { NotificationService.shared.removeDelivered(forAccount: departed) }
             }
+            guard ownsSessionServices else { return }
             CosmeticPreferences.shared.ownID = currentUser?.id
             if currentUser == nil { customPresence?.configure(account: nil) }
             spotifyPresenceTask()
@@ -261,6 +270,7 @@ public final class AppModel {
     public private(set) var userSettings: UserSettings? {
         didSet {
             localGames?.configure(account: currentUser?.id, allowed: userSettings?.showCurrentGame == true)
+            guard ownsSessionServices else { return }
             if userSettings != nil { customPresence?.configure(account: currentUser?.id) }
             spotifyPresenceTask()
             richPresenceIPCTask()
@@ -485,7 +495,14 @@ public final class AppModel {
     /// The last command answer the client has to render itself, or nil when there is none.
     public private(set) var interactionNotice: InteractionNotice?
     /// The modal form an application opened, or nil when no form is showing.
-    public private(set) var modalForm: ModalForm?
+    public private(set) var modalForm: ModalForm? {
+        didSet {
+            // Every presentation gets its own token, even an identical form reopened
+            // before a slow submit answered: the old answer must not close the new sheet.
+            if modalForm != nil { modalPresentation = UUID() }
+        }
+    }
+    @ObservationIgnored private var modalPresentation = UUID()
     /// True while a modal submit is in flight, so the sheet cannot post twice.
     public private(set) var isSubmittingModal = false
     /// The applications the client can launch as an embedded activity, loaded once.
@@ -500,6 +517,7 @@ public final class AppModel {
     public var scope: SidebarScope = .home {
         didSet {
             if oldValue != scope {
+                cancelBulkSeries()
                 scopeReadAction = .idle
                 scopeReadRequest = nil
             }
@@ -572,17 +590,67 @@ public final class AppModel {
     @ObservationIgnored private var memberSyncRequests: Set<Snowflake> = []
     @ObservationIgnored private var liveAuthors: [Snowflake: User] = [:]
     @ObservationIgnored private var knownUserIndex: [Snowflake: User] = [:]
+    /// Bumped to stop a running bulk moderation/role series between members. Already
+    /// applied members stay applied; the rest are reported as not attempted.
+    @ObservationIgnored private var bulkSeriesGeneration: UInt64 = 0
+    public func cancelBulkSeries() { bulkSeriesGeneration &+= 1 }
     @ObservationIgnored private var memberListRefreshRunning = false
     @ObservationIgnored private var memberListRefreshPending = false
     /// Guilds whose screening read failed this session; a failure means no prompt.
     @ObservationIgnored private var screeningUnavailable: Set<Snowflake> = []
-    @ObservationIgnored private var drafts: [Snowflake: String] = [:]
-    @ObservationIgnored private var draftRecency: [Snowflake] = []
+    /// Drafts of every window of one account live in one shared store (keyed by the
+    /// defaults instance and account), so two windows editing different channels cannot
+    /// overwrite each other on flush, and the last edit to one channel wins by edit order
+    /// rather than by whichever debounced save lands last. Models that persist nothing
+    /// fall back to local storage.
+    private final class SharedDraftStore {
+        var drafts: [Snowflake: String] = [:]
+        var recency: [Snowflake] = []
+        /// Bumped when sign-out clears the account's drafts; stale models notice the
+        /// mismatch and neither resurrect nor re-persist what was cleared.
+        var generation: UInt64 = 0
+        var loaded = false
+    }
+    private final class DraftAccounts {
+        var stores: [Snowflake: SharedDraftStore] = [:]
+    }
+    // A deallocated defaults suite must never donate drafts to a new suite at the same address.
+    private static let sharedDraftStores = NSMapTable<UserDefaults, DraftAccounts>(
+        keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .strongMemory
+    )
+    @ObservationIgnored private var localDrafts: [Snowflake: String] = [:]
+    @ObservationIgnored private var localDraftRecency: [Snowflake] = []
     @ObservationIgnored private var draftsSaveTask: Task<Void, Never>?
     @ObservationIgnored private let persistsDrafts: Bool
     /// Where drafts and the mention inbox persist; nil disables both. Tests inject a suite.
     @ObservationIgnored private let localStateDefaults: UserDefaults?
     @ObservationIgnored private var draftsAccount: Snowflake?
+    @ObservationIgnored private var draftsStoreGeneration: UInt64 = 0
+
+    private func sharedDraftStore(for account: Snowflake) -> SharedDraftStore? {
+        guard persistsDrafts, let defaults = localStateDefaults else { return nil }
+        let accounts = Self.sharedDraftStores.object(forKey: defaults) ?? DraftAccounts()
+        if let store = accounts.stores[account] { return store }
+        Self.sharedDraftStores.setObject(accounts, forKey: defaults)
+        let store = SharedDraftStore()
+        accounts.stores[account] = store
+        return store
+    }
+    private var currentSharedDraftStore: SharedDraftStore? {
+        draftsAccount.flatMap { sharedDraftStore(for: $0) }
+    }
+    private var drafts: [Snowflake: String] {
+        get { currentSharedDraftStore?.drafts ?? localDrafts }
+        set {
+            if let store = currentSharedDraftStore { store.drafts = newValue } else { localDrafts = newValue }
+        }
+    }
+    private var draftRecency: [Snowflake] {
+        get { currentSharedDraftStore?.recency ?? localDraftRecency }
+        set {
+            if let store = currentSharedDraftStore { store.recency = newValue } else { localDraftRecency = newValue }
+        }
+    }
     private static let draftsKey = "PaneCordDraftsV1"
 
     /// The persisted key for one account's drafts.
@@ -1013,22 +1081,26 @@ public final class AppModel {
 
     /// The designated initializer behind the public one, with an optional shared voice
     /// controller for a second main window (see `WindowModelRegistry`).
-    init(service: any DiscordClientService = MockDiscordClient(), persistsAppearance: Bool = true, persistsDrafts: Bool = true, typingLifetime: Duration = .seconds(9), localStateDefaults: UserDefaults? = nil, sharedVoice: VoiceController? = nil) {
+    init(service: any DiscordClientService = MockDiscordClient(), persistsAppearance: Bool = true, persistsDrafts: Bool = true, typingLifetime: Duration = .seconds(9), localStateDefaults: UserDefaults? = nil, sharedVoice: VoiceController? = nil, sharedSessionServices: (custom: CustomPresence?, spotify: SpotifyPresence?, ipc: RichPresenceIPC?)? = nil, sharedInbox: MentionInboxStore? = nil) {
         self.service = service
+        self.ownsSessionServices = sharedSessionServices == nil
         self.gifFavorites = AccountGIFFavoriteStore(service: service as? any AccountGIFFavoritesService)
         // A second main window for the same account shares the primary window's voice
         // controller, so both windows show one call instead of joining it twice.
         self.voice = sharedVoice ?? VoiceController(service: service as? any VoiceClientService)
         self.typingState = TypingStateStore(lifetime: typingLifetime)
         self.search = MessageSearchModel(service: service)
-        self.customPresence = CustomPresence(defaults: persistsAppearance ? .standard : nil) { account, activity in
+        // Session-wide presence services: a second window shares the primary model's
+        // instances instead of running a second Spotify poll loop / IPC server over the
+        // same account (voice was already shared this way).
+        self.customPresence = sharedSessionServices?.custom ?? CustomPresence(defaults: persistsAppearance ? .standard : nil) { account, activity in
             try await service.setCustomActivity(account: account, activity: activity)
         }
-        self.spotifyPresence = SpotifyPresence(defaults: persistsAppearance ? .standard : nil,
+        self.spotifyPresence = sharedSessionServices?.spotify ?? SpotifyPresence(defaults: persistsAppearance ? .standard : nil,
             connections: { try await service.userConnections() },
             accessToken: { try await service.spotifyAccessToken(connectionID: $0) },
             publish: { account, track in try await service.setSpotifyActivity(account: account, track: track) })
-        self.richPresenceIPC = RichPresenceIPC(defaults: persistsAppearance ? .standard : nil) { enabled in
+        self.richPresenceIPC = sharedSessionServices?.ipc ?? RichPresenceIPC(defaults: persistsAppearance ? .standard : nil) { enabled in
             try await service.setRichPresenceIPC(enabled: enabled)
         }
         // `persistsAppearance` is the flag that says this model owns persistent local
@@ -1036,7 +1108,7 @@ public final class AppModel {
         // `localStateDefaults` overrides where drafts and the inbox persist (tests pass a
         // suite so account switching can be exercised without the real defaults).
         self.localStateDefaults = localStateDefaults ?? (persistsDrafts ? UserDefaults.standard : nil)
-        self.inbox = MentionInboxStore(defaults: localStateDefaults ?? (persistsAppearance ? .standard : nil))
+        self.inbox = sharedInbox ?? MentionInboxStore(defaults: localStateDefaults ?? (persistsAppearance ? .standard : nil))
         self.pulse = PulseStore(defaults: localStateDefaults ?? (persistsAppearance ? .standard : nil))
         self.channelList = ChannelListPreferences(defaults: persistsAppearance ? .standard : nil)
         self.persistsAppearance = persistsAppearance
@@ -1050,8 +1122,8 @@ public final class AppModel {
         // until then they stay empty rather than showing whatever account ran last.
         // A pending debounced draft save must not lose the last keystrokes at quit.
         if persistsDrafts {
-            observers.append(NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { [weak self] _ in
-                Task { @MainActor in self?.flushDrafts() }
+            observers.append(NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.flushDrafts() }
             })
         }
         if persistsAppearance {
@@ -3470,15 +3542,16 @@ public final class AppModel {
         }
         isSubmittingModal = true
         defer { isSubmittingModal = false }
+        let presentation = modalPresentation
         do {
             let body = try await service.submitModal(form, values: form.submission(values))
-            guard modalForm == form else { return }
+            guard modalPresentation == presentation, modalForm != nil else { return }
             commandError = nil
             modalForm = nil
             applyInteractionResponse(body, application: form.applicationID, channel: form.channel,
                                      guild: form.guild)
         } catch {
-            guard modalForm == form else { return }
+            guard modalPresentation == presentation, modalForm != nil else { return }
             commandError = ServiceErrorMessage.text(error)
         }
     }
@@ -3501,7 +3574,15 @@ public final class AppModel {
         case .modal(let form):
             interactionNotice = nil
             modalForm = form
-        case .message, .deferred, .autocomplete, .unknown, nil:
+        case .unknown:
+            if let callback = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any],
+               callback["type"] as? Int == 9 {
+                let text = LocalizedString.string("chat.modal.invalidForm")
+                interactionNotice = InteractionNotice(channel: channel, text: text, ephemeral: true)
+            } else {
+                interactionNotice = nil
+            }
+        case .message, .deferred, .autocomplete, nil:
             interactionNotice = nil
         }
     }
@@ -3585,7 +3666,7 @@ public final class AppModel {
         guildStandings = [:]
         menuRequest = nil
         projectedRail = nil
-        voice.stop()
+        if ownsSessionServices { voice.stop() }
         resetFriends()
         memberSyncRequests.removeAll()
         screeningUnavailable.removeAll()
@@ -3595,6 +3676,7 @@ public final class AppModel {
             stopAutoRead()
             readStates.reset()
             resetGeneration += 1
+            cancelBulkSeries()
         }
         ringingChannels.removeAll()
         ringError = nil
@@ -4329,11 +4411,20 @@ public final class AppModel {
 
     /// Per-channel composer draft. Bounded to 200 channels and 4000 characters each.
     public func draft(for channel: Snowflake) -> String {
+        if let store = currentSharedDraftStore, store.generation != draftsStoreGeneration { return "" }
         if drafts[channel] != nil { touchDraftRecency(channel) }
         return drafts[channel] ?? ""
     }
+    func clearDraft(ifMatching original: String, for channel: Snowflake) {
+        guard drafts[channel] == original else { return }
+        setDraft("", for: channel)
+    }
+
     public func setDraft(_ text: String, for channel: Snowflake) {
         guard channel != 0 else { return }
+        // A model whose account was cleared underneath it (sign-out in another window)
+        // must not stage new drafts into the cleared store.
+        if let store = currentSharedDraftStore, store.generation != draftsStoreGeneration { return }
         if text.isEmpty {
             drafts.removeValue(forKey: channel)
             draftRecency.removeAll { $0 == channel }
@@ -4376,42 +4467,69 @@ public final class AppModel {
     /// global blobs, which are then deleted, so one account's words never surface under
     /// another. Called when `currentUser` changes.
     func activateAccountLocalState(_ account: Snowflake?) {
-        inbox.activate(account: account)
+        if ownsSessionServices { inbox.activate(account: account) }
         pulse.activate(account: account)
         activateDrafts(account: account)
     }
 
     private func activateDrafts(account: Snowflake?) {
-        guard account != draftsAccount else { return }
-        // Persist the departing account's drafts before its in-memory copy is dropped.
-        flushDrafts()
+        let incoming = account.flatMap { sharedDraftStore(for: $0) }
+        if account == draftsAccount {
+            // A repeated user projection is not a new sign-in. Only an account
+            // transition may reattach an invalidated window to the shared store.
+            return
+        }
+        // Persist the departing account's drafts before its in-memory copy is dropped,
+        // unless they were already invalidated by a clear.
+        if let departing = currentSharedDraftStore, departing.generation == draftsStoreGeneration {
+            flushDrafts()
+        } else if currentSharedDraftStore == nil {
+            flushDrafts()
+        }
+        draftsSaveTask?.cancel()
+        draftsSaveTask = nil
         draftsAccount = account
-        drafts = [:]
-        draftRecency = []
-        guard let account, persistsDrafts, let defaults = localStateDefaults else { return }
+        draftsStoreGeneration = incoming?.generation ?? 0
+        guard let account, let incoming else {
+            localDrafts = [:]
+            localDraftRecency = []
+            return
+        }
+        if !incoming.loaded { loadDrafts(into: incoming, account: account) }
+    }
+
+    /// Legacy blobs have no account identifier. Preserve them on disk without
+    /// exposing their contents to whichever account happens to sign in first.
+    private func loadDrafts(into store: SharedDraftStore, account: Snowflake) {
+        store.loaded = true
+        store.drafts = [:]
+        store.recency = []
+        guard let defaults = localStateDefaults else { return }
         let key = Self.draftsStorageKey(account)
         if let data = defaults.data(forKey: key),
            let decoded = try? JSONDecoder().decode([String: String].self, from: data) {
-            drafts = Self.decodeDrafts(decoded)
-            draftRecency = Array(drafts.keys)
+            store.drafts = Self.decodeDrafts(decoded)
+            store.recency = Array(store.drafts.keys)
             return
         }
-        guard let legacy = defaults.data(forKey: Self.draftsKey) else { return }
-        defaults.removeObject(forKey: Self.draftsKey)
-        guard let decoded = try? JSONDecoder().decode([String: String].self, from: legacy) else { return }
-        drafts = Self.decodeDrafts(decoded)
-        draftRecency = Array(drafts.keys)
-        saveDrafts()
     }
 
     private static func decodeDrafts(_ decoded: [String: String]) -> [Snowflake: String] {
-        Dictionary(uniqueKeysWithValues: decoded.compactMap { key, value in
-            UInt64(key).map { ($0, value) }
-        })
+        // Only the canonical decimal spelling of an id is well-formed. Aliases such as
+        // "007" or "+7" would collide with "7" in a uniqueness-requiring dictionary and
+        // take the valid entries down with them; skip them instead.
+        var result: [Snowflake: String] = [:]
+        for (key, value) in decoded {
+            guard let id = UInt64(key), String(id) == key, id != 0, result[id] == nil else { continue }
+            result[id] = value
+        }
+        return result
     }
 
     private func saveDrafts() {
         guard persistsDrafts, let account = draftsAccount, let defaults = localStateDefaults else { return }
+        // A stale model (its account was cleared by sign-out elsewhere) writes nothing.
+        if let store = sharedDraftStore(for: account), store.generation != draftsStoreGeneration { return }
         let key = Self.draftsStorageKey(account)
         if drafts.isEmpty {
             defaults.removeObject(forKey: key)
@@ -4423,11 +4541,28 @@ public final class AppModel {
         }
     }
     private func clearDrafts() {
+        if let store = currentSharedDraftStore, store.generation != draftsStoreGeneration { return }
+        draftsSaveTask?.cancel()
+        draftsSaveTask = nil
+        if let account = draftsAccount, let store = sharedDraftStore(for: account) {
+            store.generation &+= 1
+            store.drafts = [:]
+            store.recency = []
+            store.loaded = true
+            draftsStoreGeneration = store.generation
+        }
         drafts.removeAll()
         saveDrafts()
     }
     /// Explicit sign-out is the only path that discards persisted drafts.
-    public func clearLocalDrafts() { clearDrafts() }
+    public func clearLocalDrafts() {
+        clearDrafts()
+        // Explicit Spotify teardown on sign-out, not just configure(nil) racing in a
+        // fire-and-forget task: observer stopped, token dropped, loop invalidated.
+        if let spotifyPresence {
+            Task { await spotifyPresence.tearDownForSignOut() }
+        }
+    }
     /// Sign-out also discards the persisted inbox.
     public func clearLocalInbox() { inbox.clear() }
 
@@ -4635,10 +4770,29 @@ public final class AppModel {
     /// Applies one role to several members. Discord has no bulk route, so this issues one
     /// call per member and keeps going after a failure, reporting which members were refused.
     @discardableResult
-    public func applyRole(_ role: Role, to members: [Member], adding: Bool) async -> BulkRoleResult {
+    public func applyRole(_ role: Role, to members: [Member], adding: Bool, guild confirmedGuild: Snowflake? = nil) async -> BulkRoleResult {
         var result = BulkRoleResult()
-        for member in members {
-            if await applyRoleChange(role, to: member, adding: adding) {
+        let generation = bulkSeriesGeneration
+        let guildAtStart = scopedGuild
+        let accountAtStart = currentUser?.id
+        guard let guild = guildAtStart, confirmedGuild == nil || confirmedGuild == guild else {
+            return BulkRoleResult(notAttempted: members.map(\.id))
+        }
+        for (index, member) in members.enumerated() {
+            guard bulkSeriesAlive(generation: generation, guild: guildAtStart, account: accountAtStart) else {
+                result.notAttempted = members[index...].map(\.id)
+                break
+            }
+            var liveRole = role
+            if confirmedGuild != nil {
+                guard await bulkAllowed(.manageRoles, member: member, guild: guild, generation: generation, account: accountAtStart),
+                      let current = assignableRoles(guild: guild).first(where: { $0.id == role.id && $0.position > 0 }) else {
+                    result.notAttempted = members[index...].map(\.id)
+                    break
+                }
+                liveRole = current
+            }
+            if await applyRoleChange(liveRole, to: member, adding: adding) {
                 result.succeeded.append(member.id)
             } else {
                 result.failed.append(member.id)
@@ -4647,17 +4801,64 @@ public final class AppModel {
         return result
     }
 
+    /// The guild of the current scope, or nil outside one.
+    private var scopedGuild: Snowflake? {
+        if case .guild(let guild) = scope { return guild }
+        return nil
+    }
+
+    /// Re-read the gateway projection before each confirmed write. A missing
+    /// standing or permission is not enough evidence to continue a series.
+    private func bulkAllowed(_ flag: PermissionFlag, member: Member, guild: Snowflake, generation: UInt64,
+                             account: Snowflake?) async -> Bool {
+        guard account != nil, bulkSeriesAlive(generation: generation, guild: guild, account: account) else { return false }
+        guard let roles = try? await service.guildRoles(guild: guild) else { return false }
+        let standing = await service.guildStanding()[guild]
+        let permissions = await service.guildPermissions()[guild]
+        guard bulkSeriesAlive(generation: generation, guild: guild, account: account) else { return false }
+        guildStandings[guild] = standing
+        guildPermissionBits[guild] = permissions
+        guard let standing, can(flag, in: guild) else { return false }
+        let sorted = roles.sorted { $0.position > $1.position }
+        if rolesByGuild[guild] != sorted { rolesByGuild[guild] = sorted }
+        let target = membersByGuild[guild]?.first { $0.id == member.id } ?? member
+        if standing.ownerID == account { return target.id != account }
+        var highest = 0
+        for role in target.roles where role.id != guild {
+            guard let position = roles.first(where: { $0.id == role.id })?.position, position > 0 else { return false }
+            highest = max(highest, position)
+        }
+        return RoleHierarchy.canModerate(standing: standing, me: account, target: target.id, targetTop: highest)
+    }
+
+    private func stopsBulkSeries(_ error: Error) -> Bool {
+        switch error {
+        case CoreError.AuthInvalid, CoreError.Cancelled, is CancellationError: true
+        case CoreError.Http(let status, _, _) where status == 401: true
+        default: false
+        }
+    }
+
+    private func bulkSeriesAlive(generation: UInt64, guild: Snowflake?, account: Snowflake?) -> Bool {
+        generation == bulkSeriesGeneration && !Task.isCancelled
+            && scopedGuild == guild && currentUser?.id == account
+    }
+
     private func applyRoleChange(_ role: Role, to member: Member, adding: Bool) async -> Bool {
         guard case .guild(let guild) = scope, member.id != 0, role.id != 0 else { return false }
+        let account = currentUser?.id, generation = bulkSeriesGeneration
         do {
             if adding {
                 try await service.addGuildMemberRole(guild: guild, user: member.id, role: role.id)
             } else {
                 try await service.removeGuildMemberRole(guild: guild, user: member.id, role: role.id)
             }
+            guard scopedGuild == guild, currentUser?.id == account else { return true }
             foldRole(role, into: member.id, guild: guild, adding: adding)
             return true
         } catch {
+            guard scopedGuild == guild, currentUser?.id == account, generation == bulkSeriesGeneration else { return false }
+            if stopsBulkSeries(error) { cancelBulkSeries() }
             memberLoadError = ServiceErrorMessage.text(error)
             return false
         }
@@ -4705,26 +4906,47 @@ public final class AppModel {
     /// route, so this issues one call per member and keeps going after a failure. The member
     /// list is refreshed once at the end rather than after every call.
     @discardableResult
-    public func applyNickname(_ nickname: String?, to members: [Member]) async -> BulkModerationResult {
+    public func applyNickname(_ nickname: String?, to members: [Member], guild confirmedGuild: Snowflake? = nil) async -> BulkModerationResult {
         guard case .guild(let guild) = scope else {
-            return BulkModerationResult(failed: members.map(\.id))
+            return BulkModerationResult(notAttempted: members.map(\.id))
+        }
+        // A series confirmed for another guild applies nowhere.
+        guard confirmedGuild == nil || confirmedGuild == guild else {
+            return BulkModerationResult(notAttempted: members.map(\.id))
         }
         let trimmed = nickname?.trimmingCharacters(in: .whitespacesAndNewlines)
         let value = (trimmed?.isEmpty ?? true) ? nil : trimmed
         var result = BulkModerationResult()
-        for member in members {
-            guard member.id != 0, canModerate(member, in: guild) else {
+        let generation = bulkSeriesGeneration
+        let accountAtStart = currentUser?.id
+        for (index, member) in members.enumerated() {
+            guard bulkSeriesAlive(generation: generation, guild: guild, account: accountAtStart) else {
+                result.notAttempted = members[index...].map(\.id)
+                break
+            }
+            if confirmedGuild != nil {
+                guard await bulkAllowed(.manageNicknames, member: member, guild: guild, generation: generation, account: accountAtStart) else {
+                    result.notAttempted = members[index...].map(\.id)
+                    break
+                }
+            }
+            guard member.id != 0, confirmedGuild != nil || canModerate(member, in: guild) else {
                 result.failed.append(member.id)
                 continue
             }
             do {
                 let updated = try await service.modifyGuildMember(
                     guild: guild, user: member.id, nick: value, clearNick: value == nil, roles: nil)
-                foldMember(updated, guild: guild)
+                if scopedGuild == guild, currentUser?.id == accountAtStart {
+                    foldMember(updated, guild: guild)
+                }
                 result.succeeded.append(member.id)
             } catch {
-                memberLoadError = ServiceErrorMessage.text(error)
                 result.failed.append(member.id)
+                if bulkSeriesAlive(generation: generation, guild: guild, account: accountAtStart) {
+                    memberLoadError = ServiceErrorMessage.text(error)
+                    if stopsBulkSeries(error) { cancelBulkSeries() }
+                }
             }
         }
         return result
@@ -4732,23 +4954,43 @@ public final class AppModel {
 
     /// Times several members out until `until`, or clears their timeout with nil.
     @discardableResult
-    public func applyTimeout(_ until: Date?, to members: [Member]) async -> BulkModerationResult {
+    public func applyTimeout(_ until: Date?, to members: [Member], guild confirmedGuild: Snowflake? = nil) async -> BulkModerationResult {
         guard case .guild(let guild) = scope else {
-            return BulkModerationResult(failed: members.map(\.id))
+            return BulkModerationResult(notAttempted: members.map(\.id))
+        }
+        guard confirmedGuild == nil || confirmedGuild == guild else {
+            return BulkModerationResult(notAttempted: members.map(\.id))
         }
         var result = BulkModerationResult()
-        for member in members {
-            guard member.id != 0, canModerate(member, in: guild) else {
+        let generation = bulkSeriesGeneration
+        let accountAtStart = currentUser?.id
+        for (index, member) in members.enumerated() {
+            guard bulkSeriesAlive(generation: generation, guild: guild, account: accountAtStart) else {
+                result.notAttempted = members[index...].map(\.id)
+                break
+            }
+            if confirmedGuild != nil {
+                guard await bulkAllowed(.moderateMembers, member: member, guild: guild, generation: generation, account: accountAtStart) else {
+                    result.notAttempted = members[index...].map(\.id)
+                    break
+                }
+            }
+            guard member.id != 0, confirmedGuild != nil || canModerate(member, in: guild) else {
                 result.failed.append(member.id)
                 continue
             }
             do {
                 let updated = try await service.timeoutGuildMember(guild: guild, user: member.id, until: until)
-                foldMember(updated, guild: guild)
+                if scopedGuild == guild, currentUser?.id == accountAtStart {
+                    foldMember(updated, guild: guild)
+                }
                 result.succeeded.append(member.id)
             } catch {
-                memberLoadError = ServiceErrorMessage.text(error)
                 result.failed.append(member.id)
+                if bulkSeriesAlive(generation: generation, guild: guild, account: accountAtStart) {
+                    memberLoadError = ServiceErrorMessage.text(error)
+                    if stopsBulkSeries(error) { cancelBulkSeries() }
+                }
             }
         }
         return result
@@ -4757,13 +4999,28 @@ public final class AppModel {
     /// Kicks several members. A member the service refuses stays in the list, so the caller
     /// can keep them selected and show the failure.
     @discardableResult
-    public func kick(_ members: [Member]) async -> BulkModerationResult {
+    public func kick(_ members: [Member], guild confirmedGuild: Snowflake? = nil) async -> BulkModerationResult {
         guard case .guild(let guild) = scope else {
-            return BulkModerationResult(failed: members.map(\.id))
+            return BulkModerationResult(notAttempted: members.map(\.id))
+        }
+        guard confirmedGuild == nil || confirmedGuild == guild else {
+            return BulkModerationResult(notAttempted: members.map(\.id))
         }
         var result = BulkModerationResult()
-        for member in members {
-            guard member.id != 0, canModerate(member, in: guild) else {
+        let generation = bulkSeriesGeneration
+        let accountAtStart = currentUser?.id
+        for (index, member) in members.enumerated() {
+            guard bulkSeriesAlive(generation: generation, guild: guild, account: accountAtStart) else {
+                result.notAttempted = members[index...].map(\.id)
+                break
+            }
+            if confirmedGuild != nil {
+                guard await bulkAllowed(.kickMembers, member: member, guild: guild, generation: generation, account: accountAtStart) else {
+                    result.notAttempted = members[index...].map(\.id)
+                    break
+                }
+            }
+            guard member.id != 0, confirmedGuild != nil || canModerate(member, in: guild) else {
                 result.failed.append(member.id)
                 continue
             }
@@ -4771,24 +5028,44 @@ public final class AppModel {
                 try await service.kickGuildMember(guild: guild, user: member.id)
                 result.succeeded.append(member.id)
             } catch {
-                memberLoadError = ServiceErrorMessage.text(error)
                 result.failed.append(member.id)
+                if bulkSeriesAlive(generation: generation, guild: guild, account: accountAtStart) {
+                    memberLoadError = ServiceErrorMessage.text(error)
+                    if stopsBulkSeries(error) { cancelBulkSeries() }
+                }
             }
         }
-        if !result.succeeded.isEmpty { await refreshMembers() }
+        if !result.succeeded.isEmpty, bulkSeriesAlive(generation: generation, guild: guild, account: accountAtStart) {
+            await refreshMembers()
+        }
         return result
     }
 
     /// Bans several members without deleting their messages. Discord's ban route takes one
     /// member at a time, so this is a loop like the others.
     @discardableResult
-    public func ban(_ members: [Member]) async -> BulkModerationResult {
+    public func ban(_ members: [Member], guild confirmedGuild: Snowflake? = nil) async -> BulkModerationResult {
         guard case .guild(let guild) = scope else {
-            return BulkModerationResult(failed: members.map(\.id))
+            return BulkModerationResult(notAttempted: members.map(\.id))
+        }
+        guard confirmedGuild == nil || confirmedGuild == guild else {
+            return BulkModerationResult(notAttempted: members.map(\.id))
         }
         var result = BulkModerationResult()
-        for member in members {
-            guard member.id != 0, canModerate(member, in: guild) else {
+        let generation = bulkSeriesGeneration
+        let accountAtStart = currentUser?.id
+        for (index, member) in members.enumerated() {
+            guard bulkSeriesAlive(generation: generation, guild: guild, account: accountAtStart) else {
+                result.notAttempted = members[index...].map(\.id)
+                break
+            }
+            if confirmedGuild != nil {
+                guard await bulkAllowed(.banMembers, member: member, guild: guild, generation: generation, account: accountAtStart) else {
+                    result.notAttempted = members[index...].map(\.id)
+                    break
+                }
+            }
+            guard member.id != 0, confirmedGuild != nil || canModerate(member, in: guild) else {
                 result.failed.append(member.id)
                 continue
             }
@@ -4796,11 +5073,16 @@ public final class AppModel {
                 try await service.banGuildMember(guild: guild, user: member.id, deleteMessageSeconds: nil)
                 result.succeeded.append(member.id)
             } catch {
-                memberLoadError = ServiceErrorMessage.text(error)
                 result.failed.append(member.id)
+                if bulkSeriesAlive(generation: generation, guild: guild, account: accountAtStart) {
+                    memberLoadError = ServiceErrorMessage.text(error)
+                    if stopsBulkSeries(error) { cancelBulkSeries() }
+                }
             }
         }
-        if !result.succeeded.isEmpty { await refreshMembers() }
+        if !result.succeeded.isEmpty, bulkSeriesAlive(generation: generation, guild: guild, account: accountAtStart) {
+            await refreshMembers()
+        }
         return result
     }
 
@@ -5670,11 +5952,21 @@ public final class AppModel {
         switch intent {
         case .ignore:
             return
-        case .open(let channel, let message):
+        case .open(let channel, let message, let guild):
+            if let guild {
+                await open(link: .channel(guild: guild, channel: channel, message: message))
+                return
+            }
             guard await openNotificationChannel(channel) else { return }
             await timeline(for: channel).jump(to: message)
-        case .reply(let channel, let text):
-            guard await openNotificationChannel(channel) else { return }
+        case .reply(let channel, let text, let guild):
+            if let guild {
+                await open(link: .channel(guild: guild, channel: channel, message: nil))
+                guard scope == .guild(guild), selectedChannelID == channel,
+                      notificationChannelIsVisible(channel), currentUser?.id == account else { return }
+            } else {
+                guard await openNotificationChannel(channel) else { return }
+            }
             let remaining = slowmodeRemaining(for: channel)
             guard remaining == 0 else {
                 deepLinkError = LocalizedString.string("notification.error.slowmode", remaining)
@@ -5683,8 +5975,19 @@ public final class AppModel {
             // A failed send marks the message and sets the timeline's own banner, which is
             // visible because the channel is now selected.
             await send(text)
-        case .markRead(let channel, let message):
-            guard notificationChannelIsVisible(channel) else {
+        case .markRead(let channel, let message, let guild):
+            // Acknowledging a banner must not navigate away from the current channel.
+            if let guild, !notificationChannelIsVisible(channel), self.guild(guild) != nil {
+                let read = channelReadGeneration
+                let policy = await service.channelVisibilities(guild: guild)
+                guard let channels = try? await service.channels(guild: guild),
+                      channelReadGeneration == read, self.guild(guild) != nil,
+                      currentUser?.id == account,
+                      service.visibleChannels(channels, policy: policy).contains(where: { $0.id == channel }) else {
+                    deepLinkError = Self.unavailableLink
+                    return
+                }
+            } else if !notificationChannelIsVisible(channel) {
                 deepLinkError = Self.unavailableLink
                 return
             }

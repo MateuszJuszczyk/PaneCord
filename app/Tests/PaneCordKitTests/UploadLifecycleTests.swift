@@ -55,6 +55,50 @@ private actor UploadFixture: DiscordClientService {
         #expect(timeline.lastError == nil)
         #expect(timeline.messages.count == 1 && timeline.messages[0].delivery == .sent)
     }
+
+    @Test func failedRetryReplaysSilentAndTTSFlagsOfTheOriginalText() async {
+        let service = UploadFixture()
+        let timeline = ChannelTimeline(channelID: 3, service: service, uploadBudget: UploadRetentionBudget(limit: 1024))
+        #expect(!(await timeline.send("@silent /tts quiet words", author: uploadUser())))
+        let nonce = timeline.messages[0].nonce!
+        #expect(timeline.messages[0].delivery == .failed)
+        await service.configure(fail: false)
+        #expect(await timeline.retry(nonce: nonce))
+        let drafts = await service.drafts
+        #expect(drafts.count == 2)
+        #expect(drafts[0] == drafts[1], "retry must replay the original draft, flags included")
+        #expect(drafts[1].silent && drafts[1].tts)
+        #expect(drafts[1].content == "quiet words")
+        #expect(drafts[1].nonce == nonce)
+    }
+
+    @Test func plainTextRetryKeepsTheReplyTarget() async throws {
+        let service = UploadFixture()
+        let timeline = ChannelTimeline(channelID: 3, service: service, uploadBudget: UploadRetentionBudget(limit: 1024))
+        #expect(!(await timeline.send("answer", author: uploadUser(), replyTo: 42)))
+        let nonce = try #require(timeline.messages.first?.nonce)
+        await service.configure(fail: false)
+        #expect(await timeline.retry(nonce: nonce))
+        let drafts = await service.drafts
+        #expect(drafts.count == 2 && drafts[1].replyTo == 42 && drafts[1].nonce == nonce)
+    }
+
+    @Test func twoTimelinesMintDifferentNoncesInTheSameMillisecond() async {
+        let service = UploadFixture()
+        await service.configure(fail: true)
+        let instant = Date(timeIntervalSince1970: 1_800_000_000)
+        let first = ChannelTimeline(channelID: 3, service: service, uploadBudget: UploadRetentionBudget(limit: 1024), sendDate: { instant })
+        let second = ChannelTimeline(channelID: 3, service: service, uploadBudget: UploadRetentionBudget(limit: 1024), sendDate: { instant })
+        #expect(!(await first.send("one", author: uploadUser())))
+        #expect(!(await second.send("two", author: uploadUser())))
+        let firstNonce = first.messages.first?.nonce
+        let secondNonce = second.messages.first?.nonce
+        #expect(firstNonce != nil && secondNonce != nil && firstNonce != secondNonce)
+        second.receive(Message(id: 101, channelID: 3, author: uploadUser(), content: "one",
+                               timestamp: instant, nonce: firstNonce))
+        #expect(second.messages.count == 2)
+        #expect(second.messages.contains { $0.nonce == secondNonce && $0.delivery == .failed })
+    }
     @Test func fileOnlySendAndSharedBudgetRejectionAreAtomic() async {
         let service = UploadFixture()
         let budget = UploadRetentionBudget(limit: 3)

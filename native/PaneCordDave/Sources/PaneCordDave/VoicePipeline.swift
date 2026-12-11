@@ -7,9 +7,9 @@ public final class VoiceSender {
     private let encoder: OpusEncoder
     private let media: DaveSession.OpusMedia
 
-    fileprivate init(media: DaveSession.OpusMedia) throws {
+    fileprivate init(media: DaveSession.OpusMedia, encoder: OpusEncoder) {
         self.media = media
-        self.encoder = try OpusEncoder()
+        self.encoder = encoder
     }
 
     /// Encodes exactly 960 interleaved stereo frames at 48 kHz and protects the Opus packet.
@@ -49,7 +49,11 @@ public final class VoiceReceiver {
 
 extension DaveSession {
     public func voiceSender(userID: String, ssrc: UInt32) throws -> VoiceSender {
-        try VoiceSender(media: makeOpusMedia(userID: userID, ssrc: ssrc, sender: true, reserveVoiceSender: true))
+        // A codec failure must leave the session untouched. Once the media
+        // reservation succeeds, constructing the sender cannot fail.
+        let encoder = try OpusEncoder()
+        let media = try makeOpusMedia(userID: userID, ssrc: ssrc, sender: true, reserveVoiceSender: true)
+        return VoiceSender(media: media, encoder: encoder)
     }
 
     public func voiceReceiver(userID: String) throws -> VoiceReceiver {

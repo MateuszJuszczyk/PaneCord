@@ -38,7 +38,7 @@ public struct SpokenMessage: Equatable, Sendable {
     /// emoji is read by its name. Markdown punctuation is left alone: the synthesizer
     /// already ignores it, and stripping it would mangle code and URLs.
     public static func text(for message: Message) -> String? {
-        var body = message.content
+        var body = SpoilerParser.preview(message.content, mayBeTruncated: true)
         for (pattern, replacement) in replacements {
             body = body.replacingOccurrences(of: pattern, with: replacement, options: .regularExpression)
         }

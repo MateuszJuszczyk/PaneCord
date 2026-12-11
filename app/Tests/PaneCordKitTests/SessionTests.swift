@@ -77,8 +77,9 @@ private final class AccountConnection: WsConnection, @unchecked Sendable {
     })
     session.mediaPipeline = MediaPipeline(diskCache: false)
     session.restore()
-    let deadline = Date().addingTimeInterval(5)
-    while session.model == nil && session.error == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    // Other AppKit suites can occupy the main actor during a concurrent CI run.
+    let deadline = ContinuousClock.now + .seconds(15)
+    while session.model == nil && session.error == nil && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
     let model = try #require(session.model)
     await model.bootstrap()
     #expect(model.currentUser?.displayName == "Fixture User")
@@ -102,8 +103,9 @@ private final class AccountConnection: WsConnection, @unchecked Sendable {
     })
     session.mediaPipeline = MediaPipeline(diskCache: false)
     session.restore()
-    let deadline = Date().addingTimeInterval(5)
-    while session.model == nil && session.error == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    // Other AppKit suites can occupy the main actor during a concurrent CI run.
+    let deadline = ContinuousClock.now + .seconds(15)
+    while session.model == nil && session.error == nil && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
     #expect(session.model != nil)
     #expect(session.error == nil)
     #expect(session.sessionWarning != nil)
@@ -249,15 +251,16 @@ private final class AlwaysFailingWs: WsTransport, @unchecked Sendable {
 
 @MainActor @Test func migrationAndSubsequentSaveFailureKeepRestoredSessionOpen() async throws {
     let backend = FakeKeychain()
-    backend.addStatus = errSecInteractionNotAllowed
+    backend.updateStatus = errSecInteractionNotAllowed
     let credentials = SessionKeychain(backend: backend)
     let session = AppSession(credentials: credentials, clientFactory: {
         PaneClient(config: ClientConfig(locale: "en", cacheDir: ""), http: AccountHttp(), ws: AccountWs())
     })
     session.mediaPipeline = MediaPipeline(diskCache: false)
     session.restore()
-    let deadline = Date().addingTimeInterval(5)
-    while session.model == nil && session.error == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    // Other AppKit suites can occupy the main actor during a concurrent CI run.
+    let deadline = ContinuousClock.now + .seconds(15)
+    while session.model == nil && session.error == nil && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
     #expect(session.model != nil)
     #expect(session.error == nil)
     #expect(credentials.requiresLoginAfterRestart)
@@ -270,6 +273,13 @@ private final class AlwaysFailingWs: WsTransport, @unchecked Sendable {
 @MainActor @Test func messageBatchConsumeCommitsOnceAndRejectsStaleEpoch() async throws {
     let session = AppSession(credentials: MemoryCredentials())
     let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
+    let registry = WindowModelRegistry()
+    session.windowRegistry = registry
+    _ = registry.model(for: UUID(), primary: model, persistsAppearance: false)
+    let secondID = UUID()
+    let second = registry.model(for: secondID, primary: model, persistsAppearance: false)
+    await second.select(channel: 9)
+    let other = try #require(second.selectedTimeline)
     await model.select(channel: 9)
     let timeline = try #require(model.selectedTimeline)
     let revision = timeline.revision
@@ -286,6 +296,13 @@ private final class AlwaysFailingWs: WsTransport, @unchecked Sendable {
     #expect(timeline.messages.contains { $0.id == 999 })
     session.consume(ChangeBatch(epoch: 0, seq: 2, changes: [.messages(channel: 9, ops: [.remove(id: 999)])]), model: model)
     #expect(timeline.revision == revision + 1)
+    #expect(other.messages.contains { $0.id == 999 })
+    await model.select(channel: 10)
+    session.consume(ChangeBatch(epoch: 1, seq: 3, changes: [.messages(channel: 9, ops: [.remove(id: 999)])]), model: model)
+    #expect(!other.messages.contains { $0.id == 999 })
+    registry.release(secondID)
+    session.consume(ChangeBatch(epoch: 1, seq: 4, changes: [.messages(channel: 9, ops: ops)]), model: model)
+    #expect(!other.messages.contains { $0.id == 999 })
 }
 
 @MainActor @Test func collapsedMessageBatchRereadsTheWindowInsteadOfApplyingPartialOps() async throws {

@@ -6,11 +6,12 @@ wreq 0.16.1 (git rev cd76bcdf1307153de289d34e072528bdf0510a3b) — Apache-2.0
 Copyright 2016 Sean McArthur and wreq contributors
 https://github.com/0x676e67/wreq
 
-wreq-util (git rev 917d2581d6761a94db66466caa6c2eb4d4cdbd43) — Apache-2.0
+wreq-util 0.2.0 (git rev 917d2581d6761a94db66466caa6c2eb4d4cdbd43) — Apache-2.0
 Copyright 2026 0x676e67 <gngppz@gmail.com>
 https://github.com/0x676e67/wreq-util
 
-btls / btls-sys 0.5.6 (git rev 129887582a538b8f4dcf371d15c953335312ca37) — MIT
+btls 0.5.6 (git rev 129887582a538b8f4dcf371d15c953335312ca37) — Apache-2.0
+btls-sys 0.5.6 (same revision) — MIT
 https://github.com/0x676e67/btls
 
 BoringSSL (vendored under btls-sys/deps/boringssl) — Apache-2.0 / ISC

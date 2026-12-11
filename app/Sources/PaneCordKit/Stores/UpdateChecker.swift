@@ -68,6 +68,7 @@ public final class UpdateChecker {
     /// Info.plist key written by `scripts/bundle-app.sh`. Absent means enabled, so an
     /// unbundled run and any future public build need no change.
     public static let enabledInfoKey = "PaneCordUpdatesEnabled"
+    private static let attemptKey = "PaneCordUpdateAttempt"
     private static let lastCheckKey = "PaneCordLastUpdateCheck"
     private static let dismissedKey = "PaneCordDismissedUpdate"
     static let endpoint = URL(string: "https://api.github.com/repos/MateuszJuszczyk/PaneCord/releases/latest")!
@@ -92,7 +93,8 @@ public final class UpdateChecker {
     @ObservationIgnored private let now: @Sendable () -> Date
     private var dismissedVersion: String?
 
-    public init(currentVersion: String? = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+    public init(currentVersion: String? = Bundle.main.object(forInfoDictionaryKey: "PaneCordReleaseVersion") as? String
+                    ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
                 updatesEnabled: Bool = Bundle.main.object(forInfoDictionaryKey: UpdateChecker.enabledInfoKey) as? Bool ?? true,
                 defaults: UserDefaults = .standard,
                 now: @escaping @Sendable () -> Date = { Date() },
@@ -113,7 +115,9 @@ public final class UpdateChecker {
     public func checkIfDue() async {
         guard updatesEnabled, checksAutomatically, currentVersion != nil else { return }
         let last = defaults.double(forKey: Self.lastCheckKey)
-        guard now().timeIntervalSince1970 - last >= Self.interval else { return }
+        let attempted = defaults.double(forKey: Self.attemptKey)
+        let current = now().timeIntervalSince1970
+        guard current - last >= Self.interval, current - attempted >= 15 * 60 else { return }
         await check()
     }
 
@@ -134,16 +138,21 @@ public final class UpdateChecker {
         guard updatesEnabled else { state = .unavailable; return }
         guard state != .checking else { return }
         state = .checking
+        defaults.set(now().timeIntervalSince1970, forKey: Self.attemptKey)
         var request = URLRequest(url: Self.endpoint)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("PaneCord", forHTTPHeaderField: "User-Agent")
         request.timeoutInterval = 15
         do {
             let (data, status) = try await fetch(request)
-            defaults.set(now().timeIntervalSince1970, forKey: Self.lastCheckKey)
-            if status == 404 { state = .noReleases; return }
+            if status == 404 {
+                defaults.set(now().timeIntervalSince1970, forKey: Self.lastCheckKey)
+                state = .noReleases
+                return
+            }
             guard status == 200, let release = Self.release(from: data),
                   let latest = ReleaseVersion(release.version) else { state = .failed; return }
+            defaults.set(now().timeIntervalSince1970, forKey: Self.lastCheckKey)
             // An unbundled development run has no version to compare against: show what is
             // published rather than claiming it is up to date.
             guard let current = currentVersion.flatMap(ReleaseVersion.init) else { state = .available(release); return }
@@ -165,10 +174,14 @@ public final class UpdateChecker {
             let assets: [Asset]?
         }
         guard data.count < 1 << 20, let payload = try? JSONDecoder().decode(Payload.self, from: data),
-              payload.draft != true, isGitHub(payload.html_url) else { return nil }
+              payload.draft != true, isGitHub(payload.html_url),
+              ReleaseVersion(payload.tag_name) != nil,
+              payload.html_url.path == "/MateuszJuszczyk/PaneCord/releases/tag/\(payload.tag_name)" else { return nil }
         let download = payload.assets?.first {
             let name = $0.name.lowercased()
             return (name.hasSuffix(".dmg") || name.hasSuffix(".zip")) && isGitHub($0.browser_download_url)
+                && !$0.name.contains("/")
+                && $0.browser_download_url.path == "/MateuszJuszczyk/PaneCord/releases/download/\(payload.tag_name)/\($0.name)"
         }?.browser_download_url
         let title = payload.name?.trimmingCharacters(in: .whitespacesAndNewlines)
         return AppRelease(version: payload.tag_name, name: title?.isEmpty == false ? title! : payload.tag_name,
@@ -177,6 +190,7 @@ public final class UpdateChecker {
 
     static func isGitHub(_ url: URL) -> Bool {
         url.scheme == "https" && url.host?.lowercased() == "github.com" && url.port == nil
+            && url.user == nil && url.password == nil && url.query == nil && url.fragment == nil
     }
 
     @Sendable nonisolated public static func load(_ request: URLRequest) async throws -> (Data, Int) {
@@ -187,7 +201,14 @@ public final class UpdateChecker {
         NetworkProxy.current?.apply(to: configuration)
         let session = URLSession(configuration: configuration)
         defer { session.finishTasksAndInvalidate() }
-        let (data, response) = try await session.data(for: request)
+        let (bytes, response) = try await session.bytes(for: request)
+        let limit = 1 << 20
+        guard response.expectedContentLength < limit else { throw URLError(.dataLengthExceedsMaximum) }
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < limit - 1 else { throw URLError(.dataLengthExceedsMaximum) }
+            data.append(byte)
+        }
         return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
     }
 }

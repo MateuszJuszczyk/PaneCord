@@ -130,6 +130,7 @@ private actor Calls {
 
 // MARK: Web login and sign-in problems
 
+#if DEBUG
 @Test func theWebLoginStaysOnDiscord() {
     #expect(WebLoginPage.isDiscordHost(URL(string: "https://discord.com/login")))
     #expect(WebLoginPage.isDiscordHost(URL(string: "https://support.discord.com/")))
@@ -140,6 +141,8 @@ private actor Calls {
     #expect(!WebLoginPage.allowsSubframe(URL(string: "https://example.com/")))
     #expect(WebLoginPage.observer.contains("panecordLogin"))
 }
+
+#endif
 
 @Test func onlyTokenShapedValuesAreTakenFromTheWebLogin() {
     #expect(WebLoginToken.isPlausible(String(repeating: "a", count: 60)))
@@ -182,9 +185,52 @@ private func roster(_ tokens: any AccountTokenStore = MemoryAccountTokenStore())
     #expect(accounts.upsert(SavedAccount(id: 3, username: "renamed", displayName: "Renamed")), "an existing one still updates")
     #expect(accounts.accounts.map(\.id) == [1, 2, 3, 4, 5])
     #expect(accounts.account(3)?.username == "renamed")
-    accounts.remove(2)
+    try? accounts.remove(2)
     #expect(accounts.accounts.map(\.id) == [1, 3, 4, 5])
     #expect(!accounts.isFull)
+}
+
+final class FailingRemoveTokens: AccountTokenStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: String?
+    var failRemove = true
+    func token(for account: Snowflake) throws -> String? { lock.withLock { stored } }
+    func save(_ token: String, for account: Snowflake) throws { lock.withLock { stored = token } }
+    func remove(_ account: Snowflake) throws {
+        if failRemove { throw KeychainFailure(status: errSecAuthFailed) }
+        lock.withLock { stored = nil }
+    }
+}
+
+@Test func aFailedTokenRemovalKeepsTheRosterEntryForRetry() throws {
+    let tokens = FailingRemoveTokens()
+    let accounts = roster(tokens)
+    _ = accounts.upsert(SavedAccount(id: 1, username: "u", displayName: "U"))
+    try accounts.rememberToken("token-one", for: 1)
+    #expect(throws: KeychainFailure.self) { try accounts.remove(1) }
+    #expect(accounts.account(1) != nil, "the entry survives a failed credential removal")
+    tokens.failRemove = false
+    try accounts.remove(1)
+    #expect(accounts.account(1) == nil)
+    #expect(try tokens.token(for: 1) == nil)
+}
+
+@Test func aStaleTokenMarkIsRepairedOnceAfterRestart() throws {
+    let store = CountingTokens()
+    let defaults = UserDefaults(suiteName: "panecord.test.\(UUID().uuidString)")!
+    let first = AccountRoster(defaults: defaults, tokens: store)
+    try first.rememberToken("token-one", for: 1)
+    #expect(store.saves == 1)
+    // The Keychain item vanishes behind the mark's back (e.g. removed by hand).
+    try store.remove(1)
+    // A fresh roster over the same defaults is a fresh process for this purpose:
+    // the first rememberToken re-checks existence, finds nothing, and saves again.
+    let restarted = AccountRoster(defaults: defaults, tokens: store)
+    try restarted.rememberToken("token-one", for: 1)
+    #expect(store.saves == 2)
+    #expect(try store.token(for: 1) == "token-one")
+    try restarted.rememberToken("token-one", for: 1)
+    #expect(store.saves == 2, "an unchanged token is not rewritten again this process")
 }
 
 @Test func anUnchangedTokenIsNeverWrittenTwice() throws {
@@ -196,7 +242,7 @@ private func roster(_ tokens: any AccountTokenStore = MemoryAccountTokenStore())
     try accounts.rememberToken("token-two", for: 1)
     #expect(store.saves == 2)
     #expect(try store.token(for: 1) == "token-two")
-    accounts.remove(1)
+    try accounts.remove(1)
     #expect(try store.token(for: 1) == nil)
     try accounts.rememberToken("token-two", for: 1)
     #expect(store.saves == 3, "removing an account forgets that it was saved")
@@ -297,4 +343,15 @@ private final class AccountKeychain: SessionKeychainBackend, @unchecked Sendable
     #expect(center.request(for: window) != nil, "it moves to what is left")
     center.detach(window)
     #expect(await task.value == nil, "with nowhere to show it, it is cancelled")
+}
+
+@Test func aReplacedTokenDoesNotMatchTheOldMark() throws {
+    let store = CountingTokens()
+    let suite = "panecord.test.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    try AccountRoster(defaults: defaults, tokens: store).rememberToken("current", for: 1)
+    try store.save("outdated", for: 1)
+    try AccountRoster(defaults: defaults, tokens: store).rememberToken("current", for: 1)
+    #expect(try store.token(for: 1) == "current")
 }

@@ -205,6 +205,7 @@ final class CameraCapture {
             let granted = await requestAccess()
             permission.resolve(granted: granted)
             guard token == generation else { return }
+            if Task.isCancelled { stop(); return }
         }
         switch permission.state {
         case .granted:
@@ -241,6 +242,11 @@ final class CameraCapture {
                 }
             }
             guard token == generation else { return }
+            guard !Task.isCancelled, input?.device.isConnected == true else {
+                stop()
+                if !Task.isCancelled { state = .noCamera }
+                return
+            }
             if running { state = .running }
             else {
                 stop()
@@ -338,23 +344,39 @@ final class CameraCapture {
         input = next
     }
 
+    enum DisconnectAction { case ignore, stop, switchPreview }
+
+    static func disconnectAction(state: CameraCaptureState, publishing: Bool,
+                                 currentID: String?, disconnectedID: String) -> DisconnectAction {
+        guard currentID == disconnectedID, state == .starting || state == .running else { return .ignore }
+        // Never reconfigure an input while startRunning is on the session queue.
+        return publishing || state == .starting ? .stop : .switchPreview
+    }
+
     /// Watches for a camera that disappears mid-session.
     private func observeDisconnects() {
         guard disconnectObserver == nil else { return }
+        let token = generation
         disconnectObserver = NotificationCenter.default.addObserver(forName: AVCaptureDevice.wasDisconnectedNotification,
                                                                    object: nil,
                                                                    queue: .main) { [weak self] note in
             guard let id = (note.object as? AVCaptureDevice)?.uniqueID else { return }
-            Task { @MainActor in self?.deviceDisconnected(id) }
+            Task { @MainActor in
+                guard let self, self.generation == token else { return }
+                self.deviceDisconnected(id)
+            }
         }
     }
 
-    /// A camera that disappears falls back to the system default, the way the audio engine does.
+    /// Only a running local preview can switch to a replacement device.
     /// The saved selection is left alone so the next start retries it.
     private func deviceDisconnected(_ id: String) {
-        guard state == .running, let session, input?.device.uniqueID == id else { return }
+        guard let session else { return }
+        let action = Self.disconnectAction(state: state, publishing: onFrame != nil,
+                                           currentID: input?.device.uniqueID, disconnectedID: id)
+        guard action != .ignore else { return }
         refreshDevices()
-        if onFrame != nil {
+        if action == .stop {
             stop()
             state = .noCamera
             return

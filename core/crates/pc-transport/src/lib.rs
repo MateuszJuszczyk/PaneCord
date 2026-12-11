@@ -1,4 +1,38 @@
+//! The HTTP and WebSocket transports under the FFI bridge.
+//!
+//! The Swift factory uses Chromium for Discord REST, uploads and WebSockets,
+//! with URLSession for other uploads. Other HTTP requests use the plain client.
+//! The whole pair uses URLSession if the proxy cannot be expressed as a URL or
+//! Chromium construction fails. With no manual proxy, wreq uses system settings
+//! and environment variables but does not evaluate PAC. Voice media travels
+//! separately. The native transports also serve tests and non-desktop builds.
+//!
+//! Responses are collected through [`append_body_chunk`], which enforces
+//! [`MAX_HTTP_BODY_BYTES`] while reading (after decompression), with or without a
+//! Content-Length.
 use std::sync::Arc;
+
+/// Upper bound for one collected HTTP response body, enforced during the read.
+/// REST answers here are JSON metadata; media bytes take other paths. The bound
+/// matches the Gateway payload ceiling rather than inventing a second one.
+pub const MAX_HTTP_BODY_BYTES: usize = 64 * 1024 * 1024;
+
+/// Appends one decompressed chunk, refusing the byte that crosses the body budget.
+pub fn append_body_chunk(body: &mut Vec<u8>, chunk: &[u8]) -> Result<(), TransportError> {
+    append_body_chunk_limited(body, chunk, MAX_HTTP_BODY_BYTES)
+}
+
+fn append_body_chunk_limited(
+    body: &mut Vec<u8>,
+    chunk: &[u8],
+    limit: usize,
+) -> Result<(), TransportError> {
+    if body.len() + chunk.len() > limit {
+        return Err(TransportError::TooLarge);
+    }
+    body.extend_from_slice(chunk);
+    Ok(())
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HttpHeader {
@@ -66,6 +100,31 @@ pub trait WsConn: Send + Sync {
     async fn send(&self, frame: WsFrame) -> Result<(), TransportError>;
     fn close(&self, code: u16, reason: &str);
 }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_body_at_the_budget_passes_and_one_byte_over_is_refused() {
+        let mut body = Vec::new();
+        append_body_chunk_limited(&mut body, &[1, 2, 3], 3).unwrap();
+        assert_eq!(body, vec![1, 2, 3]);
+        assert_eq!(
+            append_body_chunk_limited(&mut body, &[4], 3),
+            Err(TransportError::TooLarge)
+        );
+        // The refused chunk changed nothing.
+        assert_eq!(body, vec![1, 2, 3]);
+        // A single chunk larger than the whole budget is refused too.
+        let mut empty = Vec::new();
+        assert_eq!(
+            append_body_chunk_limited(&mut empty, &[0; 4], 3),
+            Err(TransportError::TooLarge)
+        );
+        assert!(empty.is_empty());
+    }
+}
+
 mod socket;
 pub use socket::{GatewaySender, GatewaySocket};
 #[cfg(feature = "native")]

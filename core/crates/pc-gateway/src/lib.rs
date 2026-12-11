@@ -19,6 +19,11 @@ use tokio::{
 
 const MAX_PAYLOAD: usize = 64 * 1024 * 1024;
 const MAX_RESUME_ATTEMPTS: u8 = 3;
+/// Consecutive opcode-9 invalid-session replies after which the loop stops and waits
+/// for an explicit user retry. A local fuse, not a server limit: it counts resume and
+/// fresh-session rejections alike, and only 60 s of proven readiness resets it.
+const MAX_INVALID_SESSIONS: u32 = 3;
+const STABLE_READY: Duration = Duration::from_secs(60);
 const GATEWAY: &str = "wss://gateway.discord.gg/?v=9&encoding=json&compress=zstd-stream";
 /// The `capabilities` bitfield the recorded desktop identify carried (2026-11-19; see
 /// `pc_identity`). What the service derives from it is unverified.
@@ -66,6 +71,8 @@ pub enum Error {
     InvalidSession,
     #[error("gateway authentication rejected")]
     AuthInvalid,
+    #[error("gateway rate limited")]
+    RateLimited,
     #[error("gateway session expired")]
     SessionExpired,
     #[error("gateway configuration rejected: {0}")]
@@ -75,12 +82,17 @@ pub enum Error {
 }
 #[derive(Debug)]
 pub enum Event {
-    Connecting { resuming: bool },
+    Connecting {
+        resuming: bool,
+    },
     Ready,
     Dispatch(GatewayPayload),
     Disconnected,
     SessionInvalid,
-    ProjectionReady(tokio::sync::oneshot::Sender<()>),
+    /// FIFO after READY/RESUMED: the consumer answers `Ok` only once both projections
+    /// hold that READY. Ready-gated sends stay closed until then; a failed projection
+    /// ends the connection instead of opening them on undecodable state.
+    ProjectionReady(tokio::sync::oneshot::Sender<Result<(), ()>>),
 }
 #[derive(Default)]
 struct HeartbeatState {
@@ -99,6 +111,9 @@ struct Resume {
     url: Option<String>,
     seq: Option<u64>,
     attempts_without_ready: u8,
+    /// When the current connection last proved ready (projection confirmed). Only a
+    /// connection that stays ready this long resets the invalid-session budget.
+    ready_since: Option<tokio::time::Instant>,
 }
 
 /// An explicit voice-state update. A guild call names its guild; a direct-message
@@ -229,6 +244,31 @@ impl VoicePacer {
     /// Forgets everything sent so far, as after the server discarded our voice state.
     fn reset(&mut self) {
         *self = Self::default();
+    }
+
+    /// Forgets one stream the server ended (`STREAM_DELETE` naming its key),
+    /// so a later start of the same key is a fresh stream, not a repeat of
+    /// the dead one. Only that key's entries go: other streams, watches and
+    /// the last voice-state update (mute/deafen/channel) are untouched.
+    /// Returns whether the key was tracked as active or watched.
+    fn stream_deleted(&mut self, key: &str) -> bool {
+        let mut tracked = false;
+        if let Some(position) = self.active_streams.iter().position(|u| u == key) {
+            self.active_streams.remove(position);
+            tracked = true;
+        }
+        if let Some(position) = self.watched_streams.iter().position(|u| u == key) {
+            self.watched_streams.remove(position);
+            tracked = true;
+        }
+        if self
+            .last_watch
+            .as_ref()
+            .is_some_and(|(last, _)| last == key)
+        {
+            self.last_watch = None;
+        }
+        tracked
     }
 
     /// Whether `command` may be sent at `now`.
@@ -540,6 +580,11 @@ impl VoiceInput {
         }
     }
 }
+/// Whether a run of consecutive invalid-session replies has spent the local budget.
+fn invalid_session_exhausted(consecutive: u32) -> bool {
+    consecutive >= MAX_INVALID_SESSIONS
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn run_with_command_input(
     connector: Arc<dyn WsConnector>,
@@ -556,6 +601,8 @@ async fn run_with_command_input(
 ) -> Result<(), Error> {
     let mut resume = Resume::default();
     let mut failures = 0u32;
+    let mut invalid_sessions = 0u32;
+    let mut protocol_failures = 0u32;
     let mut subscription = Subscription {
         selection,
         sent: None,
@@ -572,7 +619,6 @@ async fn run_with_command_input(
             // Connecting to a stale resume URL can fail before HELLO.
             resume.attempts_without_ready += 1;
         }
-        let connected_at = tokio::time::Instant::now();
         let mut connection_stop = stop.clone();
         subscription.probe.send_replace(None);
         let mut probe = subscription.probe.subscribe();
@@ -583,6 +629,7 @@ async fn run_with_command_input(
             result = connection(&*connector, &token, &properties, &mut resume, &output, &mut connection_stop, &mut subscription, &mut commands, &mut presence, &mut members) => result,
         };
         match result {
+            Err(Error::RateLimited) => return Err(Error::RateLimited),
             Err(Error::AuthInvalid) => return Err(Error::AuthInvalid),
             Err(Error::Configuration(code)) => return Err(Error::Configuration(code)),
             Err(Error::Cancelled) => return Ok(()),
@@ -591,15 +638,42 @@ async fn run_with_command_input(
         if matches!(result, Err(Error::SessionExpired))
             || resume.attempts_without_ready >= MAX_RESUME_ATTEMPTS
         {
+            // Keep the invalid-session count: dropping resume state is how a fresh
+            // session starts, and an opcode-9 streak must survive that reset.
+            let ready_since = resume.ready_since;
             resume = Resume::default();
+            resume.ready_since = ready_since;
+        }
+        // Only a connection that stayed projection-ready for a full minute proves the
+        // streak over; merely opening a socket must not reset the fuse.
+        let was_stable = resume
+            .ready_since
+            .is_some_and(|since| since.elapsed() >= STABLE_READY);
+        resume.ready_since = None;
+        if was_stable {
+            invalid_sessions = 0;
+            protocol_failures = 0;
         }
         commands.discard();
         emit(&output, Event::Disconnected, &mut stop).await?;
         if matches!(result, Err(Error::InvalidSession)) {
+            invalid_sessions = invalid_sessions.saturating_add(1);
             emit(&output, Event::SessionInvalid, &mut stop).await?;
+            if invalid_session_exhausted(invalid_sessions) {
+                return Err(Error::InvalidSession);
+            }
+        }
+        if matches!(result, Err(Error::Protocol)) {
+            // Resuming cannot repair an undecodable baseline. Request fresh state
+            // without treating the projection failure as revoked credentials.
+            resume = Resume::default();
+            protocol_failures += 1;
+            if protocol_failures >= 3 {
+                return Err(Error::Protocol);
+            }
         }
         // Only a stable connection resets backoff; repeated failures must not spin.
-        if connected_at.elapsed() >= Duration::from_secs(60) {
+        if was_stable {
             failures = 0;
         }
         let delay = if matches!(result, Err(Error::InvalidSession)) {
@@ -719,7 +793,7 @@ async fn connection(
     let mut ready = false;
     let mut voice_pacer = VoicePacer::default();
     let mut own_user_id: Option<u64> = None;
-    let mut projection: Option<tokio::sync::oneshot::Receiver<()>> = None;
+    let mut projection: Option<tokio::sync::oneshot::Receiver<Result<(), ()>>> = None;
     let mut commands_open = true;
     loop {
         let payload = tokio::select! {
@@ -739,8 +813,15 @@ async fn connection(
             },
             result = &mut heartbeat.0 => return result.map_err(|_| Error::Cancelled)?,
             result = async { projection.as_mut().unwrap().await }, if projection.is_some() => {
-                result.map_err(|_| Error::Cancelled)?;
+                let outcome = result.map_err(|_| Error::Cancelled)?;
                 projection = None;
+                // A projection that could not decode this READY/RESUMED must not open
+                // ready-gated sends. A fresh READY is needed, but credentials remain valid.
+                if outcome.is_err() {
+                    return Err(Error::Protocol);
+                }
+                resume.attempts_without_ready = 0;
+                resume.ready_since = Some(tokio::time::Instant::now());
                 ready = true;
                 let desired = *subscription.selection.borrow_and_update();
                 let thread = *subscription.thread.borrow_and_update();
@@ -853,9 +934,18 @@ async fn connection(
                             .to_owned(),
                     );
                 }
+                if payload.t.as_deref() == Some("STREAM_DELETE")
+                    && let Some(key) = payload.d.get("stream_key").and_then(Value::as_str)
+                {
+                    // The server ended this stream key; forget it before the
+                    // event travels on, so the next start of the same key is
+                    // not filtered as a repeat of the dead stream.
+                    voice_pacer.stream_deleted(key);
+                }
                 let became_ready = matches!(payload.t.as_deref(), Some("READY" | "RESUMED"));
                 if became_ready {
-                    resume.attempts_without_ready = 0;
+                    // `Ready` only announces that READY/RESUMED arrived; consumers must
+                    // not treat it as usable state. That opens on the projection ack.
                     emit(output, Event::Ready, stop).await?;
                 }
                 emit(output, Event::Dispatch(payload), stop).await?;
@@ -879,7 +969,10 @@ async fn connection(
             7 => return Err(Error::Reconnect),
             9 => {
                 if payload.d != Value::Bool(true) {
-                    *resume = Resume::default();
+                    *resume = Resume {
+                        ready_since: resume.ready_since,
+                        ..Default::default()
+                    };
                 }
                 return Err(Error::InvalidSession);
             }
@@ -1108,6 +1201,8 @@ impl Inbound {
         if self.in_flight.is_none() {
             let frame = self.socket.recv().await.ok_or(Error::Reconnect)?;
             let frame = match frame {
+                // A rate limit stops automatic retries without invalidating credentials.
+                Err(TransportError::Closed { code: 4008, .. }) => return Err(Error::RateLimited),
                 Err(TransportError::Closed {
                     code: 4007 | 4009, ..
                 }) => return Err(Error::SessionExpired),
@@ -1427,7 +1522,7 @@ mod tests {
                 break ack;
             }
         };
-        ack.send(()).unwrap();
+        ack.send(Ok(())).unwrap();
         let first = loop {
             let value = sent.recv().await.unwrap();
             if value["op"] == 8 {
@@ -1494,7 +1589,7 @@ mod tests {
                 break ack;
             }
         };
-        ack.send(()).unwrap();
+        ack.send(Ok(())).unwrap();
         let first = loop {
             let value = sent.recv().await.unwrap();
             if value["op"] == 3 {
@@ -1580,7 +1675,7 @@ mod tests {
         .await;
         loop {
             if let Event::ProjectionReady(ack) = received.recv().await.unwrap() {
-                ack.send(()).unwrap();
+                ack.send(Ok(())).unwrap();
                 break;
             }
         }
@@ -1624,7 +1719,7 @@ mod tests {
         input(&tx, json!({"op":0,"t":"RESUMED","s":2,"d":{}})).await;
         loop {
             if let Event::ProjectionReady(ack) = received.recv().await.unwrap() {
-                ack.send(()).unwrap();
+                ack.send(Ok(())).unwrap();
                 break;
             }
         }
@@ -1707,6 +1802,131 @@ mod tests {
         );
     }
 
+    #[test]
+    fn server_stream_delete_lets_the_same_key_start_again_without_touching_others() {
+        use std::num::NonZeroU64;
+        let at = tokio::time::Instant::now();
+        let mut pacer = VoicePacer::default();
+        let target = StreamTarget {
+            guild: NonZeroU64::new(1),
+            channel: NonZeroU64::new(2).unwrap(),
+            owner: NonZeroU64::new(5).unwrap(),
+        };
+        let other = StreamTarget {
+            owner: NonZeroU64::new(6).unwrap(),
+            ..target
+        };
+        let start: VoiceCommand = StreamCommand::Start(target).into();
+        let other_start: VoiceCommand = StreamCommand::Start(other).into();
+        let watch: VoiceCommand = StreamCommand::Watch(target).into();
+        let joined = voice(1, Some(2), false, false);
+        assert!(pacer.allows(&joined, at));
+        assert!(pacer.allows(&start, at));
+        assert!(pacer.allows(&other_start, at));
+        assert!(!pacer.allows(&start, at), "a duplicate start is dropped");
+        // The server ends this key with no local stop in between.
+        assert!(pacer.stream_deleted(&target.key()));
+        assert!(
+            !pacer.stream_deleted(&target.key()),
+            "a repeated delete of a key no longer published is a no-op"
+        );
+        assert!(
+            pacer.allows(&start, at),
+            "starting the server-ended key again passes at once"
+        );
+        assert!(
+            !pacer.allows(&other_start, at),
+            "the other stream is still tracked"
+        );
+        assert!(
+            !pacer.allows(&joined, at),
+            "mute/channel state is untouched by a stream delete"
+        );
+        // A deleted watch can be watched again inside the dedupe window.
+        assert!(pacer.allows(&watch, at));
+        assert!(!pacer.allows(&watch, at));
+        assert!(pacer.stream_deleted(&target.key()));
+        assert!(
+            pacer.allows(&watch, at),
+            "re-watching after the delete passes"
+        );
+        assert!(
+            !pacer.stream_deleted("guild:9:9:9"),
+            "a foreign key changes nothing"
+        );
+    }
+
+    #[tokio::test]
+    async fn server_stream_delete_through_the_queue_lets_the_same_key_start_again() {
+        use std::num::NonZeroU64;
+        let (conn, tx, mut sent) = fake();
+        let (events, mut received) = mpsc::channel(32);
+        let (stop, stop_rx) = watch::channel(false);
+        let (_select, selection) = watch::channel(None);
+        let (_wake, wake) = watch::channel(0);
+        let (commands, command_rx) = voice_commands();
+        let task = tokio::spawn(run_with_voice_commands(
+            Arc::new(Connector(conn)),
+            "fixture".into(),
+            json!({}),
+            events,
+            stop_rx,
+            selection,
+            wake,
+            command_rx,
+        ));
+        input(&tx, json!({"op":10,"d":{"heartbeat_interval":300000}})).await;
+        while sent.recv().await.unwrap()["op"] != 2 {}
+        input(
+            &tx,
+            json!({"op":0,"t":"READY","s":1,"d":{"session_id":"session"}}),
+        )
+        .await;
+        let ack = loop {
+            if let Event::ProjectionReady(ack) = received.recv().await.unwrap() {
+                break ack;
+            }
+        };
+        ack.send(Ok(())).unwrap();
+        let target = StreamTarget {
+            guild: NonZeroU64::new(1),
+            channel: NonZeroU64::new(2).unwrap(),
+            owner: NonZeroU64::new(5).unwrap(),
+        };
+        let start: VoiceCommand = StreamCommand::Start(target).into();
+        async fn next_start(sent: &mut mpsc::Receiver<Value>) -> Value {
+            loop {
+                let payload = sent.recv().await.unwrap();
+                if payload["op"] == 18 {
+                    return payload;
+                }
+            }
+        }
+        commands.send_replace(Some(start));
+        next_start(&mut sent).await;
+        // A second start with no intervening delete is still a repeat. The
+        // marker dispatch proves the gateway consumed the command batch.
+        commands.send_replace(Some(start));
+        input(&tx, json!({"op":0,"t":"MARKER","s":2,"d":{}})).await;
+        while !matches!(received.recv().await, Some(Event::Dispatch(p)) if p.t.as_deref() == Some("MARKER"))
+        {
+        }
+        // The server ends the stream; no local stop was sent.
+        input(
+            &tx,
+            json!({"op":0,"t":"STREAM_DELETE","s":3,"d":{"stream_key":"guild:1:2:5","reason":"user_requested"}}),
+        )
+        .await;
+        while !matches!(received.recv().await, Some(Event::Dispatch(p)) if p.t.as_deref() == Some("STREAM_DELETE"))
+        {
+        }
+        commands.send_replace(Some(start));
+        let payload = next_start(&mut sent).await;
+        assert_eq!(payload["d"]["channel_id"], "2");
+        stop.send(true).unwrap();
+        task.await.unwrap().unwrap();
+    }
+
     #[tokio::test(start_paused = true)]
     async fn voice_commands_wait_coalesce_and_do_not_replay() {
         let (conn, tx, mut sent) = fake();
@@ -1751,7 +1971,7 @@ mod tests {
         {
         }
         assert!(sent.try_recv().is_err());
-        ack.send(()).unwrap();
+        ack.send(Ok(())).unwrap();
         assert_eq!(
             sent.recv().await.unwrap(),
             json!({"op":4,"d":{"guild_id":"1","channel_id":"1000","self_mute":false,"self_deaf":false,"self_video":false}})
@@ -1787,7 +2007,7 @@ mod tests {
         input(&tx, json!({"op":0,"t":"RESUMED","s":3,"d":{}})).await;
         loop {
             if let Event::ProjectionReady(ack) = received.recv().await.unwrap() {
-                ack.send(()).unwrap();
+                ack.send(Ok(())).unwrap();
                 break;
             }
         }
@@ -1912,7 +2132,7 @@ mod tests {
         assert!(matches!(received.recv().await, Some(Event::Ready)));
         assert!(matches!(received.recv().await, Some(Event::Dispatch(_))));
         if let Some(Event::ProjectionReady(ack)) = received.recv().await {
-            ack.send(()).unwrap();
+            ack.send(Ok(())).unwrap();
         } else {
             panic!("expected projection acknowledgement");
         }
@@ -1940,6 +2160,279 @@ mod tests {
         assert!(matches!(task.await.unwrap(), Err(Error::AuthInvalid)));
         assert!(conn.closes.lock_recover().iter().all(|code| *code == 4000));
         drop(stop);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn rate_limit_stops_without_another_identify() {
+        let (conn, tx, mut sent) = fake();
+        let (events, _received) = mpsc::channel(32);
+        let (_stop, receiver) = watch::channel(false);
+        let (_selection, selection) = watch::channel(None);
+        let task = tokio::spawn(run(
+            Arc::new(Connector(conn)),
+            "fixture".into(),
+            json!({}),
+            events,
+            receiver,
+            selection,
+        ));
+        input(&tx, json!({"op":10,"d":{"heartbeat_interval":300000}})).await;
+        while sent.recv().await.unwrap()["op"] != 2 {}
+        tx.send(Err(TransportError::Closed {
+            code: 4008,
+            reason: String::new(),
+        }))
+        .await
+        .unwrap();
+        let result = tokio::time::timeout(Duration::from_secs(1), task)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(result, Err(Error::RateLimited)));
+        tokio::time::advance(Duration::from_secs(600)).await;
+        while let Ok(frame) = sent.try_recv() {
+            assert_ne!(frame["op"], 2);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_projection_keeps_ready_gated_sends_closed_and_requests_a_fresh_ready() {
+        let (conn, tx, mut sent) = fake();
+        let (events, mut received) = mpsc::channel(32);
+        let (stop, receiver) = watch::channel(false);
+        let (_selection, selection_rx) = watch::channel(Some((1, 2)));
+        let task = tokio::spawn(run(
+            Arc::new(Connector(conn.clone())),
+            "test-token".into(),
+            json!({}),
+            events,
+            receiver,
+            selection_rx,
+        ));
+        input(&tx, json!({"op":10,"d":{"heartbeat_interval":300000}})).await;
+        loop {
+            if sent.recv().await.unwrap()["op"] == 2 {
+                break;
+            }
+        }
+        input(
+            &tx,
+            json!({"op":0,"t":"READY","s":42,"d":{"session_id":"session"}}),
+        )
+        .await;
+        assert!(matches!(
+            received.recv().await,
+            Some(Event::Connecting { resuming: false })
+        ));
+        assert!(matches!(received.recv().await, Some(Event::Ready)));
+        assert!(matches!(received.recv().await, Some(Event::Dispatch(_))));
+        if let Some(Event::ProjectionReady(ack)) = received.recv().await {
+            ack.send(Err(())).unwrap();
+        } else {
+            panic!("expected projection acknowledgement");
+        }
+        assert!(matches!(received.recv().await, Some(Event::Disconnected)));
+        assert!(matches!(
+            received.recv().await,
+            Some(Event::Connecting { resuming: false })
+        ));
+        input(&tx, json!({"op":10,"d":{"heartbeat_interval":300000}})).await;
+        let identify = loop {
+            let value = sent.recv().await.unwrap();
+            if !matches!(value["op"].as_u64(), Some(1 | 40 | 41)) {
+                break value;
+            }
+        };
+        assert_eq!(identify["op"], 2);
+        tx.send(Err(TransportError::Closed {
+            code: 4004,
+            reason: "invalid".into(),
+        }))
+        .await
+        .unwrap();
+        assert!(matches!(task.await.unwrap(), Err(Error::AuthInvalid)));
+        drop(stop);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn three_opcode_9_rejections_stop_the_loop() {
+        struct RoutedConnector(Arc<Fake>, mpsc::UnboundedSender<String>);
+
+        #[async_trait::async_trait]
+        impl WsConnector for RoutedConnector {
+            async fn connect(
+                &self,
+                url: &str,
+                _: &[HttpHeader],
+                _: u32,
+            ) -> Result<Arc<dyn WsConn>, TransportError> {
+                self.1.send(url.to_owned()).unwrap();
+                Ok(self.0.clone())
+            }
+        }
+
+        let (conn, tx, mut sent) = fake();
+        let (routes, mut routed) = mpsc::unbounded_channel();
+        let (events, _received) = mpsc::channel(32);
+        let (stop, receiver) = watch::channel(false);
+        let (_selection, selection_rx) = watch::channel(None);
+        let task = tokio::spawn(run(
+            Arc::new(RoutedConnector(conn, routes)),
+            "fixture".into(),
+            json!({}),
+            events,
+            receiver,
+            selection_rx,
+        ));
+        for resumable in [true, false, true] {
+            assert_eq!(routed.recv().await.unwrap(), GATEWAY);
+            input(&tx, json!({"op":10,"d":{"heartbeat_interval":300000}})).await;
+            loop {
+                let payload = sent.recv().await.unwrap();
+                if !matches!(payload["op"].as_u64(), Some(1 | 40 | 41)) {
+                    assert_eq!(payload["op"], 2);
+                    break;
+                }
+            }
+            input(&tx, json!({"op":9,"d":resumable})).await;
+        }
+        assert!(matches!(task.await.unwrap(), Err(Error::InvalidSession)));
+        tokio::time::advance(Duration::from_secs(600)).await;
+        assert!(routed.try_recv().is_err(), "a fourth connect was attempted");
+        drop(stop);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_a_full_minute_of_confirmed_readiness_resets_rejections() {
+        for seconds in [59, 60] {
+            let (conn, tx, mut sent) = fake();
+            let (events, mut received) = mpsc::channel(32);
+            let (_stop, receiver) = watch::channel(false);
+            let (_selection, selection_rx) = watch::channel(Some((1, 2)));
+            let task = tokio::spawn(run(
+                Arc::new(Connector(conn)),
+                "fixture".into(),
+                json!({}),
+                events,
+                receiver,
+                selection_rx,
+            ));
+            let attempts = if seconds == 60 { 5 } else { 3 };
+            for attempt in 1..=attempts {
+                while !matches!(received.recv().await.unwrap(), Event::Connecting { .. }) {}
+                input(&tx, json!({"op":10,"d":{"heartbeat_interval":300000}})).await;
+                while sent.recv().await.unwrap()["op"] != 2 {}
+                if attempt == 3 {
+                    input(
+                        &tx,
+                        json!({"op":0,"t":"READY","s":1,"d":{"session_id":"fixture"}}),
+                    )
+                    .await;
+                    loop {
+                        if let Event::ProjectionReady(ack) = received.recv().await.unwrap() {
+                            ack.send(Ok(())).unwrap();
+                            break;
+                        }
+                    }
+                    // Subscription replay proves the gateway consumed the ack.
+                    while sent.recv().await.unwrap()["op"] != 37 {}
+                    tokio::time::advance(Duration::from_secs(seconds)).await;
+                }
+                input(&tx, json!({"op":9,"d":false})).await;
+            }
+            assert!(matches!(task.await.unwrap(), Err(Error::InvalidSession)));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn repeated_projection_errors_stop_after_three_fresh_attempts() {
+        let (conn, tx, mut sent) = fake();
+        let (events, mut received) = mpsc::channel(1);
+        let (_stop, receiver) = watch::channel(false);
+        let (_selection, selection_rx) = watch::channel(Some((1, 2)));
+        let task = tokio::spawn(run(
+            Arc::new(Connector(conn)),
+            "fixture".into(),
+            json!({}),
+            events,
+            receiver,
+            selection_rx,
+        ));
+        for _ in 0..3 {
+            assert!(matches!(
+                received.recv().await,
+                Some(Event::Connecting { resuming: false })
+            ));
+            input(&tx, json!({"op":10,"d":{"heartbeat_interval":300000}})).await;
+            loop {
+                let frame = sent.recv().await.unwrap();
+                if !matches!(frame["op"].as_u64(), Some(1 | 40 | 41)) {
+                    assert_eq!(frame["op"], 2);
+                    break;
+                }
+            }
+            input(
+                &tx,
+                json!({"op":0,"t":"READY","s":1,"d":{"session_id":"fixture"}}),
+            )
+            .await;
+            assert!(matches!(received.recv().await, Some(Event::Ready)));
+            assert!(matches!(received.recv().await, Some(Event::Dispatch(_))));
+            let Some(Event::ProjectionReady(ack)) = received.recv().await else {
+                panic!("no barrier");
+            };
+            ack.send(Err(())).unwrap();
+            assert!(matches!(received.recv().await, Some(Event::Disconnected)));
+        }
+        assert!(matches!(task.await.unwrap(), Err(Error::Protocol)));
+        tokio::time::advance(Duration::from_secs(600)).await;
+        assert!(received.recv().await.is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn shutdown_cancels_a_full_projection_queue() {
+        let (conn, tx, mut sent) = fake();
+        let (events, mut received) = mpsc::channel(1);
+        let (stop, receiver) = watch::channel(false);
+        let (_selection, selection_rx) = watch::channel(Some((1, 2)));
+        let task = tokio::spawn(run(
+            Arc::new(Connector(conn)),
+            "fixture".into(),
+            json!({}),
+            events,
+            receiver,
+            selection_rx,
+        ));
+        input(&tx, json!({"op":10,"d":{"heartbeat_interval":300000}})).await;
+        while sent.recv().await.unwrap()["op"] != 2 {}
+        input(
+            &tx,
+            json!({"op":0,"t":"READY","s":1,"d":{"session_id":"fixture"}}),
+        )
+        .await;
+        assert!(matches!(
+            received.recv().await,
+            Some(Event::Connecting { .. })
+        ));
+        assert!(matches!(received.recv().await, Some(Event::Ready)));
+        while received.is_empty() {
+            tokio::task::yield_now().await;
+        }
+        stop.send(true).unwrap();
+        assert!(matches!(
+            task.await.unwrap(),
+            Ok(()) | Err(Error::Cancelled)
+        ));
+        assert!(matches!(received.recv().await, Some(Event::Dispatch(_))));
+        assert!(received.recv().await.is_none());
+    }
+
+    #[test]
+    fn the_invalid_session_budget_is_three_consecutive_rejections() {
+        assert!(!invalid_session_exhausted(1));
+        assert!(!invalid_session_exhausted(2));
+        assert!(invalid_session_exhausted(3));
+        assert!(invalid_session_exhausted(4));
     }
 
     #[tokio::test(start_paused = true)]
@@ -1972,7 +2465,7 @@ mod tests {
         async fn accept_projection(received: &mut mpsc::Receiver<Event>) {
             loop {
                 if let Event::ProjectionReady(ack) = received.recv().await.unwrap() {
-                    ack.send(()).unwrap();
+                    ack.send(Ok(())).unwrap();
                     return;
                 }
             }
@@ -2085,7 +2578,7 @@ mod tests {
         assert!(matches!(received.recv().await, Some(Event::Ready)));
         assert!(matches!(received.recv().await, Some(Event::Dispatch(_))));
         if let Some(Event::ProjectionReady(ack)) = received.recv().await {
-            ack.send(()).unwrap();
+            ack.send(Ok(())).unwrap();
         } else {
             panic!("expected projection acknowledgement");
         }
@@ -2167,7 +2660,7 @@ mod tests {
         assert!(matches!(received.recv().await, Some(Event::Ready)));
         assert!(matches!(received.recv().await, Some(Event::Dispatch(_))));
         if let Some(Event::ProjectionReady(ack)) = received.recv().await {
-            ack.send(()).unwrap();
+            ack.send(Ok(())).unwrap();
         } else {
             panic!("expected projection acknowledgement");
         }
@@ -2237,7 +2730,7 @@ mod tests {
         assert!(matches!(received.recv().await, Some(Event::Ready)));
         assert!(matches!(received.recv().await, Some(Event::Dispatch(_))));
         if let Some(Event::ProjectionReady(ack)) = received.recv().await {
-            ack.send(()).unwrap();
+            ack.send(Ok(())).unwrap();
         } else {
             panic!("expected projection acknowledgement");
         }
@@ -2287,7 +2780,7 @@ mod tests {
         assert!(matches!(received.recv().await, Some(Event::Ready)));
         assert!(matches!(received.recv().await, Some(Event::Dispatch(_))));
         if let Some(Event::ProjectionReady(ack)) = received.recv().await {
-            ack.send(()).unwrap();
+            ack.send(Ok(())).unwrap();
         } else {
             panic!("expected projection acknowledgement");
         }
@@ -2358,7 +2851,7 @@ mod tests {
         })
         .await
         .unwrap();
-        ack.send(()).unwrap();
+        ack.send(Ok(())).unwrap();
         stop.send(true).unwrap();
         task.await.unwrap().unwrap();
     }
@@ -2471,7 +2964,7 @@ mod tests {
         .await;
         loop {
             if let Event::ProjectionReady(ack) = received.recv().await.unwrap() {
-                ack.send(()).unwrap();
+                ack.send(Ok(())).unwrap();
                 break;
             }
         }

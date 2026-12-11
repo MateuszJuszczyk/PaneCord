@@ -12,6 +12,13 @@ use tokio::{sync::mpsc, task::JoinHandle};
 
 type Commands = mpsc::Sender<Vec<VoiceCommand>>;
 const SIGNAL_TIMEOUT: Duration = Duration::from_secs(25);
+/// How long a stop waits for room in the gateway command queue. Local
+/// capture is already stopped by then; past this bound the pending stop
+/// task is dropped and the local session ends, with the server state
+/// reported as unknown instead of waiting forever.
+const STOP_QUEUE_TIMEOUT: Duration = Duration::from_secs(5);
+const STOP_UNCONFIRMED: &str =
+    "Discord did not confirm stopping the screen share. Rejoin the call to share again.";
 const MAX_PCM_TICKS_PER_READ: usize = 4;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
@@ -409,11 +416,12 @@ impl VoiceCoordinator {
             Ok(()) => self.screen_stop_sent(state, publish, serial),
             Err(mpsc::error::TrySendError::Closed(_)) => {
                 *state.screen.slot(publish) = None;
+                state.screen.error.get_or_insert(STOP_UNCONFIRMED);
             }
             Err(mpsc::error::TrySendError::Full(_)) => {
                 let coordinator = Arc::downgrade(self);
                 let task = rt().spawn(async move {
-                    let permit = commands.reserve().await;
+                    let permit = tokio::time::timeout(STOP_QUEUE_TIMEOUT, commands.reserve()).await;
                     let Some(owner) = coordinator.upgrade() else {
                         return;
                     };
@@ -426,11 +434,15 @@ impl VoiceCoordinator {
                         return;
                     };
                     session.task = None;
-                    if let Ok(permit) = permit {
-                        permit.send(vec![command]);
-                        owner.screen_stop_sent(&mut state, publish, serial);
-                    } else {
-                        *state.screen.slot(publish) = None;
+                    match permit {
+                        Ok(Ok(permit)) => {
+                            permit.send(vec![command]);
+                            owner.screen_stop_sent(&mut state, publish, serial);
+                        }
+                        Ok(Err(_)) | Err(_) => {
+                            *state.screen.slot(publish) = None;
+                            state.screen.error.get_or_insert(STOP_UNCONFIRMED);
+                        }
                     }
                 });
                 if let Some(session) = state.screen.slot(publish) {
@@ -456,14 +468,16 @@ impl VoiceCoordinator {
         let coordinator = Arc::downgrade(self);
         session.timeout = Some(rt().spawn(async move {
             tokio::time::sleep(SIGNAL_TIMEOUT).await;
-            let Some(owner) = coordinator.upgrade() else { return };
+            let Some(owner) = coordinator.upgrade() else {
+                return;
+            };
             let mut state = owner.state.lock_recover();
             if state.generation == generation
                 && state.screen.outgoing.as_ref().is_some_and(|session| {
                     session.serial == serial && session.phase == Phase::AwaitingDelete
                 })
             {
-                state.screen.error = Some("Discord did not confirm stopping the screen share. Rejoin the call to share again.");
+                state.screen.error = Some(STOP_UNCONFIRMED);
             }
         }));
     }
@@ -738,6 +752,62 @@ mod tests {
     }
 
     #[test]
+    fn deafen_mutes_mic_and_viewer_but_keeps_the_publication_alive() {
+        rt().block_on(async {
+            let (client, mut commands) = super::super::tests::client_with_session();
+            client.join_voice(1, 2).unwrap();
+            commands.try_recv().unwrap();
+            let generation = client.voice_snapshot().generation;
+            let sender = client
+                .lifecycle
+                .lock_recover()
+                .session
+                .as_ref()
+                .unwrap()
+                .voice_commands
+                .clone();
+            let publish = start(&client.voice, true, 3, &sender).unwrap();
+            let _watch = start(&client.voice, false, 4, &sender).unwrap();
+            commands.try_recv().unwrap();
+            commands.try_recv().unwrap();
+            let serial = client.voice_snapshot().screen.publish_serial.unwrap();
+
+            client.set_voice_controls(false, true).unwrap();
+            let batch = commands.try_recv().unwrap();
+            assert!(batch[0].self_deaf && !batch[0].self_mute);
+            let snapshot = client.voice_snapshot();
+            assert!(snapshot.deafened);
+            assert!(snapshot.screen.sharing, "deafen must not stop Go Live publication");
+            assert_eq!(snapshot.screen.publish_serial, Some(serial));
+            assert_eq!(snapshot.screen.watching, Some(4), "the viewer session stays, silenced");
+            // The microphone gate is shut.
+            assert!(client.submit_voice_pcm(generation, vec![1; 1920]).is_err());
+            // Publication audio is not deafened: it reaches the publisher
+            // session (which here has no media leg yet, hence "not ready"
+            // rather than inactive or muted — the FFI entry stops earlier
+            // at the missing main voice leg, so ask the sessions directly).
+            let state = client.voice.state.lock_recover();
+            let error = state
+                .screen
+                .send_pcm(
+                    serial,
+                    1,
+                    &vec![0; pc_voice::runtime::PCM_SAMPLES_PER_FRAME],
+                )
+                .unwrap_err();
+            drop(state);
+            assert!(
+                matches!(&error, CoreError::InvalidState { message } if message == "Screen publication is not ready"),
+                "{error:?} (publish target {publish:?})"
+            );
+            // Screen playback stays silent while deafened.
+            assert!(client
+                .receive_voice_screen_pcm(generation, snapshot.screen.watch_serial.unwrap())
+                .is_empty());
+        });
+    }
+
+    #[test]
     fn screen_pcm_submit_rejects_malformed_frames_and_inactive_calls() {
         let (client, mut commands) = super::super::tests::client_with_session();
         client.join_voice(1, 2).unwrap();
@@ -788,6 +858,46 @@ mod tests {
         assert!(padded[2..].iter().all(|sample| *sample == 0));
         assert_eq!(chunks[2], [3; PCM_SAMPLES_PER_FRAME]);
         assert_eq!(collect_owner_pcm(4, ticks), vec![4; PCM_SAMPLES_PER_FRAME]);
+    }
+
+    #[test]
+    fn screen_stop_on_a_closed_queue_releases_media_and_reports_unknown_server_state() {
+        for publish in [true, false] {
+            let voice = coordinator(Some(1));
+            let (sender, commands) = mpsc::channel(1);
+            start(&voice, publish, if publish { 3 } else { 4 }, &sender).unwrap();
+            drop(commands);
+            voice.stop_screen_locked(&mut voice.state.lock_recover(), publish, None);
+            assert!(voice.state.lock_recover().screen.slot(publish).is_none());
+            assert_eq!(
+                voice.snapshot().screen.error.as_deref(),
+                Some(STOP_UNCONFIRMED)
+            );
+        }
+    }
+
+    #[test]
+    fn stalled_screen_stop_expires_without_sending_a_late_command() {
+        rt().block_on(async {
+            let voice = coordinator(Some(1));
+            let (sender, mut commands) = mpsc::channel(1);
+            start(&voice, true, 3, &sender).unwrap();
+            voice.stop_screen_locked(&mut voice.state.lock_recover(), true, None);
+            tokio::time::timeout(STOP_QUEUE_TIMEOUT + Duration::from_secs(2), async {
+                while voice.state.lock_recover().screen.outgoing.is_some() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(
+                voice.snapshot().screen.error.as_deref(),
+                Some(STOP_UNCONFIRMED)
+            );
+            assert!(commands.try_recv().is_ok());
+            assert!(commands.try_recv().is_err());
+            assert_eq!(sender.capacity(), 1);
+        });
     }
 
     #[test]

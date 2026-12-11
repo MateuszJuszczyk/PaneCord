@@ -19,9 +19,15 @@ extension HttpRequest: Hashable {
 
 /// Native transport. HTTP statuses are passed through; retry policy belongs to Rust.
 public final class URLSessionHttpTransport: HttpTransport, @unchecked Sendable {
+    /// Upper bound for one collected response body, enforced while reading (the
+    /// data task collects unbounded). The same budget the Rust transports enforce.
+    public static let maxBodyBytes = 64 * 1024 * 1024
+
     private let session: URLSession
 
-    public init(session: URLSession? = nil) { self.session = session ?? privateSession() }
+    public init(session: URLSession? = nil, proxy: NetworkProxy? = NetworkProxy.current) {
+        self.session = session ?? privateSession(proxy: proxy)
+    }
 
     public func send(request: HttpRequest) async throws -> HttpResponse {
         guard let url = URL(string: request.url) else {
@@ -32,12 +38,15 @@ public final class URLSessionHttpTransport: HttpTransport, @unchecked Sendable {
         if let timeout = request.timeoutMs { native.timeoutInterval = Double(timeout) / 1000 }
         for header in request.headers { native.addValue(header.value, forHTTPHeaderField: header.name) }
         do {
-            let (data, response): (Data, URLResponse)
-            if let progress = request.uploadProgress, let body = request.body {
-                (data, response) = try await session.upload(for: native, from: body, delegate: BodyProgressDelegate(progress))
-            } else {
-                native.httpBody = request.body
-                (data, response) = try await session.data(for: native)
+            native.httpBody = request.body
+            let delegate = request.uploadProgress.map { BodyProgressDelegate($0) }
+            // Read the response separately from its bytes, including empty 204s.
+            // An upload response is subject to the same budget as a GET.
+            let (bytes, response) = try await session.bytes(for: native, delegate: delegate)
+            var data = Data()
+            for try await byte in bytes {
+                guard data.count < Self.maxBodyBytes else { throw TransportError.TooLarge }
+                data.append(byte)
             }
             guard let response = response as? HTTPURLResponse else {
                 throw TransportError.Network(message: "Expected HTTP response")
@@ -61,9 +70,23 @@ private final class BodyProgressDelegate: NSObject, URLSessionTaskDelegate {
 }
 
 public final class URLSessionWsTransport: WsTransport, @unchecked Sendable {
+    /// A WebSocket close reason fits 123 UTF-8 bytes. Cutting at 123 bytes can split
+    /// a multi-byte scalar, so the reason is shortened scalar by scalar instead.
+    public static func closeReasonData(_ reason: String) -> Data {
+        var data = Data()
+        for scalar in reason.unicodeScalars {
+            let piece = String(scalar).utf8
+            if data.count + piece.count > 123 { break }
+            data.append(contentsOf: piece)
+        }
+        return data
+    }
+
     private let session: URLSession
 
-    public init(session: URLSession? = nil) { self.session = session ?? privateSession() }
+    public init(session: URLSession? = nil, proxy: NetworkProxy? = NetworkProxy.current) {
+        self.session = session ?? privateSession(proxy: proxy)
+    }
 
     public func connect(url: String, headers: [HttpHeader], maxMessageBytes: UInt32) async throws -> WsConnectionHandle {
         guard let url = URL(string: url), ["ws", "wss"].contains(url.scheme?.lowercased() ?? "") else {
@@ -84,6 +107,7 @@ private final class URLSessionWsConnection: WsConnection, @unchecked Sendable {
     private var closed = false
 
     init(task: URLSessionWebSocketTask) { self.task = task }
+    deinit { task.cancel() }
 
     func receive() async throws -> WsFrame {
         do {
@@ -110,7 +134,7 @@ private final class URLSessionWsConnection: WsConnection, @unchecked Sendable {
         guard !closed else { return }
         closed = true
         let closeCode = URLSessionWebSocketTask.CloseCode(rawValue: Int(code)) ?? .goingAway
-        task.cancel(with: closeCode, reason: Data(reason.utf8.prefix(123)))
+        task.cancel(with: closeCode, reason: URLSessionWsTransport.closeReasonData(reason))
     }
 
     private func mapped(_ error: Error) -> TransportError {
@@ -137,12 +161,12 @@ private func transportError(_ error: Error) -> TransportError {
     return .Network(message: error.localizedDescription)
 }
 
-private func privateSession() -> URLSession {
+private func privateSession(proxy: NetworkProxy?) -> URLSession {
     let configuration = URLSessionConfiguration.ephemeral
     configuration.urlCache = nil
     configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
     configuration.httpCookieStorage = nil
     configuration.urlCredentialStorage = nil
-    NetworkProxy.current?.apply(to: configuration)
+    proxy?.apply(to: configuration)
     return URLSession(configuration: configuration)
 }

@@ -97,6 +97,9 @@ public struct ModalForm: Identifiable, Equatable, Sendable {
             }
         }
         guard !inputs.isEmpty else { return nil }
+        // Values are keyed by custom id in the sheet and on submit, so a repeated id would
+        // make two fields fight over one value. The form is ambiguous; refuse it whole.
+        guard Set(inputs.map(\.customID)).count == inputs.count else { return nil }
         return ModalForm(applicationID: application, channel: channel, guild: guild,
                          title: payload["title"] as? String ?? "", customID: customID,
                          inputs: Array(inputs.prefix(maximumInputs)))

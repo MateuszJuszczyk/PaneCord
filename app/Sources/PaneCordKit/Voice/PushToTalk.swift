@@ -195,6 +195,14 @@ struct PushToTalkRecording {
     private var shortcut: PushToTalkShortcut?
     private var held = false
     private var onChange: ((Bool) -> Void)?
+    /// Set by the owner after `start`: a forced release (lost keyUp) must
+    /// close the gate at once, without the configured release delay.
+    var onForceRelease: (() -> Void)?
+    private var resignObserver: NSObjectProtocol?
+    private var sleepObserver: NSObjectProtocol?
+    /// True when events are only observed in-app: resigning active then
+    /// loses the keyUp, so the press must be ended there instead.
+    private var inAppOnly = false
     private let isTrusted: () -> Bool
 
     init(isTrusted: @escaping () -> Bool = { AXIsProcessTrusted() }) {
@@ -212,6 +220,21 @@ struct PushToTalkRecording {
         }
         self.onChange = onChange
         self.shortcut = shortcut
+        inAppOnly = shortcut.needsAccessibility && !isTrusted()
+        // Losing app activation in in-app-only mode loses the keyUp with it:
+        // end the press there and require a fresh one on return. System
+        // sleep stops events in every mode, trusted global monitoring
+        // included, so it always forces a release.
+        resignObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applicationDidResignActive() }
+        }
+        sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.willSleepNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.forceRelease() }
+        }
         let mask: NSEvent.EventTypeMask = [.keyDown, .keyUp, .flagsChanged, .otherMouseDown, .otherMouseUp]
         global = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
             self?.handle(event)
@@ -220,7 +243,8 @@ struct PushToTalkRecording {
             self?.handle(event)
             return event
         }
-        if shortcut.needsAccessibility && !isTrusted() {
+        inAppOnly = inAppOnly || global == nil
+        if inAppOnly {
             return LocalizedString.string("settings.voice.ptt.inAppOnly")
         }
         return nil
@@ -231,13 +255,46 @@ struct PushToTalkRecording {
         if let local { NSEvent.removeMonitor(local) }
         global = nil
         local = nil
+        if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
+        if let sleepObserver { NSWorkspace.shared.notificationCenter.removeObserver(sleepObserver) }
+        resignObserver = nil
+        sleepObserver = nil
         onChange = nil
+        onForceRelease = nil
         shortcut = nil
         held = false
+        inAppOnly = false
+    }
+
+    /// App activation was lost. Only in-app-only monitoring can lose the
+    /// keyUp here; a trusted global monitor still receives it elsewhere.
+    func applicationDidResignActive() {
+        guard inAppOnly else { return }
+        forceRelease()
+    }
+
+    /// Ends a held press whose keyUp will never arrive (activation lost in
+    /// in-app-only mode, or system sleep): state drops first, then the
+    /// owner is told to close at once rather than after its release delay.
+    func forceRelease() {
+        if held {
+            held = false
+            onChange?(false)
+        }
+        // A physical keyUp may already have scheduled a delayed release.
+        // Sleep or focus loss must also end that remaining transmission.
+        onForceRelease?()
     }
 
     private func handle(_ event: NSEvent) {
-        guard let shortcut, let input = PushToTalkInput(event) else { return }
+        guard let input = PushToTalkInput(event) else { return }
+        noteInput(input)
+    }
+
+    /// Applies one model input event. Internal so tests can drive the model
+    /// directly, without synthesizing AppKit events.
+    func noteInput(_ input: PushToTalkInput) {
+        guard let shortcut else { return }
         let next = shortcut.held(after: input, wasHeld: held)
         guard next != held else { return }
         held = next

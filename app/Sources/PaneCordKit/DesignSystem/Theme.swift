@@ -538,6 +538,6 @@ struct MentionBadge: View {
             .frame(minWidth: 16, minHeight: 16)
             .fixedSize()
             .background(Capsule().fill(Color(nsColor: .systemRed)))
-            .accessibilityLabel("\(count) mentions")
+            .accessibilityLabel(LocalizedString.string("a11y.rail.mentions", count))
     }
 }

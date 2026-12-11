@@ -3,12 +3,14 @@ import Security
 
 public protocol SessionCredentialStore: Sendable {
     var requiresLoginAfterRestart: Bool { get }
+    func persistedCredential() throws -> String?
     func load() throws -> String?
     func save(_ token: String) throws
     func remove() throws
 }
 
 public extension SessionCredentialStore {
+    func persistedCredential() throws -> String? { try load() }
     var requiresLoginAfterRestart: Bool { false }
 }
 
@@ -21,7 +23,7 @@ protocol SessionKeychainBackend: Sendable {
 }
 
 public final class SessionKeychain: SessionCredentialStore, @unchecked Sendable {
-    // All state and backend operations are serialized, including delete/add migration.
+    // All state and backend operations are serialized, including in-place migration.
     private let lock = NSLock()
     private let backend: any SessionKeychainBackend
     private var memoryToken: String?
@@ -69,6 +71,16 @@ public final class SessionKeychain: SessionCredentialStore, @unchecked Sendable 
         let status = backend.delete(query)
         if status != errSecItemNotFound { try check(status) }
     }
+    // A failed save can leave the previous account on disk and the new one in memory.
+    public func persistedCredential() throws -> String? {
+        try lock.withLock {
+            guard let attributes = try item(withData: true) else { return nil }
+            guard let data = attributes[kSecValueData as String] as? Data,
+                  let token = String(data: data, encoding: .utf8) else { throw KeychainFailure(status: errSecDecode) }
+            return token
+        }
+    }
+
     public func load() throws -> String? {
         try lock.withLock {
             if persistenceFailed, let memoryToken { return memoryToken }
@@ -77,8 +89,18 @@ public final class SessionKeychain: SessionCredentialStore, @unchecked Sendable 
                   let token = String(data: data, encoding: .utf8) else { throw KeychainFailure(status: errSecDecode) }
             memoryToken = token
             if !isCurrent(attributes) {
-                do { try delete(); try add(token); persistenceFailed = false; persistedToken = token }
-                catch { persistenceFailed = true; persistedToken = nil } // Keep the readable token for this process.
+                // The system backend pairs the marker with a fresh access
+                // object. The item is never deleted on the strength of an
+                // add that has not happened yet. A failed update keeps the old,
+                // readable item and honestly reports the persistence failure.
+                let status = backend.update(query, values: [kSecAttrGeneric as String: Self.aclSchema])
+                if status == errSecSuccess {
+                    persistenceFailed = false
+                    persistedToken = token
+                } else {
+                    persistenceFailed = true
+                    persistedToken = nil
+                }
             } else { persistedToken = token }
             return token
         }
@@ -89,11 +111,14 @@ public final class SessionKeychain: SessionCredentialStore, @unchecked Sendable 
             if !persistenceFailed, persistedToken == token { return }
             do {
                 if let attributes = try item(withData: false) {
-                    if isCurrent(attributes) {
-                        let status = backend.update(query, values: [kSecValueData as String: Data(token.utf8)])
-                        if status == errSecItemNotFound { try add(token) }
-                        else { try check(status) }
-                    } else { try delete(); try add(token) }
+                    // One update carries both the new secret and (for a legacy item)
+                    // the schema marker, so saving never deletes first and hopes the
+                    // add lands; a failure leaves the previous entry untouched.
+                    var values: [String: Any] = [kSecValueData as String: Data(token.utf8)]
+                    if !isCurrent(attributes) { values[kSecAttrGeneric as String] = Self.aclSchema }
+                    let status = backend.update(query, values: values)
+                    if status == errSecItemNotFound { try add(token) }
+                    else { try check(status) }
                 } else { try add(token) }
                 persistenceFailed = false
                 persistedToken = token

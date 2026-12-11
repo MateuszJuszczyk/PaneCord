@@ -1,3 +1,17 @@
+//! QR (remote-auth) sign-in and its trust boundary.
+//!
+//! This module generates an RSA keypair in-process; the private key never leaves
+//! it. The official app scans the QR code, Discord issues a ticket, and the
+//! resulting session token comes back encrypted to that keypair — so for this
+//! method no password ever enters the process. The password+MFA method
+//! (`login`) and the hosted WebView page (Swift) are separate boundaries with
+//! separate risks; neither is exercised by this module.
+//!
+//! Discord's documented OAuth2 issues app/bot tokens with scoped grants; it does
+//! not issue a signed-in user's session token. Features that need the user's own
+//! session therefore have no supported OAuth2 substitute, and nothing here assumes
+//! otherwise.
+
 use base64::{
     Engine,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
@@ -23,6 +37,8 @@ pub enum AuthEvent {
 pub enum AuthError {
     #[error("authentication cancelled")]
     Cancelled,
+    #[error("authentication rate limited")]
+    RateLimited(u32),
     #[error("authentication timed out")]
     Timeout,
     #[error("captcha required for remote authentication")]
@@ -128,6 +144,9 @@ pub async fn run(
                             if let Some(pre_login) = pre_login { exchange_headers.push(HttpHeader { name: "X-Fingerprint".into(), value: pre_login }); }
                             let req = HttpRequest { method: "POST".into(), url: "https://discord.com/api/v9/users/@me/remote-auth/login".into(), headers: exchange_headers, body: Some(json!({"ticket":ticket}).to_string().into_bytes()), timeout_ms: Some(30000) };
                             let response = tokio::select! { r = http.send(req) => r.map_err(|_| AuthError::Transport)?, _ = stop.changed() => return Err(AuthError::Cancelled), _ = sleep_until(deadline) => return Err(AuthError::Timeout) };
+                            if response.status == 429 {
+                                return Err(AuthError::RateLimited(login::retry_seconds(&response.headers, &response.body)));
+                            }
                             if response.body.len() > 65536 { return Err(AuthError::Protocol); }
                             let body: Value = serde_json::from_slice(&response.body).map_err(|_| AuthError::Exchange(response.status))?;
                             if body.get("captcha_key").is_some() || body.get("captcha_sitekey").is_some() { return Err(AuthError::CaptchaRequired); }
@@ -356,6 +375,25 @@ mod protocol_tests {
         let (result, events) = scenario(true, false).await;
         assert!(matches!(result, Err(AuthError::Protocol)));
         assert!(events.is_empty());
+    }
+    #[test]
+    fn authentication_wait_honors_the_longest_server_deadline() {
+        let headers = vec![
+            HttpHeader {
+                name: "Retry-After".into(),
+                value: " 45.1 ".into(),
+            },
+            HttpHeader {
+                name: "X-RateLimit-Reset-After".into(),
+                value: "90".into(),
+            },
+        ];
+        assert_eq!(login::retry_seconds(&headers, b"not-json"), 90);
+        assert_eq!(
+            login::retry_seconds(&headers, br#"{"retry_after":90123.1}"#),
+            90124
+        );
+        assert_eq!(login::retry_seconds(&[], b""), 1);
     }
     #[tokio::test]
     async fn captcha_does_not_become_a_token() {

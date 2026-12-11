@@ -64,4 +64,54 @@ import Testing
         let staleConnections = try await secondary.service.userConnections()
         #expect(!staleConnections.contains { $0.kind == "spotify" })
     }
+
+    @Test func aSecondaryWindowSharesTheSessionPresenceServices() {
+        let registry = WindowModelRegistry()
+        let primary = AppModel(service: MockDiscordClient(), persistsAppearance: false)
+        _ = registry.model(for: UUID(), primary: primary, persistsAppearance: false)
+        let secondary = registry.model(for: UUID(), primary: primary, persistsAppearance: false)
+        // One poll loop / IPC server per account, not one per window.
+        #expect(secondary.inbox === primary.inbox)
+        #expect(secondary.spotifyPresence === primary.spotifyPresence)
+        #expect(secondary.richPresenceIPC === primary.richPresenceIPC)
+        #expect(secondary.customPresence === primary.customPresence)
+        #expect(secondary.voice === primary.voice)
+        // Selection and search stay per window.
+        #expect(secondary.search !== primary.search)
+    }
+
+    @Test func aSecondaryWindowInheritsTheNotificationAccountRouter() async {
+        let registry = WindowModelRegistry()
+        let primary = AppModel(service: MockDiscordClient(), persistsAppearance: false)
+        _ = registry.model(for: UUID(), primary: primary, persistsAppearance: false)
+        let secondID = UUID()
+        let secondary = registry.model(for: secondID, primary: primary, persistsAppearance: false)
+        // The router is installed on the primary after the secondary exists (session
+        // install), so resolving the same window again must sync it over.
+        var routed: [Snowflake] = []
+        primary.notificationAccountRouter = { account, _ in routed.append(account) }
+        #expect(registry.model(for: secondID, primary: primary, persistsAppearance: false) === secondary)
+        await secondary.performNotificationAction(.ignore, account: 4242)
+        #expect(routed == [4242])
+    }
+
+    @Test func releasingAllFreesSecondaryModelsAtSignOut() {
+        let registry = WindowModelRegistry()
+        let primary = AppModel(service: MockDiscordClient(), persistsAppearance: false)
+        let first = UUID()
+        let second = UUID()
+        _ = registry.model(for: first, primary: primary, persistsAppearance: false)
+        weak var freed: AppModel?
+        do {
+            let secondary = registry.model(for: second, primary: primary, persistsAppearance: false)
+            freed = secondary
+            #expect(freed != nil)
+        }
+        registry.releaseAll()
+        #expect(freed == nil, "no secondary model outlives the session")
+
+        // The next sign-in's first window becomes primary again.
+        let newPrimary = AppModel(service: MockDiscordClient(), persistsAppearance: false)
+        #expect(registry.model(for: UUID(), primary: newPrimary, persistsAppearance: false) === newPrimary)
+    }
 }

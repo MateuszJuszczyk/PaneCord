@@ -178,3 +178,161 @@ private let fixedNow = Date(timeIntervalSince1970: 1_793_000_000)
         #expect(unavailable)
     }
 }
+
+/// Scripted search backend: pages by offset, one-shot failures, and an optional gate.
+private actor SearchStub: DiscordClientService {
+    private(set) var calls = 0
+    private(set) var offsets: [Int] = []
+    private(set) var cancelledBeforeReturn = false
+    var pages: [Int: SearchResultsPage]
+    private var failOnceAt: Set<Int> = []
+    func failOnce(at offset: Int) { failOnceAt.insert(offset) }
+    var held = false
+    private var waiter: CheckedContinuation<Void, Never>?
+    private var entered: CheckedContinuation<Void, Never>?
+    init(pages: [Int: SearchResultsPage]) { self.pages = pages }
+    func waitForCall() async {
+        if waiter != nil { return }
+        await withCheckedContinuation { entered = $0 }
+    }
+    func release() { held = false; waiter?.resume(); waiter = nil }
+    func searchMessages(_ query: SearchQuery, scope: SearchScope) async throws -> SearchResultsPage {
+        calls += 1
+        offsets.append(query.offset)
+        if held { await withCheckedContinuation { waiter = $0; entered?.resume(); entered = nil } }
+        cancelledBeforeReturn = Task.isCancelled
+        if failOnceAt.contains(query.offset) {
+            failOnceAt.remove(query.offset)
+            throw DiscordServiceError.sendFailed("page failed")
+        }
+        return pages[query.offset] ?? SearchResultsPage(totalResults: 0, messages: [])
+    }
+    func currentUser() async throws -> User { User(id: 1, username: "a", displayName: "A", avatarHue: 0) }
+    func guilds() async throws -> [GuildNode] { [] }
+    func channels(guild: Snowflake) async throws -> [Channel] { [] }
+    func privateChannels() async throws -> [PrivateChannel] { [] }
+    func messages(channel: Snowflake, before: Snowflake?, limit: Int) async throws -> [Message] { [] }
+    func members(guild: Snowflake) async throws -> [Member] { [] }
+    func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message { throw DiscordServiceError.unknownChannel }
+}
+
+private func searchHit(_ id: Snowflake) -> Message {
+    Message(id: id, channelID: 9, author: User(id: 1, username: "a", displayName: "A", avatarHue: 0),
+            content: "hit \(id)", timestamp: Date(timeIntervalSince1970: 1_700_000_000))
+}
+
+@MainActor @Suite struct MessageSearchPagingFailureTests {
+    @Test func aFailedNextPageKeepsResultsAndRetriesTheSameOffset() async {
+        let stub = SearchStub(pages: [
+            0: SearchResultsPage(totalResults: 4, messages: [searchHit(4), searchHit(3)]),
+            2: SearchResultsPage(totalResults: 4, messages: [searchHit(2), searchHit(1)]),
+        ])
+        await stub.failOnce(at: 2)
+        let model = MessageSearchModel(service: stub)
+        model.text = "hit"
+        await model.submit(scope: .channel(9))
+        #expect(model.results.map(\.id) == [4, 3])
+        #expect(model.hasMore)
+
+        await model.loadMore()
+        #expect(model.loadMoreError != nil, "the failure is shown under the list")
+        #expect(model.results.map(\.id) == [4, 3], "loaded results survive the failed page")
+        #expect(model.phase == .loaded)
+
+        await model.loadMore()
+        #expect(model.loadMoreError == nil)
+        #expect(model.results.map(\.id) == [4, 3, 2, 1])
+        #expect(await stub.offsets == [0, 2, 2], "the retry asks for the same offset")
+    }
+
+    @Test func closingSearchCancelsTheOutstandingRequestAndRejectsLateResults() async {
+        let stub = SearchStub(pages: [0: SearchResultsPage(totalResults: 1, messages: [searchHit(1)])])
+        await stub.setHeld(true)
+        let model = MessageSearchModel(service: stub)
+        model.text = "hit"
+        let pending = Task { await model.submit(scope: .channel(9)) }
+        await stub.waitForCall()
+        model.close()
+        await stub.release()
+        await pending.value
+        #expect(await stub.cancelledBeforeReturn)
+        #expect(model.phase == .idle)
+        #expect(model.results.isEmpty)
+    }
+
+    @Test func concurrentLoadsShareOneRequestForTheGeneration() async {
+        let stub = SearchStub(pages: [0: SearchResultsPage(totalResults: 1, messages: [searchHit(1)])])
+        await stub.setHeld(true)
+        let model = MessageSearchModel(service: stub)
+        model.text = "hit"
+        #expect(model.begin(scope: .channel(9)))
+        let first = Task { await model.load() }
+        await stub.waitForCall()
+        let second = Task { await model.load() }
+        await stub.release()
+        await first.value
+        await second.value
+        #expect(await stub.calls == 1)
+        #expect(model.results.map(\.id) == [1])
+    }
+
+    @Test func displayedResultsKeepTheirQueryWhileANewerOneLoads() async {
+        let stub = SearchStub(pages: [
+            0: SearchResultsPage(totalResults: 1, messages: [searchHit(1)]),
+        ])
+        let model = MessageSearchModel(service: stub)
+        model.text = "alpha"
+        await model.submit(scope: .channel(9))
+        #expect(model.resultsQuery?.terms == ["alpha"])
+
+        await stub.setHeld(true)
+        model.text = "beta"
+        #expect(model.begin(scope: .channel(9)))
+        let pending = Task { await model.load() }
+        await stub.waitForCall()
+        #expect(model.query.terms == ["beta"])
+        #expect(model.resultsQuery?.terms == ["alpha"], "highlights must use the displayed page's query")
+        #expect(model.results.map(\.id) == [1])
+        await stub.release()
+        await pending.value
+        #expect(model.resultsQuery?.terms == ["beta"])
+    }
+
+    @Test func messageSearchStopsAtTheOffsetLimitAndOnEmptyPages() async {
+        for consumed in [0, 25] {
+            let stub = SearchStub(pages: [
+                0: SearchResultsPage(totalResults: 12_000, messages: [], consumedCount: 9975),
+                9975: SearchResultsPage(totalResults: 12_000, messages: [], consumedCount: consumed)
+            ])
+            let model = MessageSearchModel(service: stub)
+            model.text = "hit"
+            await model.submit(scope: .channel(9))
+            #expect(model.hasMore)
+            await model.loadMore()
+            await model.loadMore()
+            #expect(await stub.offsets == [0, 9975])
+            #expect(!model.hasMore && model.needsNarrowerQuery)
+        }
+    }
+
+    @Test func contextOnlyPagesStillAdvanceTheOffset() async {
+        // A page whose groups carry no new rows consumes server groups; paging must
+        // move past it by consumedCount, not stall or claim exhaustion.
+        let stub = SearchStub(pages: [
+            0: SearchResultsPage(totalResults: 5, messages: [searchHit(5)], consumedCount: 3),
+            3: SearchResultsPage(totalResults: 5, messages: [], consumedCount: 2),
+        ])
+        let model = MessageSearchModel(service: stub)
+        model.text = "hit"
+        await model.submit(scope: .channel(9))
+        #expect(model.hasMore)
+        await model.loadMore()
+        #expect(model.results.map(\.id) == [5])
+        #expect(await stub.offsets == [0, 3])
+        #expect(model.hasMore == false, "offset reached the total")
+    }
+}
+
+private extension SearchStub {
+    func setHeld(_ value: Bool) { held = value }
+}

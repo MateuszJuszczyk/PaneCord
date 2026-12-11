@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import JavaScriptCore
+import Synchronization
 
 /// Why a script plugin failed to load or run.
 public enum JavaScriptPluginError: LocalizedError, Equatable {
@@ -104,6 +105,8 @@ final class JavaScriptPlugin: PaneCordPlugin {
     /// Created on first enable, never at load: a disabled plugin's script must not run
     /// (top-level side effects included) just because its folder was scanned.
     private var engine: JavaScriptEngine?
+    private var engineID = UUID()
+    private var displayGeneration = UUID()
     private weak var host: PluginHost?
     /// Limits for one hook call. Display calls run while a row is drawn, so they get less.
     nonisolated static let hookTimeLimit: TimeInterval = 0.5
@@ -113,14 +116,8 @@ final class JavaScriptPlugin: PaneCordPlugin {
     nonisolated static let manifestSizeLimit = 256 * 1024
     /// Heap size of a plugin's own VM past which the watchdog disables the plugin
     /// after a hook call. Display hooks get the same budget: they run per message drawn.
-    static let memoryBudget: UInt64 = 128 * 1024 * 1024
-    /// Wedged engines kept referenced so their threads finish against a live VM.
-    /// Older ones are dropped past this count; their queue blocks still retain them
-    /// until they unwind.
-    static let maxAbandonedEngines = 5
-    private var abandonedEngines: [JavaScriptEngine] = []
-    /// Wedged engines abandoned so far (teardown can only abandon a spinning thread).
-    var abandonedEngineCount: Int { abandonedEngines.count }
+    nonisolated static let memoryBudget: UInt64 = 128 * 1024 * 1024
+    private var startup: Task<Void, Never>?
 
     private init(manifest: PluginManifest, commands: [PluginCommand], folder: URL, sourceURL: URL, host: PluginHost) {
         self.manifest = manifest; self.commands = commands; self.folder = folder
@@ -146,7 +143,7 @@ final class JavaScriptPlugin: PaneCordPlugin {
     }
 
     /// Parses and validates the manifest and script file without evaluating the script.
-    /// Evaluating `main.js` (and creating its engine) happens in `ensureEngine()`, which
+    /// Evaluating `main.js` (and creating its engine) happens at startup, which
     /// only enabling the plugin reaches.
     static func load(folder: URL, host: PluginHost) throws -> JavaScriptPlugin {
         JavaScriptPlugin(scanned: try scan(folder: folder), host: host)
@@ -183,27 +180,50 @@ final class JavaScriptPlugin: PaneCordPlugin {
     }
 
     func start(runtime: PluginRuntime) {
-        clearDisplayCache()
-        guard ensureEngine() else { return }
-        pushSettings()
+        guard engine == nil, startup == nil, let starts = host?.starts(for: manifest.id) else { return }
+        let instance = UUID()
+        engineID = instance
+        let id = manifest.id
+        let url = sourceURL
+        startup = Task { [weak self] in
+            guard !Task.isCancelled else { return }
+            do {
+                let built = try await starts.make(url: url, onSet: { [weak self] key, value in
+                    Task { @MainActor [weak self] in
+                        guard let self, await ready(instance) else { return }
+                        host?.setSetting(pluginID: id, key: key, value: value)
+                    }
+                }, onLog: { [weak self] line in
+                    Task { @MainActor [weak self] in
+                        guard let self, await ready(instance) else { return }
+                        host?.log(pluginID: id, line)
+                    }
+                })
+                guard let self, engineID == instance else { return }
+                engine = built
+                startup = nil
+                pushSettings()
+                if built.hooks.contains("renderContent") { host?.invalidateDisplay() }
+            } catch {
+                guard let self, engineID == instance else { return }
+                startup = nil
+                host?.reportFailure(pluginID: id, message: error.localizedDescription, fatal: true)
+            }
+        }
+    }
+
+    private func ready(_ instance: UUID) async -> Bool {
+        guard engineID == instance else { return false }
+        await startup?.value
+        return engineID == instance && engine != nil
     }
 
     func stop() {
+        engineID = UUID()
+        startup?.cancel()
+        startup = nil
+        engine = nil
         clearDisplayCache()
-        // Tear the engine down instead of leaving a wedged VM (and its spinning
-        // queue thread) attached to a disabled plugin. A wedged thread cannot be
-        // killed, so it is tracked as abandoned and never reused.
-        if let old = engine {
-            engine = nil
-            if old.isWedged { abandon(old) }
-        }
-    }
-
-    private func abandon(_ engine: JavaScriptEngine) {
-        abandonedEngines.append(engine)
-        if abandonedEngines.count > Self.maxAbandonedEngines {
-            abandonedEngines.removeFirst(abandonedEngines.count - Self.maxAbandonedEngines)
-        }
     }
 
     /// The memory watchdog: a hook that grew the process footprint past the budget
@@ -211,10 +231,6 @@ final class JavaScriptPlugin: PaneCordPlugin {
     /// abandoned and replaced on next enable.
     private func checkMemoryWatchdog(_ engine: JavaScriptEngine) {
         guard engine.consumeMemoryExceeded() else { return }
-        if self.engine === engine {
-            self.engine = nil
-            abandon(engine)
-        }
         host?.reportFailure(pluginID: manifest.id,
                             message: LocalizedString.string("plugins.error.memoryLimit"),
                             fatal: true)
@@ -223,37 +239,6 @@ final class JavaScriptPlugin: PaneCordPlugin {
     func settingsDidChange() {
         clearDisplayCache()
         pushSettings()
-    }
-
-    /// Creates the engine (evaluating `main.js`) on first use. A script that fails to load
-    /// is reported fatally, which switches the plugin off with the reason shown. An engine
-    /// wedged by a timed-out call is dropped and replaced with a fresh VM/thread here —
-    /// the wedged thread itself cannot be killed, so it is abandoned, not reused.
-    @discardableResult
-    private func ensureEngine() -> Bool {
-        if let engine, !engine.isWedged { return true }
-        if let old = engine {
-            engine = nil
-            abandon(old)
-        }
-        let id = manifest.id
-        guard let source = Self.readScript(sourceURL) else {
-            host?.reportFailure(pluginID: id, message: JavaScriptPluginError.missingScript.localizedDescription, fatal: true)
-            return false
-        }
-        do {
-            engine = try JavaScriptEngine(source: source, sourceURL: sourceURL, timeLimit: Self.hookTimeLimit,
-                                          memoryBudget: Self.memoryBudget,
-                                          onSet: { [weak host] key, value in
-                Task { @MainActor in host?.setSetting(pluginID: id, key: key, value: value) }
-            }, onLog: { [weak host] line in
-                Task { @MainActor in host?.log(pluginID: id, line) }
-            })
-            return true
-        } catch {
-            host?.reportFailure(pluginID: id, message: error.localizedDescription, fatal: true)
-            return false
-        }
     }
 
     private func pushSettings() {
@@ -276,7 +261,7 @@ final class JavaScriptPlugin: PaneCordPlugin {
     /// `onCommand(name, arguments, context)` returns the text to send, `{ cancel }` to show
     /// a notice, or nothing to just swallow the command.
     func runCommand(_ name: String, arguments: String, in channel: PluginChannelContext) async -> PluginCommandResult {
-        guard let engine, engine.hooks.contains("onCommand"),
+        guard await ready(engineID), let engine, engine.hooks.contains("onCommand"),
               let reply = await run("onCommand", [name, arguments, contextJSON(channel)]) else { return .handled(notice: nil) }
         if let reason = reply.cancel { return .handled(notice: String(reason.prefix(500))) }
         if let text = reply.content { return .send(String(text.prefix(4_000))) }
@@ -284,7 +269,7 @@ final class JavaScriptPlugin: PaneCordPlugin {
     }
 
     func willSend(_ message: inout OutgoingMessage, in channel: PluginChannelContext) async -> PluginHookOutcome {
-        guard let engine, engine.hooks.contains("onSend") else { return .proceed }
+        guard await ready(engineID), let engine, engine.hooks.contains("onSend") else { return .proceed }
         let payload: [String: Any] = ["content": message.content, "stickerIds": message.stickerIDs.map { String($0) },
                                       "attachmentNames": message.attachments.map(\.filename)]
         guard let reply = await run("onSend", [payload, contextJSON(channel)]) else { return .proceed }
@@ -292,7 +277,7 @@ final class JavaScriptPlugin: PaneCordPlugin {
     }
 
     func willEdit(_ content: inout String, in channel: PluginChannelContext) async -> PluginHookOutcome {
-        guard let engine, engine.hooks.contains("onEdit") else { return .proceed }
+        guard await ready(engineID), let engine, engine.hooks.contains("onEdit") else { return .proceed }
         guard let reply = await run("onEdit", [["content": content], contextJSON(channel)]) else { return .proceed }
         return apply(reply, to: &content)
     }
@@ -308,12 +293,19 @@ final class JavaScriptPlugin: PaneCordPlugin {
     /// Finished transforms by key; outer nil is not cached yet, inner nil is "unchanged".
     /// Cleared whenever the plugin (re)starts or a setting changes, as the host cache is.
     private var displayCache: [DisplayTransformKey: String?] = [:]
-    private var displayInFlight: Set<DisplayTransformKey> = []
+    static let displayLimit = 64
+    private var waiting: [DisplayTransformKey] = []
+    private var drawing: DisplayTransformKey?
+    var displayInFlight: Int { waiting.count + (drawing == nil ? 0 : 1) }
+    var queuedContentBytes: Int { waiting.reduce(drawing?.content.utf8.count ?? 0) { $0 + $1.content.utf8.count } }
+    private(set) var displayPending = false
     private static let displayCacheLimit = 1_000
 
     private func clearDisplayCache() {
+        displayGeneration = UUID()
         displayCache = [:]
-        displayInFlight = []
+        waiting = []
+        drawing = nil
     }
 
     /// Runs off the main actor, never on it. This is called from row drawing (including
@@ -321,6 +313,7 @@ final class JavaScriptPlugin: PaneCordPlugin {
     /// message. A cache miss draws the stored content now, computes the transform on the
     /// engine queue, and the host invalidates just that row when the result lands.
     func transformForDisplay(_ message: inout Message, known: PluginKnownMedia) -> Bool {
+        displayPending = false
         guard let engine, engine.hooks.contains("renderContent"), !message.content.isEmpty else { return false }
         let key = DisplayTransformKey(id: message.id, channelID: message.channelID, content: message.content)
         if let cached = displayCache[key] {
@@ -329,21 +322,39 @@ final class JavaScriptPlugin: PaneCordPlugin {
             message.hideContent = false
             return true
         }
-        guard !displayInFlight.contains(key),
-              let arguments = JavaScriptEngine.encode([message.content, ["channelId": String(message.channelID)]]) else { return false }
-        displayInFlight.insert(key)
-        Task { @MainActor [weak self] in
-            let result = await Task.detached(priority: .userInitiated) {
-                engine.invokeBlocking("renderContent", argumentsJSON: arguments, timeLimit: Self.displayTimeLimit)
-            }.value
-            self?.checkMemoryWatchdog(engine)
-            self?.landDisplayTransform(key: key, result: result)
-        }
+        displayPending = true
+        guard drawing != key else { return false }
+        // The latest draw is our visibility signal. Replace stale edits and
+        // discard the oldest waiting row before allocating any task or JSON.
+        waiting.removeAll { $0.id == key.id && $0.channelID == key.channelID }
+        if displayInFlight >= Self.displayLimit { waiting.removeFirst() }
+        waiting.append(key)
+        drawNext(engine)
         return false
     }
 
+    private func drawNext(_ engine: JavaScriptEngine) {
+        guard drawing == nil, let key = waiting.popLast() else { return }
+        drawing = key
+        let generation = displayGeneration
+        Task { @MainActor [weak self] in
+            guard self?.displayGeneration == generation else { return }
+            let result = await Task.detached(priority: .userInitiated) { () -> Result<String?, JavaScriptPluginError> in
+                guard let arguments = JavaScriptEngine.encode([key.content, ["channelId": String(key.channelID)]]) else {
+                    return .success(nil)
+                }
+                return engine.invokeBlocking("renderContent", argumentsJSON: arguments, timeLimit: Self.displayTimeLimit)
+            }.value
+            guard let self, self.engine === engine else { return }
+            checkMemoryWatchdog(engine)
+            guard self.engine === engine, displayGeneration == generation else { return }
+            drawing = nil
+            landDisplayTransform(key: key, result: result)
+            if self.engine === engine { drawNext(engine) }
+        }
+    }
+
     private func landDisplayTransform(key: DisplayTransformKey, result: Result<String?, JavaScriptPluginError>) {
-        displayInFlight.remove(key)
         if displayCache.count >= Self.displayCacheLimit { displayCache.removeAll(keepingCapacity: true) }
         switch result {
         case .success(let json):
@@ -363,7 +374,9 @@ final class JavaScriptPlugin: PaneCordPlugin {
     private func run(_ hook: String, _ arguments: [Any]) async -> Reply? {
         guard let engine, let json = JavaScriptEngine.encode(arguments) else { return nil }
         let result = await Task.detached { engine.invokeBlocking(hook, argumentsJSON: json, timeLimit: Self.hookTimeLimit) }.value
+        guard self.engine === engine else { return nil }
         checkMemoryWatchdog(engine)
+        guard self.engine === engine else { return nil }
         switch result {
         case .success(let output):
             report(success: true)
@@ -428,9 +441,48 @@ enum ProcessFootprint {
     }
 }
 
+/// A serial loader per plugin ID. A blocked JS queue retains its VM and slot
+/// even after a timeout, stop or rescan. Only actual release returns capacity.
+final class EngineStarts: Sendable {
+    let queue = DispatchQueue(label: "app.panecord.plugin.start")
+    private let slots = DispatchSemaphore(value: 2)
+
+    final class Slot: Sendable {
+        private let slots: DispatchSemaphore
+        init?(_ slots: DispatchSemaphore) {
+            guard slots.wait(timeout: .now()) == .success else { return nil }
+            self.slots = slots
+        }
+        deinit { slots.signal() }
+    }
+
+    private final class Cancellation: Sendable {
+        let stopped = Atomic(false)
+    }
+
+    func make(url: URL, onSet: @escaping @Sendable (String, PluginValue) -> Void,
+              onLog: @escaping @Sendable (String) -> Void) async throws -> JavaScriptEngine {
+        let cancelled = Cancellation()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                queue.async {
+                    continuation.resume(with: Result {
+                        guard !cancelled.stopped.load(ordering: .relaxed) else { throw CancellationError() }
+                        guard let slot = Slot(self.slots) else { throw JavaScriptPluginError.timedOut }
+                        guard let source = JavaScriptPlugin.readScript(url) else { throw JavaScriptPluginError.missingScript }
+                        return try JavaScriptEngine(source: source, sourceURL: url, timeLimit: JavaScriptPlugin.hookTimeLimit,
+                                                   memoryBudget: JavaScriptPlugin.memoryBudget, slot: slot, onSet: onSet, onLog: onLog)
+                    })
+                }
+            }
+        } onCancel: { cancelled.stopped.store(true, ordering: .relaxed) }
+    }
+}
+
 /// One script's virtual machine. Everything that touches the context runs on `queue`.
 final class JavaScriptEngine: @unchecked Sendable {
     private let queue: DispatchQueue
+    private let slot: EngineStarts.Slot?
     private let virtualMachine: JSVirtualMachine
     private var context: JSContext!
     private var dispatcher: JSValue?
@@ -462,8 +514,9 @@ final class JavaScriptEngine: @unchecked Sendable {
     }
 
     init(source: String, sourceURL: URL, timeLimit: TimeInterval, memoryBudget: UInt64 = 128 * 1024 * 1024,
-         onSet: @escaping @Sendable (String, PluginValue) -> Void,
+         slot: EngineStarts.Slot? = nil, onSet: @escaping @Sendable (String, PluginValue) -> Void,
          onLog: @escaping @Sendable (String) -> Void) throws {
+        self.slot = slot
         self.timeLimit = timeLimit
         self.memoryBudget = memoryBudget
         self.queue = DispatchQueue(label: "app.panecord.plugin.\(sourceURL.deletingLastPathComponent().lastPathComponent)")

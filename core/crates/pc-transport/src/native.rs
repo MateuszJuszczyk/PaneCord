@@ -42,7 +42,7 @@ impl Http for NativeHttp {
         if let Some(body) = req.body {
             b = b.body(body);
         }
-        let r = b.send().await.map_err(http_err)?;
+        let mut r = b.send().await.map_err(http_err)?;
         let status = r.status().as_u16();
         let headers = r
             .headers()
@@ -52,10 +52,16 @@ impl Http for NativeHttp {
                 value: String::from_utf8_lossy(v.as_bytes()).into_owned(),
             })
             .collect();
+        // Collect chunk by chunk so the body budget bites during the read, after
+        // decompression, instead of after the whole answer is already in memory.
+        let mut body = Vec::new();
+        while let Some(chunk) = r.chunk().await.map_err(http_err)? {
+            append_body_chunk(&mut body, &chunk)?;
+        }
         Ok(HttpResponse {
             status,
             headers,
-            body: r.bytes().await.map_err(http_err)?.to_vec(),
+            body,
         })
     }
 }

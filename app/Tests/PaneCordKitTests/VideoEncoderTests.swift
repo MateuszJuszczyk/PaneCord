@@ -23,6 +23,31 @@ import Testing
                                   keyframeInterval: keyframeInterval)
     }
 
+    @Test func stalledEncoderRetainsOnlyThreeNewestFrames() throws {
+        final class Times: @unchecked Sendable {
+            private let lock = NSLock()
+            private var values: [Double] = []
+            func record(_ time: CMTime) { lock.lock(); values.append(time.seconds); lock.unlock() }
+            var snapshot: [Double] { lock.lock(); defer { lock.unlock() }; return values }
+        }
+        let queue = DispatchQueue(label: "VideoEncoderTests.stalled")
+        let times = Times()
+        let encoder = VideoEncoder(queue: queue) { times.record($0.presentationTime) }
+        #expect(encoder.start(configuration(width: 320, height: 240)) == nil)
+        try #require(encoder.isRunning)
+        var buffer: CVPixelBuffer?
+        _ = CVPixelBufferCreate(nil, 320, 240, kCVPixelFormatType_32BGRA, nil, &buffer)
+        let pixel = try #require(buffer)
+        queue.suspend()
+        for index in 0..<120 {
+            encoder.encode(pixel, at: CMTime(value: Int64(index), timescale: 1))
+        }
+        queue.resume()
+        let elapsed = ContinuousClock().measure { encoder.stop() }
+        print("VideoEncoder 120 submitted, delivered \(times.snapshot.count), stop \(elapsed)")
+        #expect(times.snapshot == [117, 118, 119])
+    }
+
     @Test func aSaneConfigurationIsAccepted() {
         #expect(sane.rejection == nil)
         #expect(sane.isValid)

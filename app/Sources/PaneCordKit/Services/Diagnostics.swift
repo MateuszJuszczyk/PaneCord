@@ -47,3 +47,56 @@ struct Diagnostics: Equatable {
         return "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion) (\(architecture))"
     }
 }
+
+extension Diagnostics {
+    static func logoutWarnings(_ json: String) -> [String] {
+        struct Result: Decodable { let phase: String; let outcome: String }
+        guard json.utf8.count <= 128 * 1024,
+              let events = try? JSONDecoder().decode([Result].self, from: Data(json.utf8)) else {
+            return ["session.logoutUnknown"]
+        }
+        var keys: [String] = []
+        if events.contains(where: { $0.phase == "cache" && $0.outcome == "clear_failed" }) {
+            keys.append("session.clearFailed")
+        }
+        if events.last(where: { $0.phase == "logout" })?.outcome != "confirmed" {
+            keys.append("session.logoutUnknown")
+        }
+        return keys
+    }
+
+    /// Do not forward arbitrary JSON from the bridge to the clipboard. Unknown
+    /// fields are ignored and new categories require an explicit review.
+    static func eventLines(_ json: String) -> [String] {
+        struct Event: Decodable {
+            let rel_ms: UInt64
+            let phase: String
+            let transport: String
+            let attempt: UInt8?
+            let status: UInt16?
+            let close: String
+            let queue_len: UInt32
+            let outcome: String
+        }
+        guard json.utf8.count <= 128 * 1024,
+              let events = try? JSONDecoder().decode([Event].self, from: Data(json.utf8)) else { return [] }
+        let phases: Set<String> = ["start", "gateway", "voice", "go_live", "cache", "shutdown", "logout"]
+        let transports: Set<String> = ["external", "external_fallback", "chromium"]
+        let reasons: Set<String> = ["", "auth_invalid", "invalid_session", "configuration", "protocol", "rate_limited"]
+        let outcomes: Set<String> = [
+            "started", "ready_announced", "projection_ok", "projection_failed", "decode_failed",
+            "rate_limited", "stopped", "join_queued", "start_accepted", "start_rejected", "stopped_locally",
+            "owner_change_failed", "clear_failed", "flush_failed", "confirmed", "rejected", "unknown", "done",
+        ]
+        return events.suffix(200).compactMap { event in
+            guard phases.contains(event.phase), transports.contains(event.transport),
+                  reasons.contains(event.close), outcomes.contains(event.outcome) else { return nil }
+            var parts = ["+\(event.rel_ms)ms", event.phase, event.transport, event.outcome]
+            if !event.close.isEmpty { parts.append(event.close) }
+            if let attempt = event.attempt { parts.append("attempt=\(attempt)") }
+            if let status = event.status, (100...599).contains(status) { parts.append("HTTP \(status)") }
+            if event.queue_len > 0 { parts.append("queue=\(event.queue_len)") }
+            return parts.joined(separator: " ")
+        }
+    }
+}

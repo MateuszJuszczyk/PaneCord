@@ -62,15 +62,21 @@ struct ScreenShareButton: View {
         .sheet(item: $pickerCall) { call in
             ScreenShareSourcePicker(screen: screen, allowedQualities: { await voice.allowedScreenQualities() }) {
                 source, includeAudio, quality in
-                quality.save()
-                let configuration = quality.encoderConfiguration(sourceSize: ScreenSourceSize.pixels(of: source))
                 run {
                     guard voice.channel == call.id, voice.canStartScreenShare, !voice.isSharingScreen,
                           screen.state == .idle else { return }
+                    // The entitlement may have moved while the picker was
+                    // open; re-check the choice instead of starting with a
+                    // configuration the account no longer allows.
+                    guard let quality = await voice.resolveScreenQualityForStart(quality),
+                          !Task.isCancelled, voice.channel == call.id, voice.canStartScreenShare,
+                          !voice.isSharingScreen, screen.state == .idle else { return }
+                    quality.save()
+                    let configuration = quality.encoderConfiguration(sourceSize: ScreenSourceSize.pixels(of: source))
                     screen.select(source.selectionKey)
                     guard screen.selectedID == source.selectionKey else { return }
                     await voice.setScreenEnabled(true, screen: screen, includeAudio: includeAudio,
-                                                 configuration: configuration)
+                                                 configuration: configuration, quality: quality)
                 }
             }
         }

@@ -30,5 +30,8 @@ sha2 = "0.10"
 pc-transport = { path = "../pc-transport", features = ["chromium"] }
 
 
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
+
 [lints]
 workspace = true

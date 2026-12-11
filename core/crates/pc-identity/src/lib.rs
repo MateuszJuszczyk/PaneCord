@@ -17,9 +17,11 @@
 //!
 //! Unofficial and live-unverified. Serein's own notes record that how the service weighs
 //! any of these fields is undocumented, and that an earlier identity without them coincided
-//! with account restrictions without proving cause. Nothing here makes a session look like
-//! more than the recorded profile, and the transports still differ from Electron's (see
-//! `pc-transport`): the user agent agrees, the TLS handshake does not.
+//! with account restrictions without proving cause. This crate only describes the client;
+//! which transport actually carries a request is decided elsewhere (the Swift client
+//! factory normally hands Discord traffic to the Chromium transport, with URLSession as
+//! fallback carriage — see `pc-transport`), and no comment here identifies the path a
+//! given launch took. The per-session diagnostics record the transport kind instead.
 
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};

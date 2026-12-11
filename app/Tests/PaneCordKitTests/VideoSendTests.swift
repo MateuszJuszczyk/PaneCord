@@ -23,6 +23,16 @@ private actor VideoSendService: VoiceClientService {
 
     func setFailSelfVideo(_ value: Bool) { failSelfVideo = value }
     func setFailFrames(_ value: Bool) { failFrames = value }
+    func setGeneration(_ value: UInt64) { state.generation = value }
+    /// When set, the next self-video flag suspends until released.
+    private var holdNextFlag = false
+    private var heldFlag: CheckedContinuation<Void, Never>?
+    var hasHeldFlag: Bool { heldFlag != nil }
+    func holdNextFlagCall() { holdNextFlag = true }
+    func releaseHeldFlag() {
+        heldFlag?.resume()
+        heldFlag = nil
+    }
 
     func joinVoice(guild: UInt64, channel: UInt64) async throws {
         state.guild = guild
@@ -47,6 +57,12 @@ private actor VideoSendService: VoiceClientService {
     }
     func setSelfVideo(generation: UInt64, selfVideo: Bool) async throws {
         if failSelfVideo { throw VideoSendFailure.transport }
+        if holdNextFlag {
+            holdNextFlag = false
+            await withCheckedContinuation { (held: CheckedContinuation<Void, Never>) in
+                heldFlag = held
+            }
+        }
         selfVideoCalls.append(selfVideo)
     }
 }
@@ -155,6 +171,19 @@ private final class FakeVideoEncoder: VideoFrameEncoding, @unchecked Sendable {
         }
         #expect(audio.starts == 1)
         return controller
+    }
+
+    @Test func disconnectedPublishingCameraNeverFallsBackDuringStartupOrAfterFirstFrame() {
+        for phase in [CameraCaptureState.starting, .running] {
+            #expect(CameraCapture.disconnectAction(state: phase, publishing: true,
+                                                   currentID: "A", disconnectedID: "A") == .stop)
+            #expect(CameraCapture.disconnectAction(state: phase, publishing: true,
+                                                   currentID: "B", disconnectedID: "A") == .ignore)
+        }
+        #expect(CameraCapture.disconnectAction(state: .idle, publishing: true,
+                                               currentID: "A", disconnectedID: "A") == .ignore)
+        #expect(CameraCapture.disconnectAction(state: .running, publishing: false,
+                                               currentID: "A", disconnectedID: "A") == .switchPreview)
     }
 
     @Test func aCapturedFrameReachesTheServiceOnce() async throws {
@@ -313,6 +342,78 @@ private final class FakeVideoEncoder: VideoFrameEncoding, @unchecked Sendable {
         #expect(camera.stops == 1)
         #expect(!encoder.isRunning)
         #expect(encoder.stops == 1)
+    }
+
+    @Test func aLateFirstFrameAfterStopNeverReachesTheEncoderOrTheService() async throws {
+        let service = VideoSendService(), audio = VideoSendAudio(), camera = FakeCamera()
+        let encoder = FakeVideoEncoder()
+        let controller = try await connected(service: service, audio: audio, encoder: encoder)
+        defer { controller.stop() }
+        await controller.setCameraEnabled(true, camera: camera)
+        #expect(camera.isRunning)
+
+        controller.stopCamera()
+        #expect(!camera.isRunning)
+        // A frame the still-draining capture queue hands over after the stop.
+        camera.deliver(at: CMTime(value: 0, timescale: 600))
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(encoder.encodedTimestamps.isEmpty)
+        #expect(await service.frames.isEmpty)
+        #expect(await service.selfVideoCalls.isEmpty, "the camera was never announced")
+    }
+
+    @Test func aGenerationChangeRetiresTheCameraPathAndDropsLateFrames() async throws {
+        let service = VideoSendService(), audio = VideoSendAudio(), camera = FakeCamera()
+        let encoder = FakeVideoEncoder()
+        let controller = try await connected(service: service, audio: audio, encoder: encoder)
+        defer { controller.stop() }
+        await controller.setCameraEnabled(true, camera: camera)
+        camera.deliver(at: CMTime(value: 0, timescale: 600))
+        for _ in 0..<200 where await service.frames.isEmpty {
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        #expect(await service.frames.count == 1)
+
+        // The voice leg is replaced (new generation): the poll retires the
+        // old camera path before any further frame can be sent.
+        await service.setGeneration(8)
+        for _ in 0..<200 where controller.isSendingCamera {
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        #expect(!controller.isSendingCamera)
+        camera.deliver(at: CMTime(value: 240, timescale: 600))
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(await service.frames.count == 1, "no frame from the old generation is sent")
+    }
+
+    @Test func rapidOnOffOnConvergesOnTheLastFlagWithoutAStaleError() async throws {
+        let service = VideoSendService(), audio = VideoSendAudio(), camera = FakeCamera()
+        let encoder = FakeVideoEncoder()
+        let controller = try await connected(service: service, audio: audio, encoder: encoder)
+        defer { controller.stop() }
+
+        // The first flag(true) hangs in the service.
+        await service.holdNextFlagCall()
+        await controller.setCameraEnabled(true, camera: camera)
+        camera.deliver(at: CMTime(value: 0, timescale: 600))
+        for _ in 0..<200 where await !service.hasHeldFlag {
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        #expect(await service.hasHeldFlag)
+
+        controller.stopCamera()
+        await controller.setCameraEnabled(true, camera: camera)
+        #expect(controller.isSendingCamera)
+        await service.releaseHeldFlag()
+
+        camera.deliver(at: CMTime(value: 240, timescale: 600))
+        for _ in 0..<200 where await service.selfVideoCalls != [true, false, true] {
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        #expect(await service.selfVideoCalls == [true, false, true],
+                "flags land in order and the last one matches the live camera")
+        #expect(controller.isSendingCamera)
+        #expect(controller.error == nil, "no error from the superseded attempt surfaces")
     }
 
     @Test func theMockRecordsVideoFramesAndTheFlag() async throws {

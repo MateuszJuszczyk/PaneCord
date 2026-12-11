@@ -38,7 +38,7 @@ private actor PreviewVoiceService: VoiceClientService {
         selfVideoCalls.append(selfVideo)
     }
     func startScreenSession(generation: UInt64, watching: UInt64?) async throws { selfStreamCalls.append(true) }
-    func stopScreenSession(generation: UInt64, watching: Bool) async { selfStreamCalls.append(false) }
+    func stopScreenSession(generation: UInt64, watching: Bool) async throws { selfStreamCalls.append(false) }
 }
 
 @MainActor private final class PreviewAudio: VoiceAudioDevice {

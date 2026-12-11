@@ -3132,6 +3132,26 @@ pub fn http_activity() -> HttpActivityCounters {
     }
 }
 
+/// What a remote logout attempt established. `Rejected` carries the HTTP status;
+/// `Unknown` means no answer arrived (timeout or transport failure), so the session
+/// may still be live server-side even though the local one is gone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LogoutOutcome {
+    Confirmed,
+    Rejected(u16),
+    Unknown,
+}
+
+impl LogoutOutcome {
+    pub fn from_status(status: u16) -> Self {
+        if (200..300).contains(&status) {
+            Self::Confirmed
+        } else {
+            Self::Rejected(status)
+        }
+    }
+}
+
 pub struct HttpClient {
     transport: Arc<dyn Http>,
     token: String,
@@ -3248,8 +3268,12 @@ impl HttpClient {
         }
         headers
     }
-    pub async fn logout(&self) {
-        let _ = tokio::time::timeout(
+    /// Asks Discord to revoke this session, once, without retrying: a rate-limited or
+    /// timed-out logout stays exactly that — reported, not repeated. The outcome is
+    /// classified for the caller; local sign-out happens regardless of it, and only
+    /// `Confirmed` may be presented as a remote revocation.
+    pub async fn logout(&self) -> LogoutOutcome {
+        let answered = tokio::time::timeout(
             Duration::from_secs(5),
             self.transport.send(HttpRequest {
                 method: "POST".into(),
@@ -3260,6 +3284,11 @@ impl HttpClient {
             }),
         )
         .await;
+        match answered {
+            Ok(Ok(response)) => LogoutOutcome::from_status(response.status),
+            // Timeout or transport failure: the server may or may not have revoked.
+            _ => LogoutOutcome::Unknown,
+        }
     }
     pub async fn current_user(&self) -> Result<pc_model::User, Error> {
         self.request("GET", "/users/@me".into(), None).await
@@ -11033,6 +11062,16 @@ mod cancellation_tests {
         assert!(matches!(task.await.unwrap(), Err(Error::Cancelled)));
         assert_eq!(fake.requests.lock().unwrap().len(), 1);
     }
+    #[tokio::test(start_paused = true)]
+    async fn logout_without_an_answer_is_unknown_not_confirmed() {
+        let transport = Arc::new(Blocking {
+            started: tokio::sync::Notify::new(),
+            count: 0.into(),
+        });
+        let client = HttpClient::new(transport.clone(), "fixture".into());
+        assert_eq!(client.logout().await, LogoutOutcome::Unknown);
+        assert_eq!(transport.count.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
 }
 
 #[cfg(test)]
@@ -11080,6 +11119,41 @@ mod protection_tests {
         tokio::time::advance(Duration::from_millis(1)).await;
         client.current_user().await.unwrap();
         assert!(client.rates.lock().await.invalid.is_empty());
+    }
+
+    #[test]
+    fn logout_statuses_are_classified_without_claiming_revocation() {
+        assert_eq!(LogoutOutcome::from_status(204), LogoutOutcome::Confirmed);
+        assert_eq!(LogoutOutcome::from_status(200), LogoutOutcome::Confirmed);
+        assert_eq!(
+            LogoutOutcome::from_status(401),
+            LogoutOutcome::Rejected(401)
+        );
+        assert_eq!(
+            LogoutOutcome::from_status(429),
+            LogoutOutcome::Rejected(429)
+        );
+        assert_eq!(
+            LogoutOutcome::from_status(500),
+            LogoutOutcome::Rejected(500)
+        );
+    }
+
+    #[tokio::test]
+    async fn logout_reports_the_answered_status_and_never_retries() {
+        for (status, expected) in [
+            (204, LogoutOutcome::Confirmed),
+            (401, LogoutOutcome::Rejected(401)),
+            (429, LogoutOutcome::Rejected(429)),
+        ] {
+            let (client, fake) = client(vec![response(status, json!({}), &[])]);
+            assert_eq!(client.logout().await, expected);
+            assert_eq!(
+                fake.requests.lock().unwrap().len(),
+                1,
+                "status {status} must be asked about exactly once"
+            );
+        }
     }
 
     #[tokio::test(start_paused = true)]

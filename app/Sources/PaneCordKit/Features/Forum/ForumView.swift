@@ -43,7 +43,7 @@ struct ForumView: View {
                     ForumPostCard(post: post, tags: forum.details?.tags.filter { post.appliedTags.contains($0.id) } ?? [],
                                   isPinned: forum.list.pinnedThreadIDs.contains(post.id),
                                   starter: forum.list.starterMessages[post.id], display: display)
-                }.buttonStyle(.plain).accessibilityHint("Open forum discussion")
+                }.buttonStyle(.plain).accessibilityHint(LocalizedString.string("forum.openDiscussionHint"))
                     .contextMenu {
                         ForumPostMenuItems(forum: forum, post: post, isPinned: forum.list.pinnedThreadIDs.contains(post.id),
                                            onRetag: { retagging = post }, onRename: { renaming = post },
@@ -155,13 +155,13 @@ struct ForumView: View {
                     .buttonStyle(.plain)
                     .paneMotion(value: on, duration: 0.15)
                     .accessibilityLabel(tag.name)
-                    .accessibilityValue(on ? "Selected" : "Not selected")
-                    .accessibilityHint("Filters the post list by this tag")
+                    .accessibilityValue(LocalizedString.string(on ? "forum.tagSelected" : "forum.tagNotSelected"))
+                    .accessibilityHint(LocalizedString.string("forum.tagFilterHint"))
                 }
                 if forum.isFiltering {
                     Button(LocalizedString.string("common.clear")) { forum.clearTags() }
                         .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
-                        .accessibilityHint("Shows every post again")
+                        .accessibilityHint(LocalizedString.string("forum.showAllPostsHint"))
                 }
             }
         }

@@ -7,6 +7,8 @@ import Testing
 /// would, so a successful code step can reach `connect`.
 private final class SignInHttp: HttpTransport, @unchecked Sendable {
     private let lock = NSLock()
+    private var holdSms = false
+    func pauseSms(_ pause: Bool) { lock.withLock { holdSms = pause } }
     private var answers: [(status: UInt16, body: String)]
     private(set) var requests: [HttpRequest] = []
 
@@ -39,6 +41,9 @@ private final class SignInHttp: HttpTransport, @unchecked Sendable {
             }
             guard request.url.contains("/auth/") else { return nil }
             return answers.isEmpty ? nil : answers.removeFirst()
+        }
+        if request.url.hasSuffix("/auth/mfa/sms/send") {
+            while lock.withLock({ holdSms }) { try await Task.sleep(for: .milliseconds(5)) }
         }
         let body: String
         let status: UInt16
@@ -245,6 +250,27 @@ private final class SignInCredentials: SessionCredentialStore, @unchecked Sendab
         #expect(session.error == nil)
     }
 
+    @Test func serverWaitAppliesAcrossPasswordWebAndQR() async {
+        let http = SignInHttp([(429, #"{"retry_after":31}"#)])
+        let session = session(http)
+        defer { session.stop() }
+        session.usePasswordSignIn()
+        var form = SignInForm()
+        form.login = "a@example.com"
+        form.password = "fixture"
+        await session.submitSignIn(form)
+        #expect(session.error == SignInFailureMessage.text(.RateLimited(seconds: 31)))
+        let count = http.sent.count
+        session.signIn()
+        #expect(session.signInMethod == .password)
+        session.presentWebLogin()
+        #expect(!session.webLoginPresented)
+        session.usePasswordSignIn()
+        await session.submitSignIn(form)
+        #expect(http.sent.count == count)
+        #expect(session.error != nil)
+    }
+
     @Test func a_second_factor_answer_opens_the_code_step() async throws {
         let http = SignInHttp([(
             200,
@@ -300,6 +326,30 @@ private final class SignInCredentials: SessionCredentialStore, @unchecked Sendab
         await session.requestSmsCode()
         #expect(http.sent.count == before)
         #expect(!session.smsRequested)
+    }
+
+    @Test(arguments: [204, 400] as [UInt16])
+    func previousSmsCannotOverwriteANewForm(status: UInt16) async throws {
+        let http = SignInHttp([
+            (200, #"{"mfa":true,"ticket":"fixture-ticket","totp":true,"sms":true,"backup":false}"#),
+            (status, "{}"),
+        ])
+        let session = session(http)
+        defer { http.pauseSms(false); session.stop() }
+        session.usePasswordSignIn()
+        var form = SignInForm()
+        form.login = "a@example.com"
+        form.password = "fixture"
+        await session.submitSignIn(form)
+        http.pauseSms(true)
+        let sending = Task { await session.requestSmsCode() }
+        try await wait { http.sent.contains { $0.url.hasSuffix("/auth/mfa/sms/send") } }
+        session.usePasswordSignIn()
+        http.pauseSms(false)
+        await sending.value
+        #expect(!session.smsRequested)
+        #expect(session.status == LocalizedString.string("signIn.status.form"))
+        #expect(session.error == nil)
     }
 
     @Test func a_text_message_request_reports_that_it_was_sent() async throws {
@@ -361,4 +411,22 @@ private final class SignInCredentials: SessionCredentialStore, @unchecked Sendab
         #expect(session.mfaPrompt != nil)
         #expect(!session.isBusy)
     }
+}
+
+@MainActor @Test func proxyChangeRetiresHostedLoginAndKeepsPasswordFormUsable() {
+    let subject = session(SignInHttp([]))
+    subject.usePasswordSignIn()
+    subject.presentWebLogin()
+    let old = subject.navigationAttempt
+    subject.dismissWebLogin()
+    subject.presentWebLogin()
+    subject.completeWebLogin(token: "synthetic-expired-web-result", generation: old)
+    #expect(subject.webLoginPresented)
+    let previous = NetworkProxy.current
+    defer { NetworkProxy.current = previous }
+    subject.applyProxyChange(ProxySettings(mode: .system))
+    #expect(!subject.webLoginPresented)
+    #expect(subject.signInMethod == .password)
+    #expect(!subject.isBusy)
+    #expect(subject.mfaPrompt == nil)
 }

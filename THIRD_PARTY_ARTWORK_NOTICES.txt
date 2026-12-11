@@ -1,0 +1,8 @@
+Twemoji graphics
+Copyright Twitter, Inc. and other contributors
+Source: https://github.com/jdecked/twemoji
+License: Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+
+PaneCord packs the 72 px PNG files into Twemoji.pack for local rendering.
+The packing script is scripts/build-twemoji-pack.py in the source distribution.

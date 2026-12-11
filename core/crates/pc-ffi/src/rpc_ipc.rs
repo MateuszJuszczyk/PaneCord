@@ -26,6 +26,7 @@ use std::{
     time::Duration,
 };
 
+use pc_model::locks::LockRecover;
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
@@ -105,6 +106,9 @@ pub struct RpcContext {
     hub: Arc<pc_store::ChangeHub>,
     user: Arc<dyn Fn() -> Option<RpcUser> + Send + Sync>,
     publish: Arc<dyn Fn(Option<Value>) + Send + Sync>,
+    /// Cleared when the server stops: handlers that finish resolving an activity
+    /// afterwards must not publish into a session that is already gone.
+    alive: Arc<Mutex<bool>>,
     /// Keeps a fixture client alive in tests: dropping a `PaneClient` cancels its REST
     /// client, which would fail every lookup below. Always `None` in production, where
     /// the client owns the server rather than the other way round.
@@ -631,6 +635,12 @@ async fn resolve_activity(
 }
 
 fn publish(ctx: &RpcContext, state: &RpcState) {
+    // A handler that resolves late (after stop) drops its result instead of
+    // resurrecting an activity the shutdown already cleared.
+    let alive = ctx.alive.lock_recover();
+    if !*alive {
+        return;
+    }
     let shown = state.shown();
     (ctx.publish)(shown);
 }
@@ -904,10 +914,16 @@ impl RpcIpcServer {
         let next_connection = Arc::new(AtomicU64::new(1));
         let task_ctx = ctx.clone();
         let task = crate::rt().spawn(async move {
+            // Accepted connections are owned here, not fire-and-forget: stop joins
+            // them all instead of leaving handlers publishing into a dead session.
+            let mut connections = tokio::task::JoinSet::new();
             loop {
                 tokio::select! {
                     biased;
                     _ = stopped.changed() => break,
+                    completed = connections.join_next(), if !connections.is_empty() => {
+                        let _ = completed;
+                    }
                     accepted = listener.accept() => {
                         let Ok((stream, _)) = accepted else {
                             tokio::time::sleep(Duration::from_millis(200)).await;
@@ -916,10 +932,12 @@ impl RpcIpcServer {
                         let id = next_connection.fetch_add(1, Ordering::Relaxed);
                         let ctx = task_ctx.clone();
                         let state = state.clone();
-                        crate::rt().spawn(handle_connection(stream, ctx, state, id));
+                        connections.spawn(handle_connection(stream, ctx, state, id));
                     }
                 }
             }
+            connections.abort_all();
+            while connections.join_next().await.is_some() {}
         });
         Ok(Self {
             stop,
@@ -934,9 +952,11 @@ impl RpcIpcServer {
     }
 
     /// Stops listening, removes the socket file, and clears any published activity.
-    pub(crate) fn shutdown(self) {
+    /// `alive` drops first, so a handler finishing late cannot publish again; the
+    /// listener task then aborts and joins every accepted connection it owned.
+    pub(crate) fn shutdown(self) -> tokio::task::JoinHandle<()> {
+        *self.ctx.alive.lock_recover() = false;
         let _ = self.stop.send(true);
-        self.task.abort();
         #[cfg(unix)]
         {
             use std::os::unix::fs::FileTypeExt;
@@ -947,6 +967,7 @@ impl RpcIpcServer {
             }
         }
         (self.ctx.publish)(None);
+        self.task
     }
 }
 
@@ -957,7 +978,30 @@ impl PaneClient {
     /// instance (or the official client) keeps its own index and this one takes the next
     /// free socket, exactly like the desktop client's own ten slots.
     pub fn start_rpc_ipc(&self) -> Result<String, CoreError> {
-        if let Some(server) = self.rpc.lock().unwrap().as_ref() {
+        self.start_rpc_in(ipc_directory)
+    }
+
+    /// Stops the IPC server, removing its socket and clearing the activity it published.
+    pub fn stop_rpc_ipc(&self) -> Result<(), CoreError> {
+        let _gate = self.rpc_gate.lock_recover();
+        if let Some(server) = self.rpc.lock_recover().take() {
+            drop(server.shutdown());
+        }
+        Ok(())
+    }
+}
+
+impl PaneClient {
+    fn start_rpc_in(&self, directory: impl FnOnce() -> PathBuf) -> Result<String, CoreError> {
+        // The gate spans check-and-start: two callers racing here must not both bind
+        // a socket and leave one orphaned when the second assignment replaces it.
+        let _gate = self.rpc_gate.lock_recover();
+        if self.shutdown_done.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(CoreError::InvalidState {
+                message: "Client is shutting down".into(),
+            });
+        }
+        if let Some(server) = self.rpc.lock_recover().as_ref() {
             return Ok(server.path().to_string_lossy().into_owned());
         }
         let presence = {
@@ -986,21 +1030,13 @@ impl PaneClient {
                     presence.ipc_activity(id, value);
                 }
             }),
+            alive: Arc::new(Mutex::new(true)),
             owner: None,
         });
-        let directory = ipc_directory();
-        let server = crate::rt().block_on(RpcIpcServer::start(ctx, &directory))?;
+        let server = crate::rt().block_on(RpcIpcServer::start(ctx, &directory()))?;
         let path = server.path().to_string_lossy().into_owned();
-        *self.rpc.lock().unwrap() = Some(server);
+        *self.rpc.lock_recover() = Some(server);
         Ok(path)
-    }
-
-    /// Stops the IPC server, removing its socket and clearing the activity it published.
-    pub fn stop_rpc_ipc(&self) -> Result<(), CoreError> {
-        if let Some(server) = self.rpc.lock().unwrap().take() {
-            server.shutdown();
-        }
-        Ok(())
     }
 }
 
@@ -1088,6 +1124,7 @@ mod tests {
                 })
             }),
             publish: Arc::new(move |value| published.lock().unwrap().push(value)),
+            alive: Arc::new(Mutex::new(true)),
             owner: Some(pane),
         });
         (ctx, http)
@@ -1372,6 +1409,161 @@ mod tests {
             .unwrap();
     }
 
+    #[tokio::test]
+    async fn two_rpc_starts_share_one_listener_until_client_shutdown() {
+        struct PendingSocket;
+        #[async_trait::async_trait]
+        impl WsTransport for PendingSocket {
+            async fn connect(
+                &self,
+                _: String,
+                _: Vec<HttpHeader>,
+                _: u32,
+            ) -> Result<Arc<WsConnectionHandle>, TransportError> {
+                std::future::pending().await
+            }
+        }
+        let directory = PathBuf::from("/tmp").join(format!("pc-start-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: String::new(),
+            },
+            Arc::new(RpcHttp {
+                requests: StdMutex::new(vec![]),
+            }),
+            Arc::new(PendingSocket),
+        );
+        client.start("fixture".into()).unwrap();
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+        let start = || {
+            let client = client.clone();
+            let directory = directory.clone();
+            let barrier = barrier.clone();
+            tokio::task::spawn_blocking(move || {
+                barrier.wait();
+                client.start_rpc_in(|| directory).unwrap()
+            })
+        };
+        let (one, two) = tokio::join!(start(), start());
+        let path = one.unwrap();
+        assert_eq!(path, two.unwrap());
+        assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 1);
+        client.stop_rpc_ipc().unwrap();
+        assert!(!Path::new(&path).exists());
+        // Pause inside the start critical section before binding. A concurrent
+        // stop must wait for that listener and remove the path it created.
+        let (entered, entered_rx) = tokio::sync::oneshot::channel();
+        let (release, wait) = std::sync::mpsc::channel();
+        let starting = tokio::task::spawn_blocking({
+            let client = client.clone();
+            let directory = directory.clone();
+            move || {
+                client.start_rpc_in(|| {
+                    entered.send(()).unwrap();
+                    wait.recv().unwrap();
+                    directory
+                })
+            }
+        });
+        entered_rx.await.unwrap();
+        assert!(client.rpc_gate.try_lock().is_err());
+        let stopping = tokio::task::spawn_blocking({
+            let client = client.clone();
+            move || {
+                release.send(()).unwrap();
+                client.stop_rpc_ipc()
+            }
+        });
+        let previous = starting.await.unwrap().unwrap();
+        stopping.await.unwrap().unwrap();
+        assert!(!Path::new(&previous).exists());
+        let path = tokio::task::spawn_blocking({
+            let client = client.clone();
+            let directory = directory.clone();
+            move || client.start_rpc_in(|| directory)
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        let retained = client.clone();
+        let mut connection = tokio::net::UnixStream::connect(&path).await.unwrap();
+        client.shutdown(false).await;
+        assert!(retained.start_rpc_in(|| directory.clone()).is_err());
+        assert!(!Path::new(&path).exists());
+        assert!(matches!(connection.read(&mut [0; 1]).await, Ok(0) | Err(_)));
+        std::fs::remove_dir(directory).unwrap();
+    }
+
+    #[tokio::test]
+    async fn shutdown_stops_accepted_connections_and_nothing_publishes_after() {
+        let published = Arc::new(StdMutex::new(Vec::new()));
+        let (ctx, _http) = fixture_context(published.clone());
+        let directory = PathBuf::from("/tmp").join(format!(
+            "pcrpcstop{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos() % 1_000_000)
+                .unwrap_or_default()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let server = RpcIpcServer::start(ctx, &directory).await.unwrap();
+        let mut client = tokio::net::UnixStream::connect(server.path())
+            .await
+            .unwrap();
+        write_frame(
+            &mut client,
+            OPCODE_HANDSHAKE,
+            &json!({"v": 1, "client_id": "42"}),
+        )
+        .await;
+        let _ = tokio::time::timeout(Duration::from_secs(5), read_frame(&mut client))
+            .await
+            .unwrap();
+        write_frame(
+            &mut client,
+            OPCODE_FRAME,
+            &json!({
+                "cmd": "SET_ACTIVITY", "nonce": "n1",
+                "args": {"pid": 4242, "activity": {"state": "live"}},
+            }),
+        )
+        .await;
+        let _ = tokio::time::timeout(Duration::from_secs(5), read_frame(&mut client))
+            .await
+            .unwrap();
+        assert!(
+            published
+                .lock()
+                .unwrap()
+                .last()
+                .is_some_and(|value| value.is_some()),
+            "the activity should be published before shutdown"
+        );
+
+        let path = server.path().to_path_buf();
+        server.shutdown().await.unwrap();
+        assert!(!path.exists(), "shutdown removes its socket file");
+
+        // The accepted connection is gone with the server...
+        let mut buf = [0_u8; 8];
+        let read = tokio::time::timeout(Duration::from_secs(5), client.read(&mut buf)).await;
+        assert!(
+            matches!(read, Ok(Ok(0)) | Err(_)),
+            "expected EOF after shutdown, got {read:?}"
+        );
+        // ...and the final clear is the last word: no late handler publish follows it.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let seen = published.lock().unwrap();
+        assert!(
+            seen.last().is_some_and(|value| value.is_none()),
+            "last publish must be the shutdown clear, got {seen:?}"
+        );
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
     #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn binding_skips_live_sockets_and_reclaims_stale_ones() {
@@ -1420,7 +1612,7 @@ mod tests {
         drop(live);
 
         let path = server.path().to_path_buf();
-        server.shutdown();
+        server.shutdown().await.unwrap();
         assert!(!path.exists(), "shutdown removes its socket file");
         std::fs::remove_dir_all(&directory).unwrap();
     }

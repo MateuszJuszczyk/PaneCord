@@ -689,6 +689,52 @@ mod runtime_tests {
         );
         assert!(runtime.microphone_states().is_empty());
     }
+    #[tokio::test]
+    async fn muting_drains_queued_microphone_samples_and_drops_new_ones() {
+        let (input, rx) = mpsc::sync_channel(QUEUE_FRAMES);
+        let rx = Arc::new(Mutex::new(rx));
+        let (_output_tx, output) = async_mpsc::channel(QUEUE_FRAMES);
+        let (_users_tx, users) = async_mpsc::channel(QUEUE_FRAMES);
+        let (status, _) = watch::channel(Status::Connected);
+        let mut runtime = VoiceRuntime {
+            camera: CallCamera::screen(false, None, false),
+            speakers: Default::default(),
+            driver: Driver::new(Config::default()),
+            input,
+            input_rx: rx.clone(),
+            output,
+            users,
+            activity: Arc::new(Notify::new()),
+            users_wanted: Arc::new(AtomicBool::new(true)),
+            screen_pcm_enabled: None,
+            status,
+            muted: false,
+            screen: None,
+        };
+        let queued = rx.lock_recover().try_recv();
+        assert!(matches!(queued, Err(mpsc::TryRecvError::Empty)));
+        for _ in 0..QUEUE_FRAMES {
+            runtime.send_pcm(&[7; PCM_SAMPLES_PER_FRAME]).unwrap();
+        }
+        assert!(matches!(
+            runtime.send_pcm(&[8; PCM_SAMPLES_PER_FRAME]),
+            Err(Error::QueueFull)
+        ));
+        runtime.mute(true);
+        assert!(
+            matches!(rx.lock_recover().try_recv(), Err(mpsc::TryRecvError::Empty)),
+            "samples queued before the mute must not be replayed after it"
+        );
+        for _ in 0..10 {
+            runtime.send_pcm(&[9; PCM_SAMPLES_PER_FRAME]).unwrap();
+        }
+        assert!(
+            matches!(rx.lock_recover().try_recv(), Err(mpsc::TryRecvError::Empty)),
+            "a muted runtime accepts no new samples into the queue"
+        );
+        runtime.mute(false);
+        runtime.send_pcm(&[11; PCM_SAMPLES_PER_FRAME]).unwrap();
+    }
     #[test]
     fn pcm_reader_preserves_bytes_and_fills_silence() {
         let (tx, rx) = mpsc::sync_channel(1);

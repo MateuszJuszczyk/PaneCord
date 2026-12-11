@@ -20,13 +20,11 @@ struct AccountSecuritySection: View {
         .task(id: model.currentUser?.id) {
             let service = model.service as? any AccountSecurityService
             let state = AccountSecurityModel(service: service)
-            let session = session
-            state.tokenRotated = { session?.storeRotatedToken($0) }
-            state.accountRemoved = { session?.signOut() }
+            session?.bindSecurity(state, account: model.currentUser?.id)
             security = state
             await state.refresh()
         }
-        .sheet(item: $task, onDismiss: { session?.adoptRotatedToken() }) { current in
+        .sheet(item: $task, onDismiss: { security?.finished() }) { current in
             if let security {
                 SecuritySheet(task: current, security: security, accountName: model.currentUser?.username ?? "")
                     .captchaSheet()

@@ -250,8 +250,24 @@ public final class PluginHost {
         return directory
     }
 
+    // Keep the startup queue and VM budget across rescans and account changes.
+    @ObservationIgnored private var engineStarts: [String: EngineStarts] = [:]
+
+    func starts(for id: String) -> EngineStarts {
+        if let existing = engineStarts[id] { return existing }
+        let starts = EngineStarts()
+        engineStarts[id] = starts
+        return starts
+    }
+
+    func script(_ id: String) -> JavaScriptPlugin? { plugins[id] as? JavaScriptPlugin }
+
     private func start(_ id: String) {
         guard let plugin = plugins[id] else { return }
+        if scriptsSuspended, plugin is JavaScriptPlugin {
+            suspendedScripts.insert(id)
+            return
+        }
         let runtime = PluginRuntime(pluginID: id, host: self)
         runtimes[id] = runtime
         plugin.start(runtime: runtime)
@@ -263,7 +279,7 @@ public final class PluginHost {
     }
 
     private var activePlugins: [(id: String, plugin: any PaneCordPlugin)] {
-        orderedEnabledIDs.compactMap { id in plugins[id].map { (id, $0) } }
+        orderedEnabledIDs.filter { !suspendedScripts.contains($0) }.compactMap { id in plugins[id].map { (id, $0) } }
     }
 
     public func isEnabled(_ id: String) -> Bool { enabledIDs.contains(id) }
@@ -395,14 +411,17 @@ public final class PluginHost {
     /// Runs every enabled plugin's send hook in order. Returns nil when a plugin cancelled
     /// the message or the user declined a confirmation; the reason has been shown already.
     public func prepareSend(_ message: OutgoingMessage, context: PluginChannelContext) async -> OutgoingMessage? {
+        let generation = accountGeneration
         var current = message
         if let handled = await runCommand(in: current, context: context) {
             guard let text = handled else { return nil }
             current.content = text
         }
+        guard generation == accountGeneration else { return nil }
         for (id, plugin) in activePlugins {
             let outcome = await plugin.willSend(&current, in: context)
-            guard await resolve(outcome, pluginID: id) else { return nil }
+            guard generation == accountGeneration, await resolve(outcome, pluginID: id),
+                  generation == accountGeneration else { return nil }
         }
         return current
     }
@@ -415,7 +434,10 @@ public final class PluginHost {
         let name = String(body.prefix { !$0.isWhitespace }).lowercased()
         guard let (id, plugin) = activePlugins.first(where: { $0.plugin.commands.contains { $0.name == name } }) else { return nil }
         let arguments = body.dropFirst(name.count).trimmingCharacters(in: .whitespacesAndNewlines)
-        switch await plugin.runCommand(name, arguments: arguments, in: context) {
+        let generation = accountGeneration
+        let result = await plugin.runCommand(name, arguments: arguments, in: context)
+        guard generation == accountGeneration else { return .some(nil) }
+        switch result {
         case .send(let text):
             return .some(text)
         case .handled(let notice):
@@ -429,10 +451,12 @@ public final class PluginHost {
 
     /// Runs every enabled plugin's edit hook in order. Returns nil when the edit is cancelled.
     public func prepareEdit(_ content: String, context: PluginChannelContext) async -> String? {
+        let generation = accountGeneration
         var current = content
         for (id, plugin) in activePlugins {
             let outcome = await plugin.willEdit(&current, in: context)
-            guard await resolve(outcome, pluginID: id) else { return nil }
+            guard generation == accountGeneration, await resolve(outcome, pluginID: id),
+                  generation == accountGeneration else { return nil }
         }
         return current
     }
@@ -461,8 +485,13 @@ public final class PluginHost {
         var current = message
         var changed = false
         let known = media.snapshot
-        for (_, plugin) in activePlugins where plugin.transformForDisplay(&current, known: known) { changed = true }
-        displayCache.store(key, changed ? current : nil)
+        var pending = false
+        for (_, plugin) in activePlugins {
+            if plugin.transformForDisplay(&current, known: known) { changed = true }
+            if (plugin as? JavaScriptPlugin)?.displayPending == true { pending = true }
+        }
+        // A pending row can be evicted before it runs. Let its next draw retry.
+        if !pending { displayCache.store(key, changed ? current : nil) }
         return changed ? current : message
     }
 
@@ -474,7 +503,7 @@ public final class PluginHost {
         return current
     }
 
-    private func invalidateDisplay() {
+    func invalidateDisplay() {
         displayCache = DisplayCache()
         landedDisplayMessageIDs = []
         displayRevision += 1
@@ -498,9 +527,27 @@ public final class PluginHost {
     /// Forgets everything learned from the departing account: the emoji/sticker guild
     /// index (filled from the picker) and the cached display transforms, which were
     /// computed against that account's media. Called on account teardown/switch.
+    @ObservationIgnored private var accountGeneration = UUID()
+    @ObservationIgnored private var scriptsSuspended = false
+    @ObservationIgnored private var suspendedScripts: Set<String> = []
+
     public func clearAccountData() {
+        accountGeneration = UUID()
+        scriptsSuspended = true
+        for (id, plugin) in activePlugins where plugin is JavaScriptPlugin {
+            plugin.stop()
+            runtimes[id] = nil
+            suspendedScripts.insert(id)
+        }
         media.clear()
         invalidateDisplay()
+    }
+
+    func resumeAccountScripts() {
+        scriptsSuspended = false
+        let pending = suspendedScripts
+        suspendedScripts.removeAll()
+        for id in orderedEnabledIDs where pending.contains(id) { start(id) }
     }
 
     /// Whether any enabled plugin lets the picker offer this emoji although the account

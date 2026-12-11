@@ -410,10 +410,11 @@ private struct NullDiscordService: DiscordClientService {
             let token = "tok-\(i)-\(rng.int(in: 1...9999))"
             // Seed legacy item (no acl-v2 generic attribute).
             backend.box.item = [kSecValueData as String: Data(token.utf8)]
-            backend.box.failAdd = rng.bool()
+            backend.box.failUpdate = rng.bool()
             let loaded = try kc.load()
             #expect(loaded == token)
-            if backend.box.failAdd {
+            if backend.box.failUpdate {
+                #expect(backend.box.item?[kSecValueData as String] as? Data == Data(token.utf8))
                 #expect(kc.requiresLoginAfterRestart)
                 // In-process fallback still returns the token.
                 #expect(try kc.load() == token)
