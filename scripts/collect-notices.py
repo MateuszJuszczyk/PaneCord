@@ -19,10 +19,33 @@ packages = [pkg for pkg in metadata["packages"] if (pkg["name"], pkg["version"])
 if {(pkg["name"], pkg["version"]) for pkg in packages} != dependencies:
     raise SystemExit("Incomplete Cargo metadata for the app dependency graph")
 
+notices = Path(__file__).resolve().parent / "notices"
+
+
+def supplemental_notice(package):
+    """Some published crates omit files kept at the workspace root."""
+    name = package["name"]
+    license_id = package["license"]
+    if license_id == "MPL-2.0":
+        return notices / "MPL-2.0.txt"
+    if license_id in ("Apache-2.0", "MIT/Apache-2.0", "MIT OR Apache-2.0",
+                      "Unlicense OR MIT OR Apache-2.0"):
+        # Share the full Apache text already shipped by the locked serde crate.
+        serde = next(item for item in packages if item["name"] == "serde")
+        return Path(serde["manifest_path"]).parent / "LICENSE-APACHE"
+    if name == "davey" and package["version"] == "0.1.5":
+        return core.parent / "THIRD_PARTY_VOICE_NOTICES.txt"
+    if license_id == "MIT" and (name == "openmls" or name.startswith("openmls_")):
+        return notices / "openmls.txt"
+    if name in {"alloc-stdlib", "stream_lib", "convert_case", "serenity-voice-model"}:
+        return notices / f"{name}.txt"
+    raise SystemExit(f"Review the missing license text for {name} {package['version']}")
+
+
 texts = {}
 print("PaneCord for macOS. Rust packages resolved for pc-ffi, including procedural macros.")
 print("License expressions come from Cargo metadata. Numbers refer to texts below.")
-print("Where a crate omits its license text, see the linked source and the accompanying notices.\n")
+print("Supplemental texts come from the upstream projects and the accompanying notices.\n")
 for package in sorted(packages, key=lambda p: (p["name"], p["version"])):
     if package["id"] in metadata["workspace_members"]:
         continue
@@ -31,15 +54,20 @@ for package in sorted(packages, key=lambda p: (p["name"], p["version"])):
         ("license", "licence", "notice", "copying", "copyright")) and p.is_file()]
     if package["name"] == "btls-sys":
         files.append(root / "deps/boringssl/LICENSE")
-    refs = []
-    for path in sorted(files):
+    for path in files:
         if not path.resolve().is_relative_to(root.resolve()):
             raise SystemExit("License path outside package")
+    if not files:
+        files.append(supplemental_notice(package))
+    refs = []
+    for path in sorted(files):
         text = path.read_text(encoding="utf-8").strip()
         if text:
             refs.append(str(texts.setdefault(text, len(texts) + 1)))
     name, version = package["name"], package["version"]
     url = package["repository"] or f"https://crates.io/crates/{name}/{version}"
-    print(f"{name} {version} | {package['license'] or 'see source'} | {url} | {', '.join(refs) or 'see source'}")
+    if not refs:
+        raise SystemExit(f"Empty license files for {name} {version}")
+    print(f"{name} {version} | {package['license'] or 'see source'} | {url} | {', '.join(refs)}")
 for text, number in texts.items():
     print(f"\n--- {number} ---\n{text}")
