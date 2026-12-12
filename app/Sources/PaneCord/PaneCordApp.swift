@@ -85,8 +85,10 @@ struct PaneCordApp: App {
             NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
                 MainActor.assumeIsolated { session.stop() }
             }
-            // The presented profile reports window focus per request.
-            setClientFocused(NSApp.isActive)
+            // The presented profile reports window focus per request. NSApp does not exist
+            // yet inside App.init (SwiftUI creates it afterwards), so the initial report
+            // is deferred to the main queue; the observers below cover later transitions.
+            DispatchQueue.main.async { setClientFocused(NSApp.isActive) }
             NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
                 setClientFocused(true)
             }
