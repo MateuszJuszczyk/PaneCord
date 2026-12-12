@@ -494,12 +494,15 @@ private struct PanelResizeHandle: View {
     var currentWidth: Double
     var onChange: (Double) -> Void
     var onEnd: (Double) -> Void
+    @Environment(\.colorSchemeContrast) private var contrast
     @State private var dragStart: Double?
     @State private var lastWidth: Double?
 
     var body: some View {
         Rectangle()
-            .fill(.separator)
+            // The shared hairline token: `.separator` reads as a bright white rule in dark
+            // appearance against the panel veil, unlike every other divider in the window.
+            .fill(.primary.opacity(contrast == .increased ? 0.45 : 0.08))
             .frame(width: 1)
             .frame(maxHeight: .infinity)
             .ignoresSafeArea()
