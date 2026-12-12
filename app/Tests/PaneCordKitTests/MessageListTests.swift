@@ -2,7 +2,7 @@ import AppKit
 import Testing
 @testable import PaneCordKit
 
-@Suite(.serialized) @MainActor struct MessageListTests {
+@Suite(.serialized, IsolatedPerformanceTrace()) @MainActor struct MessageListTests {
     private func message(_ id: Snowflake, time: Double = 0) -> Message {
         Message(id: id, channelID: 9, author: User(id: 1, username: "synthetic", displayName: "Synthetic", avatarHue: 0), content: "row", timestamp: Date(timeIntervalSince1970: 1_700_000_000 + time))
     }
@@ -188,14 +188,15 @@ import Testing
         update()
         _ = controller.tableView(controller.tableView, heightOfRow: 1)
         #expect((PerformanceTrace.counts?[.heightCalculation, default: 0] ?? 0) > 0)
-        PerformanceTrace.counts = [:]
         controller.spoilerDidReveal()
-        // Drain the explicitly deferred remeasure without a timer or a window.
+        // Drain the explicitly deferred remeasure without a timer or a window. The deferred
+        // block runs on the main queue outside this test's task, so its height computations
+        // are not counted by this test's recorder; `lastRemeasuredRows` is the direct evidence.
         await withCheckedContinuation { continuation in
             DispatchQueue.main.async { continuation.resume() }
         }
+        #expect(controller.lastRemeasuredRows == IndexSet(0..<rows.count))
         _ = controller.tableView(controller.tableView, heightOfRow: 1)
-        #expect((PerformanceTrace.counts?[.heightCalculation, default: 0] ?? 0) > 0)
         #expect(controller.pinnedToBottom)
         #expect(controller.retainedHeightCount <= rows.count)
     }

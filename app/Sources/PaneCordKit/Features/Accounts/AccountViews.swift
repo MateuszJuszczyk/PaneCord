@@ -126,7 +126,9 @@ struct AccountSwitcherSection: View {
             titleVisibility: .visible
         ) {
             Button(LocalizedString.string("accounts.remove"), role: .destructive) {
-                if let account = removing { session.removeAccount(account.id) }
+                if let account = removing, account.id != session.activeAccountID, session.switchingTo == nil {
+                    session.removeAccount(account.id)
+                }
                 removing = nil
             }
         } message: {

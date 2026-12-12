@@ -1,3 +1,4 @@
+import AppKit
 import CoreMedia
 import CoreVideo
 import Foundation
@@ -10,12 +11,19 @@ private actor VideoReceiveService: VoiceClientService {
     var state = VoiceSessionState(generation: 7, guild: nil, channel: nil, phase: "idle",
                                   muted: false, deafened: false)
     private var pending: [VoiceRemoteVideoFrame] = []
+    private var automaticBatch: [VoiceRemoteVideoFrame] = []
     private var screenFrames: [VoiceRemoteVideoFrame] = []
+
+    func setVoiceControlsForMeasurement() { state.muted = true }
+    func queueBatch(_ frames: [VoiceRemoteVideoFrame], screen: VoiceRemoteVideoFrame) {
+        automaticBatch += frames
+        screenFrames.append(screen)
+    }
 
     func queue(_ frames: [VoiceRemoteVideoFrame]) { pending += frames }
     func queueScreen(_ frames: [VoiceRemoteVideoFrame]) { screenFrames += frames }
 
-    func startScreenSession(generation: UInt64, watching: UInt64?) async throws {
+    func startScreenSession(generation: UInt64, watching: UInt64?, videoGrant: UInt64?) async throws {
         state.watchingScreen = watching
     }
     func stopScreenSession(generation: UInt64, watching: Bool) async throws {
@@ -43,6 +51,15 @@ private actor VideoReceiveService: VoiceClientService {
     func voiceState() async -> VoiceSessionState { state }
     func submitVoicePCM(generation: UInt64, samples: [Int16]) async throws {}
     func receiveVoicePCM(generation: UInt64) async -> [VoiceUserAudioFrame] { [] }
+    // An explicit drain owns its fixtures. Only the measurement feeds the
+    // running receive loop, so it cannot steal half a test batch at a yield.
+    func receiveVideoFrames(generation: UInt64, timeoutMilliseconds: UInt64) async -> [VoiceRemoteVideoFrame] {
+        if timeoutMilliseconds == 0 { return await receiveVideoFrames(generation: generation) }
+        if automaticBatch.isEmpty { try? await Task.sleep(for: .milliseconds(timeoutMilliseconds)) }
+        defer { automaticBatch.removeAll() }
+        return automaticBatch
+    }
+
     func receiveVideoFrames(generation: UInt64) async -> [VoiceRemoteVideoFrame] {
         let frames = pending
         pending = []
@@ -249,6 +266,8 @@ private final class FakeDecoderFactory: @unchecked Sendable {
     @Test func aDecodeFailureIsCountedAndThePathKeepsGoing() async throws {
         let service = VideoReceiveService(), audio = VideoDecodeAudio(), factory = FakeDecoderFactory()
         let controller = try await connected(service: service, audio: audio, factory: factory)
+        defer { controller.stop() }
+        #expect(controller.videoAccess == nil, "A viewer can still receive and report decoder errors")
         factory.broken.breakPayload(Data([9]))
         await service.queue([frame(user: 11, payload: 9), frame(user: 11, payload: 1)])
 
@@ -263,7 +282,6 @@ private final class FakeDecoderFactory: @unchecked Sendable {
         await controller.drainVideoFrames()
         #expect(controller.videoDecodeFailures == 2)
         #expect(controller.error == message)
-        controller.stop()
     }
 
     @Test func thePathClearsOnCallEnd() async throws {
@@ -380,32 +398,47 @@ private final class FakeDecoderFactory: @unchecked Sendable {
         }
     }
 
-    /// Synchronous main-actor occupancy is the delay seen by a control
-    /// queued at batch entry. No AppKit events or camera input are needed.
-    @Test func measureDecodeBatchWithConcurrentScreen() throws {
+    /// Queue a real control and scroll an offscreen chat at camera batch entry.
+    /// No hardware input, windows or synthetic AppKit mouse events are needed.
+    @Test func measureDecodeBatchWithConcurrentScreen() async throws {
         let camera = try encodedH264Keyframe(width: 640, height: 360)
         let screen = try encodedH264Keyframe(width: 1280, height: 720)
         for count in [1, 4, 8] {
-            let decoders = (0...count).map { _ in VideoDecoder() }
-            defer { decoders.forEach { $0.stop() } }
-            var times: [Duration] = []
-            let cpuStart = clock()
-            for tick in 0...20 {
-                let started = ContinuousClock.now
-                let time = CMTime(value: Int64(tick), timescale: 30)
-                for (index, decoder) in decoders.enumerated() {
-                    let picture = decoder.decode(index == count ? screen : camera, at: time, codec: .h264)
-                    try #require(picture != nil)
+            let service = VideoReceiveService(), audio = VideoDecodeAudio()
+            let probe = VideoControlProbe()
+            defer { probe.list.dismantle() }
+            let controller = VoiceController(service: service, permission: { true }, makeAudio: { _ in audio },
+                                             makeDecoder: { ProbedVideoDecoder(probe: probe) })
+            defer { controller.stop() }
+            probe.controller = controller
+            await service.setVoiceControlsForMeasurement()
+            controller.join(guild: 1, channel: 2, name: "General")
+            for _ in 0..<200 where audio.starts == 0 { try await Task.sleep(for: .milliseconds(2)) }
+            try #require(audio.starts == 1)
+            await controller.watchScreen(99)
+            for tick in 1...21 {
+                let timestamp = UInt32(tick * 3000)
+                let batch = (1...count).map {
+                    VoiceRemoteVideoFrame(generation: 7, userId: UInt64($0), timestamp: timestamp, data: camera)
                 }
-                if tick != 0 { times.append(started.duration(to: .now)) }
+                await service.queueBatch(batch, screen: VoiceRemoteVideoFrame(
+                    generation: 7, userId: 99, timestamp: timestamp + 1, data: screen))
+                for _ in 0..<200 where probe.screenCount < tick || probe.mute.count < tick {
+                    try await Task.sleep(for: .milliseconds(2))
+                }
+                try #require(probe.screenCount == tick && probe.mute.count == tick)
             }
-            let cpu = Double(clock() - cpuStart) / Double(CLOCKS_PER_SEC)
-            print("VideoDecode \(count) cameras + screen, p95 \(times.sorted()[18]), process CPU \(cpu)s incl warmup")
+            #expect(controller.videoTiles.count == min(count, VideoTileRule.maximumTiles))
+            #expect(controller.screenTile?.user == 99)
+            #expect(controller.videoDecodeFailures == 0)
+            #expect(probe.scroll.count == 21)
+            #expect(probe.list.scrollView.contentView.bounds.origin.y > 0)
+            print("Controller \(count) offered cameras + screen, p95 mute \(probe.mute.dropFirst().sorted()[18]), scroll \(probe.scroll.dropFirst().sorted()[18])")
         }
     }
 
     /// One real H.264 keyframe from VideoToolbox at the given size.
-    private func encodedH264Keyframe(width: Int, height: Int) throws -> Data {
+    private func encodedH264Keyframe(width: Int, height: Int, striped: Bool = false) throws -> Data {
         final class FrameBox: @unchecked Sendable {
             private let lock = NSLock()
             private var storage: [VideoEncodedFrame] = []
@@ -421,14 +454,40 @@ private final class FakeDecoderFactory: @unchecked Sendable {
         #expect(encoder.start(config) == nil)
         var buffer: CVPixelBuffer?
         #expect(CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, nil, &buffer) == kCVReturnSuccess)
-        encoder.encode(try #require(buffer), at: CMTime(value: 0, timescale: 90_000))
+        let pixels = try #require(buffer)
+        if striped {
+            try #require(CVPixelBufferLockBaseAddress(pixels, []) == kCVReturnSuccess)
+            defer { CVPixelBufferUnlockBaseAddress(pixels, []) }
+            let base = try #require(CVPixelBufferGetBaseAddress(pixels))
+            let stride = CVPixelBufferGetBytesPerRow(pixels)
+            for row in 0..<height {
+                memset(base.advanced(by: row * stride), row % 12 < 6 ? 32 : 224, stride)
+            }
+        }
+        encoder.encode(pixels, at: CMTime(value: 0, timescale: 90_000))
         encoder.stop()
         return try #require(box.frames.first).data
     }
 
     @Test func aResolutionChangeUnderTheSameCodecRebuildsTheSession() throws {
-        let small = try encodedH264Keyframe(width: 320, height: 240)
-        let large = try encodedH264Keyframe(width: 640, height: 360)
+        // The offline bridge runs this test first as sender, then as viewer.
+        // Without the script, keep the direct VideoToolbox round trip.
+        let env = ProcessInfo.processInfo.environment
+        let directory = env["PANECORD_TEST_VIDEO_DIR"].map { URL(fileURLWithPath: $0) }
+        let receiving = env["PANECORD_TEST_VIDEO_RECEIVE"] == "1"
+        func frame(_ width: Int, _ height: Int) throws -> Data {
+            let name = "\(width)x\(height).h264"
+            if receiving {
+                return try Data(contentsOf: #require(directory).appendingPathComponent("received-" + name))
+            }
+            let data = try encodedH264Keyframe(width: width, height: height, striped: true)
+            if let directory {
+                try data.write(to: directory.appendingPathComponent("sent-" + name), options: .withoutOverwriting)
+            }
+            return data
+        }
+        let small = try frame(320, 240)
+        let large = try frame(640, 360)
         let decoder = VideoDecoder()
         defer { decoder.stop() }
         let time = CMTime(value: 0, timescale: 90_000)
@@ -441,6 +500,9 @@ private final class FakeDecoderFactory: @unchecked Sendable {
         let resized = try #require(decoder.decode(large, at: time, codec: .h264))
         #expect(CVPixelBufferGetWidth(resized) == 640)
         #expect(CVPixelBufferGetHeight(resized) == 360)
+        if receiving, let directory {
+            try Data("decoded".utf8).write(to: directory.appendingPathComponent("decoded"), options: .withoutOverwriting)
+        }
     }
 
     @Test func parameterFingerprintTracksH265SetsAndIgnoresIncompleteOnes() {
@@ -461,7 +523,7 @@ private final class FakeDecoderFactory: @unchecked Sendable {
         defer { controller.stop() }
         var stale = frame(user: 1, payload: 4)
         stale.generation = 6
-        controller.applyVideoFrames([stale])
+        await controller.applyVideoFrames([stale])
         #expect(controller.videoTiles.isEmpty)
         #expect(factory.decoders.isEmpty)
     }
@@ -471,20 +533,20 @@ private final class FakeDecoderFactory: @unchecked Sendable {
         let controller = try await connected(service: service, audio: audio, factory: factory)
         defer { controller.stop() }
         factory.broken.breakPayload(Data([9]))
-        await service.queue([frame(user: 11, payload: 1)])
-        await controller.drainVideoFrames()
+        let start = ContinuousClock.now
+        await controller.applyVideoFrames([frame(user: 11, payload: 1)], now: { start })
         #expect(controller.videoTiles.map(\.user) == [11])
 
-        // Two seconds of nothing but undecodable packets: the picture is
-        // frozen, so the tile must go on the good-frame clock, not restart
-        // its lease on every broken packet.
-        let deadline = ContinuousClock.now + .seconds(3)
-        while ContinuousClock.now < deadline, !controller.videoTiles.isEmpty {
-            await service.queue([frame(user: 11, payload: 9)])
-            await controller.drainVideoFrames()
-            controller.expireStaleVideo()
-            try await Task.sleep(for: .milliseconds(100))
+        // Use the same time base for the packet and expiration checks. A busy
+        // main actor can otherwise skip the final tick of a wall-clock loop.
+        for tick in 1...20 {
+            let time = start + .milliseconds(tick * 100)
+            await controller.applyVideoFrames([frame(user: 11, payload: 9)], now: { time })
+            controller.expireStaleVideo(now: time)
         }
+        #expect(controller.videoDecodeFailures == 20)
+        #expect(controller.videoTiles.map(\.user) == [11])
+        controller.expireStaleVideo(now: start + .milliseconds(2_001))
         #expect(controller.videoTiles.isEmpty, "the frozen tile expired despite arriving packets")
 
         await service.queue([frame(user: 11, payload: 1)])
@@ -551,5 +613,57 @@ private final class FakeDecoderFactory: @unchecked Sendable {
         #expect(controller.videoTiles.map(\.user) == [11])
         #expect(factory.decoders.first?.decodedCodecs == [.h265])
         controller.stop()
+    }
+}
+
+@MainActor private final class VideoControlProbe {
+    weak var controller: VoiceController?
+    var mute: [Duration] = []
+    var scroll: [Duration] = []
+    let list = MessageListController()
+    var lastTime: Int64 = -1
+    var screenCount = 0
+
+    init() {
+        let author = User(id: 1, username: "local", displayName: "Local", avatarHue: 0)
+        let rows = (1...200).map {
+            Message(id: Snowflake($0), channelID: 108, author: author, content: "Row \($0)",
+                    timestamp: Date(timeIntervalSince1970: Double($0 * 60)))
+        }
+        list.scrollView.frame = NSRect(x: 0, y: 0, width: 700, height: 500)
+        list.scrollView.tile()
+        list.update(channelID: 108, items: Timeline.build(rows), revision: 1, change: .reload,
+                    rowContext: RowContext(density: .cozy, accent: .monochrome, meID: nil,
+                                           roleColors: [:], displayNames: [:]), topInset: 0, bottomInset: 0)
+    }
+
+    func record(_ time: ContinuousClock.Instant, stamp: Int64) {
+        if stamp % 3000 == 1 { screenCount += 1
+            return
+        }
+        guard stamp != lastTime, let controller else { return }
+        lastTime = stamp
+        controller.setControls(muted: true, deafened: false)
+        mute.append(time.duration(to: .now))
+        let view = list.scrollView
+        view.contentView.scroll(to: NSPoint(x: 0, y: CGFloat(mute.count * 55)))
+        view.reflectScrolledClipView(view.contentView)
+        view.layoutSubtreeIfNeeded()
+        scroll.append(time.duration(to: .now))
+    }
+}
+
+private final class ProbedVideoDecoder: VideoFrameDecoding {
+    let decoder = VideoDecoder()
+    let probe: VideoControlProbe
+    init(probe: VideoControlProbe) { self.probe = probe }
+    var isRunning: Bool { decoder.isRunning }
+    func stop() { decoder.stop() }
+    func decode(_ data: Data, at timestamp: CMTime, codec: VideoCodec) -> CVPixelBuffer? {
+        let started = ContinuousClock.now
+        Task { @MainActor in
+            probe.record(started, stamp: timestamp.value)
+        }
+        return decoder.decode(data, at: timestamp, codec: codec)
     }
 }

@@ -49,9 +49,13 @@ public final class VoiceReceiver {
 
 extension DaveSession {
     public func voiceSender(userID: String, ssrc: UInt32) throws -> VoiceSender {
+        try voiceSender(userID: userID, ssrc: ssrc, makeEncoder: { try OpusEncoder() })
+    }
+
+    func voiceSender(userID: String, ssrc: UInt32, makeEncoder: () throws -> OpusEncoder) throws -> VoiceSender {
         // A codec failure must leave the session untouched. Once the media
         // reservation succeeds, constructing the sender cannot fail.
-        let encoder = try OpusEncoder()
+        let encoder = try makeEncoder()
         let media = try makeOpusMedia(userID: userID, ssrc: ssrc, sender: true, reserveVoiceSender: true)
         return VoiceSender(media: media, encoder: encoder)
     }

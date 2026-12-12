@@ -20,6 +20,14 @@ import Testing
         message.timestamp.formatted(date: .numeric, time: .shortened)
     }
 
+    @Test func polishMentionBadgeUsesTheFullCountAndCorrectForm() {
+        for (number, expected) in [(0, "0 wzmianek"), (1, "1 wzmianka"), (2, "2 wzmianki"),
+                                   (5, "5 wzmianek"), (12, "12 wzmianek"), (14, "14 wzmianek"),
+                                   (22, "22 wzmianki"), (101, "101 wzmianek"), (122, "122 wzmianki")] {
+            #expect(MentionBadge.announcement(number, language: "pl") == expected)
+        }
+    }
+
     @Test func plainMessageAnnouncesAuthorTimeAndBody() {
         let row = message("hello there")
         #expect(MessageAnnouncement.text(for: row) == "Alice, \(stamp(row)). hello there")
@@ -40,6 +48,18 @@ import Testing
 
     @Test func spoilerBodyIsNotReadAloud() {
         #expect(MessageAnnouncement.bodyText(message("before ||secret|| after")) == "before [Reveal spoiler] after")
+    }
+
+    @Test func automaticAnnouncementProtectsTruncatedRepliesAndSpoilerFilenames() {
+        var row = message("visible ||private body")
+        row.reply = ReplyPreview(messageID: 2, author: user(2, "Bob"), excerpt: "reply ||private reply")
+        row.attachments = [Attachment(id: 3, filename: "SPOILER_private.png", width: 640, height: 480,
+                                      placeholderHue: 0, contentType: "image/png", isSpoiler: true)]
+        let spoken = MessageAnnouncement.text(for: row)
+        #expect(!spoken.contains("private"))
+        #expect(spoken.contains("visible"))
+        #expect(spoken.contains("Bob"))
+        #expect(spoken.contains(LocalizedString.string("composer.format.spoiler")))
     }
 
     @Test func searchSnippetHidesSpoilersIncludingTruncatedOnes() {

@@ -483,6 +483,59 @@ mod tests {
         );
     }
 
+    fn h264_packet(bytes: &[u8]) -> CameraPacket {
+        let rtp = parse_rtp(bytes).unwrap();
+        CameraPacket {
+            user: 41,
+            ssrc: rtp.header.ssrc,
+            timestamp: rtp.header.timestamp,
+            sequence: rtp.header.sequence,
+            marker: bytes[1] & 0x80 != 0,
+            codec: CameraCodec::H264,
+            payload: rtp.payload.to_vec(),
+        }
+    }
+
+    #[test]
+    #[ignore = "requires synthetic VideoToolbox frames from scripts/test-video-roundtrip.sh"]
+    fn videotoolbox_frames_survive_dave_and_rtp() {
+        use davey::{Codec, MediaType};
+        use std::{fs, io::Write, path::PathBuf};
+
+        let dir = PathBuf::from(std::env::var_os("PANECORD_TEST_VIDEO_DIR").unwrap());
+        let (mut publisher, mut viewer) = dave_pair();
+        let mut stream = VideoStream::new(77, H264_PAYLOAD_TYPE);
+        let mut assembly = Assembly::new(Instant::now());
+        for size in ["320x240", "640x360"] {
+            let frame = fs::read(dir.join(format!("sent-{size}.h264"))).unwrap();
+            let normalized = video_sps::normalize(&frame).unwrap();
+            let encrypted = publisher
+                .encrypt(MediaType::VIDEO, Codec::H264, &normalized)
+                .unwrap();
+            let mut packets = Vec::new();
+            stream
+                .packetize_h264_access_unit(&encrypted, &mut packets)
+                .unwrap();
+            let mut decoded = None;
+            for bytes in &packets {
+                let packet = h264_packet(bytes);
+                let rebuilt = assembly.push(&packet, Instant::now());
+                assert_eq!(rebuilt.is_some(), packet.marker);
+                if let Some(unit) = rebuilt {
+                    assert!(decoded.is_none());
+                    assert!(unit == encrypted.as_ref(), "RTP changed an encrypted unit");
+                    decoded = Some(viewer.decrypt(41, MediaType::VIDEO, unit).unwrap());
+                }
+            }
+            let decoded = decoded.unwrap();
+            assert!(decoded == *normalized, "DAVE changed the normalized frame");
+            fs::File::create_new(dir.join(format!("received-{size}.h264")))
+                .unwrap()
+                .write_all(&decoded)
+                .unwrap();
+        }
+    }
+
     #[test]
     fn dave_authenticates_the_h264_access_unit_after_rtp_reassembly() {
         use davey::{Codec, MediaType};
@@ -505,20 +558,8 @@ mod tests {
         );
         let now = Instant::now();
         let mut reassembly = Assembly::new(now);
-        let to_packet = |bytes: &Vec<u8>| {
-            let rtp = parse_rtp(bytes).unwrap();
-            CameraPacket {
-                user: 41,
-                ssrc: 77,
-                timestamp: rtp.header.timestamp,
-                sequence: rtp.header.sequence,
-                marker: bytes[1] & 0x80 != 0,
-                codec: CameraCodec::H264,
-                payload: rtp.payload.to_vec(),
-            }
-        };
         // The last packet may arrive before the missing fragment or an RTX repair.
-        let received: Vec<_> = packets.iter().map(to_packet).collect();
+        let received: Vec<_> = packets.iter().map(|bytes| h264_packet(bytes)).collect();
         assert!(reassembly.push(&received[0], now).is_none());
         for packet in received.iter().skip(2) {
             assert!(reassembly.push(packet, now).is_none());

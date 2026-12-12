@@ -14,6 +14,7 @@ public enum SidebarScope: Hashable, Sendable {
 public final class AppModel {
     public let service: any DiscordClientService
     private let ownsSessionServices: Bool
+    @ObservationIgnored private(set) var isRetired = false
     @ObservationIgnored let readStates = ReadStateStore()
     @ObservationIgnored private weak var activeForum: ForumModel?
 
@@ -37,7 +38,10 @@ public final class AppModel {
         guard let spotifyPresence else { return }
         let account = currentUser?.id
         let visible = currentUser?.status != .offline
-        Task { await spotifyPresence.configure(account: account, visible: visible) }
+        Task { [weak self] in
+            guard let self, !self.isRetired, self.currentUser?.id == account else { return }
+            await spotifyPresence.configure(account: account, visible: visible)
+        }
     }
     /// (Re)starts the Rich Presence IPC server for the current account when its toggle
     /// is on. Called with the other account-change hooks so a session that was not
@@ -45,7 +49,10 @@ public final class AppModel {
     private func richPresenceIPCTask() {
         guard let richPresenceIPC else { return }
         let account = currentUser?.id
-        Task { await richPresenceIPC.configure(account: account) }
+        Task { [weak self] in
+            guard let self, !self.isRetired, self.currentUser?.id == account else { return }
+            await richPresenceIPC.configure(account: account)
+        }
     }
     /// Channels in the current scope that are unread and have a message to acknowledge.
     /// A channel with no known latest message cannot be acknowledged, so it is left out.
@@ -119,6 +126,7 @@ public final class AppModel {
     public private(set) var isBootstrapping = false
     public private(set) var currentUser: User? {
         didSet {
+            guard !isRetired else { return }
             if currentUser?.id != oldValue?.id {
                 cancelBulkSeries()
                 gifFavorites.reset(account: currentUser?.id)
@@ -269,6 +277,7 @@ public final class AppModel {
     var gameInfoByID: [Snowflake: GameInfo] = [:]
     public private(set) var userSettings: UserSettings? {
         didSet {
+            guard !isRetired else { return }
             localGames?.configure(account: currentUser?.id, allowed: userSettings?.showCurrentGame == true)
             guard ownsSessionServices else { return }
             if userSettings != nil { customPresence?.configure(account: currentUser?.id) }
@@ -621,9 +630,9 @@ public final class AppModel {
     @ObservationIgnored private var localDrafts: [Snowflake: String] = [:]
     @ObservationIgnored private var localDraftRecency: [Snowflake] = []
     @ObservationIgnored private var draftsSaveTask: Task<Void, Never>?
-    @ObservationIgnored private let persistsDrafts: Bool
+    @ObservationIgnored let persistsDrafts: Bool
     /// Where drafts and the mention inbox persist; nil disables both. Tests inject a suite.
-    @ObservationIgnored private let localStateDefaults: UserDefaults?
+    @ObservationIgnored let localStateDefaults: UserDefaults?
     @ObservationIgnored private var draftsAccount: Snowflake?
     @ObservationIgnored private var draftsStoreGeneration: UInt64 = 0
 
@@ -1142,6 +1151,35 @@ public final class AppModel {
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
     }
 
+    /// A closed secondary or a departing primary may still be retained by
+    /// SwiftUI or an in-flight read. Neither may publish back into the session.
+    func retireWindow() {
+        guard !isRetired else { return }
+        isRetired = true
+        if ownsSessionServices { voice.stop() }
+        accountRefreshGeneration &+= 1
+        cancelBulkSeries()
+        selectionDidChange = nil
+        notificationAccountRouter = nil
+        guildFoldersLoad?.cancel()
+        guildFoldersLoad = nil
+        speech.stop()
+        gifFavorites.reset(account: nil)
+        resetFriends()
+        stopAutoRead()
+        clearTyping()
+        discardUploadPayloads()
+        flushDrafts()
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        observers.removeAll()
+        guard ownsSessionServices else { return }
+        localGames?.configure(account: nil, allowed: false)
+        localGames = nil
+        customPresence?.configure(account: nil)
+        if let spotifyPresence { Task { await spotifyPresence.tearDownForSignOut() } }
+        if let richPresenceIPC { Task { await richPresenceIPC.configure(account: nil) } }
+    }
+
     /// Releases memory the hidden app does not need: decoded images and render caches,
     /// every member list but the selected guild's, and timelines other than the selected
     /// one and those that must not be evicted (pending sends, uploads).
@@ -1206,12 +1244,12 @@ public final class AppModel {
     // MARK: Loading
 
     public func bootstrap() async {
-        guard !isBootstrapping else { return }
+        guard !isRetired, !isBootstrapping else { return }
         NotificationService.shared.requestAuthorization()
         isBootstrapping = true
         loadError = nil
         defer { isBootstrapping = false }
-        bootstrapLoop: while true {
+        bootstrapLoop: while !isRetired {
             let accountGeneration = accountRefreshGeneration
             let reset = resetGeneration
             do {
@@ -1300,6 +1338,7 @@ public final class AppModel {
     }
 
     public func refreshAccount() async {
+        guard !isRetired else { return }
         accountRefreshGeneration += 1
         let generation = accountRefreshGeneration
         guard let presentation = await service.accountPresentation(), accountRefreshGeneration == generation else { return }
@@ -1342,6 +1381,7 @@ public final class AppModel {
 
     /// Coalesce each batch into one local read per projection.
     public func refreshAccountChanges(ids: Set<Snowflake>, all: Bool, privateChanged: Bool, broad: Bool, callsChanged: Bool = false) async {
+        guard !isRetired else { return }
         if broad {
             // Gateway guild updates (account/guild invalidation) can carry role and
             // server-settings changes, so those caches reload on next read.
@@ -1406,10 +1446,42 @@ public final class AppModel {
         if callsChanged { await refreshDMCalls() }
     }
 
+    @ObservationIgnored private var dmCallRead: UInt64 = 0
+
     /// Reads the live direct-message calls. A private call has no guild, so its roster and
     /// its ringing list arrive only through the call event.
     public func refreshDMCalls() async {
-        let calls = await service.dmCalls()
+        guard !isRetired, let me = currentUser?.id else { return }
+        dmCallRead &+= 1
+        let read = dmCallRead, session = resetGeneration
+        var calls = await service.dmCalls()
+        guard !isRetired, session == resetGeneration, read == dmCallRead, currentUser?.id == me else { return }
+
+        // A decline is local immediately. A repeated snapshot can still list us until
+        // the gateway catches up. Keep other members of a group ringing.
+        if !voice.dismissedIncomingRings.isEmpty {
+            voice.dismissedIncomingRings = voice.dismissedIncomingRings.filter { id in
+                calls.contains { $0.channelID == id && !$0.unavailable && $0.isRinging(me) }
+            }
+        }
+        for index in calls.indices where voice.dismissedIncomingRings.contains(calls[index].channelID) {
+            calls[index].ringing.removeAll { $0 == me }
+        }
+        if let pending = voice.pendingSwitch, pending.guild == 0, let old = dmCall(channel: pending.channel) {
+            let next = calls.first { $0.channelID == pending.channel }
+            if next?.unavailable != false || (old.isRinging(me) && next?.isRinging(me) != true) {
+                voice.cancelSwitch()
+            }
+        }
+        for id in ringingChannels.union(ringWrites.keys) {
+            let next = calls.first { $0.channelID == id }
+            let ended = next == nil && dmCall(channel: id) != nil
+            let stopped = next?.ringing.isEmpty == true && dmCall(channel: id)?.ringing.isEmpty == false
+            guard ended || stopped || next?.unavailable == true else { continue }
+            ringingChannels.remove(id)
+            // A gateway update can beat the REST response for the very same ring.
+            if let write = ringWrites[id], case .ring = write.action { write.task.cancel() }
+        }
         if calls != dmCalls { dmCalls = calls }
     }
 
@@ -3682,6 +3754,7 @@ public final class AppModel {
         ringError = nil
         dmCalls = []
         if !reconcilingSameAccount {
+            if ownsSessionServices { voice.dismissedIncomingRings.removeAll() }
             recentPages.removeAll()
             recentPageOrder.removeAll()
             accountRefreshGeneration += 1
@@ -4421,7 +4494,7 @@ public final class AppModel {
     }
 
     public func setDraft(_ text: String, for channel: Snowflake) {
-        guard channel != 0 else { return }
+        guard !isRetired, channel != 0 else { return }
         // A model whose account was cleared underneath it (sign-out in another window)
         // must not stage new drafts into the cleared store.
         if let store = currentSharedDraftStore, store.generation != draftsStoreGeneration { return }
@@ -4463,9 +4536,7 @@ public final class AppModel {
         saveDrafts()
     }
     /// Loads this account's drafts and inbox, or clears them while signed out. Drafts and
-    /// mentions are per account: the first account to activate inherits the pre-account
-    /// global blobs, which are then deleted, so one account's words never surface under
-    /// another. Called when `currentUser` changes.
+    /// mentions are per account. Legacy blobs without an owner stay unassigned.
     func activateAccountLocalState(_ account: Snowflake?) {
         if ownsSessionServices { inbox.activate(account: account) }
         pulse.activate(account: account)
@@ -4557,11 +4628,6 @@ public final class AppModel {
     /// Explicit sign-out is the only path that discards persisted drafts.
     public func clearLocalDrafts() {
         clearDrafts()
-        // Explicit Spotify teardown on sign-out, not just configure(nil) racing in a
-        // fire-and-forget task: observer stopped, token dropped, loop invalidated.
-        if let spotifyPresence {
-            Task { await spotifyPresence.tearDownForSignOut() }
-        }
     }
     /// Sign-out also discards the persisted inbox.
     public func clearLocalInbox() { inbox.clear() }
@@ -5547,100 +5613,142 @@ public final class AppModel {
         }
     }
 
-    /// Ring the other side of a direct-message call. `recipient` names one member of a group
-    /// conversation; nil rings everyone in it.
+    private enum RingAction {
+        case ring(Snowflake?)
+        case stop
+    }
+
+    // Serialize writes per channel. If a slow ring finishes after a stop, Discord
+    // would otherwise start ringing again even if we discarded the local result.
+    @ObservationIgnored private var ringWrites: [Snowflake: (id: UInt64, action: RingAction, task: Task<Void, Never>)] = [:]
+    @ObservationIgnored private var ringRevision: UInt64 = 0
+
+    @discardableResult
+    private func enqueueRing(_ action: RingAction, channel: Snowflake, forVoice: Bool = false) -> Task<Void, Never>? {
+        guard !isRetired, channel != 0, let me = currentUser?.id else { return nil }
+        if case .stop = action { ringingChannels.remove(channel) }
+        ringRevision &+= 1
+        let id = ringRevision, session = resetGeneration, previous = ringWrites[channel]?.task
+        let start = voice.channelStartTime
+        let task = Task { [weak self] in
+            await previous?.value
+            guard let self else { return }
+            defer {
+                if ringWrites[channel]?.id == id { ringWrites[channel] = nil }
+            }
+            guard !Task.isCancelled, !isRetired, session == resetGeneration, currentUser?.id == me else { return }
+            if forVoice, voice.channel != channel || voice.channelStartTime != start { return }
+            do {
+                switch action {
+                case .ring(let recipient): try await service.ringCall(channel: channel, recipient: recipient)
+                case .stop: try await service.stopRinging(channel: channel)
+                }
+                guard !Task.isCancelled, !isRetired, session == resetGeneration,
+                      currentUser?.id == me, ringWrites[channel]?.id == id else { return }
+                if case .ring = action {
+                    if forVoice, voice.channel != channel {
+                        enqueueRing(.stop, channel: channel)
+                        return
+                    }
+                    guard !forVoice || voice.channelStartTime == start else { return }
+                    ringingChannels.insert(channel)
+                }
+                if ringRevision == id { ringError = nil }
+            } catch {
+                guard !Task.isCancelled, !isRetired, session == resetGeneration, currentUser?.id == me, ringRevision == id,
+                      !forVoice || (voice.channel == channel && voice.channelStartTime == start) else { return }
+                ringError = ServiceErrorMessage.text(error)
+            }
+        }
+        ringWrites[channel] = (id, action, task)
+        return task
+    }
+
+    /// Ring one member, or everyone in a group conversation when recipient is nil.
     public func ringCall(_ channel: Snowflake, recipient: Snowflake? = nil) async {
-        guard channel != 0 else { return }
-        let generation = resetGeneration
-        do {
-            try await service.ringCall(channel: channel, recipient: recipient)
-            guard generation == resetGeneration else { return }
-            ringingChannels.insert(channel)
-            ringError = nil
-        } catch {
-            guard generation == resetGeneration else { return }
-            ringError = ServiceErrorMessage.text(error)
-        }
+        await enqueueRing(.ring(recipient), channel: channel)?.value
     }
 
-    /// Stop ringing a direct-message call. The channel leaves the ringing set even when the
-    /// request fails, because the local ring is over either way.
     public func stopRinging(_ channel: Snowflake) async {
-        guard channel != 0 else { return }
-        ringingChannels.remove(channel)
-        let generation = resetGeneration
-        do {
-            try await service.stopRinging(channel: channel)
-            guard generation == resetGeneration else { return }
-            ringError = nil
-        } catch {
-            guard generation == resetGeneration else { return }
-            ringError = ServiceErrorMessage.text(error)
-        }
+        await enqueueRing(.stop, channel: channel)?.value
     }
 
-    /// Whether this account is ringing one direct-message channel.
     public func isRinging(_ channel: Snowflake) -> Bool { ringingChannels.contains(channel) }
 
-    /// The call that is ringing this account, if any. Discord rings every member of a group
-    /// conversation, so the list is checked against the signed-in user rather than assumed.
-    /// A call this account already sits in is not incoming, whatever the ringing list says.
-    public var incomingCall: DiscordCall? {
-        guard let me = currentUser?.id else { return nil }
-        return dmCalls.first { $0.isRinging(me) && !$0.unavailable && $0.channelID != voice.channel }
+    private func canCall(_ channel: PrivateChannel) -> Bool {
+        channel.isGroup || (!channel.isMessageRequest && relationship(of: channel)?.kind != RelationshipKind.blocked.rawValue)
     }
 
-    /// The private channel an incoming call belongs to, so the banner can name the caller.
+    private func callConversation(_ id: Snowflake) -> PrivateChannel? {
+        guard !isRetired, id != 0 else { return nil }
+        return privateChannels.first { $0.id == id && canCall($0) }
+    }
+
+    /// An unknown or pending conversation must not mask a later actionable ring.
+    public var incomingCall: DiscordCall? {
+        dmCalls.first { isIncomingCall($0) && callConversation($0.channelID) != nil }
+    }
+
     public var incomingCallChannel: PrivateChannel? {
         guard let call = incomingCall else { return nil }
-        return privateChannels.first { $0.id == call.channelID }
+        return callConversation(call.channelID)
     }
 
-    /// Answer a ringing call: join its voice leg and tell Discord to stop ringing. Joining
-    /// first means a failed ring request still leaves the account in the call.
     public func answerCall(_ channel: Snowflake) async {
-        guard channel != 0 else { return }
-        let name = privateChannels.first { $0.id == channel }?.displayName ?? ""
-        voice.requestJoin(guild: 0, channel: channel, name: name)
-        await stopRinging(channel)
+        guard let call = dmCall(channel: channel), isIncomingCall(call) else { return }
+        joinCall(channel)
     }
 
-    /// Decline a ringing call without joining it.
     public func declineCall(_ channel: Snowflake) async {
-        await stopRinging(channel)
+        guard let call = dmCall(channel: channel), isIncomingCall(call), callConversation(channel) != nil else { return }
+        if voice.pendingSwitch?.channel == channel { voice.cancelSwitch() }
+        await dismissRing(channel)?.value
     }
 
-    /// Join the private voice leg before ringing recipients of the call.
+    private func dismissRing(_ channel: Snowflake) -> Task<Void, Never>? {
+        guard let me = currentUser?.id, let index = dmCalls.firstIndex(where: { $0.channelID == channel }),
+              dmCalls[index].isRinging(me), !dmCalls[index].unavailable else { return nil }
+        voice.dismissedIncomingRings.insert(channel)
+        dmCalls[index].ringing.removeAll { $0 == me }
+        return enqueueRing(.stop, channel: channel)
+    }
+
+    /// A switch can be cancelled or fail. Only a connected voice leg may ring
+    /// recipients or acknowledge an incoming call.
     func startPrivateCall(_ channel: PrivateChannel) {
-        guard channel.id != 0, !isMessageRequest(channel.id), voice.channel != channel.id else { return }
-        if dmCall(channel: channel.id)?.unavailable == true { return }
-        let shouldRing = dmCall(channel: channel.id) == nil
+        guard !isRetired, let me = currentUser?.id, voice.isAvailable, channel.id != 0,
+              voice.channel != channel.id else { return }
+        let call = dmCall(channel: channel.id)
+        let current = privateChannels.first { $0.id == channel.id }
+        guard current != nil || call != nil, call?.unavailable != true else { return }
+        let channel = current ?? channel
+        guard canCall(channel) else { return }
         let session = resetGeneration
+        ringRevision &+= 1
         ringError = nil
         voice.requestJoin(guild: 0, channel: channel.id, name: channel.displayName) { [weak self] in
-            guard shouldRing else { return }
-            Task {
-                guard let self, self.resetGeneration == session, self.voice.channel == channel.id else { return }
-                await self.ringCall(channel.id, recipient: channel.isGroup ? nil : channel.recipients.first?.id)
-                if self.resetGeneration == session && self.voice.channel != channel.id && self.isRinging(channel.id) {
-                    await self.stopRinging(channel.id)
-                }
+            guard let self, !self.isRetired, self.resetGeneration == session, self.currentUser?.id == me,
+                  self.voice.channel == channel.id else { return }
+            let live = self.dmCall(channel: channel.id)
+            if live?.isRinging(me) == true {
+                _ = self.dismissRing(channel.id)
+            } else if call == nil, live?.unavailable != true, let channel = self.callConversation(channel.id) {
+                let recipient = channel.isGroup ? nil : channel.recipients.first?.id
+                self.enqueueRing(.ring(recipient), channel: channel.id, forVoice: true)
             }
         }
     }
 
     func leavePrivateCall(_ channel: Snowflake) {
-        guard voice.channel == channel else { return }
+        guard !isRetired, voice.channel == channel else { return }
         voice.stop()
-        if isRinging(channel) { Task { await stopRinging(channel) } }
+        if isRinging(channel) { enqueueRing(.stop, channel: channel) }
     }
 
-    /// Join a call that is already running. A private call has no guild, which the core
-    /// reads as a direct-message leg.
+    /// A stale join action must not initiate a new call.
     public func joinCall(_ channel: Snowflake) {
-        guard channel != 0 else { return }
-        let name = privateChannels.first { $0.id == channel }?.displayName ?? ""
-        voice.requestJoin(guild: 0, channel: channel, name: name)
+        guard let conversation = callConversation(channel), dmCall(channel: channel) != nil else { return }
+        startPrivateCall(conversation)
     }
 
     /// Record an emoji burst somebody sent into a voice channel. Only the newest burst per
@@ -6256,7 +6364,7 @@ public final class AppModel {
             loadError = "The result's channel is not available. Open its server and retry."
             return
         }
-        await timeline(for: message.channelID).open(target: message.id)
+        await timeline(for: message.channelID).open(target: message.id, focusTable: true)
     }
 
     func clearTyping() {
@@ -6479,8 +6587,10 @@ extension AppModel {
 
     /// Opens the direct conversation with a user and starts a call there.
     func call(user: Snowflake) async {
+        guard !isRetired, currentUser != nil else { return }
+        let session = resetGeneration
         await messageFriend(user)
-        guard let channel = selectedPrivateChannel, !channel.isGroup,
+        guard !isRetired, session == resetGeneration, let channel = selectedPrivateChannel, !channel.isGroup,
               channel.recipients.contains(where: { $0.id == user }) else { return }
         startPrivateCall(channel)
     }

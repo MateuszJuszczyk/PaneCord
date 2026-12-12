@@ -30,6 +30,7 @@
 "shortcuts.send" = "Odeslat zprávu";
 "shortcuts.newline" = "Vložte nový řádek";
 "shortcuts.deleteSelected" = "Smazat vybranou zprávu…";
+"shortcuts.messageActions" = "Akce vybrané zprávy";
 "shortcuts.markServerRead" = "Označit server jako přečtený";
 "shortcuts.editLast" = "Upravte svou poslední zprávu v prázdném skladateli";
 "shortcuts.acceptSuggestion" = "Přijmout návrh";
@@ -2392,6 +2393,8 @@
 "settings.shortcuts.unassigned" = "Nenastaveno";
 
 /* Accessibility */
+"a11y.rail.mention" = "Zmínky: %d";
+"a11y.rail.mentionsFew" = "Zmínky: %d";
 "a11y.rail.mentions" = "Zmínky: %d";
 "a11y.rail.addServer" = "Přidat server";
 "a11y.rail.folderExpanded" = "Složka je otevřená";
@@ -2676,7 +2679,7 @@
 "accounts.full" = "Můžeš uložit až %lld účtů. Přidej další odebráním jednoho.";
 "accounts.remove" = "Odebrat z tohoto Macu";
 "accounts.removeConfirm" = "Odebrat %@ z tohoto Macu?";
-"accounts.removeDetail" = "Uložené přihlášení se smaže. Samotný účet tím není ovlivněn; ukonči jeho relace v Nastavení → Relace.";
+"accounts.removeDetail" = "Smaže se uložené přihlášení, výběr kanálu, mezipaměť médií a historie stahování. Koncepty, zmínky, nastavení a stažené soubory na tomto Macu zůstanou. Vzdálené relace ukončíte v Nastavení → Relace.";
 "accounts.cancelAdd" = "Zpět k mému účtu";
 "accounts.savedHint" = "Účty na tomto Macu";
 "connection.reconnectNow" = "Připojit znovu hned";
@@ -2764,7 +2767,7 @@
 "proxy.username" = "Uživatelské jméno (volitelné)";
 "proxy.password" = "Heslo";
 "proxy.apply" = "Použít";
-"proxy.detail.system" = "Přenos přes Chromium nepodporuje automatickou konfiguraci proxy (PAC). Je-li proxy nutná, nastavte ji ručně.";
+"proxy.detail.system" = "Chromium nepodporuje skripty PAC ani systémový proxy server SOCKS. Pokud potřebuješ proxy server, nastav ho ručně.";
 "proxy.detail.custom" = "Po opětovném připojení se vztahuje na zprávy, média a přihlášení. Hlasové hovory proxy nepoužívají. Heslo je uloženo v Klíčence.";
 "proxy.unavailable" = "Heslo proxy není dostupné. Zkuste to znovu nebo zadejte nové heslo.";
 "proxy.cleanupFailed" = "Nastavení proxy uloženo. Původní heslo se nepodařilo odstranit.";
@@ -2814,7 +2817,9 @@
 "notification.attachmentSent" = "Odeslána příloha";
 "messages.request.noLongerRequest" = "Tato konverzace už není žádostí o zprávu.";
 "messages.request.stillPending" = "Žádost stále čeká. Před dalším pokusem zkontrolujte seznam.";
+"voice.error.deviceRestart" = "Zvuk se nepodařilo znovu spustit. Zkontrolujte vybraná zařízení v nastavení hlasu.";
 "voice.error.microphoneRequired" = "Je potřeba přístup k mikrofonu. Povolte jej v Systémových nastaveních.";
+"voice.controls.pending" = "Zvuk byl upraven místně. Změna zatím nebyla odeslána na Discord.";
 "activity.spotify.localDefaultOff" = "Sdílení z aplikace Spotify na tomto Macu je ve výchozím nastavení vypnuté. Zapněte je pro zobrazení místního přehrávání.";
 "plugins.error.manifestTooLarge" = "manifest.json má více než 256 KB.";
 "plugins.error.memoryLimit" = "Skript použil příliš mnoho paměti a byl zastaven.";
@@ -2957,3 +2962,17 @@
 "login.accountRisk" = "PaneCord je neoficiální klient. Discordu se hlásí jako jeho aplikace pro počítač. Discord může váš účet omezit nebo pozastavit.";
 "login.sessionStorage" = "PaneCord ukládá relaci do Klíčenky na Macu. Nedávné zprávy a koncepty zůstávají na tomto Macu.";
 "login.continueToSignIn" = "Přejít k přihlášení";
+"voice.access.unavailable" = "Přístup k tomuto hlasovému kanálu se nepodařilo ověřit.";
+"voice.access.listenOnly" = "Pouze poslech. Až budete mít oprávnění mluvit a nastavený vstupní režim, připojte se znovu.";
+"voice.access.ptt" = "Chcete-li mluvit, podržte klávesu pro mluvení, když je PaneCord v popředí.";
+"voice.access.video" = "V tomto kanálu teď nelze zapnout kameru ani sdílet obrazovku.";
+
+"voice.panel.disconnected" = "Odpojeno";
+"voice.panel.microphonePermission" = "Čeká se na přístup k mikrofonu";
+"voice.camera.permission" = "Čeká se na přístup ke kameře";
+"voice.camera.denied" = "Povolte přístup ke kameře v Nastavení systému.";
+"voice.camera.restricted" = "Přístup ke kameře je na tomto Macu omezený.";
+"voice.camera.notFound" = "Nebyla nalezena žádná kamera.";
+"voice.camera.unavailable" = "Kamera není dostupná. Zkontrolujte připojení a zkuste to znovu.";
+"voice.screen.loadFailed" = "Nepodařilo se načíst obrazovky a okna. Obnovte seznam.";
+"voice.screen.captureFailed" = "Obrazovku nebo okno se nepodařilo zachytit. Vyberte zdroj znovu.";

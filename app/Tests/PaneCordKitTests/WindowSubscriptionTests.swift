@@ -1,10 +1,17 @@
 import Foundation
 import PaneCordCore
+import Synchronization
 import Testing
 @testable import PaneCordKit
 
-private final class WindowGateway: HttpTransport, WsTransport, WsConnection, @unchecked Sendable {
+final class WindowGateway: HttpTransport, WsTransport, WsConnection, @unchecked Sendable {
     private let frames = AsyncStream<String>.makeStream()
+    // Keep only counters and the non-secret voice flags under test.
+    private let sent = Mutex((beats: 0, resumes: 0, leaves: 0, joins: [(String, Bool, Bool)]()))
+    var leaves: Int { sent.withLock { $0.leaves } }
+    var heartbeats: Int { sent.withLock { $0.beats } }
+    var resumes: Int { sent.withLock { $0.resumes } }
+    var joins: [(String, Bool, Bool)] { sent.withLock { $0.joins } }
     func send(request: HttpRequest) async throws -> HttpResponse {
         HttpResponse(status: 200, headers: [], body: Data("[]".utf8))
     }
@@ -16,7 +23,18 @@ private final class WindowGateway: HttpTransport, WsTransport, WsConnection, @un
         for await frame in frames.stream { return .text(text: frame) }
         throw TransportError.Cancelled
     }
-    func send(frame: WsFrame) async throws {}
+    func send(frame: WsFrame) async throws {
+        guard case .text(let text) = frame,
+              let object = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+              let op = object["op"] as? Int else { return }
+        if op == 40 { sent.withLock { $0.beats += 1 } }
+        if op == 6 { sent.withLock { $0.resumes += 1 } }
+        guard op == 4, let data = object["d"] as? [String: Any] else { return }
+        if data["channel_id"] is NSNull { sent.withLock { $0.leaves += 1 }; return }
+        guard let channel = data["channel_id"] as? String,
+              let mute = data["self_mute"] as? Bool, let deaf = data["self_deaf"] as? Bool else { return }
+        sent.withLock { $0.joins.append((channel, mute, deaf)) }
+    }
     func close(code: UInt16, reason: String) { frames.continuation.finish() }
 }
 

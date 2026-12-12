@@ -197,10 +197,16 @@ public final class NotificationService: NSObject, UNUserNotificationCenterDelega
             guard error == nil else { return }
             Task { @MainActor in
                 // The account may have changed while the system queued this banner.
-                guard Self.shared.currentAccount != accountAtPost else { return }
-                UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [identifier])
+                let stale = Self.lateIdentifiers(identifier, owner: accountAtPost, current: Self.shared.currentAccount)
+                if !stale.isEmpty {
+                    UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: stale)
+                }
             }
         }
+    }
+
+    nonisolated static func lateIdentifiers(_ identifier: String, owner: Snowflake?, current: Snowflake?) -> [String] {
+        accountAllowsPost(eventAccount: owner, currentAccount: current) ? [] : [identifier]
     }
 
     /// Removes every delivered notification stamped for one account, so a departing
@@ -222,7 +228,7 @@ public final class NotificationService: NSObject, UNUserNotificationCenterDelega
         content.title = event.authorName
         content.body = event.content.isEmpty ? LocalizedString.string("notification.attachmentSent") : SpoilerParser.preview(event.content, mayBeTruncated: true)
         // NotificationDelivery plays the configured sound when the gate allows it.
-        content.threadIdentifier = String(event.channel)
+        content.threadIdentifier = event.account.map { "\($0)-\(event.channel)" } ?? String(event.channel)
         content.categoryIdentifier = NotificationAction.category
         content.userInfo = NotificationAction.userInfo(guild: event.guild, channel: event.channel, message: event.message, account: event.account)
         return UNNotificationRequest(identifier: NotificationAction.requestIdentifier(account: event.account, channel: event.channel, message: event.message),

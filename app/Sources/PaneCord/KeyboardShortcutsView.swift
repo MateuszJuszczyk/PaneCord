@@ -11,6 +11,7 @@ struct KeyboardShortcutsView: View {
                     shortcut(command.title, shortcuts[command].display)
                 }
                 shortcut(LocalizedString.string("shortcuts.deleteSelected"), "⌫")
+                shortcut(LocalizedString.string("shortcuts.messageActions"), "⇧ F10")
             }
             Section(LocalizedString.string("shortcuts.help")) {
                 shortcut(NavigationCommand.showShortcuts.title, shortcuts[.showShortcuts].display)

@@ -7,27 +7,23 @@
 //! and environment variables but does not evaluate PAC. Voice media travels
 //! separately. The native transports also serve tests and non-desktop builds.
 //!
-//! Responses are collected through [`append_body_chunk`], which enforces
-//! [`MAX_HTTP_BODY_BYTES`] while reading (after decompression), with or without a
+//! Responses are collected through a shared bounded buffer, which enforces
+//! the operation budget while reading (after decompression), with or without a
 //! Content-Length.
 use std::sync::Arc;
 
 /// Upper bound for one collected HTTP response body, enforced during the read.
 /// REST answers here are JSON metadata; media bytes take other paths. The bound
-/// matches the Gateway payload ceiling rather than inventing a second one.
+/// is a fallback for operations without a smaller parser budget.
 pub const MAX_HTTP_BODY_BYTES: usize = 64 * 1024 * 1024;
 
-/// Appends one decompressed chunk, refusing the byte that crosses the body budget.
-pub fn append_body_chunk(body: &mut Vec<u8>, chunk: &[u8]) -> Result<(), TransportError> {
-    append_body_chunk_limited(body, chunk, MAX_HTTP_BODY_BYTES)
-}
-
+#[cfg(any(feature = "native", test))]
 fn append_body_chunk_limited(
     body: &mut Vec<u8>,
     chunk: &[u8],
     limit: usize,
 ) -> Result<(), TransportError> {
-    if body.len() + chunk.len() > limit {
+    if chunk.len() > limit.saturating_sub(body.len()) {
         return Err(TransportError::TooLarge);
     }
     body.extend_from_slice(chunk);
@@ -46,6 +42,16 @@ pub struct HttpRequest {
     pub headers: Vec<HttpHeader>,
     pub body: Option<Vec<u8>>,
     pub timeout_ms: Option<u32>,
+    /// Maximum decompressed response size in bytes. This never raises the global cap.
+    pub response_limit: Option<u32>,
+}
+
+impl HttpRequest {
+    pub fn body_limit(&self) -> usize {
+        self.response_limit.map_or(MAX_HTTP_BODY_BYTES, |n| {
+            (n as usize).min(MAX_HTTP_BODY_BYTES)
+        })
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HttpResponse {

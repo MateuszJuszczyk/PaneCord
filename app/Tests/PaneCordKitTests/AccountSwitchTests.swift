@@ -21,16 +21,43 @@ final class TokenSlot: SessionCredentialStore, @unchecked Sendable {
     func remove() throws { lock.withLock { removals += 1; token = nil } }
 }
 
+private final class LogoutGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiting: CheckedContinuation<UInt16, Never>?
+    private var status: UInt16?
+    var pending: Bool { lock.withLock { waiting != nil } }
+    func answer(_ status: UInt16) {
+        lock.withLock {
+            self.status = status
+            waiting?.resume(returning: status)
+            waiting = nil
+        }
+    }
+    func wait() async -> UInt16 {
+        await withCheckedContinuation { continuation in
+            lock.withLock {
+                if let status { continuation.resume(returning: status) }
+                else { waiting = continuation }
+            }
+        }
+    }
+}
+
 private final class UserHttp: HttpTransport, @unchecked Sendable {
     let id: String
     let revoked: Bool
     let bot: Bool
-    init(_ id: String, revoked: Bool = false, bot: Bool = false) {
+    let logout: LogoutGate?
+    init(_ id: String, revoked: Bool = false, bot: Bool = false, logout: LogoutGate? = nil) {
+        self.logout = logout
         self.id = id
         self.revoked = revoked
         self.bot = bot
     }
     func send(request: HttpRequest) async throws -> HttpResponse {
+        if let logout, request.url.hasSuffix("/auth/logout") {
+            return HttpResponse(status: await logout.wait(), headers: [], body: Data())
+        }
         if revoked {
             return HttpResponse(status: 401, headers: [], body: Data(#"{"message":"401: Unauthorized","code":0}"#.utf8))
         }
@@ -79,20 +106,32 @@ private final class UserConnection: WsConnection, @unchecked Sendable {
 final class ClientSequence: @unchecked Sendable {
     private let lock = NSLock()
     private var plan: [(id: String, revoked: Bool)]
-    private(set) var made = 0
+    private var count = 0
+    private var routes: [NetworkProxy?] = []
+    var snapshots: [NetworkProxy?] { lock.withLock { routes } }
+    var made: Int { lock.withLock { count } }
+    private var cacheDir = ""
+    private var logout: LogoutGate?
+    fileprivate convenience init(_ plan: [(String, Bool)], cacheDir: String, logout: LogoutGate) {
+        self.init(plan)
+        self.cacheDir = cacheDir
+        self.logout = logout
+    }
     init(_ plan: [(String, Bool)]) { self.plan = plan.map { (id: $0.0, revoked: $0.1) } }
     func next() -> PaneClient {
         let step = lock.withLock { () -> (id: String, revoked: Bool) in
-            made += 1
+            count += 1
+            routes.append(NetworkProxy.current)
             return plan.isEmpty ? (id: "1", revoked: false) : plan.removeFirst()
         }
-        return PaneClient(config: ClientConfig(locale: "en", cacheDir: ""), http: UserHttp(step.id, revoked: step.revoked), ws: UserWs(step.id, revoked: step.revoked))
+        return PaneClient(config: ClientConfig(locale: "en", cacheDir: cacheDir), http: UserHttp(step.id, revoked: step.revoked, logout: logout), ws: UserWs(step.id, revoked: step.revoked))
     }
 }
 
 @MainActor private func waitUntil(_ timeout: TimeInterval = 10, _ condition: @MainActor () -> Bool) async throws {
-    let deadline = Date().addingTimeInterval(timeout)
-    while !condition() && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    let deadline = ContinuousClock.now + .seconds(timeout)
+    while !condition() && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    try #require(condition(), "The expected session transition did not arrive before the deadline")
 }
 
 @MainActor private func makeSession(plan: [(String, Bool)], token: String?, accounts: AccountRoster, toasts: ToastCenter) -> (AppSession, TokenSlot) {
@@ -379,4 +418,162 @@ final class ClientSequence: @unchecked Sendable {
     #expect(!session.requiresSignInNotice)
     let next = AppSession(credentials: slot, accounts: roster, identityDefaults: defaults, requireSignInNotice: true)
     #expect(!next.requiresSignInNotice)
+}
+
+@MainActor @Test func aLinkReceivedBeforeRestoreBelongsOnlyToTheFirstLaunch() async throws {
+    let (session, _) = makeSession(plan: [("1", false)], token: "one", accounts: .inMemory(), toasts: ToastCenter())
+    defer { session.stop() }
+    var links = PendingWindowLink()
+    links.receive(.guild(77), attempt: session.navigationAttempt, account: nil)
+    session.restore()
+    try await waitUntil { session.model != nil }
+    #expect(links.take(attempt: session.navigationAttempt, readyAccount: session.activeAccountID) == .guild(77))
+    #expect(links.take(attempt: session.navigationAttempt, readyAccount: session.activeAccountID) == nil)
+    let ticket = session.navigationAttempt
+    session.stop()
+    #expect(ticket != session.navigationAttempt)
+}
+
+@MainActor @Test func quittingBeforeTheTargetConnectsKeepsTheLastConfirmedAccount() async throws {
+    let accounts = AccountRoster.inMemory()
+    _ = accounts.upsert(SavedAccount(id: 2, username: "two", displayName: "Two"))
+    try accounts.rememberToken("token-two", for: 2)
+    let (session, slot) = makeSession(plan: [("1", false), ("2", false)], token: "token-one",
+                                      accounts: accounts, toasts: ToastCenter())
+    session.restore()
+    try await waitUntil { session.model != nil }
+    try #require(session.activeAccountID == 1)
+    session.switchAccount(to: 2)
+    try #require(session.switchingTo?.id == 2)
+    session.stop()
+    #expect(try slot.load() == "token-one")
+    #expect(try accounts.tokens.token(for: 2) == "token-two")
+}
+
+@MainActor @Test(arguments: [204, 403] as [UInt16])
+func nextAccountWaitsForLocalDatabaseAndLogout(status: UInt16) async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let gate = LogoutGate()
+    let clients = ClientSequence([("1", false), ("2", false)], cacheDir: directory.path, logout: gate)
+    let accounts = AccountRoster.inMemory()
+    _ = accounts.upsert(SavedAccount(id: 2, username: "two", displayName: "Two"))
+    try accounts.rememberToken("token-two", for: 2)
+    let slot = TokenSlot("token-one")
+    let session = AppSession(credentials: slot, clientFactory: { clients.next() }, accounts: accounts, toasts: ToastCenter())
+    session.mediaPipeline = MediaPipeline(diskCache: false)
+    defer { gate.answer(status); session.stop() }
+    session.restore()
+    try await waitUntil { session.model != nil }
+    try #require(session.activeAccountID == 1)
+    try #require(FileManager.default.fileExists(atPath: directory.appending(path: "panecord-cache-v1.sqlite3").path))
+    session.signOut()
+    try await waitUntil { gate.pending }
+    try #require(gate.pending)
+    #expect(clients.made == 1)
+    #expect(session.model == nil)
+    #expect(try slot.load() == nil)
+    #expect(try accounts.tokens.token(for: 1) == nil)
+    gate.answer(status)
+    // Sharing a real SQLite cache deliberately preserves the ten-second
+    // minimum between Gateway starts, even across a logout.
+    try await waitUntil(20) { session.model != nil }
+    #expect(clients.made == 2)
+    #expect(session.activeAccountID == 2)
+    #expect(try slot.load() == "token-two")
+    session.stop()
+    if let shutdown = Mirror(reflecting: session).descendant("retiringClient") as? Task<Void, Never> {
+        await shutdown.value
+    }
+}
+
+private actor RecoverySockets: WsTransport {
+    private var connections: [WindowGateway]
+    init(_ sockets: [WindowGateway]) { connections = sockets }
+    func connect(url: String, headers: [HttpHeader], maxMessageBytes: UInt32) async throws -> WsConnectionHandle {
+        guard !connections.isEmpty else { throw TransportError.Cancelled }
+        return WsConnectionHandle(connection: connections.removeFirst())
+    }
+}
+
+@MainActor @Test func probingAHealthyGatewayDoesNotLeaveAReconnectingBanner() async throws {
+    let first = WindowGateway(), resumed = WindowGateway()
+    let hello = #"{"op":10,"d":{"heartbeat_interval":300000}}"#
+    first.deliver(hello)
+    first.deliver(#"{"op":0,"s":1,"t":"READY","d":{"session_id":"fixture","user":{"id":"1","username":"u"},"guilds":[{"id":"2","name":"local","owner_id":"9","roles":[{"id":"2","permissions":"36701184"}],"members":[{"user_id":"1","roles":[]}],"channels":[{"id":"3","type":2,"name":"one","permission_overwrites":[]}]}]}}"#)
+    resumed.deliver(hello)
+    let sockets = RecoverySockets([first, resumed])
+    let core = PaneClient(config: ClientConfig(locale: "en", cacheDir: ""), http: UserHttp("1"), ws: sockets)
+    let session = AppSession(credentials: TokenSlot("one"), clientFactory: { core }, accounts: .inMemory(), toasts: ToastCenter())
+    session.mediaPipeline = MediaPipeline(diskCache: false)
+    session.makeModel = { service in
+        let voice = VoiceController(service: service, permission: { true },
+                                    makeAudio: { _ in preconditionFailure("No voice endpoint in this test") })
+        return AppModel(service: service, sharedVoice: voice)
+    }
+    defer { session.stop() }
+    session.restore()
+    try await waitUntil { session.model != nil && session.connectionStatus == nil }
+    let model = try #require(session.model)
+    model.voice.join(guild: 2, channel: 3, name: "test")
+    try await waitUntil { first.joins.count == 1 }
+    let before = first.heartbeats
+    session.reconnectNow()
+    try await waitUntil { first.heartbeats > before }
+    first.deliver(#"{"op":11}"#)
+    // This dispatch follows the ACK on the same socket. We never supply a
+    // voice session, so no media connection can start.
+    first.deliver(#"{"op":0,"s":2,"t":"VOICE_SERVER_UPDATE","d":{"guild_id":"2","endpoint":"local1.invalid","token":"fixture"}}"#)
+    try await waitUntil { core.voiceSnapshot().region == "local" }
+    #expect(session.connectionStatus == nil)
+    #expect(model.voice.isActive)
+    model.voice.setControls(muted: true, deafened: false)
+    try await waitUntil { first.joins.last?.1 == true }
+    let generation = core.voiceSnapshot().generation
+
+    // The second wake gets no reply. Wait for the real 5 s probe deadline.
+    let acknowledged = first.heartbeats
+    core.systemEvent(event: .didWake)
+    try await waitUntil { first.heartbeats > acknowledged }
+    try await waitUntil(15) { session.connectionStatus != nil && !model.voice.isActive }
+    #expect(core.voiceSnapshot().generation != generation)
+    try await waitUntil { resumed.resumes == 1 }
+    resumed.deliver(#"{"op":0,"s":3,"t":"RESUMED","d":{}}"#)
+    try await waitUntil { session.connectionStatus == nil && session.gatewayState == "connected" }
+    #expect(session.model === model)
+    #expect(resumed.joins.isEmpty && !model.voice.isActive)
+    model.voice.join(guild: 2, channel: 3, name: "test")
+    try await waitUntil { resumed.joins.count == 1 }
+    #expect(resumed.joins.first?.1 == true)
+    #expect(model.voice.muted && !model.voice.captureOpen)
+}
+
+@MainActor @Test func manualReconnectAfterARejectedSaveKeepsTheInMemoryOwnerAndStartsOnlyOneLoop() async throws {
+    let accounts = AccountRoster.inMemory()
+    _ = accounts.upsert(SavedAccount(id: 2, username: "two", displayName: "Two"))
+    try accounts.rememberToken("token-two", for: 2)
+    let clients = ClientSequence([("1", false), ("2", false), ("2", false)])
+    let slot = TokenSlot("token-one")
+    let session = AppSession(credentials: slot, clientFactory: { clients.next() }, accounts: accounts, toasts: ToastCenter())
+    session.mediaPipeline = MediaPipeline(diskCache: false)
+    defer { session.stop() }
+    session.restore()
+    try await waitUntil { session.model != nil }
+    slot.refuseWrites()
+    session.switchAccount(to: 2)
+    try await waitUntil { session.model != nil }
+    let second = try #require(session.model)
+    try #require(session.activeAccountID == 2 && session.sessionWarning != nil)
+    try #require(try slot.load() == "token-one")
+    session.consume(ChangeBatch(epoch: 1, seq: 5, changes: [
+        .sessionInvalid(reason: "rate_limited_4008"), .connection(state: .disconnected)
+    ]), model: second)
+    session.reconnectNow()
+    session.reconnectNow()
+    try await waitUntil { session.model != nil }
+    #expect(clients.made == 3)
+    #expect(session.activeAccountID == 2)
+    #expect(try accounts.tokens.token(for: 2) == "token-two")
+    #expect(try accounts.tokens.token(for: 1) == "token-one")
 }

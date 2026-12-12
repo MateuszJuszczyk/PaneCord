@@ -237,3 +237,59 @@ private func pasteboard(_ items: [(NSPasteboard.PasteboardType, Data)]) -> NSPas
     #expect(try Data(contentsOf: first) == Data("existing".utf8))
     #expect(DownloadCenter.safeName("...") == "attachment")
 }
+
+/// Set PANECORD_TEST_DOWNLOAD_DIR to a disposable mounted volume for a
+/// cross-volume run. Every run creates and removes only its own subdirectory.
+@MainActor @Test func largeSaveStagesOnTheDestinationVolumeAndCancelsBeforePublication() async throws {
+    let place = try scratch()
+    defer { discard(place) }
+    let alternate = ProcessInfo.processInfo.environment["PANECORD_TEST_DOWNLOAD_DIR"]
+    let root = alternate.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? place.folder
+    let folder = root.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let key = FileAttributeKey.systemNumber
+    let volume = try #require(FileManager.default.attributesOfFileSystem(forPath: folder.path)[key] as? NSNumber)
+    if alternate != nil {
+        let home = try #require(FileManager.default.attributesOfFileSystem(forPath: place.folder.path)[key] as? NSNumber)
+        try #require(home != volume)
+    }
+    let size = 32 * 1024 * 1024
+    for cancel in [false, true] {
+        let written = AsyncStream<(URL, ContinuousClock.Instant)>.makeStream()
+        let resume = AsyncStream<Void>.makeStream()
+        let destination = folder.appending(path: "save.bin")
+        try Data([42]).write(to: destination)
+        let center = DownloadCenter(defaults: place.defaults, folder: folder, toasts: ToastCenter()) { _, staging, _ in
+            try Data(repeating: 3, count: size).write(to: staging)
+            written.continuation.yield((staging, .now))
+            written.continuation.finish()
+            for await _ in resume.stream { break }
+        }
+        let id = center.save(source, to: destination)
+        let tasks = try #require(Mirror(reflecting: center).descendant("tasks") as? [UUID: Task<Void, Never>])
+        let pending = try #require(tasks[id])
+        // A filesystem failure before the transfer starts must also unblock the test.
+        Task { await pending.value; written.continuation.finish() }
+        defer { resume.continuation.finish(); pending.cancel() }
+        var events = written.stream.makeAsyncIterator()
+        let (staged, _) = try #require(await events.next())
+        let actual = try #require(FileManager.default.attributesOfFileSystem(forPath: staged.path)[key] as? NSNumber)
+        #expect(volume == actual)
+        let start = ContinuousClock.now
+        if cancel { center.cancel(id) }
+        resume.continuation.finish()
+        await pending.value
+        let elapsed = start.duration(to: .now)
+        #expect(center.downloads.first?.state == (cancel ? .cancelled : .finished))
+        #expect(!FileManager.default.fileExists(atPath: staged.path))
+        let file = try Data(contentsOf: destination, options: .mappedIfSafe)
+        #expect(file.count == (cancel ? 1 : size))
+        #expect(file.first == (cancel ? 42 : 3))
+        if !cancel {
+            let metadata = try destination.resourceValues(forKeys: [.quarantinePropertiesKey])
+            #expect(metadata.quarantineProperties != nil)
+        }
+        FileHandle.standardError.write(Data("DOWNLOAD crossVolume=\(alternate != nil) cancel=\(cancel) size=\(size) elapsed=\(elapsed)\n".utf8))
+    }
+}

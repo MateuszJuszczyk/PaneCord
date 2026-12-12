@@ -3110,6 +3110,24 @@ enum ResponsePolicy {
     BoundedOnce(usize),
 }
 
+impl ResponsePolicy {
+    /// Reuse the parser budgets at the streaming boundary. The parser still
+    /// checks untrusted responses supplied by external Http implementations.
+    fn body_limit(self, path: &str) -> Option<u32> {
+        let bytes = match self {
+            Self::BoundedOnce(max) => max,
+            _ => match path {
+                game_catalog::ROUTE => game_catalog::MAX_BYTES,
+                "/users/@me/settings-proto/1" | emoji_frecency::FRECENCY_SETTINGS_ROUTE => {
+                    guild_folders::MAX_SETTINGS_RESPONSE
+                }
+                _ => account_profile::response_limit(path)?,
+            },
+        };
+        u32::try_from(bytes.min(pc_transport::MAX_HTTP_BODY_BYTES)).ok()
+    }
+}
+
 /// Activity counters for the Diagnostics report: requests this process presented since
 /// launch. Process-lifetime only, never persisted.
 static REST_REQUESTS: AtomicU64 = AtomicU64::new(0);
@@ -3281,6 +3299,7 @@ impl HttpClient {
                 headers: self.account_headers("POST", "application/json"),
                 body: Some(b"{}".to_vec()),
                 timeout_ms: Some(5000),
+                response_limit: None,
             }),
         )
         .await;
@@ -7284,6 +7303,7 @@ impl HttpClient {
                 headers,
                 body: body.clone(),
                 timeout_ms: Some(30_000),
+                response_limit: policy.body_limit(&path),
             };
             let mut response = self
                 .send_upload_request(req, attempt, progress.as_ref())
@@ -7298,12 +7318,9 @@ impl HttpClient {
             if oversized {
                 return Err(Error::ResponseTooLarge);
             }
-            if path == game_catalog::ROUTE && response.body.len() > game_catalog::MAX_BYTES {
-                return Err(Error::InvalidResponse);
-            }
-            if (path == emoji_frecency::FRECENCY_SETTINGS_ROUTE
-                && response.body.len() > guild_folders::MAX_SETTINGS_RESPONSE)
-                || account_profile::exceeds_response_limit(&path, response.body.len())
+            if policy
+                .body_limit(&path)
+                .is_some_and(|max| response.body.len() > max as usize)
             {
                 return Err(Error::InvalidResponse);
             }
@@ -7612,6 +7629,24 @@ fn retry_delay_from_json(r: &HttpResponse, json: &serde_json::Value) -> Option<D
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn streaming_budgets_follow_operation_and_do_not_limit_unrelated_routes() {
+        let policy = super::ResponsePolicy::RetryRateLimit;
+        assert_eq!(policy.body_limit("/users/@me/profile"), Some(256 * 1024));
+        for path in ["/users/@me/settings-proto/1", "/users/@me/settings-proto/2"] {
+            assert_eq!(policy.body_limit(path), Some(6 * 1024 * 1024));
+        }
+        assert_eq!(
+            policy.body_limit(super::game_catalog::ROUTE),
+            Some(32 * 1024 * 1024)
+        );
+        assert_eq!(
+            policy.body_limit("/users/12/profile?with_mutual_guilds=true"),
+            None
+        );
+        assert_eq!(policy.body_limit("/channels/1/messages"), None);
+    }
+
     use super::*;
     use pc_transport::TransportError;
     use serde_json::json;

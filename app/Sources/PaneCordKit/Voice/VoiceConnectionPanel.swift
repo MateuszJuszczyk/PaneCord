@@ -70,12 +70,13 @@ enum MicrophoneAccessibility {
 extension AppModel {
     var callControlAccessibility: (mic: MicrophoneAccessibility.State, headphones: MicrophoneAccessibility.State) {
         let own = currentUser.flatMap { me in voice.participants.first { $0.user == me.id } }
+        let syncStatus = voice.controlsInFlight ? LocalizedString.string("members.integrations.syncing") : voice.controlsSyncError
         return (
             MicrophoneAccessibility.microphone(muted: voice.muted, deafened: voice.deafened,
-                                                serverMuted: own?.muted ?? false, syncError: voice.controlsSyncError,
+                                                serverMuted: voice.serverInputBlocked || own?.muted == true, syncError: syncStatus,
                                                 captureOpen: voice.captureOpen),
-            MicrophoneAccessibility.deafen(deafened: voice.deafened, serverDeafened: own?.deafened ?? false,
-                                            syncError: voice.controlsSyncError)
+            MicrophoneAccessibility.deafen(deafened: voice.deafened, serverDeafened: voice.serverOutputBlocked || own?.deafened == true,
+                                            syncError: syncStatus)
         )
     }
 }
@@ -107,61 +108,18 @@ struct VoiceConnectionPanel: View {
             VStack(alignment: .leading, spacing: 8) {
                 header(voice)
 
-                if voice.isActive {
-                    if !voice.videoTiles.isEmpty {
-                        VideoTileRow(tiles: voice.videoTiles, name: name)
-                            .transition(.voiceSection)
-                    }
-
-                    if let screenTile = voice.screenTile {
-                        Button {
-                            showsScreen = true
-                        } label: {
-                            VideoTile(name: name(screenTile.user), buffer: screenTile.buffer, fitsContent: true)
-                                .frame(height: 128)
-                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                .contentShape(Rectangle())
+                // Constrain the combined media and messages rather than just the
+                // roster. Keep the header and media controls outside the scroll.
+                ScrollView {
+                    panelContent(voice)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                            panelContentHeight = min(280, height.rounded(.up))
                         }
-                        .buttonStyle(.plain)
-                        .help(LocalizedString.string("voice.screen.enlarge"))
-                        .accessibilityLabel(LocalizedString.string("voice.screen.enlarge"))
-                        .transition(.voiceSection)
-                    } else if let user = voice.watchingScreen {
-                        Text(LocalizedString.string("voice.screen.watching", name(user)))
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                            .transition(.opacity)
-                    }
-
-                    participantsList(voice)
-
-                    actionBar(voice)
-
-                    activePreviews(voice)
-
-                    if let error = model.voiceEffectError {
-                        Text(error)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.red)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .transition(.opacity)
-                    }
-                    if let error = voice.screenError {
-                        Text(error)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.red)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .transition(.opacity)
-                    }
                 }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(height: panelContentHeight)
 
-                if let error = voice.error {
-                    Text(error)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.red)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .transition(.opacity)
-                }
+                if voice.isActive { actionBar(voice) }
             }
             .voiceMotion(value: VoiceLayoutState(
                 isShown: voice.isActive,
@@ -169,11 +127,11 @@ struct VoiceConnectionPanel: View {
                 hasVideoTiles: !voice.videoTiles.isEmpty,
                 hasScreenTile: voice.screenTile != nil,
                 watching: voice.watchingScreen,
-                hasMessages: voice.error != nil || voice.screenError != nil || model.voiceEffectError != nil))
+                hasMessages: voice.accessNotice != nil || voice.error != nil || voice.screenError != nil || model.voiceEffectError != nil))
             .voiceMotion(value: camera.isRunning)
             .voiceMotion(value: screen.isRunning)
-            .voiceMotion(value: cameraStatusNote?.text)
-            .voiceMotion(value: screenStatusNote(voice)?.text)
+            .voiceMotion(value: camera.state.panelNote?.text)
+            .voiceMotion(value: screen.state.panelNote(sharing: voice.isSharingScreen)?.text)
             .padding(10)
             .background(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -191,10 +149,7 @@ struct VoiceConnectionPanel: View {
             .padding(.horizontal, 8)
             .padding(.top, 4)
             .accessibilityElement(children: .contain)
-            .task {
-                camera.refreshDevices()
-                await screen.refreshSources()
-            }
+            .task { camera.refreshDevices() }
             .sheet(isPresented: $showsActivities) {
                 if let channel = voice.channel { ActivitiesView(channel: channel).id(channel) }
             }
@@ -221,14 +176,81 @@ struct VoiceConnectionPanel: View {
                 showsSoundboard = false
                 showsCall = false
             }
-            .onAppear { lifetime.ticket = UUID() }
-            .onDisappear {
-                lifetime.ticket = nil
-                voice.stopPreviews()
-                voice.stopCamera()
-                voice.stopScreenShare()
-                voice.stopWatchingScreen()
+            .onAppear {
+                if lifetime.ticket == nil { lifetime.ticket = voice.attachCallPanel() }
             }
+            .onDisappear {
+                guard let ticket = lifetime.ticket else { return }
+                lifetime.ticket = nil
+                voice.detachCallPanel(ticket, camera: camera, screen: screen)
+            }
+    }
+
+    @State private var panelContentHeight: CGFloat = 110
+
+    private func panelContent(_ voice: VoiceController) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if voice.isActive {
+                if !voice.videoTiles.isEmpty {
+                    VideoTileRow(tiles: voice.videoTiles, name: name)
+                        .transition(.voiceSection)
+                }
+
+                if let screenTile = voice.screenTile {
+                    Button {
+                        showsScreen = true
+                    } label: {
+                        VideoTile(name: name(screenTile.user), buffer: screenTile.buffer, fitsContent: true)
+                            .frame(height: 128)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(LocalizedString.string("voice.screen.enlarge"))
+                    .accessibilityLabel(LocalizedString.string("voice.screen.enlarge"))
+                    .transition(.voiceSection)
+                } else if let user = voice.watchingScreen {
+                    Text(LocalizedString.string("voice.screen.watching", name(user)))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .transition(.opacity)
+                }
+
+                participantsList(voice)
+
+                activePreviews(voice)
+
+                if let error = model.voiceEffectError {
+                    Text(error)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .transition(.opacity)
+                }
+                if let error = voice.screenError {
+                    Text(error)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .transition(.opacity)
+                }
+            }
+
+            if let notice = voice.accessNotice {
+                Text(notice)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let error = voice.error {
+                Text(error)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .transition(.opacity)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// One row when everything fits. In a narrow sidebar the status line moves under the title,
@@ -266,7 +288,7 @@ struct VoiceConnectionPanel: View {
     }
 
     private func title(_ voice: VoiceController) -> some View {
-        Text(voice.isActive ? voice.channelName : "Voice disconnected")
+        Text(voice.isActive ? voice.channelName : LocalizedString.string("voice.panel.disconnected"))
             .font(.system(size: 12.5, weight: .semibold))
             .foregroundStyle(.primary)
             .lineLimit(1)
@@ -351,7 +373,7 @@ struct VoiceConnectionPanel: View {
                 .foregroundStyle(.secondary)
                 .padding(.vertical, 2)
         } else {
-            let rows = VStack(alignment: .leading, spacing: 3) {
+            LazyVStack(alignment: .leading, spacing: 3) {
                 ForEach(voice.participants) { participant in
                     VoiceParticipantRow(
                         participant: participant,
@@ -363,15 +385,6 @@ struct VoiceConnectionPanel: View {
                     )
                     .transition(.opacity)
                 }
-            }
-            if voice.participants.count > 4 {
-                ScrollView {
-                    rows
-                }
-                .scrollIndicators(.hidden)
-                .frame(maxHeight: 132)
-            } else {
-                rows
             }
         }
     }
@@ -423,7 +436,7 @@ struct VoiceConnectionPanel: View {
                 )
             }
             .transition(.voiceSection)
-        } else if let note = cameraStatusNote {
+        } else if let note = camera.state.panelNote {
             Text(note.text)
                 .font(.system(size: 11))
                 .foregroundStyle(note.isError ? .red : .secondary)
@@ -445,37 +458,12 @@ struct VoiceConnectionPanel: View {
                 )
             }
             .transition(.voiceSection)
-        } else if let note = screenStatusNote(voice) {
+        } else if let note = screen.state.panelNote(sharing: voice.isSharingScreen) {
             Text(note.text)
                 .font(.system(size: 11))
                 .foregroundStyle(note.isError ? .red : .secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .transition(.opacity)
-        }
-    }
-
-    private var cameraStatusNote: (text: String, isError: Bool)? {
-        switch camera.state {
-        case .idle, .running: nil
-        case .requestingPermission: ("Waiting for camera permission", false)
-        case .starting: (LocalizedString.string("voice.preview.starting"), false)
-        case .denied: ("Camera access is denied. Allow it in System Settings.", true)
-        case .restricted: ("Camera access is restricted on this Mac.", true)
-        case .noCamera: ("No camera found.", true)
-        case .failed(let message): (message, true)
-        }
-    }
-
-    private func screenStatusNote(_ voice: VoiceController) -> (text: String, isError: Bool)? {
-        switch screen.state {
-        case .idle:
-            voice.isSharingScreen ? (LocalizedString.string("voice.screen.waiting"), false) : nil
-        case .running: nil
-        case .requestingPermission: (LocalizedString.string("voice.screen.picker.permission"), false)
-        case .starting: (LocalizedString.string("voice.preview.starting"), false)
-        case .denied: (LocalizedString.string("voice.screen.picker.denied"), true)
-        case .noSource: ("No screen or window to preview.", true)
-        case .failed(let message): (message, true)
         }
     }
 
@@ -520,10 +508,39 @@ struct VoiceConnectionPanel: View {
 
     private func status(_ phase: String) -> String {
         switch phase {
-        case "ready", "connected": "Voice connected"
-        case "permission": "Waiting for microphone permission"
-        case "idle": "Disconnected"
-        default: "Connecting…"
+        case "ready", "connected": LocalizedString.string("sidebar.dm.callActive")
+        case "permission": LocalizedString.string("voice.panel.microphonePermission")
+        case "idle": LocalizedString.string("voice.panel.disconnected")
+        default: LocalizedString.string("call.connecting")
+        }
+    }
+}
+
+extension CameraCaptureState {
+    var panelNote: (text: String, isError: Bool)? {
+        switch self {
+        case .idle, .running: nil
+        case .requestingPermission: (LocalizedString.string("voice.camera.permission"), false)
+        case .starting: (LocalizedString.string("voice.preview.starting"), false)
+        case .denied: (LocalizedString.string("voice.camera.denied"), true)
+        case .restricted: (LocalizedString.string("voice.camera.restricted"), true)
+        case .noCamera: (LocalizedString.string("voice.camera.notFound"), true)
+        case .failed(let message): (message, true)
+        }
+    }
+}
+
+extension ScreenCaptureState {
+    func panelNote(sharing: Bool) -> (text: String, isError: Bool)? {
+        switch self {
+        case .idle:
+            sharing ? (LocalizedString.string("voice.screen.waiting"), false) : nil
+        case .running: nil
+        case .requestingPermission: (LocalizedString.string("voice.screen.picker.permission"), false)
+        case .starting: (LocalizedString.string("voice.preview.starting"), false)
+        case .denied: (LocalizedString.string("voice.screen.picker.denied"), true)
+        case .noSource: (LocalizedString.string("voice.screen.picker.empty"), true)
+        case .failed(let message): (message, true)
         }
     }
 }
@@ -571,7 +588,6 @@ private struct VoiceHeaderIconButton: View {
         .onHover { hovering = $0 }
         .help(label)
         .accessibilityLabel(label)
-        .accessibilityAddTraits(fill != nil ? .isSelected : [])
     }
 
     private var backgroundColor: Color {
@@ -608,6 +624,16 @@ private struct VoiceActionSquareButton: View {
     }
 }
 
+extension CameraCapture {
+    var canChooseDevice: Bool { state != .requestingPermission && state != .starting }
+
+    func broadcastDisabled(for voice: VoiceController) -> Bool {
+        guard !voice.isSendingCamera else { return false }
+        return !voice.canSendCamera || !canChooseDevice || devices.isEmpty
+            || (selectedID != nil && !devices.contains { $0.id == selectedID })
+    }
+}
+
 private struct CameraControlGroup: View {
     let camera: CameraCapture
     let voice: VoiceController
@@ -616,13 +642,12 @@ private struct CameraControlGroup: View {
     @State private var hoveringMenu = false
 
     private var broadcastDisabled: Bool {
-        !voice.isSendingCamera && (!voice.canSendCamera || camera.devices.isEmpty
-            || camera.state == .requestingPermission || camera.state == .starting)
+        camera.broadcastDisabled(for: voice)
     }
 
     private var previewDisabled: Bool {
-        voice.isSendingCamera || !voice.canPreview || camera.state == .requestingPermission
-            || camera.state == .starting || (camera.devices.isEmpty && !camera.isRunning)
+        voice.isSendingCamera || !voice.canPreview || !camera.canChooseDevice
+            || (camera.devices.isEmpty && !camera.isRunning)
     }
 
     private var broadcastAction: String {
@@ -640,7 +665,11 @@ private struct CameraControlGroup: View {
                     voice.stopCamera()
                 } else {
                     if camera.isRunning { voice.togglePreview(camera, for: .camera) }
-                    run { await voice.setCameraEnabled(true, camera: camera) }
+                    guard let access = voice.videoAccess else { return }
+                    run {
+                        guard voice.videoAccess == access else { return }
+                        await voice.setCameraEnabled(true, camera: camera)
+                    }
                 }
             } label: {
                 Image(systemName: voice.isSendingCamera ? "video.fill" : "video")
@@ -670,17 +699,21 @@ private struct CameraControlGroup: View {
                 }
                 .disabled(previewDisabled)
 
-                if !camera.devices.isEmpty {
+                if !camera.devices.isEmpty || camera.selectedID != nil {
                     Divider()
                     Picker(LocalizedString.string("voice.panel.chooseCamera"),
                            selection: Binding(get: { camera.selectedID ?? "" },
                                               set: { camera.select($0.isEmpty ? nil : $0) })) {
+                        Text(LocalizedString.string("settings.voice.systemDefault")).tag("")
+                        if let selected = camera.selectedID, !camera.devices.contains(where: { $0.id == selected }) {
+                            Text(LocalizedString.string("voice.camera.notFound")).tag(selected).disabled(true)
+                        }
                         ForEach(camera.devices) { device in
                             Text(device.name).tag(device.id)
                         }
                     }
                     .pickerStyle(.inline)
-                    .disabled(voice.isSendingCamera)
+                    .disabled(voice.isSendingCamera || !camera.canChooseDevice)
                 }
             } label: {
                 Image(systemName: "chevron.down")
@@ -709,6 +742,7 @@ private struct ScreenControlGroup: View {
     let voice: VoiceController
     let run: (@escaping @MainActor () async -> Void) -> Void
     @State private var hoveringMenu = false
+    @State private var showsPreviewOptions = false
 
     private var previewDisabled: Bool {
         voice.isSharingScreen || !voice.canPreview || !screen.canStart
@@ -727,26 +761,7 @@ private struct ScreenControlGroup: View {
                                            style: .continuous)
                 )
 
-            Menu {
-                Button(previewAction, systemImage: screen.isRunning ? "eye.slash" : "eye") {
-                    voice.togglePreview(screen, for: .screen)
-                }
-                .disabled(previewDisabled)
-
-                if screen.sources.count > 1 {
-                    Divider()
-                    Picker(LocalizedString.string("voice.panel.chooseScreen"),
-                           selection: Binding(get: { screen.selectedID ?? "" },
-                                              set: { screen.select($0.isEmpty ? nil : $0) })) {
-                        Text(LocalizedString.string("voice.screen.primaryDisplay")).tag("")
-                        ForEach(screen.sources, id: \.selectionKey) { source in
-                            Text(source.name).tag(source.selectionKey)
-                        }
-                    }
-                    .pickerStyle(.inline)
-                    .disabled(voice.isSharingScreen || !screen.canStart)
-                }
-            } label: {
+            Button { showsPreviewOptions.toggle() } label: {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8.5, weight: .semibold))
                     .foregroundStyle(screen.isRunning && !voice.isSharingScreen ? Color.accentColor : Color.secondary)
@@ -758,13 +773,45 @@ private struct ScreenControlGroup: View {
                             .fill(.primary.opacity(hoveringMenu ? 0.16 : 0.10))
                     )
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
+            .buttonStyle(.plain)
+            .popover(isPresented: $showsPreviewOptions) {
+                previewOptions
+            }
             .fixedSize()
             .onHover { hoveringMenu = $0 }
             .help(LocalizedString.string("voice.panel.chooseScreen"))
             .accessibilityLabel(LocalizedString.string("voice.panel.chooseScreen"))
         }
+    }
+
+    // Enumerate window titles only after the user opens the preview options.
+    private var previewOptions: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if !screen.sources.isEmpty {
+                Picker(LocalizedString.string("voice.panel.chooseScreen"),
+                       selection: Binding(get: { screen.selectedID ?? "" },
+                                          set: { screen.select($0.isEmpty ? nil : $0) })) {
+                    Text(LocalizedString.string("voice.screen.primaryDisplay")).tag("")
+                    if let selected = screen.selectedID, !screen.sources.contains(where: { $0.selectionKey == selected }) {
+                        Text(LocalizedString.string("voice.screen.sourceUnavailable")).tag(selected).disabled(true)
+                    }
+                    ForEach(screen.sources, id: \.selectionKey) { source in
+                        Text(source.name).tag(source.selectionKey)
+                    }
+                }
+                .pickerStyle(.menu)
+                .disabled(voice.isSharingScreen || !screen.canStart)
+            }
+            Button(previewAction, systemImage: screen.isRunning ? "eye.slash" : "eye") {
+                showsPreviewOptions = false
+                voice.togglePreview(screen, for: .screen)
+            }
+            .disabled(previewDisabled)
+        }
+        .padding(14)
+        .frame(maxWidth: 340)
+        .task { await screen.refreshSources() }
+        .onDisappear { screen.dismissSourceList() }
     }
 }
 
@@ -791,7 +838,7 @@ private struct VideoTileRow: View {
 }
 
 /// A larger call surface shares the account's media and the sidebar's capture sources.
-private struct CallWorkspace: View {
+struct CallWorkspace: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(AppModel.self) private var model
     let voice: VoiceController
@@ -801,7 +848,22 @@ private struct CallWorkspace: View {
     let name: (Snowflake) -> String
     let user: (Snowflake) -> User?
 
-    private let columns = [GridItem(.adaptive(minimum: 232), spacing: 12)]
+    /// Small calls fit above the controls. For larger groups prefer scrolling
+    /// to shrinking faces and buttons below a usable size.
+    private func grid(in area: CGSize) -> (columns: [GridItem], height: CGFloat) {
+        let count = max(1, voice.participants.count + (voice.screenTile == nil ? 0 : 1)
+                        + (screen.isRunning ? 1 : 0) + (camera.isRunning ? 1 : 0))
+        let capacity = max(1, Int((area.width - 32 + 12) / (232 + 12)))
+        let rows = (count + capacity - 1) / capacity
+        let columns = (count + rows - 1) / rows
+        let tracks = Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: columns)
+        guard rows <= 2 else { return (tracks, 150) }
+
+        let watchButtons = voice.participants.filter { canOfferWatch($0) }.count
+        let reserved = 32 + (rows - 1) * 12 + min(watchButtons, rows) * 30
+        let height = ((area.height - CGFloat(reserved)) / CGFloat(rows)).rounded(.down)
+        return (tracks, min(300, max(90, height)))
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -819,61 +881,36 @@ private struct CallWorkspace: View {
             }
             .padding(16)
             Divider()
-            ScrollView {
-                LazyVGrid(columns: columns, spacing: 12) {
-                    if let share = voice.screenTile {
-                        VideoTile(name: name(share.user), buffer: share.buffer, fitsContent: true)
-                            .frame(height: 150)
-                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .transition(.opacity)
-                    }
-                    if screen.isRunning {
-                        ScreenPreview(frames: screen.frames)
-                            .frame(height: 150)
-                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .accessibilityLabel(LocalizedString.string("voice.panel.screen"))
-                            .transition(.opacity)
-                    }
-                    if camera.isRunning, let session = camera.session {
-                        CameraPreview(session: session)
-                            .frame(height: 150)
-                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .accessibilityLabel(LocalizedString.string("voice.panel.camera"))
-                            .transition(.opacity)
-                    }
-                    ForEach(voice.participants) { participant in
-                        VStack(spacing: 6) {
-                            if let frame = voice.videoTiles.first(where: { $0.user == participant.user }) {
-                                VideoTile(name: name(participant.user), buffer: frame.buffer)
-                                    .frame(height: 150)
-                                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                    .transition(.opacity)
-                            } else {
-                                participantTile(participant)
-                                    .transition(.opacity)
-                            }
-                            screenWatchButton(for: participant)
-                        }
-                        .transition(.opacity)
-                    }
-                }
-                .voiceMotion(value: VoiceLayoutState(
-                    isShown: voice.isActive,
-                    participants: voice.participants.map(\.user),
-                    hasVideoTiles: !voice.videoTiles.isEmpty,
-                    hasScreenTile: voice.screenTile != nil,
-                    watching: voice.watchingScreen,
-                    hasMessages: false))
-                .voiceMotion(value: Set(voice.videoTiles.map(\.user)))
-                .voiceMotion(value: camera.isRunning)
-                .voiceMotion(value: screen.isRunning)
-                .padding(16)
+            GeometryReader { area in
+                roster(in: area.size)
             }
             Divider()
+            // Keep Stop reachable even when the sender scrolls away or leaves the roster.
+            if let watched = voice.watchingScreen {
+                HStack {
+                    if voice.screenTile == nil {
+                        ProgressView().controlSize(.small)
+                    }
+                    Text(LocalizedString.string("voice.screen.watching", name(watched)))
+                        .lineLimit(1)
+                    Spacer()
+                    Button(LocalizedString.string("voice.screen.watch.stop"), systemImage: "stop.circle") {
+                        voice.stopWatchingScreen()
+                    }
+                    .fixedSize()
+                }
+                .padding([.top, .horizontal], 16)
+            }
             if let error = voice.screenError ?? captureError ?? voice.error {
                 Text(error)
                     .font(.callout)
                     .foregroundStyle(.red)
+                    .padding([.top, .horizontal], 16)
+            }
+            if let notice = voice.accessNotice {
+                Text(notice)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
                     .padding([.top, .horizontal], 16)
             }
             if let syncError = voice.controlsSyncError {
@@ -885,20 +922,20 @@ private struct CallWorkspace: View {
             HStack(spacing: 12) {
                 let controls = model.callControlAccessibility
                 CallWorkspaceButton(
-                    symbol: voice.muted ? "mic.slash.fill" : "mic.fill",
+                    symbol: controls.mic.isLive ? "mic.fill" : "mic.slash.fill",
                     label: controls.mic.label,
-                    tint: voice.muted ? .red : nil,
-                    disabled: !voice.canPreview,
+                    tint: controls.mic.isSelected ? .red : nil,
+                    disabled: !voice.canPreview || !model.canToggleVoiceMute,
                     accessibilityValue: controls.mic.value,
                     isSelected: controls.mic.isSelected
                 ) {
-                    voice.setControls(muted: !voice.muted, deafened: voice.deafened)
+                    model.toggleMute()
                 }
 
                 CallWorkspaceButton(
-                    symbol: voice.deafened ? "speaker.slash.fill" : "headphones",
+                    symbol: controls.headphones.isSelected ? "speaker.slash.fill" : "headphones",
                     label: controls.headphones.label,
-                    tint: voice.deafened ? .red : nil,
+                    tint: controls.headphones.isSelected ? .red : nil,
                     disabled: !voice.canPreview,
                     accessibilityValue: controls.headphones.value,
                     isSelected: controls.headphones.isSelected
@@ -910,13 +947,17 @@ private struct CallWorkspace: View {
                     symbol: voice.isSendingCamera ? "video.fill" : "video",
                     label: LocalizedString.string(voice.isSendingCamera ? "voice.camera.broadcast.stop" : "voice.camera.broadcast.start"),
                     tint: voice.isSendingCamera ? .green : nil,
-                    disabled: !voice.isSendingCamera && (!voice.canSendCamera || camera.devices.isEmpty)
+                    disabled: camera.broadcastDisabled(for: voice)
                 ) {
                     if voice.isSendingCamera {
                         voice.stopCamera()
                     } else {
                         if camera.isRunning { voice.togglePreview(camera, for: .camera) }
-                        run { await voice.setCameraEnabled(true, camera: camera) }
+                        guard let access = voice.videoAccess else { return }
+                        run {
+                            guard voice.videoAccess == access else { return }
+                            await voice.setCameraEnabled(true, camera: camera)
+                        }
                     }
                 }
 
@@ -926,7 +967,8 @@ private struct CallWorkspace: View {
                 CallWorkspaceButton(
                     symbol: "phone.down.fill",
                     label: LocalizedString.string("voice.panel.disconnect"),
-                    tint: .red
+                    tint: .red,
+                    isSelected: false
                 ) {
                     voice.stop()
                     dismiss()
@@ -937,12 +979,82 @@ private struct CallWorkspace: View {
         .frame(minWidth: 540, idealWidth: 750, minHeight: 380, idealHeight: 520)
     }
 
+    private func roster(in area: CGSize) -> some View {
+        let layout = grid(in: area)
+        return ScrollView {
+            LazyVGrid(columns: layout.columns, spacing: 12) {
+                if let share = voice.screenTile {
+                    VideoTile(name: name(share.user), buffer: share.buffer, fitsContent: true)
+                        .frame(height: layout.height)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .transition(.opacity)
+                }
+                if screen.isRunning {
+                    ScreenPreview(frames: screen.frames)
+                        .frame(height: layout.height)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .accessibilityLabel(LocalizedString.string("voice.panel.screen"))
+                        .overlay(alignment: .bottomLeading) {
+                            PreviewStatusBadge(
+                                text: LocalizedString.string(voice.hasScreenFrames ? "voice.screen.sharing"
+                                    : voice.isSharingScreen ? "voice.preview.starting" : "voice.preview.local"),
+                                isLive: voice.hasScreenFrames
+                            )
+                        }
+                        .transition(.opacity)
+                }
+                if camera.isRunning, let session = camera.session {
+                    CameraPreview(session: session)
+                        .frame(height: layout.height)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .accessibilityLabel(LocalizedString.string("voice.panel.camera"))
+                        .overlay(alignment: .bottomLeading) {
+                            PreviewStatusBadge(
+                                text: LocalizedString.string(voice.hasCameraFrames ? "voice.camera.sharing"
+                                    : voice.isSendingCamera ? "voice.preview.starting" : "voice.preview.local"),
+                                isLive: voice.hasCameraFrames
+                            )
+                        }
+                        .transition(.opacity)
+                }
+                ForEach(voice.participants) { participant in
+                    VStack(spacing: 6) {
+                        if let frame = voice.videoTiles.first(where: { $0.user == participant.user }) {
+                            VideoTile(name: name(participant.user), buffer: frame.buffer)
+                                .frame(height: layout.height)
+                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .transition(.opacity)
+                        } else {
+                            participantTile(participant, height: layout.height)
+                                .transition(.opacity)
+                        }
+                        screenWatchButton(for: participant)
+                    }
+                    .transition(.opacity)
+                }
+            }
+            .voiceMotion(value: VoiceLayoutState(
+                isShown: voice.isActive,
+                participants: voice.participants.map(\.user),
+                hasVideoTiles: !voice.videoTiles.isEmpty,
+                hasScreenTile: voice.screenTile != nil,
+                watching: voice.watchingScreen,
+                hasMessages: false))
+            .voiceMotion(value: Set(voice.videoTiles.map(\.user)))
+            .voiceMotion(value: camera.isRunning)
+            .voiceMotion(value: screen.isRunning)
+            .padding(16)
+        }
+    }
+
     private var captureError: String? {
-        if case .failed(let message) = screen.state { return message }
+        let screenNote = screen.state.panelNote(sharing: voice.isSharingScreen)
+        if let screenNote, screenNote.isError { return screenNote.text }
+        if let cameraNote = camera.state.panelNote, cameraNote.isError { return cameraNote.text }
         return nil
     }
 
-    private func participantTile(_ participant: VoiceParticipant) -> some View {
+    private func participantTile(_ participant: VoiceParticipant, height: CGFloat) -> some View {
         VStack(spacing: 10) {
             if let resolved = user(participant.user) {
                 AvatarView(user: resolved, size: 52, showsStatus: false, animatesDecoration: false)
@@ -971,7 +1083,7 @@ private struct CallWorkspace: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(VoiceParticipantAnnouncement.text(name: name(participant.user), participant: participant))
         .frame(maxWidth: .infinity)
-        .frame(height: 150)
+        .frame(height: height)
         .voiceMotion(value: participant.speaking, duration: 0.12)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -984,18 +1096,17 @@ private struct CallWorkspace: View {
         )
     }
 
+    private func canOfferWatch(_ participant: VoiceParticipant) -> Bool {
+        voice.watchingScreen == nil && participant.streaming && participant.user != model.currentUser?.id
+    }
+
     @ViewBuilder private func screenWatchButton(for participant: VoiceParticipant) -> some View {
-        if voice.watchingScreen == participant.user {
-            Button(LocalizedString.string("voice.screen.watch.stop"), systemImage: "stop.rectangle") {
-                voice.stopWatchingScreen()
-            }
-            .controlSize(.small)
-        } else if participant.streaming && participant.user != model.currentUser?.id {
+        if canOfferWatch(participant) {
             Button(LocalizedString.string("voice.screen.watch.start"), systemImage: "play.rectangle") {
                 run { await voice.watchScreen(participant.user) }
             }
             .controlSize(.small)
-            .disabled(!voice.canRequestScreenShare || voice.watchingScreen != nil)
+            .disabled(!voice.canRequestScreenShare)
         }
     }
 }
@@ -1069,7 +1180,7 @@ private struct VoiceParticipantRow: View {
             Spacer(minLength: 4)
 
             if participant.speakingSoundboard {
-                flag("music.note", "Playing a soundboard sound", color: .accentColor)
+                flag("music.note", LocalizedString.string("a11y.voice.soundboard"), color: .accentColor)
             }
             if let watchTitle {
                 Button(action: onWatch) {
@@ -1084,7 +1195,7 @@ private struct VoiceParticipantRow: View {
                 .help(watchTitle)
                 .accessibilityLabel(watchTitle)
             } else if participant.streaming {
-                flag("rectangle.dashed.badge.record", "Screen sharing", color: .green)
+                flag("rectangle.dashed.badge.record", LocalizedString.string("a11y.voice.screen"), color: .green)
             }
             if let viewers = participant.streamViewers {
                 Text(LocalizedString.string("voice.streamViewers", Int(viewers)))
@@ -1096,13 +1207,13 @@ private struct VoiceParticipantRow: View {
             if participant.streamPaused {
                 flag("pause.circle", LocalizedString.string("voice.streamPaused"), color: .orange)
             }
-            if participant.cameraOn { flag("video.fill", "Camera on", color: .green) }
-            if participant.suppressed { flag("speaker.zzz.fill", "Suppressed", color: .secondary) }
-            if participant.muted { flag("mic.slash.fill", "Server muted", color: .red) }
-            if participant.deafened { flag("speaker.slash.fill", "Server deafened", color: .red) }
-            if participant.selfMuted { flag("mic.slash.fill", "Muted", color: .red) }
-            if participant.selfDeafened { flag("speaker.slash.fill", "Deafened", color: .red) }
-            if settings.isMuted(participant.user) { flag("speaker.slash.circle.fill", "Muted for you", color: .orange) }
+            if participant.cameraOn { flag("video.fill", LocalizedString.string("a11y.voice.camera"), color: .green) }
+            if participant.suppressed { flag("speaker.zzz.fill", LocalizedString.string("a11y.voice.suppressed"), color: .secondary) }
+            if participant.muted { flag("mic.slash.fill", LocalizedString.string("a11y.voice.serverMuted"), color: .red) }
+            if participant.deafened { flag("speaker.slash.fill", LocalizedString.string("a11y.voice.serverDeafened"), color: .red) }
+            if participant.selfMuted { flag("mic.slash.fill", LocalizedString.string("a11y.voice.muted"), color: .red) }
+            if participant.selfDeafened { flag("speaker.slash.fill", LocalizedString.string("a11y.voice.deafened"), color: .red) }
+            if settings.isMuted(participant.user) { flag("speaker.slash.circle.fill", LocalizedString.string("a11y.voice.mutedForYou"), color: .orange) }
 
             Button { showsAudio.toggle() } label: {
                 Image(systemName: "slider.horizontal.3")
@@ -1173,7 +1284,7 @@ private struct VoiceParticipantRow: View {
     private var audioControls: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-            Toggle("Mute for me", isOn: Binding(
+            Toggle(LocalizedString.string("menu.voice.muteForMe"), isOn: Binding(
                 get: { settings.isMuted(participant.user) },
                 set: { muted in
                     settings.setMuted(muted, for: participant.user)

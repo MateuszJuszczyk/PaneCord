@@ -116,6 +116,6 @@ enum CoreAudioDevices {
         var size = UInt32(MemoryLayout<AudioDeviceID>.size)
         var device = AudioDeviceID(0)
         guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device) == noErr else { return nil }
-        return device
+        return device == kAudioObjectUnknown ? nil : device
     }
 }

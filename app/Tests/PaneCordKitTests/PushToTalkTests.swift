@@ -277,12 +277,56 @@ private actor GateVoiceService: VoiceClientService {
         #expect(forced == 1)
     }
 
+    @Test func lostAccessDeviceSwitchAndSleepCloseTheControllerAndMonitorTogether() async throws {
+        let suite = "PaneCord.PushToTalkTests.\(UUID().uuidString)"
+        let store = try #require(UserDefaults(suiteName: suite))
+        defer { store.removePersistentDomain(forName: suite) }
+        var settings = VoiceDeviceSettings()
+        settings.inputMode = .pushToTalk
+        settings.pushToTalkShortcut = .legacy("A")
+        settings.pushToTalkReleaseDelay = 0.1
+        let code = try #require(settings.pushToTalkShortcut?.keyCode)
+        store.set(try JSONEncoder().encode(settings), forKey: VoiceDeviceSettings.defaultsKey)
+        var trusted = true
+        let monitor = PushToTalkKeyMonitor(isTrusted: { trusted })
+        let audio = GatedAudio()
+        let controller = VoiceController(service: GateVoiceService(), permission: { true },
+                                         makeAudio: { _ in audio }, makeDeviceObserver: { _ in NoopDeviceObserver() },
+                                         keyMonitor: monitor, defaults: store)
+        defer { controller.stop() }
+        controller.join(guild: 1, channel: 2, name: "General")
+        for _ in 0..<100 where audio.openAtStart == nil { try await Task.sleep(for: .milliseconds(5)) }
+        let down = PushToTalkInput.keyDown(code: code, modifiers: 0)
+        monitor.noteInput(down)
+        try #require(controller.captureOpen)
+        trusted = false
+        monitor.refreshAccess()
+        #expect(!controller.captureOpen && audio.lastGate == .closed)
+        monitor.noteInput(down)
+        #expect(controller.captureOpen)
+        monitor.applicationDidResignActive()
+        #expect(!controller.captureOpen)
+        monitor.noteInput(down)
+        settings.inputUID = "replacement"
+        store.set(try JSONEncoder().encode(settings), forKey: VoiceDeviceSettings.defaultsKey)
+        controller.reapplyDeviceSettings()
+        #expect(!controller.captureOpen && audio.lastGate == .closed)
+        monitor.noteInput(down)
+        monitor.noteInput(.keyUp(code: code))
+        #expect(controller.captureOpen)
+        monitor.forceRelease()
+        #expect(!controller.captureOpen)
+        monitor.noteInput(down)
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(controller.captureOpen && audio.lastGate?.forwards == true)
+    }
+
     @Test func deviceFailureIsReportedThroughTheController() async throws {
         let suite = "PaneCord.PushToTalkTests.\(UUID().uuidString)"
         let store = try #require(UserDefaults(suiteName: suite))
         defer { store.removePersistentDomain(forName: suite) }
         let audio = GatedAudio()
-        audio.deviceError = "The selected input device is unavailable. Using the system default."
+        audio.deviceError = LocalizedString.string("settings.voice.micTest.unavailable")
         let controller = VoiceController(service: GateVoiceService(),
                                          permission: { true },
                                          makeAudio: { _ in audio },

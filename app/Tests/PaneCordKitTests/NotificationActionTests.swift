@@ -69,6 +69,23 @@ struct NotificationActionTests {
         #expect(request.content.userInfo["account"] as? String == "7")
     }
 
+    @MainActor @Test func aLateBannerCannotReplaceOrRemoveTheNewOwnersBanner() {
+        var event = IncomingNotification(channel: fixtureGeneral, message: fixtureMessage,
+                                         guild: fixtureGuild, authorID: 2, authorName: "Ada",
+                                         content: "visible ||hidden", mentionsMe: true, isDM: false)
+        event.account = 7
+        let first = NotificationService.request(for: event)
+        event.account = 8
+        let second = NotificationService.request(for: event)
+        #expect(!first.content.body.contains("hidden"))
+        #expect(first.content.threadIdentifier != second.content.threadIdentifier)
+        var delivered = Set([first.identifier, second.identifier])
+        delivered.subtract(NotificationService.lateIdentifiers(second.identifier, owner: 8, current: 8))
+        delivered.subtract(NotificationService.lateIdentifiers(first.identifier, owner: 7, current: 8))
+        #expect(delivered == [second.identifier])
+        #expect(NotificationService.lateIdentifiers(second.identifier, owner: 8, current: nil) == [second.identifier])
+    }
+
     @Test func payloadWithoutAnIDIsRejected() {
         #expect(NotificationAction.intent(userInfo: ["message": String(fixtureMessage)],
                                           action: NotificationAction.open) == .ignore)

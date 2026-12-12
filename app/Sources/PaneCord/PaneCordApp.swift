@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import PaneCordKit
 import SwiftUI
 
@@ -17,10 +18,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main
 enum PaneCordMain {
     @MainActor static func main() {
+        if CommandLine.arguments.dropFirst().first == "--check-media-inputs" {
+            // Never enable capture via a URL, a background launch or a pipe.
+            guard isatty(STDIN_FILENO) == 1, isatty(STDOUT_FILENO) == 1 else { exit(EXIT_FAILURE) }
+            print("Test the microphone and camera briefly on this Mac? No files or network. Type TEST to start.")
+            guard readLine() == "TEST" else { exit(EXIT_FAILURE) }
+            NSApplication.shared.setActivationPolicy(.prohibited)
+            Task { @MainActor in
+                let passed = await LocalMediaCheck.run()
+                exit(passed ? EXIT_SUCCESS : EXIT_FAILURE)
+            }
+            NSApplication.shared.run()
+            return
+        }
         if CommandLine.arguments.dropFirst().first == "--check-bundle" {
             // Validate the installed app on a machine without an account, network
             // or capture devices. Do not initialize a session or activate a window.
             NSApplication.shared.setActivationPolicy(.prohibited)
+            if CommandLine.arguments.contains("--require-media-access") {
+                // Query the system grants for this exact build. A check must never
+                // prompt, start capture, or read the names of connected devices.
+                var missing = false
+                for (kind, name) in [(AVMediaType.audio, "microphone"), (.video, "camera")] {
+                    let status = AVCaptureDevice.authorizationStatus(for: kind)
+                    if status != .authorized {
+                        let detail = status == .notDetermined ? "undecided" : "unavailable"
+                        FileHandle.standardError.write(Data("PaneCord: \(name) access \(detail)\n".utf8))
+                        missing = true
+                    }
+                }
+                if missing { exit(EXIT_FAILURE) }
+            }
             guard let png = SignInNotice.bundlePreview() else { exit(EXIT_FAILURE) }
             FileHandle.standardOutput.write(png)
             return
@@ -145,7 +173,7 @@ struct PaneCordApp: App {
             }
             CommandMenu(LocalizedString.string("app.menu.voice")) {
                 Button(NavigationCommand.toggleMute.title) { activeModel?.toggleMute() }
-                    .keyboardShortcut(menuShortcuts[.toggleMute]).disabled(activeModel?.isInVoice != true)
+                    .keyboardShortcut(menuShortcuts[.toggleMute]).disabled(activeModel?.canToggleVoiceMute != true)
                 Button(NavigationCommand.toggleDeafen.title) { activeModel?.toggleDeafen() }
                     .keyboardShortcut(menuShortcuts[.toggleDeafen]).disabled(activeModel?.isInVoice != true)
                 Button(NavigationCommand.disconnectVoice.title) { activeModel?.disconnectVoice() }
@@ -318,9 +346,6 @@ private struct MainWindowRoot: View {
         guard let primaryModel else {
             windowModel = nil
             resolvedPrimary = nil
-            // No session in this window: release every registered secondary model so
-            // nothing from the departed account stays alive behind a closed login.
-            WindowModelRegistry.shared.releaseAll()
             return
         }
         windowModel = WindowModelRegistry.shared.model(for: windowID, primary: primaryModel)

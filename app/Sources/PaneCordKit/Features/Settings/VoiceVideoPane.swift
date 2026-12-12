@@ -22,6 +22,9 @@ struct VoiceVideoPane: View {
             Section(LocalizedString.string("settings.voice.devicesSection")) {
                 Picker(LocalizedString.string("settings.voice.inputDevice"), selection: $settings.inputUID) {
                     Text(LocalizedString.string("settings.voice.systemDefault")).tag(String?.none)
+                    if let id = settings.inputUID, missingInput {
+                        Text(LocalizedString.string("settings.voice.micTest.unavailable")).tag(String?.some(id))
+                    }
                     ForEach(inputs) { Text($0.name).tag(String?.some($0.uid)) }
                 }
                 Picker(LocalizedString.string("settings.voice.outputDevice"), selection: $settings.outputUID) {
@@ -31,7 +34,10 @@ struct VoiceVideoPane: View {
                 if loaded, inputs.isEmpty || outputs.isEmpty {
                     Text(LocalizedString.string("settings.voice.noDevices"))
                         .font(.caption).foregroundStyle(.secondary)
-                } else if missingSelection {
+                } else if missingInput {
+                    Text(LocalizedString.string("settings.voice.micTest.unavailable"))
+                        .font(.caption).foregroundStyle(.secondary)
+                } else if let uid = settings.outputUID, !outputs.contains(where: { $0.uid == uid }) {
                     Text(LocalizedString.string("settings.voice.missingDevice"))
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -108,9 +114,17 @@ struct VoiceVideoPane: View {
             }
         }
         .task {
-            inputs = listing.inputDevices()
-            outputs = listing.outputDevices()
-            loaded = true
+            let (changes, source) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+            let observer = CoreAudioDeviceObserver { source.yield(()) }
+            observer.start()
+            defer { observer.stop(); source.finish() }
+            source.yield(())
+            for await _ in changes {
+                guard !Task.isCancelled else { break }
+                inputs = listing.inputDevices()
+                outputs = listing.outputDevices()
+                loaded = true
+            }
         }
         .task { await model.loadVoiceSettings() }
         .task(id: model.voiceSettings) { seedIdleTimeout() }
@@ -152,10 +166,9 @@ struct VoiceVideoPane: View {
     }
 
     /// True when a saved UID is absent from the enumerated list, for example an unplugged headset.
-    private var missingSelection: Bool {
-        if let uid = settings.inputUID, !inputs.contains(where: { $0.uid == uid }) { return true }
-        if let uid = settings.outputUID, !outputs.contains(where: { $0.uid == uid }) { return true }
-        return false
+    private var missingInput: Bool {
+        guard let uid = settings.inputUID else { return false }
+        return !inputs.contains(where: { $0.uid == uid })
     }
 }
 

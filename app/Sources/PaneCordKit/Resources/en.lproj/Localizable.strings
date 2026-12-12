@@ -30,6 +30,7 @@
 "shortcuts.send" = "Send message";
 "shortcuts.newline" = "Insert a new line";
 "shortcuts.deleteSelected" = "Delete selected message…";
+"shortcuts.messageActions" = "Actions for the selected message";
 "shortcuts.markServerRead" = "Mark Server as Read";
 "shortcuts.editLast" = "Edit your last message in an empty composer";
 "shortcuts.acceptSuggestion" = "Accept suggestion";
@@ -2490,7 +2491,7 @@
 "accounts.full" = "You can save up to %lld accounts. Remove one to add another.";
 "accounts.remove" = "Remove from This Mac";
 "accounts.removeConfirm" = "Remove %@ from this Mac?";
-"accounts.removeDetail" = "The saved sign-in is deleted. The account itself is not affected; end its sessions under Settings → Sessions.";
+"accounts.removeDetail" = "Removes the saved sign-in, channel selection, media cache and download history. Drafts, mentions, settings and downloaded files stay on this Mac. End remote sessions under Settings → Sessions.";
 "accounts.cancelAdd" = "Back to My Account";
 "accounts.savedHint" = "Accounts on this Mac";
 "connection.reconnectNow" = "Reconnect Now";
@@ -2584,7 +2585,7 @@
 "proxy.username" = "User name (optional)";
 "proxy.password" = "Password";
 "proxy.apply" = "Apply";
-"proxy.detail.system" = "Chromium transport does not support proxy auto-configuration (PAC). If a proxy is required, set it manually.";
+"proxy.detail.system" = "Chromium does not support PAC scripts or the system SOCKS proxy. If a proxy is required, set it manually.";
 "proxy.detail.custom" = "Applies to messages, media and sign-in after reconnecting. Voice calls don't use the proxy. The password is kept in the Keychain.";
 "proxy.unavailable" = "Proxy password unavailable. Retry or enter a new password.";
 "proxy.cleanupFailed" = "Proxy settings saved. The previous password could not be removed.";
@@ -2822,7 +2823,9 @@
 "settings.shortcuts.unassigned" = "Not set";
 
 /* Accessibility */
-"a11y.rail.mentions" = "Mentions: %d";
+"a11y.rail.mention" = "%d mention";
+"a11y.rail.mentionsFew" = "%d mentions";
+"a11y.rail.mentions" = "%d mentions";
 "a11y.rail.addServer" = "Add a Server";
 "a11y.rail.folderExpanded" = "Folder is open";
 "a11y.rail.folderCollapsed" = "Folder is closed";
@@ -2844,7 +2847,9 @@
 "notification.attachmentSent" = "Sent an attachment";
 "messages.request.noLongerRequest" = "This conversation is no longer a message request.";
 "messages.request.stillPending" = "The request is still pending. Check the list before retrying.";
+"voice.error.deviceRestart" = "Audio could not restart. Check the selected devices in Voice settings.";
 "voice.error.microphoneRequired" = "Microphone access is required. Allow it in System Settings.";
+"voice.controls.pending" = "Audio controls changed locally. The update hasn’t been sent to Discord yet.";
 "activity.spotify.localDefaultOff" = "Sharing from the Spotify app on this Mac is off by default. Turn this on to show local playback.";
 "plugins.error.manifestTooLarge" = "manifest.json is larger than 256 KB.";
 "plugins.error.memoryLimit" = "The script used too much memory and was stopped.";
@@ -2987,3 +2992,17 @@
 "login.accountRisk" = "PaneCord is an unofficial client. It identifies itself to Discord as the desktop app. Discord may restrict or suspend your account if you use it.";
 "login.sessionStorage" = "PaneCord saves your session in the Mac keychain. It also stores recent messages and drafts on this Mac.";
 "login.continueToSignIn" = "Continue to sign in";
+"voice.access.unavailable" = "Access to this voice channel could not be confirmed.";
+"voice.access.listenOnly" = "Listen only. Rejoin to use your microphone once speaking is allowed and your input mode is set.";
+"voice.access.ptt" = "Hold your push-to-talk shortcut with PaneCord in front to speak.";
+"voice.access.video" = "You can’t turn on your camera or share your screen in this channel right now.";
+
+"voice.panel.disconnected" = "Disconnected";
+"voice.panel.microphonePermission" = "Waiting for microphone access";
+"voice.camera.permission" = "Waiting for camera access";
+"voice.camera.denied" = "Allow camera access in System Settings.";
+"voice.camera.restricted" = "Camera access is restricted on this Mac.";
+"voice.camera.notFound" = "No camera found.";
+"voice.camera.unavailable" = "The camera is unavailable. Check the connection and try again.";
+"voice.screen.loadFailed" = "Could not load displays and windows. Try refreshing the list.";
+"voice.screen.captureFailed" = "Could not capture this screen or window. Select the source again.";

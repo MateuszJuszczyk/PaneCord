@@ -145,28 +145,32 @@ final class VoiceCaptureGate: @unchecked Sendable {
 struct VoiceEngineConfig: Equatable {
     var input: AudioDeviceID?
     var output: AudioDeviceID?
-    /// Both are the current system defaults, so Voice Processing leaves the devices untouched.
+    /// Only an unpinned microphone may use the system-managed duplex route.
     var followsSystem: Bool
     var voiceProcessing: Bool
 
-    /// A saved device that is unplugged resolves to the system default and is reported in `missing`.
+    /// Only an explicit System Default selection may follow a different microphone.
+    /// A missing input leaves the call in playback-only mode until it returns.
     static func resolve(_ settings: VoiceDeviceSettings,
                         deviceID: (String) -> AudioDeviceID?,
                         defaultInput: AudioDeviceID?,
-                        defaultOutput: AudioDeviceID?) -> (config: VoiceEngineConfig, missing: String?) {
+                        defaultOutput: AudioDeviceID?,
+                        captureAllowed: Bool = true,
+                        hasInput: (AudioDeviceID) -> Bool = { _ in true }) -> (config: VoiceEngineConfig, missing: String?) {
         let savedInput = settings.inputUID.flatMap(deviceID)
         let savedOutput = settings.outputUID.flatMap(deviceID)
+        let selected = settings.inputUID == nil ? defaultInput : savedInput
+        let input = captureAllowed ? selected.flatMap { hasInput($0) ? $0 : nil } : nil
         var missing: String?
-        if settings.inputUID != nil, savedInput == nil {
-            missing = "The selected input device is unavailable. Using the system default."
+        if captureAllowed && input == nil {
+            missing = LocalizedString.string("settings.voice.micTest.unavailable")
         } else if settings.outputUID != nil, savedOutput == nil {
-            missing = "The selected output device is unavailable. Using the system default."
+            missing = LocalizedString.string("settings.voice.missingDevice")
         }
-        let input = savedInput ?? defaultInput
         let output = savedOutput ?? defaultOutput
         let config = VoiceEngineConfig(input: input, output: output,
-                                       followsSystem: input == defaultInput && output == defaultOutput,
-                                       voiceProcessing: settings.processing.enabled)
+                                       followsSystem: settings.inputUID == nil && output == defaultOutput,
+                                       voiceProcessing: input != nil && settings.processing.enabled)
         return (config, missing)
     }
 }
@@ -188,6 +192,15 @@ public final class VoiceAudioEngine: @unchecked Sendable {
     private var source: AVAudioSourceNode?
     private var runningCall = false
     private var activeConfig: VoiceEngineConfig?
+    private var hasInputTap = false
+    private var captureAllowed = true
+    /// Set before start or reconfiguration. Playback-only routes have neither
+    /// an input tap nor a duplex voice processing unit, even after hot-plug.
+    func setCaptureAllowed(_ allowed: Bool) {
+        captureAllowed = allowed
+        if !allowed { captureGate.set(.closed) }
+    }
+    var captureReady: Bool { hasInputTap && engine.isRunning }
     /// Gain and the voice-activity gate, applied on the capture worker.
     let conditioner = VoiceInputConditioner()
     /// The last device or voice processing failure.
@@ -213,12 +226,12 @@ public final class VoiceAudioEngine: @unchecked Sendable {
         playback.gain.value.store(Float(settings.outputVolume), ordering: .relaxed)
         conditioner.configure(gain: settings.inputVolume,
                               activity: runningCall ? settings.voiceActivity : .passThrough)
-        guard runningCall, engine.isRunning else { return deviceError }
+        guard runningCall else { return deviceError }
 
-        let (config, missing) = Self.resolve(settings)
-        if config == activeConfig {
+        let (config, missing) = resolve(settings)
+        if config == activeConfig, (config.input == nil || captureReady), playbackEngine?.isRunning != false {
             // Gain control can change while the Voice Processing unit runs.
-            if engine.inputNode.isVoiceProcessingEnabled {
+            if hasInputTap, engine.inputNode.isVoiceProcessingEnabled {
                 engine.inputNode.isVoiceProcessingAGCEnabled = settings.processing.automaticGainControl
             }
             if deviceError != Self.processingFailure { deviceError = missing }
@@ -229,19 +242,23 @@ public final class VoiceAudioEngine: @unchecked Sendable {
         do {
             try start(with: settings)
         } catch {
-            deviceError = Self.processingFailure
+            // A later hot-plug/settings event can repair a failed restart.
+            runningCall = true
+            deviceError = LocalizedString.string("voice.error.deviceRestart")
         }
         return deviceError
     }
 
     static let processingFailure = "Voice processing could not start on this device. Using the microphone without it."
 
-    private static func resolve(_ settings: VoiceDeviceSettings) -> (config: VoiceEngineConfig, missing: String?) {
+    private func resolve(_ settings: VoiceDeviceSettings) -> (config: VoiceEngineConfig, missing: String?) {
         VoiceEngineConfig.resolve(
             settings,
             deviceID: CoreAudioDevices.deviceID(forUID:),
             defaultInput: CoreAudioDevices.defaultDeviceID(kAudioHardwarePropertyDefaultInputDevice),
-            defaultOutput: CoreAudioDevices.defaultDeviceID(kAudioHardwarePropertyDefaultOutputDevice))
+            defaultOutput: CoreAudioDevices.defaultDeviceID(kAudioHardwarePropertyDefaultOutputDevice),
+            captureAllowed: captureAllowed,
+            hasInput: { !CoreAudioDevices.streams($0, kAudioObjectPropertyScopeInput).isEmpty })
     }
 
     private static func deviceID(for uid: String?, defaultSelector: AudioObjectPropertySelector) -> AudioDeviceID? {
@@ -300,11 +317,11 @@ public final class VoiceAudioEngine: @unchecked Sendable {
     }
 
     private func start(with settings: VoiceDeviceSettings) throws {
-        guard !engine.isRunning else { return }
+        guard !engine.isRunning, playbackEngine?.isRunning != true else { return }
         playback.gain.value.store(Float(settings.outputVolume), ordering: .relaxed)
         conditioner.configure(gain: settings.inputVolume, activity: settings.voiceActivity)
 
-        let (config, missing) = Self.resolve(settings)
+        let (config, missing) = resolve(settings)
         let singleDuplexDevice = config.input != nil && config.input == config.output
         deviceError = missing
 
@@ -370,7 +387,9 @@ public final class VoiceAudioEngine: @unchecked Sendable {
         engine = capture
         playbackEngine = play
         do {
-            try startInputOnlyEngine(capture, device: inputID, tapFormat: .explicit)
+            if let inputID {
+                try startInputOnlyEngine(capture, device: inputID, tapFormat: .explicit)
+            }
             if let outputID {
                 try setDevice(outputID, on: play.outputNode.audioUnit)
             }
@@ -423,6 +442,7 @@ public final class VoiceAudioEngine: @unchecked Sendable {
             guard let interval = gate.openInterval else { return }
             self?.accept(buffer, interval: interval, generation: currentGeneration, processor: processor)
         }
+        hasInputTap = true
     }
 
     private func attachPlayback(to targetEngine: AVAudioEngine) throws {
@@ -449,7 +469,10 @@ public final class VoiceAudioEngine: @unchecked Sendable {
         stateLock.unlock()
         runningCall = false
         activeConfig = nil
-        engine.inputNode.removeTap(onBus: 0)
+        if hasInputTap {
+            engine.inputNode.removeTap(onBus: 0)
+            hasInputTap = false
+        }
         engine.stop()
         if let playbackEngine {
             playbackEngine.stop()
@@ -476,21 +499,13 @@ public final class VoiceAudioEngine: @unchecked Sendable {
     }
 
     func accept(_ buffer: AVAudioPCMBuffer, interval: UInt64, generation: Int, processor: CaptureProcessor) {
+        guard buffer.frameLength > 0 else { return }
         stateLock.lock()
         guard self.generation == generation, pendingBuffers < 8 else { stateLock.unlock(); return }
         pendingBuffers += 1
         stateLock.unlock()
-        guard let copy = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: buffer.frameLength) else {
+        guard let copy = Self.copyFrames(buffer) else {
             stateLock.lock(); pendingBuffers -= 1; stateLock.unlock(); return
-        }
-        copy.frameLength = buffer.frameLength
-        let from = UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList)
-        let to = UnsafeMutableAudioBufferListPointer(copy.mutableAudioBufferList)
-        for index in 0..<min(from.count, to.count) {
-            if let src = from[index].mData, let dst = to[index].mData {
-                memcpy(dst, src, Int(from[index].mDataByteSize))
-                to[index].mDataByteSize = from[index].mDataByteSize
-            }
         }
         captureQueue.async { [weak self] in
             guard let self else { return }
@@ -500,6 +515,29 @@ public final class VoiceAudioEngine: @unchecked Sendable {
             if active { processor.process(copy, acceptedDuring: interval) }
             self.stateLock.lock(); self.pendingBuffers -= 1; self.stateLock.unlock()
         }
+    }
+
+    /// Copy only the live frames, even if a driver reports spare capacity.
+    /// Never queue partially populated channel planes during route changes.
+    private static func copyFrames(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        guard buffer.frameLength > 0, buffer.frameLength <= buffer.frameCapacity,
+              let copy = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: buffer.frameLength) else { return nil }
+        copy.frameLength = buffer.frameLength
+        let from = UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList)
+        let to = UnsafeMutableAudioBufferListPointer(copy.mutableAudioBufferList)
+        return copyPlanes(from, into: to) ? copy : nil
+    }
+
+    static func copyPlanes(_ from: UnsafeMutableAudioBufferListPointer,
+                           into to: UnsafeMutableAudioBufferListPointer) -> Bool {
+        guard from.count == to.count, from.count > 0 else { return false }
+        for index in 0..<to.count {
+            let bytes = to[index].mDataByteSize
+            guard bytes > 0, from[index].mDataByteSize >= bytes,
+                  let src = from[index].mData, let dst = to[index].mData else { return false }
+            memcpy(dst, src, Int(bytes))
+        }
+        return true
     }
 }
 

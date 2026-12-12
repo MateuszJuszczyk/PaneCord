@@ -6,6 +6,22 @@ import Observation
 public final class ChannelTimeline {
     public struct Focus: Equatable { public let id: Snowflake; public let token: UUID }
     public private(set) var focus: Focus?
+    @ObservationIgnored private var keyboardTarget: UUID?
+
+    private func highlight(_ message: Snowflake, focusTable: Bool) {
+        let target = Focus(id: message, token: UUID())
+        keyboardTarget = focusTable ? target.token : nil
+        focus = target
+    }
+
+    /// Only the first live view of a user-selected result may transfer focus.
+    /// Rebuilding the table (for example after a language change) must not
+    /// move the cursor out of the composer again.
+    func takeKeyboardTarget(_ token: UUID) -> Bool {
+        guard !isRetired, focus?.token == token, keyboardTarget == token else { return false }
+        keyboardTarget = nil
+        return true
+    }
     private var contextMutations: [Snowflake: Message] = [:]
     private var contextMutationsOverflowed = false
     public private(set) var contextTarget: Snowflake?
@@ -132,7 +148,7 @@ public final class ChannelTimeline {
     }
 
     /// Context is a separate bounded window. Unrelated live arrivals cannot bridge its gap.
-    public func jump(to target: Snowflake) async {
+    public func jump(to target: Snowflake, focusTable: Bool = false) async {
         guard !isRetired else { return }
         generation += 1
         let ticket = generation
@@ -168,18 +184,18 @@ public final class ChannelTimeline {
                 lastError = LocalizedString.string("timeline.error.messageGone")
                 return
             }
-            focus = Focus(id: target, token: UUID())
+            highlight(target, focusTable: focusTable)
         } catch { if generation == ticket { lastError = ServiceErrorMessage.text(error) } }
     }
 
     /// Opens a jump target. A target already in the window keeps it and loads the side it
     /// sits on; anything else loads an around page first, so both sides arrive together.
-    public func open(target: Snowflake) async {
+    public func open(target: Snowflake, focusTable: Bool = false) async {
         guard !isRetired else { return }
-        if messages.contains(where: { $0.id == target && $0.delivery == .sent }) {
-            focus = Focus(id: target, token: UUID())
+        if !isLoadingContext, messages.contains(where: { $0.id == target && $0.delivery == .sent }) {
+            highlight(target, focusTable: focusTable)
         } else {
-            await jump(to: target)
+            await jump(to: target, focusTable: focusTable)
             guard focus?.id == target else { return }
         }
         await fillWindow(around: target)
@@ -319,24 +335,49 @@ public final class ChannelTimeline {
             if restrictToLatest { contextTarget = nil; contextMutations.removeAll() }
         } catch { if ticket == generation { lastError = ServiceErrorMessage.text(error) } }
     }
+    /// Two clients can choose the same nonce. Only the same author's message
+    /// in this channel can acknowledge a pending local send.
+    private struct SendKey: Hashable {
+        let channel: Snowflake
+        let author: Snowflake
+        let nonce: String
+
+        init?(_ message: Message) {
+            guard let nonce = message.nonce else { return nil }
+            channel = message.channelID
+            author = message.author.id
+            self.nonce = nonce
+        }
+    }
+
     private func merge(page: [Message], baseline: [Snowflake: Message]) -> [Message] {
         // Newer gateway data wins over an overlapping REST snapshot.
         var result = messages
         result.reserveCapacity(result.count + page.count)
         var idToIndex = Dictionary<Snowflake, Int>(minimumCapacity: result.count + page.count)
-        var nonceToIndex: [String: Int] = [:]
+        var nonceToIndex: [SendKey: Int] = [:]
         for (idx, existing) in result.enumerated() {
             if idToIndex[existing.id] == nil { idToIndex[existing.id] = idx }
-            if let nonce = existing.nonce, nonceToIndex[nonce] == nil { nonceToIndex[nonce] = idx }
+            if let nonce = SendKey(existing), nonceToIndex[nonce] == nil { nonceToIndex[nonce] = idx }
         }
+        var superseded: Set<Int> = []
         var needsSort = false
         var lastID = result.last?.id
         for message in page {
             guard !deletedDuringSnapshots.contains(message.id) else { continue }
             let idHit = idToIndex[message.id]
-            let nonceHit = message.nonce.flatMap { nonceToIndex[$0] }
+            let key = SendKey(message)
+            let nonceHit = key.flatMap { nonceToIndex[$0] }
             let matchIndex: Int?
             switch (idHit, nonceHit) {
+            case (let a?, let b?) where a != b && result[a].delivery == .sent && result[b].delivery != .sent && message.delivery == .sent:
+                // A gateway edit without a nonce arrived during the fetch. Merge by server ID
+                // and retire the optimistic row after the loop so the indexes stay valid.
+                if let nonce = message.nonce, result[b].delivery == .sending {
+                    confirmedNonces.insert(nonce)
+                }
+                superseded.insert(b)
+                matchIndex = a
             case (let a?, let b?): matchIndex = min(a, b)
             case (let a?, nil): matchIndex = a
             case (nil, let b?): matchIndex = b
@@ -346,7 +387,7 @@ public final class ChannelTimeline {
                 let current = result[index]
                 // A server history snapshot can confirm an in-flight send just like a gateway echo.
                 if current.delivery == .sending, message.delivery == .sent,
-                   let nonce = message.nonce, current.nonce == nonce {
+                   let nonce = message.nonce, SendKey(current) == key {
                     confirmedNonces.insert(nonce)
                 }
                 if current.delivery != .sent || baseline[current.id] == current {
@@ -362,11 +403,11 @@ public final class ChannelTimeline {
                         }
                         needsSort = true
                     }
-                    if current.nonce != message.nonce {
-                        if let oldNonce = current.nonce, nonceToIndex[oldNonce] == index {
-                            nonceToIndex[oldNonce] = result.firstIndex { $0.nonce == oldNonce }
+                    if SendKey(current) != key {
+                        if let oldNonce = SendKey(current), nonceToIndex[oldNonce] == index {
+                            nonceToIndex[oldNonce] = result.firstIndex { SendKey($0) == oldNonce }
                         }
-                        if let newNonce = message.nonce {
+                        if let newNonce = key {
                             if let prev = nonceToIndex[newNonce] {
                                 nonceToIndex[newNonce] = min(prev, index)
                             } else {
@@ -381,9 +422,10 @@ public final class ChannelTimeline {
                 lastID = message.id
                 result.append(message)
                 if idToIndex[message.id] == nil { idToIndex[message.id] = newIndex }
-                if let nonce = message.nonce, nonceToIndex[nonce] == nil { nonceToIndex[nonce] = newIndex }
+                if let nonce = key, nonceToIndex[nonce] == nil { nonceToIndex[nonce] = newIndex }
             }
         }
+        for index in superseded.sorted(by: >) { result.remove(at: index) }
         if !needsSort && result.count > 1 {
             for i in 1..<result.count where result[i].id < result[i - 1].id {
                 needsSort = true
@@ -749,10 +791,10 @@ public final class ChannelTimeline {
         var slots: [Message?] = messages.map { $0 }
         var ranks = Array(messages.indices)
         var ids = Dictionary<Snowflake, [Int]>(minimumCapacity: messages.count)
-        var nonces: [String: [Int]] = [:]
+        var nonces: [SendKey: [Int]] = [:]
         for (index, message) in messages.enumerated() {
             ids[message.id, default: []].append(index)
-            if let nonce = message.nonce { nonces[nonce, default: []].append(index) }
+            if let nonce = SendKey(message) { nonces[nonce, default: []].append(index) }
         }
         func erase(_ index: Int) {
             guard let old = slots[index] else { return }
@@ -760,7 +802,7 @@ public final class ChannelTimeline {
                 list.removeAll { $0 == index }
                 ids[old.id] = list.isEmpty ? nil : list
             }
-            if let nonce = old.nonce, var list = nonces[nonce] {
+            if let nonce = SendKey(old), var list = nonces[nonce] {
                 list.removeAll { $0 == index }
                 nonces[nonce] = list.isEmpty ? nil : list
             }
@@ -788,16 +830,17 @@ public final class ChannelTimeline {
                         contextMutations[message.id] = message
                     } else { contextMutationsOverflowed = true }
                 }
+                let key = SendKey(message)
                 if contextTarget != nil, message.id != contextTarget, ids[message.id]?.isEmpty != false,
-                   message.nonce.flatMap({ nonces[$0] })?.isEmpty != false { continue }
-                let matches = message.nonce.flatMap { nonces[$0] } ?? []
+                   key.flatMap({ nonces[$0] })?.isEmpty != false { continue }
+                let matches = key.flatMap { nonces[$0] } ?? []
                 if let nonce = message.nonce, matches.contains(where: { slots[$0]?.delivery == .sending }) {
                     confirmedNonces.insert(nonce)
                 }
                 for index in matches {
                     if let old = slots[index], old.id != message.id && old.delivery != .sent { erase(index) }
                 }
-                var candidates = message.nonce.flatMap { nonces[$0] } ?? []
+                var candidates = key.flatMap { nonces[$0] } ?? []
                 if let idMatches = ids[message.id] {
                     for idx in idMatches where !candidates.contains(idx) { candidates.append(idx) }
                 }
@@ -827,7 +870,7 @@ public final class ChannelTimeline {
                 ranks[index] = rank
                 slots[index] = message
                 ids[message.id, default: []].append(index)
-                if let nonce = message.nonce { nonces[nonce, default: []].append(index) }
+                if let nonce = SendKey(message) { nonces[nonce, default: []].append(index) }
                 sorted = true
             }
         }
@@ -949,7 +992,7 @@ public final class ChannelTimeline {
             if confirmedNonces.contains(draft.nonce) { return true }
             var updated = messages
             if deletedDuringSnapshots.contains(sent.id) {
-                updated.removeAll { $0.nonce == draft.nonce }
+                updated.removeAll { $0.nonce == draft.nonce && $0.delivery != .sent }
                 commit(updated, change: .update)
                 return true
             }
@@ -985,7 +1028,7 @@ public final class ChannelTimeline {
             if confirmedNonces.contains(nonce) { return true }
             var updated = messages
             if deletedDuringSnapshots.contains(sent.id) {
-                updated.removeAll { $0.nonce == nonce }
+                updated.removeAll { $0.nonce == nonce && $0.delivery != .sent }
                 commit(updated, change: .update)
                 return true
             }

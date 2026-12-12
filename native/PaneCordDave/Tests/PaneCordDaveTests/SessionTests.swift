@@ -93,6 +93,50 @@ private func fixtureData(_ make: (UnsafeMutablePointer<UnsafeMutablePointer<UInt
     #expect(Set(members) == Set([UInt64(aID)!, UInt64(bID)!]))
     #expect(Set(try b.processWelcome(welcome)) == Set(members))
     #expect(throws: DaveError.notReady) { try a.opusSender(userID: bID, ssrc: 1) }
+    #expect(throws: DaveError.creationFailed) {
+        try a.voiceSender(userID: aID, ssrc: 1, makeEncoder: { throw DaveError.creationFailed })
+    }
+    #expect(throws: DaveError.invalidInput) { try a.voiceSender(userID: aID, ssrc: 0) }
+    let live = DaveSession.MediaResources()
+    var resources = live
+    var released = 0
+    resources.destroyRatchet = { released += 1; live.destroyRatchet($0) }
+    resources.ratchet = { _, _ in nil }
+    #expect(throws: DaveError.notReady) {
+        try a.makeOpusMedia(userID: aID, ssrc: 1, sender: true, reserveVoiceSender: true, resources: resources)
+    }
+    #expect(released == 0)
+    var acquired = 0
+    resources.ratchet = { session, user in
+        let result = live.ratchet(session, user)
+        if result != nil { acquired += 1 }
+        return result
+    }
+    resources.encryptor = { nil }
+    resources.decryptor = { nil }
+    #expect(throws: DaveError.creationFailed) {
+        try a.makeOpusMedia(userID: aID, ssrc: 1, sender: true, reserveVoiceSender: true, resources: resources)
+    }
+    #expect(throws: DaveError.creationFailed) {
+        try b.makeOpusMedia(userID: aID, ssrc: 0, sender: false, resources: resources)
+    }
+    #expect(released == 2)
+    resources.decryptor = live.decryptor
+    var receiversReleased = 0
+    resources.destroyDecryptor = { receiversReleased += 1; live.destroyDecryptor($0) }
+    do {
+        let media = try b.makeOpusMedia(userID: aID, ssrc: 0, sender: false, resources: resources)
+        try media.withCurrentGeneration { #expect(released == 2) }
+    }
+    #expect(receiversReleased == 1 && released == 3)
+    resources.encryptor = live.encryptor
+    var sendersReleased = 0
+    resources.destroyEncryptor = { sendersReleased += 1; live.destroyEncryptor($0) }
+    do {
+        let media = try a.makeOpusMedia(userID: aID, ssrc: 1, sender: true, resources: resources)
+        try media.withCurrentGeneration { #expect(released == 3) }
+    }
+    #expect(sendersReleased == 1 && released == 4 && acquired == released)
     let voiceA = try a.voiceSender(userID: aID, ssrc: 1)
     // The generation's one sender slot is taken: the error names that, so a
     // caller knows a new session generation is required rather than a retry.
@@ -205,4 +249,7 @@ private func fixtureData(_ make: (UnsafeMutablePointer<UnsafeMutablePointer<UInt
     #expect(throws: DaveError.notInitialized) { try stream.playout(epoch: 7, tick: 0) }
     #expect(throws: DaveError.notInitialized) { try stream.insert(epoch: 7, ssrc: 1, sequence: 14, authenticatedPayload: p13, tick: 0) }
     #expect(throws: DaveError.notInitialized) { try receiver.decrypt(ciphertext) }
+    try b.initialize(version: 1, groupID: group, userID: bID)
+    #expect(throws: DaveError.notReady) { try nextReceiver.decrypt(protected) }
+    #expect(throws: DaveError.notReady) { try voiceB.concealLoss() }
 }

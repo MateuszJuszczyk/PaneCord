@@ -2,16 +2,14 @@ use super::*;
 use crate::{
     driver::{
         tasks::error::{Error, Result},
-        Channels,
-        DecodeConfig,
-        DecodeMode,
+        Channels, DecodeConfig, DecodeMode,
     },
     events::context_data::{RtpData, VoiceData},
 };
 use discortp::Packet;
 use opus2::{Decoder as OpusDecoder, ErrorCode};
 use serenity_voice_model::id::UserId;
-use tracing::{error, warn};
+use tracing::error;
 
 #[derive(Debug)]
 pub struct SsrcState {
@@ -98,42 +96,30 @@ impl SsrcState {
                     .get(payload_offset..opus_end)
                     .ok_or(Error::IllegalVoicePacket)?;
 
-                // Long gaps can move the packet to the front of the buffer in
-                // store_packet. Smaller gaps are handled by the branch below.
-                let new_seq: u16 = rtp.get_sequence().into();
-                let missed_packets = new_seq.saturating_sub(self.playout_buffer.next_seq().0);
-                out.decoded_voice = Some(self.decode_opus(opus, missed_packets)?);
+                // fetch_packet has already advanced the sequence, including at
+                // rollover. Only MissedPacket calls for loss concealment.
+                out.decoded_voice = Some(self.decode_opus(opus)?);
             }
             out.packet = Some(RtpData {
                 packet,
                 payload_offset,
                 payload_end_pad,
             });
-        } else if should_decode {
-            let mut audio = vec![0; self.decode_size.len()];
-            let dest_samples = (&mut audio[..])
-                .try_into()
-                .expect("Decode logic will cap decode buffer size at i32::MAX.");
-            let len = self.decoder.decode(&[], dest_samples, false)?;
-            audio.truncate(2 * len);
-
+        } else if let DecodeMode::Decode(decode) = config.decode_mode {
+            // A missing playout tick is 20 ms, even if an earlier long
+            // packet grew the decode buffer.
+            let samples = u32::from(decode.sample_rate) as usize / AUDIO_FRAME_RATE;
+            let mut audio = vec![0; self.channels.channels() * samples];
+            let len = self.decoder.decode(&[], &mut audio, false)?;
+            audio.truncate(self.channels.channels() * len);
             out.decoded_voice = Some(audio);
         }
 
         Ok(Some(out))
     }
 
-    fn decode_opus(&mut self, data: &[u8], missed_packets: u16) -> Result<Vec<i16>> {
+    fn decode_opus(&mut self, data: &[u8]) -> Result<Vec<i16>> {
         let mut out = vec![0; self.decode_size.len()];
-
-        for _ in 0..missed_packets {
-            let dest_samples = (&mut out[..])
-                .try_into()
-                .expect("Decode logic will cap decode buffer size at i32::MAX.");
-            if let Err(e) = self.decoder.decode(&[], dest_samples, false) {
-                warn!("Issue while decoding for missed packet: {:?}.", e);
-            }
-        }
 
         // Most senders use 20 ms frames, but larger Opus frames are valid too.
         loop {
@@ -166,6 +152,68 @@ mod tests {
     use super::*;
     use bytes::Bytes;
     use std::num::NonZeroU8;
+
+    #[test]
+    fn playout_survives_sequence_wrap_and_conceals_only_real_losses() {
+        let mut encoder =
+            opus2::Encoder::new(48000, opus2::Channels::Stereo, opus2::Application::Audio).unwrap();
+        let mut packets = Vec::new();
+        for n in 0..5 {
+            let pcm: [i16; STEREO_FRAME_SIZE] = std::array::from_fn(|i| {
+                let phase = (n * MONO_FRAME_SIZE + i / 2) as f32 * std::f32::consts::TAU / 100.0;
+                (phase.sin() * 12000.0) as i16
+            });
+            let mut opus = [0; 1200];
+            let len = encoder.encode(&pcm, &mut opus).unwrap();
+            packets.push(opus[..len].to_vec());
+        }
+
+        for channels in [Channels::Stereo, Channels::Mono] {
+            let config = Config::default().decode_mode(DecodeMode::Decode(DecodeConfig::new(
+                channels,
+                crate::driver::SampleRate::Hz48000,
+            )));
+            let mut reference = OpusDecoder::new(48000, channels.into()).unwrap();
+            let mut state = None;
+            // 65534, 65535, 0, (lost 1), 2. Only the gap needs concealment.
+            for index in [0u16, 1, 2, 4] {
+                let mut packet = vec![0x80, 120];
+                packet.extend_from_slice(&65534u16.wrapping_add(index).to_be_bytes());
+                packet
+                    .extend_from_slice(&(u32::from(index) * MONO_FRAME_SIZE as u32).to_be_bytes());
+                packet.extend_from_slice(&7u32.to_be_bytes());
+                packet.extend_from_slice(&packets[usize::from(index)]);
+                let rtp = RtpPacket::new(&packet).unwrap();
+                let state = state.get_or_insert_with(|| SsrcState::new(&rtp, None, &config));
+                state.store_packet(
+                    StoredPacket {
+                        packet: Bytes::from(packet),
+                        decrypted: true,
+                        payload_offset: 0,
+                        payload_end_pad: 0,
+                    },
+                    &config,
+                );
+            }
+            let mut state = state.unwrap();
+            for (index, opus) in packets.iter().enumerate() {
+                let voice = state.get_voice_tick(&config).unwrap().unwrap();
+                assert_eq!(voice.packet.is_none(), index == 3);
+                let mut expected = vec![0; channels.channels() * MONO_FRAME_SIZE];
+                let input = if index == 3 { &[][..] } else { opus.as_slice() };
+                assert_eq!(
+                    reference.decode(input, &mut expected, false).unwrap(),
+                    MONO_FRAME_SIZE
+                );
+                let actual = voice.decoded_voice.unwrap();
+                assert_eq!(actual.len(), expected.len());
+                assert!(
+                    actual == expected,
+                    "divergent playout at frame {index} for {channels:?}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn playout_decodes_only_the_opus_payload_and_carries_its_sender() {

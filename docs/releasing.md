@@ -25,6 +25,18 @@ app=build/rc/PaneCord.app
 
 For a local ad hoc rehearsal, run `./scripts/test-release.sh "$app"` to check a relocated copy, both rejection paths and a modified resource. Inspect the PNG for a readable account warning and both actions. This command renders the initial screen without creating an account session. Inspect the reported revision, configuration, build number and modified flag. An export requires clean release metadata matching HEAD. Enable update checks only once the intended GitHub releases are publicly readable and the version ordering has been checked.
 
+### Private app checks
+
+`--check-bundle` also decodes a bundled Twemoji image and passes both `panecord://channels/1/2/3` and `discord://-/channels/1/2/3` through the linked Rust parser. These checks do not register a URL handler with macOS or contact a server.
+
+To check existing microphone and camera permissions for this copy, run `"$app/Contents/MacOS/PaneCord" --check-bundle --require-media-access >/dev/null`. It exits unsuccessfully if either grant is unresolved or unavailable. It never prompts for access or starts recording. A successful result confirms the grants only. Test live capture and playback separately.
+
+For a **local hardware test**, use `"$app/Contents/MacOS/PaneCord" --check-media-inputs` in an interactive terminal. Only enter `TEST` when you are ready for both devices to turn on briefly. Other answers cancel. macOS may ask for permission. The microphone uses the input chosen in Voice settings. The camera test selects a connected built-in or external camera. The two sources run sequentially, before any account session starts. The check discards samples and frames in memory and prints counts only. It never saves recordings, sends packets or captures the screen.
+
+Success requires complete 20 ms audio frames, zero new frames during the measured mute interval, capture after reopening, at least five timestamped video frames and a stopped camera session. This checks local inputs. It does not measure speech quality, remote playback, or delivery through a live call.
+
+For a device-free video check, run [`./scripts/test-video-roundtrip.sh`](../scripts/test-video-roundtrip.sh) after building the core. VideoToolbox encodes two striped frames. The Rust test normalizes the parameter sets, encrypts the frames with DAVE, packetizes them as RTP, reassembles them and verifies the decrypted bytes. The Swift viewer decodes the returned frames at both resolutions. The script removes its temporary files on exit. It uses cached dependencies and never requests camera or screen access.
+
 ## Notarize and export
 
 Use a fresh destination for each command. The first ZIP is an input to Apple. Keep it private. Only a release operator with approval to submit this build should run the submission step.

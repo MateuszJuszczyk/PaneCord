@@ -30,6 +30,7 @@
 "shortcuts.send" = "Invia messaggio";
 "shortcuts.newline" = "Inserisci una nuova riga";
 "shortcuts.deleteSelected" = "Elimina il messaggio selezionato...";
+"shortcuts.messageActions" = "Azioni per il messaggio selezionato";
 "shortcuts.markServerRead" = "Contrassegna il server come letto";
 "shortcuts.editLast" = "Modifica il tuo ultimo messaggio in un compositore vuoto";
 "shortcuts.acceptSuggestion" = "Accetta suggerimento";
@@ -2392,6 +2393,8 @@
 "settings.shortcuts.unassigned" = "Non impostato";
 
 /* Accessibility */
+"a11y.rail.mention" = "Menzioni: %d";
+"a11y.rail.mentionsFew" = "Menzioni: %d";
 "a11y.rail.mentions" = "Menzioni: %d";
 "a11y.rail.addServer" = "Aggiungi un server";
 "a11y.rail.folderExpanded" = "La cartella è aperta";
@@ -2676,7 +2679,7 @@
 "accounts.full" = "Puoi salvare fino a %lld account. Rimuovine uno per aggiungerne un altro.";
 "accounts.remove" = "Rimuovi da questo Mac";
 "accounts.removeConfirm" = "Rimuovere %@ da questo Mac?";
-"accounts.removeDetail" = "L’accesso salvato viene eliminato. L’account stesso non è interessato; termina le sue sessioni in Impostazioni → Sessioni.";
+"accounts.removeDetail" = "Verranno rimossi l’accesso salvato, la selezione del canale, la cache multimediale e la cronologia dei download. Bozze, menzioni, impostazioni e file scaricati resteranno sul Mac. Chiudi le sessioni remote in Impostazioni → Sessioni.";
 "accounts.cancelAdd" = "Torna al mio account";
 "accounts.savedHint" = "Account su questo Mac";
 "connection.reconnectNow" = "Riconnetti ora";
@@ -2764,7 +2767,7 @@
 "proxy.username" = "Nome utente (facoltativo)";
 "proxy.password" = "Password";
 "proxy.apply" = "Applica";
-"proxy.detail.system" = "Il trasporto Chromium non supporta la configurazione automatica del proxy (PAC). Se è necessario un proxy, impostalo manualmente.";
+"proxy.detail.system" = "Chromium non supporta gli script PAC né il proxy SOCKS di sistema. Se serve un proxy, configuralo manualmente.";
 "proxy.detail.custom" = "Si applica a messaggi, media e accesso dopo la riconnessione. Le chiamate vocali non usano il proxy. La password è conservata nel Portachiavi.";
 "proxy.unavailable" = "Password del proxy non disponibile. Riprova o inserisci una nuova password.";
 "proxy.cleanupFailed" = "Impostazioni proxy salvate. Impossibile rimuovere la password precedente.";
@@ -2814,7 +2817,9 @@
 "notification.attachmentSent" = "Allegato inviato";
 "messages.request.noLongerRequest" = "Questa conversazione non è più una richiesta di messaggio.";
 "messages.request.stillPending" = "La richiesta è ancora in sospeso. Controlla l'elenco prima di riprovare.";
+"voice.error.deviceRestart" = "Impossibile riavviare l’audio. Controlla i dispositivi selezionati nelle impostazioni vocali.";
 "voice.error.microphoneRequired" = "È necessario l'accesso al microfono. Consentilo nelle Impostazioni di sistema.";
+"voice.controls.pending" = "I controlli audio sono stati modificati su questo Mac. La modifica non è ancora stata inviata a Discord.";
 "activity.spotify.localDefaultOff" = "La condivisione dall'app Spotify su questo Mac è disattivata per impostazione predefinita. Attivala per mostrare la riproduzione locale.";
 "plugins.error.manifestTooLarge" = "manifest.json supera i 256 KB.";
 "plugins.error.memoryLimit" = "Lo script ha usato troppa memoria ed è stato interrotto.";
@@ -2957,3 +2962,17 @@
 "login.accountRisk" = "PaneCord è un client non ufficiale che si presenta a Discord come la sua app desktop. Se lo usi, Discord potrebbe limitare o sospendere il tuo account.";
 "login.sessionStorage" = "PaneCord salva la sessione nel portachiavi del Mac. Anche i messaggi recenti e le bozze restano su questo Mac.";
 "login.continueToSignIn" = "Vai all’accesso";
+"voice.access.unavailable" = "Impossibile confermare l’accesso a questo canale vocale.";
+"voice.access.listenOnly" = "Solo ascolto. Rientra quando hai il permesso di parlare e hai impostato la modalità di ingresso.";
+"voice.access.ptt" = "Per parlare, tieni premuta la scorciatoia push-to-talk con PaneCord in primo piano.";
+"voice.access.video" = "Al momento non puoi attivare la videocamera o condividere lo schermo in questo canale.";
+
+"voice.panel.disconnected" = "Disconnesso";
+"voice.panel.microphonePermission" = "In attesa dell’accesso al microfono";
+"voice.camera.permission" = "In attesa dell’accesso alla videocamera";
+"voice.camera.denied" = "Consenti l’accesso alla videocamera in Impostazioni di Sistema.";
+"voice.camera.restricted" = "L’accesso alla videocamera è limitato su questo Mac.";
+"voice.camera.notFound" = "Nessuna videocamera trovata.";
+"voice.camera.unavailable" = "Videocamera non disponibile. Controlla il collegamento e riprova.";
+"voice.screen.loadFailed" = "Impossibile caricare schermi e finestre. Aggiorna l’elenco.";
+"voice.screen.captureFailed" = "Impossibile acquisire lo schermo o la finestra. Seleziona di nuovo la sorgente.";

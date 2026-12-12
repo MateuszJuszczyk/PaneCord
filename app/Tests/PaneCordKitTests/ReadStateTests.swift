@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import PaneCordCore
 @testable import PaneCordKit
 
 private actor ReadFixture: DiscordClientService {
@@ -89,4 +90,25 @@ private actor ReadFixture: DiscordClientService {
     await service.setMarker(20)
     await model.refreshReadStates(ids: [2])
     #expect(model.lastReadID(for: 2) == 20)
+}
+
+@Test @MainActor func oneReadMarkerBatchClearsBadgesInBothWindows() async throws {
+    let source = ReadFixture()
+    let registry = WindowModelRegistry()
+    let session = AppSession(credentials: TokenSlot(nil))
+    session.windowRegistry = registry
+    let primary = AppModel(service: source, persistsAppearance: false, persistsDrafts: false)
+    defer { registry.releaseAll(); primary.retireWindow() }
+    _ = registry.model(for: UUID(), primary: primary)
+    let other = registry.model(for: UUID(), primary: primary, persistsAppearance: false)
+    for model in [primary, other] {
+        await model.bootstrap()
+        try #require(model.privateChannels.first?.hasUnread == true)
+    }
+    await source.setMarker(20)
+    session.consume(ChangeBatch(epoch: 1, seq: 1, changes: [.readStatesChanged(ids: [2], all: false)]), model: primary)
+    let deadline = ContinuousClock.now + .seconds(5)
+    while [primary, other].contains(where: { $0.privateChannels.first?.hasUnread == true })
+        && ContinuousClock.now < deadline { await Task.yield() }
+    for model in [primary, other] { #expect(model.privateChannels.first?.hasUnread == false) }
 }

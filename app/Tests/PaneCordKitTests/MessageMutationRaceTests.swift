@@ -108,6 +108,25 @@ private var fixture: Message {
         #expect(timeline.outstandingSnapshots == 0)
     }
 
+    @Test(arguments: [false, true])
+    func anotherAuthorsNonceCannotConfirmOrDiscardAPendingSend(fromHistory: Bool) async {
+        let service = MutationService()
+        let timeline = ChannelTimeline(channelID: 9, service: service)
+        let send = Task { await timeline.send("original", author: fixture.author) }
+        await service.waitFor(.send)
+        var other = fixture
+        other.author = User(id: 2, username: "other", displayName: "Other", avatarHue: 0)
+        other.nonce = await service.draft?.nonce
+        if fromHistory { timeline.mergeWindow([other]) }
+        else { timeline.receive(other) }
+        #expect(timeline.messages.count == 2)
+        await service.cancel(.send)
+        #expect(!(await send.value))
+        #expect(timeline.messages.contains(other))
+        #expect(timeline.messages.contains { $0.author.id == 1 && $0.delivery == .failed })
+        #expect(timeline.outstandingSnapshots == 0)
+    }
+
     @Test(arguments: [false, true], [false, true]) func echoThenEditSurvivesLateSend(_ fails: Bool, _ batched: Bool) async {
         let service = MutationService()
         let timeline = ChannelTimeline(channelID: 9, service: service)

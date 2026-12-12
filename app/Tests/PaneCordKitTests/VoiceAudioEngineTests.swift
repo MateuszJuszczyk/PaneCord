@@ -4,6 +4,28 @@ import Testing
 @testable import PaneCordKit
 
 @Suite struct VoiceAudioEngineTests {
+    @Test func captureCopiesOnlyLiveFramesAndRejectsAnIncompletePlane() throws {
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
+        let input = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1_024))
+        let copied = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 480))
+        copied.frameLength = 480
+        input.frameLength = 480
+        let samples = try #require(input.floatChannelData)
+        samples[0].update(repeating: 0.25, count: 1_024)
+        samples[1].update(repeating: -0.5, count: 1_024)
+        let planes = UnsafeMutableAudioBufferListPointer(input.mutableAudioBufferList)
+        let output = UnsafeMutableAudioBufferListPointer(copied.mutableAudioBufferList)
+        let original = planes[1].mDataByteSize
+        defer { planes[1].mDataByteSize = original }
+        planes[1].mDataByteSize = 1_024 * 4
+        try #require(VoiceAudioEngine.copyPlanes(planes, into: output))
+        #expect(copied.frameLength == 480 && copied.frameCapacity == 480)
+        #expect(copied.floatChannelData?[0][479] == 0.25)
+        #expect(copied.floatChannelData?[1][479] == -0.5)
+        planes[1].mDataByteSize = original - 4
+        #expect(!VoiceAudioEngine.copyPlanes(planes, into: output))
+    }
+
     @Test func stalledCaptureWorkerBoundsCopiesAndRejectsAnOldPress() throws {
         let queue = DispatchQueue(label: "VoiceAudioEngineTests.capture")
         let engine = VoiceAudioEngine(captureQueue: queue) { _ in }
@@ -45,7 +67,13 @@ import Testing
         let output = try #require(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48_000,
                                                 channels: 2, interleaved: true))
         let received = CapturedVoiceFrames()
-        let processor = try #require(CaptureProcessor(inputFormat: format, outputFormat: output) { received.append($0) })
+        let queue = DispatchQueue(label: "VoiceAudioEngineTests.cadence")
+        let engine = VoiceAudioEngine(captureQueue: queue) { _ in }
+        let gate = VoiceCaptureGate()
+        let interval = try #require(gate.openInterval)
+        let processor = try #require(CaptureProcessor(inputFormat: format, outputFormat: output, gate: gate) {
+            received.append($0)
+        })
         let size = AVAudioFrameCount(rate / 50)
         let input = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: size))
         input.frameLength = size
@@ -53,7 +81,10 @@ import Testing
             let channel = try #require(input.floatChannelData?[index])
             channel.update(repeating: 0.25, count: Int(size))
         }
-        for tick in 0..<51 where tick != 17 { processor.process(input) }
+        for tick in 0..<51 where tick != 17 {
+            engine.accept(input, interval: interval, generation: 0, processor: processor)
+            queue.sync {}
+        }
         let frames = received.snapshot()
         #expect((49...50).contains(frames.count))
         #expect(frames.allSatisfy { $0.count == 1_920 && $0.contains { $0 != 0 } })
@@ -171,12 +202,48 @@ import Testing
 
         devices = [:]
         let unplugged = resolve()
-        #expect(unplugged.config.input == 1)
+        #expect(unplugged.config.input == nil)
+        #expect(unplugged.config.output == 2)
+        #expect(!unplugged.config.voiceProcessing)
         #expect(unplugged.missing != nil)
         #expect(unplugged.config != plugged.config)
 
         devices = ["headset": 7]
         #expect(resolve().config != unplugged.config)
+        #expect(resolve().config == plugged.config)
+    }
+
+    @Test func listenOnlyNeverCreatesADuplexRouteOrFallsBackToAnotherInput() {
+        for uid in [nil, "present", "missing"] as [String?] {
+            var settings = VoiceDeviceSettings()
+            settings.inputUID = uid
+            settings.echoCancellation = true
+            let route = VoiceEngineConfig.resolve(settings, deviceID: { $0 == "present" ? 9 : nil },
+                                                   defaultInput: 7, defaultOutput: 7, captureAllowed: false)
+            #expect(route.config.input == nil && !route.config.voiceProcessing)
+            #expect(route.config.output == 7)
+            #expect(route.missing == nil)
+        }
+    }
+
+    @Test func onlySystemDefaultCanFollowANewMicrophone() {
+        var settings = VoiceDeviceSettings()
+        func resolve(_ input: AudioDeviceID?) -> VoiceEngineConfig {
+            VoiceEngineConfig.resolve(settings, deviceID: { _ in 5 },
+                                      defaultInput: input, defaultOutput: 2).config
+        }
+        #expect(resolve(5).followsSystem)
+        #expect(resolve(6).input == 6)
+        #expect(!resolve(nil).voiceProcessing)
+        settings.inputUID = "selected"
+        #expect(!resolve(5).followsSystem)
+        #expect(resolve(6).input == 5)
+        #expect(resolve(nil).input == 5)
+        // A headset can still be enumerated as a speaker with no input stream.
+        let outputOnly = VoiceEngineConfig.resolve(settings, deviceID: { _ in 5 },
+                                                   defaultInput: 6, defaultOutput: 5, hasInput: { $0 != 5 })
+        #expect(outputOnly.config.input == nil && outputOnly.config.output == 5)
+        #expect(!outputOnly.config.voiceProcessing)
     }
 
     @Test func playbackDropsOldestFramesAndPadsSilence() {

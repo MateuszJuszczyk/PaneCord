@@ -265,8 +265,15 @@ impl Mixer {
                 Ok(())
             },
             MixerMessage::SetMute(m) => {
+                let entering_mute = m && !self.muted;
                 self.muted = m;
-                Ok(())
+                // Silence packets bypass Opus. Drop its lookahead so a fresh
+                // microphone track cannot carry samples from before mute.
+                if entering_mute {
+                    self.encoder.reset_state().map_err(Into::into)
+                } else {
+                    Ok(())
+                }
             },
             MixerMessage::SetConn(conn, ssrc) => {
                 self.conn_active = Some(conn);
@@ -1001,8 +1008,15 @@ mod panecord_tests {
     use openmls_rust_crypto::OpenMlsRustCrypto;
     use std::num::NonZeroU16;
 
+    #[cfg(feature = "receive")]
+    mod loopback;
+
     /// One established local DAVE group: its publisher session is ready.
     fn ready_session() -> davey::DaveSession {
+        ready_peers().0
+    }
+
+    fn ready_peers() -> (davey::DaveSession, davey::DaveSession) {
         let version = NonZeroU16::new(davey::DAVE_PROTOCOL_VERSION).unwrap();
         let mut publisher = davey::DaveSession::new(version, 1, 3, None).unwrap();
         let mut viewer = davey::DaveSession::new(version, 2, 3, None).unwrap();
@@ -1043,7 +1057,7 @@ mod panecord_tests {
             .unwrap();
         viewer.process_welcome(&result.welcome.unwrap()).unwrap();
         publisher.process_commit(&result.commit).unwrap();
-        publisher
+        (publisher, viewer)
     }
 
     #[tokio::test]

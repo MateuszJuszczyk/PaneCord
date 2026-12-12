@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import PaneCordCore
 import Testing
 @testable import PaneCordKit
@@ -430,3 +431,51 @@ private final class SignInCredentials: SessionCredentialStore, @unchecked Sendab
     #expect(!subject.isBusy)
     #expect(subject.mfaPrompt == nil)
 }
+
+@MainActor @Test func expiredHostedLoginClosesAndRejectsLateCompletion() async throws {
+    let subject = session(SignInHttp([]))
+    defer { subject.stop() }
+    subject.webLoginLifetime = .zero
+    subject.presentWebLogin()
+    let ticket = subject.navigationAttempt
+    try #require(subject.webLoginPresented)
+    // Await the actual state transition. A busy main actor can be unavailable
+    // for several seconds while other tests lay out long message histories.
+    let (closed, event) = AsyncStream<Void>.makeStream()
+    withObservationTracking {
+        _ = subject.webLoginPresented
+    } onChange: {
+        event.finish()
+    }
+    let watchdog = Task {
+        try await Task.sleep(for: .seconds(15))
+        event.finish()
+    }
+    defer { watchdog.cancel() }
+    for await _ in closed {}
+    #expect(!subject.webLoginPresented)
+    #expect(subject.error != nil)
+    subject.completeWebLogin(token: "synthetic-expired-web-result", generation: ticket)
+    #expect(subject.model == nil)
+    #expect(subject.navigationAttempt == ticket)
+    #expect(!subject.isBusy)
+}
+
+#if DEBUG
+@MainActor @Test func lateHostedLoginDismissalLeavesReplacementOpen() {
+    let subject = session(SignInHttp([]))
+    defer { subject.stop() }
+    subject.presentWebLogin()
+    let old = subject.webLoginBinding(for: subject.navigationAttempt)
+    #expect(old.wrappedValue)
+    subject.dismissWebLogin()
+    subject.presentWebLogin()
+    let current = subject.webLoginBinding(for: subject.navigationAttempt)
+
+    old.wrappedValue = false
+    #expect(!old.wrappedValue)
+    #expect(current.wrappedValue)
+    current.wrappedValue = false
+    #expect(!subject.webLoginPresented)
+}
+#endif

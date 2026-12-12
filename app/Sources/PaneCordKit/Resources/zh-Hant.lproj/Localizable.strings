@@ -30,6 +30,7 @@
 "shortcuts.send" = "發送訊息";
 "shortcuts.newline" = "插入新行";
 "shortcuts.deleteSelected" = "刪除選定的訊息...";
+"shortcuts.messageActions" = "所選訊息的操作";
 "shortcuts.markServerRead" = "將伺服器標記為已讀";
 "shortcuts.editLast" = "在空的編輯器中編輯您的最後一則訊息";
 "shortcuts.acceptSuggestion" = "接受建議";
@@ -2392,6 +2393,8 @@
 "settings.shortcuts.unassigned" = "未設定";
 
 /* Accessibility */
+"a11y.rail.mention" = "提及：%d";
+"a11y.rail.mentionsFew" = "提及：%d";
 "a11y.rail.mentions" = "提及：%d";
 "a11y.rail.addServer" = "新增伺服器";
 "a11y.rail.folderExpanded" = "資料夾已打開";
@@ -2676,7 +2679,7 @@
 "accounts.full" = "最多可儲存 %lld 個帳號。刪除一個即可再新增一個。";
 "accounts.remove" = "從此 Mac 移除";
 "accounts.removeConfirm" = "從此 Mac 移除 %@？";
-"accounts.removeDetail" = "已儲存的登入將被刪除。帳號本身不受影響；在設定 → 工作階段中結束其工作階段。";
+"accounts.removeDetail" = "將移除已儲存的登入資訊、頻道選擇、媒體快取和下載記錄。草稿、提及、設定和已下載的檔案會保留在這台 Mac 上。請在「設定 → 工作階段」中結束遠端工作階段。";
 "accounts.cancelAdd" = "返回我的帳號";
 "accounts.savedHint" = "此 Mac 上的帳號";
 "connection.reconnectNow" = "立即重新連線";
@@ -2764,7 +2767,7 @@
 "proxy.username" = "使用者名稱（選填）";
 "proxy.password" = "密碼";
 "proxy.apply" = "套用";
-"proxy.detail.system" = "Chromium 傳輸不支援代理自動設定（PAC）。如需代理，請手動設定。";
+"proxy.detail.system" = "Chromium 不支援 PAC 指令碼和系統 SOCKS 代理伺服器。如需使用代理伺服器，請手動設定。";
 "proxy.detail.custom" = "重新連線後套用於訊息、媒體和登入。語音通話不使用代理。密碼儲存在鑰匙圈中。";
 "proxy.unavailable" = "無法讀取代理密碼。請重試或輸入新密碼。";
 "proxy.cleanupFailed" = "已儲存代理設定。無法刪除舊密碼。";
@@ -2814,7 +2817,9 @@
 "notification.attachmentSent" = "傳送了附件";
 "messages.request.noLongerRequest" = "此對話不再是訊息請求。";
 "messages.request.stillPending" = "該請求仍在等待中。請先查看清單再重試。";
+"voice.error.deviceRestart" = "無法重新啟動音訊。請在語音設定中檢查所選裝置。";
 "voice.error.microphoneRequired" = "需要麥克風存取權限。請在系統設定中允許。";
+"voice.controls.pending" = "已在這台 Mac 上更改音訊設定。變更尚未傳送至 Discord。";
 "activity.spotify.localDefaultOff" = "此 Mac 上 Spotify 應用程式的共享預設關閉。開啟即可顯示本機播放。";
 "plugins.error.manifestTooLarge" = "manifest.json 大於 256 KB。";
 "plugins.error.memoryLimit" = "腳本使用記憶體過多，已停止。";
@@ -2957,3 +2962,17 @@
 "login.accountRisk" = "PaneCord 是非官方用戶端，連線至 Discord 時會將自己識別為 Discord 桌面應用程式。使用它可能導致 Discord 限制或停用你的帳號。";
 "login.sessionStorage" = "PaneCord 會將工作階段儲存在 Mac 鑰匙圈中。最近的訊息和草稿也會儲存在這台 Mac 上。";
 "login.continueToSignIn" = "繼續登入";
+"voice.access.unavailable" = "無法確認此語音頻道的存取權限。";
+"voice.access.listenOnly" = "目前只能收聽。取得發言權限並設定好輸入模式後，請重新加入以使用麥克風。";
+"voice.access.ptt" = "請將 PaneCord 保持在前景，按住按鍵說話快速鍵即可發言。";
+"voice.access.video" = "目前無法在此頻道開啟攝影機或分享螢幕。";
+
+"voice.panel.disconnected" = "已中斷連線";
+"voice.panel.microphonePermission" = "正在等待麥克風權限";
+"voice.camera.permission" = "正在等待相機權限";
+"voice.camera.denied" = "請在系統設定中允許取用相機。";
+"voice.camera.restricted" = "這部 Mac 限制相機的取用權限。";
+"voice.camera.notFound" = "找不到相機。";
+"voice.camera.unavailable" = "相機無法使用。請檢查連線後再試一次。";
+"voice.screen.loadFailed" = "無法載入螢幕和視窗。請重新整理列表。";
+"voice.screen.captureFailed" = "無法擷取此螢幕或視窗。請重新選取來源。";

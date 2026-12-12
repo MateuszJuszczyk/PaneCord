@@ -38,6 +38,48 @@ private actor JumpService: DiscordClientService {
     func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message { throw DiscordServiceError.unknownChannel }
 }
 @Suite @MainActor struct MessageJumpTests {
+    @Test func historicalResultSupportsEditsAndRestoresLiveHistoryForAReply() async throws {
+        let service = JumpService()
+        let timeline = ChannelTimeline(channelID: 3, service: service)
+        let edit = EditComposerState()
+        let reply = ReplyComposerState()
+        edit.switchChannel(3)
+        reply.switchChannel(3)
+        await timeline.open(target: 10, focusTable: true)
+        let message = try #require(timeline.messages.first { $0.id == 10 })
+        #expect(!edit.canUseComposer(in: timeline))
+        edit.select(message, channelID: 3)
+        #expect(edit.canUseComposer(in: timeline))
+        edit.cancel()
+        #expect(!edit.canUseComposer(in: timeline))
+        let pending = try #require(reply.prepare(message, in: timeline))
+        await pending.value
+        #expect(timeline.contextTarget == nil)
+        #expect(timeline.messages.map(\.id) == [100])
+        #expect(reply.reply?.messageID == 10)
+        #expect(edit.canUseComposer(in: timeline))
+    }
+
+    @Test func pendingContextReplyDoesNotSurviveChannelChangeOrHistoryFailure() async throws {
+        let service = JumpService()
+        let timeline = ChannelTimeline(channelID: 3, service: service)
+        let reply = ReplyComposerState()
+        reply.switchChannel(3)
+        await timeline.jump(to: 10)
+        let message = try #require(timeline.messages.first { $0.id == 10 })
+        let pending = try #require(reply.prepare(message, in: timeline))
+        reply.switchChannel(4)
+        await pending.value
+        #expect(reply.reply == nil)
+        #expect(timeline.contextTarget == 10)
+        reply.switchChannel(3)
+        await service.setHistoryFailure(true)
+        await reply.prepare(message, in: timeline)?.value
+        #expect(reply.reply == nil)
+        #expect(timeline.lastError != nil)
+        #expect(timeline.contextTarget == 10)
+    }
+
     @Test func contextIsBoundedAndReturnRestoresLiveWindow() async {
         let service = JumpService()
         let timeline = ChannelTimeline(channelID: 3, service: service)

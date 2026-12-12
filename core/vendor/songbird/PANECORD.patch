@@ -2046,7 +2046,24 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
              interconnect,
              mix_rx,
              muted: false,
-@@ -508,16 +525,53 @@
+@@ -248,8 +265,15 @@
+                 Ok(())
+             },
+             MixerMessage::SetMute(m) => {
++                let entering_mute = m && !self.muted;
+                 self.muted = m;
+-                Ok(())
++                // Silence packets bypass Opus. Drop its lookahead so a fresh
++                // microphone track cannot carry samples from before mute.
++                if entering_mute {
++                    self.encoder.reset_state().map_err(Into::into)
++                } else {
++                    Ok(())
++                }
+             },
+             MixerMessage::SetConn(conn, ssrc) => {
+                 self.conn_active = Some(conn);
+@@ -508,7 +532,7 @@
      }
  
      pub fn crypto_mode(&self) -> CryptoMode {
@@ -2055,10 +2072,10 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
          if cfg!(not(test)) {
              mode.expect("Shouldn't be mixing packets without access to a cipher + UDP dest.")
          } else {
-             mode.unwrap_or_else(|| self.config.crypto_mode)
-+        }
-+    }
-+
+@@ -516,8 +540,45 @@
+         }
+     }
+
 +    pub(crate) fn has_media_source(&self) -> bool {
 +        !self.tracks.is_empty() || self.is_screen_publisher()
 +    }
@@ -2079,7 +2096,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 +    fn mix_screen_audio(&mut self, packet: &mut [u8]) -> Result<usize> {
 +        if self.muted || self.config.mix_mode != MixMode::Stereo {
 +            return Ok(0);
-         }
++        }
 +        let Some((epoch, frame)) = self.screen_publisher().and_then(CameraMedia::take_screen_audio)
 +        else {
 +            return Ok(0);
@@ -2089,8 +2106,8 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 +            self.screen_audio_epoch = Some(epoch);
 +        }
 +        self.prep_packet(PacketAudio::Soundshare(&frame), packet)
-     }
-
++    }
++
      #[inline]
      pub fn mix_and_build_packet(&mut self, packet: &mut [u8]) -> Result<usize> {
 +        #[cfg(feature = "panecord-require-dave")]
@@ -2101,7 +2118,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
          // symph_mix is an `AudioBuffer` (planar format), we need to convert this
          // later into an interleaved `SampleBuffer` for libopus.
          self.symph_mix.clear();
-@@ -599,11 +653,11 @@
+@@ -599,11 +660,11 @@
  
              Ok(1)
          } else {
@@ -2115,7 +2132,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
  
          // Zero out all planes of the mix buffer if any audio was written.
          if matches!(mix_len, MixType::MixedPcm(a) if a > 0) {
-@@ -616,7 +670,7 @@
+@@ -616,7 +677,7 @@
      }
  
      #[inline]
@@ -2124,7 +2141,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
          let send_buffer = self.sample_buffer.samples();
  
          let conn = self
-@@ -629,23 +683,56 @@
+@@ -629,23 +690,56 @@
                  (Blame: VOICE_PACKET_MAX?)",
          );
  
@@ -2188,7 +2205,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
                  if dave_session.is_ready() {
                      let encrypted = dave_session
                          .encrypt_opus(
-@@ -654,6 +741,9 @@
+@@ -654,6 +748,9 @@
                          .into_owned();
                      payload_len = encrypted.len();
  
@@ -2198,7 +2215,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
                      payload[first_payload_byte..first_payload_byte + payload_len]
                          .copy_from_slice(&encrypted);
                  }
-@@ -662,6 +752,7 @@
+@@ -662,6 +759,7 @@
  
          let final_payload_size = conn
              .crypto_state
@@ -2206,7 +2223,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
              .write_packet_nonce(&mut rtp, first_payload_byte + payload_len);
  
          // Packet encryption ignored in test modes.
-@@ -671,8 +762,11 @@
+@@ -671,8 +769,11 @@
          let encrypt = self.config.override_connection.is_none();
  
          if encrypt {
@@ -2220,7 +2237,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
          }
  
          Ok(RtpPacket::minimum_packet_size() + final_payload_size)
-@@ -705,6 +799,14 @@
+@@ -705,6 +806,14 @@
              .as_ref()
              .expect("Shouldn't be mixing packets without access to a cipher + UDP dest.");
  
@@ -2235,7 +2252,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
          #[cfg(test)]
          if let Some(OutputMode::Rtp(tx)) = &self.config.override_connection {
              // Test mode: send unencrypted (compressed) packets to local receiver.
-@@ -725,6 +827,14 @@
+@@ -725,6 +834,14 @@
      #[inline]
      pub(crate) fn check_and_send_keepalive(&mut self, now: Option<Instant>) -> Result<()> {
          if let Some(conn) = self.conn_active.as_mut() {
@@ -2250,10 +2267,12 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
              let now = now.unwrap_or_else(Instant::now);
              if now >= self.keepalive_deadline {
                  conn.udp_tx.send(&self.keepalive_packet)?;
-@@ -882,3 +992,128 @@
+@@ -880,5 +997,137 @@
+         }
+
          MixType::MixedPcm(len)
-     }
- }
++    }
++}
 +
 +#[cfg(all(test, feature = "panecord-require-dave"))]
 +mod panecord_tests {
@@ -2263,8 +2282,15 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 +    use openmls_rust_crypto::OpenMlsRustCrypto;
 +    use std::num::NonZeroU16;
 +
++    #[cfg(feature = "receive")]
++    mod loopback;
++
 +    /// One established local DAVE group: its publisher session is ready.
 +    fn ready_session() -> davey::DaveSession {
++        ready_peers().0
++    }
++
++    fn ready_peers() -> (davey::DaveSession, davey::DaveSession) {
 +        let version = NonZeroU16::new(davey::DAVE_PROTOCOL_VERSION).unwrap();
 +        let mut publisher = davey::DaveSession::new(version, 1, 3, None).unwrap();
 +        let mut viewer = davey::DaveSession::new(version, 2, 3, None).unwrap();
@@ -2305,7 +2331,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 +            .unwrap();
 +        viewer.process_welcome(&result.welcome.unwrap()).unwrap();
 +        publisher.process_commit(&result.commit).unwrap();
-+        publisher
++        (publisher, viewer)
 +    }
 +
 +    #[tokio::test]
@@ -2377,7 +2403,286 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 +            mixer.conn_active.as_ref().unwrap().dave_protocol_version.store(version, Ordering::Relaxed);
 +            assert_eq!(mixer.prep_packet(PacketAudio::Tracks(&MixType::Passthrough(3)), &mut packet).unwrap(), 0);
 +        }
+     }
+ }
+--- a/src/driver/tasks/mixer/panecord_tests/loopback.rs
++++ b/src/driver/tasks/mixer/panecord_tests/loopback.rs
+@@ -0,0 +1,276 @@
++//! Exercise the real receiver, including jitter buffering and Opus decoding.
++//! The two peers share no DAVE state. Only loopback sockets carry media.
++use super::{ready_peers, Mixer};
++use crate::{
++    constants::*,
++    driver::{
++        camera::{Camera, CameraMedia, CameraTransport, H264_PAYLOAD_TYPE},
++        tasks::{message::*, udp_rx},
++        CryptoMode, DecodeConfig, DecodeMode,
++    },
++    events::CoreContext,
++    input::{
++        codecs::{get_codec_registry, get_probe},
++        Input, RawAdapter,
++    },
++    model::id::UserId,
++    tracks::Track,
++    Config,
++};
++use discortp::{rtp::MutableRtpPacket, Packet};
++use serde_json::json;
++use std::{
++    net::UdpSocket,
++    sync::{atomic::AtomicU16, Arc, Mutex, RwLock},
++    time::Duration,
++};
++use tokio::time::timeout;
++
++const AUDIO: u32 = 70;
++const VIDEO: u32 = 71;
++const IDR: &[u8] = &[0, 0, 0, 1, 0x65, 0x88, 0x80];
++
++#[tokio::test]
++async fn local_peers_play_voice_and_screen_through_udp_receiver() {
++    for mode in [CryptoMode::Aes256Gcm, CryptoMode::XChaCha20Poly1305] {
++        for screen in [false, true] {
++            timeout(Duration::from_secs(5), exchange(mode, screen))
++                .await
++                .expect("loopback receiver stalled");
++        }
 +    }
++}
++
++async fn exchange(mode: CryptoMode, screen: bool) {
++    let (publisher, viewer) = ready_peers();
++    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
++    let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
++    sender.connect(socket.local_addr().unwrap()).unwrap();
++    socket.connect(sender.local_addr().unwrap()).unwrap();
++    socket.set_nonblocking(true).unwrap();
++    let tone: [i16; STEREO_FRAME_SIZE] = std::array::from_fn(|i| {
++        let cycles = if i % 2 == 0 { 9.0 } else { 20.0 };
++        (10000.0 * (std::f32::consts::TAU * cycles * (i / 2) as f32 / MONO_FRAME_SIZE as f32).sin())
++            as i16
++    });
++    let (mut mixer, (_core, events, _udp)) = Mixer::mock(tokio::runtime::Handle::current(), false);
++    let install_microphone = |mixer: &mut Mixer, leading_silence: usize| {
++        let bytes: Vec<_> = std::iter::repeat_n(0i16, leading_silence * STEREO_FRAME_SIZE)
++            .chain(tone.iter().copied().cycle().take(10 * STEREO_FRAME_SIZE))
++            .flat_map(|pcm| (f32::from(pcm) / 32768.0).to_le_bytes())
++            .collect();
++        let input: Input = RawAdapter::new(std::io::Cursor::new(bytes), 48_000, 2).into();
++        let Input::Live(input, _) = input else {
++            unreachable!()
++        };
++        let parsed = input.promote(get_codec_registry(), get_probe()).unwrap();
++        let (handle, context) = Track::from(Input::Live(parsed, None)).into_context();
++        mixer.handle_message(MixerMessage::SetTrack(Some(Box::new(context))), &mut []);
++        handle
++    };
++    let _track = (!screen).then(|| install_microphone(&mut mixer, 0));
++    let mut conn = mixer.conn_active.take().unwrap();
++    let (ws, _messages) = flume::unbounded();
++    let cipher = mode.cipher_from_key(&[7; 32]).unwrap();
++    conn.udp_tx = sender;
++    conn.cipher = cipher.clone();
++    *conn.crypto_state.lock().unwrap() = mode.into();
++    *conn.dave_session.write().unwrap() = Some(publisher);
++    let camera = Arc::new(CameraMedia::new(screen.then_some(true)));
++    camera.observe(2, &json!({"ssrc":AUDIO,"streams":[{"ssrc":VIDEO}]}));
++    camera.observe(4, &json!({"video_codec":"H264"}));
++    camera.install(CameraTransport {
++        socket: conn.udp_tx.try_clone().unwrap(),
++        cipher: cipher.clone(),
++        nonce: conn.crypto_state.clone(),
++        dave: conn.dave_session.clone(),
++        version: conn.dave_protocol_version.clone(),
++        ws: ws.downgrade(),
++    });
++    let screen_source = Camera::screen(true);
++    if screen {
++        conn.screen_publisher = Some(camera.clone());
++        screen_source.attach(camera.clone());
++        camera.record_announcement(true);
++    }
++    let mut packet = [0; VOICE_PACKET_MAX];
++    mixer.handle_message(MixerMessage::SetConn(conn, AUDIO), &mut packet);
++    let sources = Arc::new(SsrcTracker::default());
++    sources.bind(UserId(1), AUDIO);
++    let dave = Arc::new(RwLock::new(Some(viewer)));
++    let version = Arc::new(AtomicU16::new(davey::DAVE_PROTOCOL_VERSION));
++    let remote = Arc::new(CameraMedia::new(screen.then_some(false)));
++    remote.observe(4, &json!({"video_codec":"H264"}));
++    remote.observe(12, &json!({"user_id":"1","video_ssrc":VIDEO}));
++    remote.install(CameraTransport {
++        socket: socket.try_clone().unwrap(),
++        cipher: cipher.clone(),
++        nonce: Arc::new(Mutex::new(mode.into())),
++        dave: dave.clone(),
++        version: version.clone(),
++        ws: ws.downgrade(),
++    });
++    let (stop, commands) = flume::unbounded();
++    let rx = tokio::spawn(udp_rx::runner(
++        mixer.interconnect.clone(),
++        commands,
++        cipher,
++        mode,
++        Config::default().decode_mode(DecodeMode::Decode(DecodeConfig::default())),
++        tokio::net::UdpSocket::from_std(socket).unwrap(),
++        sources.clone(),
++        dave,
++        version,
++        Some(remote.clone()),
++    ));
++
++    let mut build = |mixer: &mut Mixer, index: u16| {
++        if screen {
++            let epoch = screen_source.screen_audio_epoch().unwrap();
++            assert!(screen_source.enqueue_screen_audio(epoch, &tone));
++        }
++        let mut rtp = MutableRtpPacket::new(&mut packet).unwrap();
++        rtp.set_version(RTP_VERSION);
++        rtp.set_payload_type(RTP_PROFILE_TYPE);
++        rtp.set_sequence(65530u16.wrapping_add(index).into());
++        rtp.set_timestamp((u32::from(index) * MONO_FRAME_SIZE as u32).into());
++        let len = mixer.mix_and_build_packet(&mut packet).unwrap();
++        assert!(len > 0);
++        packet[..len].to_vec()
++    };
++
++    // An SSRC reused across a rejoin must not play even one old buffered frame.
++    for index in 0..3 {
++        let bytes = build(&mut mixer, index);
++        mixer.send_packet(&bytes).unwrap();
++        loop {
++            if let EventMessage::FireCoreEvent(CoreContext::RtpPacket(_)) =
++                events.recv_async().await.unwrap()
++            {
++                break;
++            }
++        }
++    }
++    sources.unbind(UserId(1));
++    sources.bind(UserId(1), AUDIO);
++    // One small Annex B unit in a single NAL packet, through the same UDP socket.
++    assert_eq!(
++        camera
++            .send(IDR, |ssrc, encrypted| {
++                let mut rtp = vec![0x80, 0x80 | H264_PAYLOAD_TYPE, 0, 1, 0, 0, 0, 0];
++                rtp.extend_from_slice(&ssrc.to_be_bytes());
++                rtp.extend_from_slice(encrypted.strip_prefix(&[0, 0, 0, 1])?);
++                Some(vec![rtp])
++            })
++            .unwrap(),
++        1
++    );
++    let packets: Vec<_> = (3..8).map(|i| build(&mut mixer, i)).collect();
++    let mut damaged = packets[0].clone();
++    damaged[12] ^= 1;
++    mixer.send_packet(&damaged).unwrap();
++    for index in [0, 2, 1, 3, 4] {
++        mixer.send_packet(&packets[index]).unwrap();
++    }
++    read_batch(&events, 3, screen, Phase::Active).await;
++    let (generation, mut frames) = remote.drain();
++    assert_eq!(frames.len(), 1);
++    let frame = frames.pop().unwrap();
++    assert!(frame.marker);
++    assert_eq!((frame.ssrc, frame.user), (VIDEO, 1));
++    let unit = [&IDR[..4], frame.payload.as_slice()].concat();
++    assert_eq!(
++        remote
++            .decrypt(generation, frame.user, VIDEO, frame.codec, &unit)
++            .as_deref(),
++        Some(IDR)
++    );
++
++    if !screen {
++        mixer.handle_message(MixerMessage::SetMute(true), &mut []);
++        mixer.handle_message(MixerMessage::SetTrack(None), &mut []);
++        for i in 8..13 {
++            let silence = build(&mut mixer, i);
++            mixer.send_packet(&silence).unwrap();
++        }
++        assert_eq!(
++            mixer
++                .mix_and_build_packet(&mut [0; VOICE_PACKET_MAX])
++                .unwrap(),
++            0
++        );
++        read_batch(&events, 8, false, Phase::Muted).await;
++        mixer.handle_message(MixerMessage::SetMute(false), &mut []);
++        let _fresh = install_microphone(&mut mixer, 1);
++        for i in 13..18 {
++            let fresh = build(&mut mixer, i);
++            mixer.send_packet(&fresh).unwrap();
++        }
++        read_batch(&events, 13, false, Phase::Resumed).await;
++    }
++    drop(stop);
++    rx.await.unwrap();
++}
++
++enum Phase {
++    Active,
++    Muted,
++    Resumed,
++}
++
++async fn read_batch(
++    events: &flume::Receiver<EventMessage>,
++    start: u16,
++    screen: bool,
++    phase: Phase,
++) {
++    let muted = matches!(phase, Phase::Muted);
++    let mut next = start;
++    let mut accepted = 0;
++    while next < start + 5 {
++        match events.recv_async().await.unwrap() {
++            EventMessage::FireCoreEvent(CoreContext::RtpPacket(_)) => accepted += 1,
++            EventMessage::FireCoreEvent(CoreContext::VoiceTick(tick)) => {
++                let Some(data) = tick.speaking.get(&AUDIO) else {
++                    continue;
++                };
++                assert_eq!(data.user_id, Some(UserId(1)));
++                let packet = data.packet.as_ref().unwrap();
++                let rtp = packet.rtp();
++                assert_eq!(u16::from(rtp.get_sequence()), 65530u16.wrapping_add(next));
++                assert_eq!(rtp.get_extension() != 0, screen);
++                let payload = rtp.payload();
++                let opus = &payload[packet.payload_offset..payload.len() - packet.payload_end_pad];
++                assert_eq!(opus == SILENT_FRAME, muted);
++                let pcm = data.decoded_voice.as_ref().unwrap();
++                assert_eq!(pcm.len(), STEREO_FRAME_SIZE);
++                // Opus overlaps the first silence packet with prior audio. The
++                // new track starts with a full silent frame after the pause.
++                if (muted && next > start) || (matches!(phase, Phase::Resumed) && next == start) {
++                    let peak = pcm.iter().map(|s| s.unsigned_abs()).max().unwrap();
++                    assert!(peak < 100, "stale audio at tick {next}: peak {peak}");
++                } else if !muted && next >= start + 3 {
++                    for (channel, cycles) in [(0, 9.0), (1, 20.0)] {
++                        // Tone magnitude at 450 Hz on the left and 1 kHz on the right.
++                        // A channel swap, silence or noise must not count as a pass.
++                        let (mut sin, mut cos) = (0.0, 0.0);
++                        for (i, &sample) in pcm[channel..].iter().step_by(2).enumerate() {
++                            let phase =
++                                std::f32::consts::TAU * cycles * i as f32 / MONO_FRAME_SIZE as f32;
++                            sin += phase.sin() * f32::from(sample);
++                            cos += phase.cos() * f32::from(sample);
++                        }
++                        let magnitude = 2.0 * sin.hypot(cos) / MONO_FRAME_SIZE as f32;
++                        assert!(
++                            magnitude > 3000.0,
++                            "missing tone {channel} at {next} (screen {screen}): {magnitude}"
++                        );
++                    }
++                }
++                next += 1;
++            },
++            _ => {},
++        }
++    }
++    assert_eq!(accepted, 5);
 +}
 --- a/src/driver/tasks/mod.rs
 +++ b/src/driver/tasks/mod.rs
@@ -2686,17 +2991,36 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
  }
  
  /// Determines whether an SSRC's packets should be decoded.
+@@ -190,10 +192,6 @@
+         }
+
+         out
+-    }
+-
+-    pub fn next_seq(&self) -> RtpSequence {
+-        self.next_seq
+     }
+ }
+
 --- a/src/driver/tasks/udp_rx/ssrc_state.rs
 +++ b/src/driver/tasks/udp_rx/ssrc_state.rs
-@@ -8,23 +8,23 @@
+@@ -2,29 +2,27 @@
+ use crate::{
+     driver::{
+         tasks::error::{Error, Result},
+-        Channels,
+-        DecodeConfig,
+-        DecodeMode,
++        Channels, DecodeConfig, DecodeMode,
      },
      events::context_data::{RtpData, VoiceData},
  };
 -use discortp::{rtp::RtpExtensionPacket, Packet, PacketSize};
 +use discortp::Packet;
  use opus2::{Decoder as OpusDecoder, ErrorCode};
+-use tracing::{error, warn};
 +use serenity_voice_model::id::UserId;
- use tracing::{error, warn};
++use tracing::error;
  
  #[derive(Debug)]
  pub struct SsrcState {
@@ -2716,7 +3040,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
          let playout_capacity = config.playout_buffer_length.get() + config.playout_spike_length;
          let (sample_rate, channels) = match config.decode_mode {
              DecodeMode::Decode(config) => (config.sample_rate, config.channels),
-@@ -33,16 +33,23 @@
+@@ -33,16 +31,23 @@
  
          Self {
              playout_buffer: PlayoutBuffer::new(usize::from(playout_capacity), pkt.get_sequence().0),
@@ -2742,7 +3066,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
      pub fn reconfigure_decoder(&mut self, config: DecodeConfig) {
          self.decoder = OpusDecoder::new(config.sample_rate.into(), config.channels.into())
              .expect("Failed to create new Opus decoder for source.");
-@@ -55,9 +62,7 @@
+@@ -55,9 +60,7 @@
      }
  
      pub fn refresh_timer(&mut self, state_timeout: Duration) {
@@ -2753,7 +3077,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
      }
  
      pub fn get_voice_tick(&mut self, config: &Config) -> Result<Option<VoiceData>> {
-@@ -66,47 +71,44 @@
+@@ -66,128 +69,185 @@
          // different cases: null packet who we want to decode as a miss, and packet who we must ignore temporarily.
          let m_pkt = self.playout_buffer.fetch_packet(config);
          let pkt = match m_pkt {
@@ -2807,11 +3131,9 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 -            )?;
 -
 -            let rtp_data = RtpData {
-+                // Long gaps can move the packet to the front of the buffer in
-+                // store_packet. Smaller gaps are handled by the branch below.
-+                let new_seq: u16 = rtp.get_sequence().into();
-+                let missed_packets = new_seq.saturating_sub(self.playout_buffer.next_seq().0);
-+                out.decoded_voice = Some(self.decode_opus(opus, missed_packets)?);
++                // fetch_packet has already advanced the sequence, including at
++                // rollover. Only MissedPacket calls for loss concealment.
++                out.decoded_voice = Some(self.decode_opus(opus)?);
 +            }
 +            out.packet = Some(RtpData {
                  packet,
@@ -2821,11 +3143,25 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 -
 -            out.packet = Some(rtp_data);
 -            out.decoded_voice = audio;
+-        } else if should_decode {
+-            let mut audio = vec![0; self.decode_size.len()];
+-            let dest_samples = (&mut audio[..])
+-                .try_into()
+-                .expect("Decode logic will cap decode buffer size at i32::MAX.");
+-            let len = self.decoder.decode(&[], dest_samples, false)?;
+-            audio.truncate(2 * len);
+-
 +            });
-         } else if should_decode {
-             let mut audio = vec![0; self.decode_size.len()];
-             let dest_samples = (&mut audio[..])
-@@ -121,73 +123,83 @@
++        } else if let DecodeMode::Decode(decode) = config.decode_mode {
++            // A missing playout tick is 20 ms, even if an earlier long
++            // packet grew the decode buffer.
++            let samples = u32::from(decode.sample_rate) as usize / AUDIO_FRAME_RATE;
++            let mut audio = vec![0; self.channels.channels() * samples];
++            let len = self.decoder.decode(&[], &mut audio, false)?;
++            audio.truncate(self.channels.channels() * len);
+             out.decoded_voice = Some(audio);
+         }
+
          Ok(Some(out))
      }
  
@@ -2846,7 +3182,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 -        } else {
 -            Ok(0)
 -        }?;
-+    fn decode_opus(&mut self, data: &[u8], missed_packets: u16) -> Result<Vec<i16>> {
++    fn decode_opus(&mut self, data: &[u8]) -> Result<Vec<i16>> {
 +        let mut out = vec![0; self.decode_size.len()];
  
 -        let pkt = if decode {
@@ -2858,45 +3194,6 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 -                    .expect("Decode logic will cap decode buffer size at i32::MAX.");
 -                if let Err(e) = self.decoder.decode(&[], dest_samples, false) {
 -                    warn!("Issue while decoding for missed packet: {:?}.", e);
--                }
-+        for _ in 0..missed_packets {
-+            let dest_samples = (&mut out[..])
-+                .try_into()
-+                .expect("Decode logic will cap decode buffer size at i32::MAX.");
-+            if let Err(e) = self.decoder.decode(&[], dest_samples, false) {
-+                warn!("Issue while decoding for missed packet: {:?}.", e);
-             }
-+        }
- 
--            // In general, we should expect 20 ms frames.
--            // However, Discord occasionally like to surprise us with something bigger.
--            // This is *sender-dependent behaviour*.
--            //
--            // This should scan up to find the "correct" size that a source is using,
--            // and then remember that.
--            loop {
--                let tried_audio_len = self.decoder.decode(&data[start..], &mut out, false);
--                match tried_audio_len {
--                    Ok(audio_len) => {
--                        // Decoding to stereo: audio_len refers to sample count irrespective of channel count.
--                        // => multiply by number of channels.
--                        out.truncate(self.channels.channels() * audio_len);
--
--                        break;
--                    },
--                    Err(e) if e.code() == ErrorCode::BufferTooSmall => {
--                        if self.decode_size.can_bump_up() {
--                            self.decode_size = self.decode_size.bump_up();
--                            out = vec![0; self.decode_size.len()];
--                        } else {
--                            error!("Received packet larger than Opus standard maximum,");
--                            return Err(Error::IllegalVoicePacket);
--                        }
--                    },
--                    Err(e) => {
--                        error!("Failed to decode received packet: {:?}.", e);
--                        return Err(e.into());
--                    },
 -                }
 +        // Most senders use 20 ms frames, but larger Opus frames are valid too.
 +        loop {
@@ -2924,17 +3221,106 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 +    }
 +}
  
--            Some(out)
--        } else {
--            None
--        };
+-            // In general, we should expect 20 ms frames.
+-            // However, Discord occasionally like to surprise us with something bigger.
+-            // This is *sender-dependent behaviour*.
+-            //
+-            // This should scan up to find the "correct" size that a source is using,
+-            // and then remember that.
+-            loop {
+-                let tried_audio_len = self.decoder.decode(&data[start..], &mut out, false);
+-                match tried_audio_len {
+-                    Ok(audio_len) => {
+-                        // Decoding to stereo: audio_len refers to sample count irrespective of channel count.
+-                        // => multiply by number of channels.
+-                        out.truncate(self.channels.channels() * audio_len);
 +#[cfg(test)]
 +mod tests {
 +    use super::*;
 +    use bytes::Bytes;
 +    use std::num::NonZeroU8;
+
+-                        break;
++    #[test]
++    fn playout_survives_sequence_wrap_and_conceals_only_real_losses() {
++        let mut encoder =
++            opus2::Encoder::new(48000, opus2::Channels::Stereo, opus2::Application::Audio).unwrap();
++        let mut packets = Vec::new();
++        for n in 0..5 {
++            let pcm: [i16; STEREO_FRAME_SIZE] = std::array::from_fn(|i| {
++                let phase = (n * MONO_FRAME_SIZE + i / 2) as f32 * std::f32::consts::TAU / 100.0;
++                (phase.sin() * 12000.0) as i16
++            });
++            let mut opus = [0; 1200];
++            let len = encoder.encode(&pcm, &mut opus).unwrap();
++            packets.push(opus[..len].to_vec());
++        }
++
++        for channels in [Channels::Stereo, Channels::Mono] {
++            let config = Config::default().decode_mode(DecodeMode::Decode(DecodeConfig::new(
++                channels,
++                crate::driver::SampleRate::Hz48000,
++            )));
++            let mut reference = OpusDecoder::new(48000, channels.into()).unwrap();
++            let mut state = None;
++            // 65534, 65535, 0, (lost 1), 2. Only the gap needs concealment.
++            for index in [0u16, 1, 2, 4] {
++                let mut packet = vec![0x80, 120];
++                packet.extend_from_slice(&65534u16.wrapping_add(index).to_be_bytes());
++                packet
++                    .extend_from_slice(&(u32::from(index) * MONO_FRAME_SIZE as u32).to_be_bytes());
++                packet.extend_from_slice(&7u32.to_be_bytes());
++                packet.extend_from_slice(&packets[usize::from(index)]);
++                let rtp = RtpPacket::new(&packet).unwrap();
++                let state = state.get_or_insert_with(|| SsrcState::new(&rtp, None, &config));
++                state.store_packet(
++                    StoredPacket {
++                        packet: Bytes::from(packet),
++                        decrypted: true,
++                        payload_offset: 0,
++                        payload_end_pad: 0,
+                     },
+-                    Err(e) if e.code() == ErrorCode::BufferTooSmall => {
+-                        if self.decode_size.can_bump_up() {
+-                            self.decode_size = self.decode_size.bump_up();
+-                            out = vec![0; self.decode_size.len()];
+-                        } else {
+-                            error!("Received packet larger than Opus standard maximum,");
+-                            return Err(Error::IllegalVoicePacket);
+-                        }
+-                    },
+-                    Err(e) => {
+-                        error!("Failed to decode received packet: {:?}.", e);
+-                        return Err(e.into());
+-                    },
+-                }
++                    &config,
++                );
+             }
++            let mut state = state.unwrap();
++            for (index, opus) in packets.iter().enumerate() {
++                let voice = state.get_voice_tick(&config).unwrap().unwrap();
++                assert_eq!(voice.packet.is_none(), index == 3);
++                let mut expected = vec![0; channels.channels() * MONO_FRAME_SIZE];
++                let input = if index == 3 { &[][..] } else { opus.as_slice() };
++                assert_eq!(
++                    reference.decode(input, &mut expected, false).unwrap(),
++                    MONO_FRAME_SIZE
++                );
++                let actual = voice.decoded_voice.unwrap();
++                assert_eq!(actual.len(), expected.len());
++                assert!(
++                    actual == expected,
++                    "divergent playout at frame {index} for {channels:?}"
++                );
++            }
++        }
++    }
  
--        Ok((pkt, data.len() - start))
+-            Some(out)
+-        } else {
+-            None
+-        };
 +    #[test]
 +    fn playout_decodes_only_the_opus_payload_and_carries_its_sender() {
 +        let config = Config::default()
@@ -2962,7 +3348,8 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 +            },
 +            &config,
 +        );
-+
+
+-        Ok((pkt, data.len() - start))
 +        let voice = state.get_voice_tick(&config).unwrap().unwrap();
 +        let pcm = voice.decoded_voice.unwrap();
 +        assert_eq!(voice.user_id, Some(UserId(42)));

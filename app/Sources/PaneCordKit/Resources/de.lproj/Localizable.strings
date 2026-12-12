@@ -30,6 +30,7 @@
 "shortcuts.send" = "Nachricht senden";
 "shortcuts.newline" = "Neue Zeile einfügen";
 "shortcuts.deleteSelected" = "Ausgewählte Nachricht löschen…";
+"shortcuts.messageActions" = "Aktionen für die ausgewählte Nachricht";
 "shortcuts.markServerRead" = "Server als gelesen markieren";
 "shortcuts.editLast" = "Letzte eigene Nachricht bei leerer Eingabe bearbeiten";
 "shortcuts.acceptSuggestion" = "Vorschlag übernehmen";
@@ -2490,7 +2491,7 @@
 "accounts.full" = "Du kannst bis zu %lld Konten speichern. Entferne eins, um ein weiteres hinzuzufügen.";
 "accounts.remove" = "Von diesem Mac entfernen";
 "accounts.removeConfirm" = "%@ von diesem Mac entfernen?";
-"accounts.removeDetail" = "Die gespeicherte Anmeldung wird gelöscht. Das Konto selbst bleibt unberührt; beende seine Sitzungen unter Einstellungen → Sitzungen.";
+"accounts.removeDetail" = "Die gespeicherte Anmeldung, Kanalauswahl, der Mediencache und der Downloadverlauf werden gelöscht. Entwürfe, Erwähnungen, Einstellungen und heruntergeladene Dateien bleiben auf diesem Mac. Andere Sitzungen beendest du unter Einstellungen → Sitzungen.";
 "accounts.cancelAdd" = "Zurück zu meinem Konto";
 "accounts.savedHint" = "Konten auf diesem Mac";
 "connection.reconnectNow" = "Jetzt neu verbinden";
@@ -2584,7 +2585,7 @@
 "proxy.username" = "Benutzername (optional)";
 "proxy.password" = "Passwort";
 "proxy.apply" = "Anwenden";
-"proxy.detail.system" = "Der Chromium-Transport unterstützt keine automatische Proxy-Konfiguration (PAC). Falls ein Proxy erforderlich ist, richten Sie ihn manuell ein.";
+"proxy.detail.system" = "Chromium unterstützt weder PAC-Skripte noch den SOCKS-Proxy des Systems. Falls du einen Proxy benötigst, richte ihn manuell ein.";
 "proxy.detail.custom" = "Gilt nach dem erneuten Verbinden für Nachrichten, Medien und Anmeldung. Sprachanrufe nutzen den Proxy nicht. Das Passwort wird im Schlüsselbund gespeichert.";
 "proxy.unavailable" = "Proxy-Passwort nicht verfügbar. Erneut versuchen oder ein neues Passwort eingeben.";
 "proxy.cleanupFailed" = "Proxy-Einstellungen gespeichert. Das alte Passwort konnte nicht entfernt werden.";
@@ -2822,7 +2823,9 @@
 "settings.shortcuts.unassigned" = "Nicht belegt";
 
 /* Accessibility */
-"a11y.rail.mentions" = "Erwähnungen: %d";
+"a11y.rail.mention" = "%d Erwähnung";
+"a11y.rail.mentionsFew" = "%d Erwähnungen";
+"a11y.rail.mentions" = "%d Erwähnungen";
 "a11y.rail.addServer" = "Server hinzufügen";
 "a11y.rail.folderExpanded" = "Ordner ist geöffnet";
 "a11y.rail.folderCollapsed" = "Ordner ist geschlossen";
@@ -2844,7 +2847,9 @@
 "notification.attachmentSent" = "Ein Anhang wurde gesendet";
 "messages.request.noLongerRequest" = "Dieses Gespräch ist keine Nachrichtenanfrage mehr.";
 "messages.request.stillPending" = "Die Anfrage ist noch ausstehend. Prüfe die Liste, bevor du es erneut versuchst.";
+"voice.error.deviceRestart" = "Audio konnte nicht neu gestartet werden. Prüfe die ausgewählten Geräte in den Spracheinstellungen.";
 "voice.error.microphoneRequired" = "Mikrofonzugriff ist erforderlich. Erlaube ihn in den Systemeinstellungen.";
+"voice.controls.pending" = "Die Audioeinstellungen wurden lokal geändert. Die Änderung wurde noch nicht an Discord gesendet.";
 "activity.spotify.localDefaultOff" = "Die Freigabe aus der Spotify-App auf diesem Mac ist standardmäßig aus. Schalte sie ein, um lokale Wiedergabe zu zeigen.";
 "plugins.error.manifestTooLarge" = "manifest.json ist größer als 256 KB.";
 "plugins.error.memoryLimit" = "Das Skript hat zu viel Speicher verwendet und wurde angehalten.";
@@ -2987,3 +2992,17 @@
 "login.accountRisk" = "PaneCord ist ein inoffizieller Client und meldet sich bei Discord als dessen Desktop-App an. Discord kann dein Konto deshalb einschränken oder sperren.";
 "login.sessionStorage" = "PaneCord speichert deine Sitzung im Mac-Schlüsselbund. Letzte Nachrichten und Entwürfe bleiben auf diesem Mac.";
 "login.continueToSignIn" = "Weiter zur Anmeldung";
+"voice.access.unavailable" = "Der Zugang zu diesem Sprachkanal konnte nicht bestätigt werden.";
+"voice.access.listenOnly" = "Nur zuhören. Tritt erneut bei, wenn du sprechen darfst und der Eingabemodus eingestellt ist.";
+"voice.access.ptt" = "Halte die Push-to-Talk-Taste gedrückt, während PaneCord im Vordergrund ist.";
+"voice.access.video" = "Du kannst in diesem Kanal gerade weder die Kamera einschalten noch den Bildschirm teilen.";
+
+"voice.panel.disconnected" = "Getrennt";
+"voice.panel.microphonePermission" = "Warte auf Mikrofonzugriff";
+"voice.camera.permission" = "Warte auf Kamerazugriff";
+"voice.camera.denied" = "Erlaube den Kamerazugriff in den Systemeinstellungen.";
+"voice.camera.restricted" = "Der Kamerazugriff ist auf diesem Mac eingeschränkt.";
+"voice.camera.notFound" = "Keine Kamera gefunden.";
+"voice.camera.unavailable" = "Kamera nicht verfügbar. Prüfe die Verbindung und versuche es erneut.";
+"voice.screen.loadFailed" = "Bildschirme und Fenster konnten nicht geladen werden. Aktualisiere die Liste.";
+"voice.screen.captureFailed" = "Bildschirm oder Fenster konnte nicht aufgenommen werden. Wähle die Quelle erneut aus.";

@@ -49,10 +49,14 @@ import Testing
 
         voice.toggle(source)
         #expect(voice.phase == .loading)
-        try await waitFor { voice.phase == .playing && voice.position > 0.05 }
+        try await waitFor { Self.hasPlayed(voice) }
         let duration = try #require(voice.duration)
         #expect(abs(duration - 1.2) < 0.1)
 
+        // AVPlayer can finish the entire 1.2 s clip before the main actor
+        // samples it. Replay in that case so we still test a manual pause.
+        if voice.phase == .paused { voice.toggle(source) }
+        try #require(voice.phase == .playing)
         voice.toggle(source)
         #expect(voice.phase == .paused)
         voice.seek(to: 0.7)

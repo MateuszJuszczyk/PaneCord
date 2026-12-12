@@ -30,6 +30,7 @@
 "shortcuts.send" = "메시지 보내기";
 "shortcuts.newline" = "줄 바꿈 삽입";
 "shortcuts.deleteSelected" = "선택한 메시지 삭제…";
+"shortcuts.messageActions" = "선택한 메시지 작업";
 "shortcuts.markServerRead" = "서버를 읽음으로 표시";
 "shortcuts.editLast" = "입력란이 비어 있을 때 마지막 메시지 편집";
 "shortcuts.acceptSuggestion" = "제안 적용";
@@ -2392,6 +2393,8 @@
 "settings.shortcuts.unassigned" = "지정 안 됨";
 
 /* Accessibility */
+"a11y.rail.mention" = "멘션: %d";
+"a11y.rail.mentionsFew" = "멘션: %d";
 "a11y.rail.mentions" = "멘션: %d";
 "a11y.rail.addServer" = "서버 추가";
 "a11y.rail.folderExpanded" = "폴더 열림";
@@ -2676,7 +2679,7 @@
 "accounts.full" = "계정은 최대 %lld개까지 저장할 수 있습니다. 하나를 추가하려면 하나를 제거하세요.";
 "accounts.remove" = "이 Mac에서 제거";
 "accounts.removeConfirm" = "%@을(를) 이 Mac에서 제거할까요?";
-"accounts.removeDetail" = "저장된 로그인이 삭제됩니다. 계정 자체에는 영향이 없습니다. 설정 → 세션에서 세션을 종료하세요.";
+"accounts.removeDetail" = "저장된 로그인 정보, 채널 선택, 미디어 캐시 및 다운로드 기록이 삭제됩니다. 초안, 멘션, 설정과 다운로드한 파일은 이 Mac에 남습니다. 원격 세션은 설정 → 세션에서 종료하세요.";
 "accounts.cancelAdd" = "내 계정으로 돌아가기";
 "accounts.savedHint" = "이 Mac의 계정";
 "connection.reconnectNow" = "지금 다시 연결";
@@ -2764,7 +2767,7 @@
 "proxy.username" = "사용자 이름 (선택 사항)";
 "proxy.password" = "비밀번호";
 "proxy.apply" = "적용";
-"proxy.detail.system" = "Chromium 전송은 프록시 자동 구성(PAC)을 지원하지 않습니다. 프록시가 필요하면 수동으로 설정하세요.";
+"proxy.detail.system" = "Chromium은 PAC 스크립트와 시스템 SOCKS 프록시를 지원하지 않습니다. 프록시가 필요하면 직접 설정하세요.";
 "proxy.detail.custom" = "다시 연결한 뒤 메시지, 미디어, 로그인에 적용됩니다. 음성 통화는 프록시를 사용하지 않습니다. 비밀번호는 키체인에 보관됩니다.";
 "proxy.unavailable" = "프록시 암호를 가져올 수 없습니다. 다시 시도하거나 새 암호를 입력하세요.";
 "proxy.cleanupFailed" = "프록시 설정을 저장했지만 이전 암호를 삭제하지 못했습니다.";
@@ -2814,7 +2817,9 @@
 "notification.attachmentSent" = "첨부파일을 보냈습니다";
 "messages.request.noLongerRequest" = "이 대화는 더 이상 메시지 요청이 아닙니다.";
 "messages.request.stillPending" = "요청이 아직 보류 중입니다. 다시 시도하기 전에 목록을 확인하세요.";
+"voice.error.deviceRestart" = "오디오를 다시 시작하지 못했어요. 음성 설정에서 선택한 장치를 확인하세요.";
 "voice.error.microphoneRequired" = "마이크 접근 권한이 필요합니다. 시스템 설정에서 허용하세요.";
+"voice.controls.pending" = "이 Mac에서 오디오 설정을 변경했습니다. 변경 사항이 아직 Discord에 전송되지 않았습니다.";
 "activity.spotify.localDefaultOff" = "이 Mac의 Spotify 앱에서 공유하는 기능은 기본적으로 꺼져 있습니다. 로컬 재생을 표시하려면 켜세요.";
 "plugins.error.manifestTooLarge" = "manifest.json이(가) 256KB를 초과합니다.";
 "plugins.error.memoryLimit" = "스크립트가 메모리를 너무 많이 사용해 중단되었습니다.";
@@ -2957,3 +2962,17 @@
 "login.accountRisk" = "PaneCord는 Discord에 데스크톱 앱으로 연결하는 비공식 클라이언트입니다. 사용 시 Discord에서 계정을 제한하거나 정지할 수 있습니다.";
 "login.sessionStorage" = "PaneCord는 세션을 Mac 키체인에 저장합니다. 최근 메시지와 초안도 이 Mac에 저장됩니다.";
 "login.continueToSignIn" = "로그인으로 이동";
+"voice.access.unavailable" = "이 음성 채널에 대한 접근 권한을 확인할 수 없습니다.";
+"voice.access.listenOnly" = "듣기 전용입니다. 발언 권한을 받고 입력 모드를 설정한 후 다시 참여하면 마이크를 사용할 수 있습니다.";
+"voice.access.ptt" = "말하려면 PaneCord가 활성화된 상태에서 눌러서 말하기 단축키를 길게 누르세요.";
+"voice.access.video" = "현재 이 채널에서는 카메라를 켜거나 화면을 공유할 수 없어요.";
+
+"voice.panel.disconnected" = "연결 끊김";
+"voice.panel.microphonePermission" = "마이크 접근 허용 대기 중";
+"voice.camera.permission" = "카메라 접근 허용 대기 중";
+"voice.camera.denied" = "시스템 설정에서 카메라 접근을 허용하세요.";
+"voice.camera.restricted" = "이 Mac에서는 카메라 접근이 제한됩니다.";
+"voice.camera.notFound" = "카메라를 찾을 수 없습니다.";
+"voice.camera.unavailable" = "카메라를 사용할 수 없습니다. 연결을 확인하고 다시 시도하세요.";
+"voice.screen.loadFailed" = "화면과 윈도우를 불러올 수 없습니다. 목록을 새로 고치세요.";
+"voice.screen.captureFailed" = "화면이나 윈도우를 캡처할 수 없습니다. 소스를 다시 선택하세요.";

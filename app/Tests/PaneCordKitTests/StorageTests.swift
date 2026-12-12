@@ -54,6 +54,10 @@ private func write(_ count: Int, to url: URL) throws {
     let line = #"{"rel_ms":3,"phase":"voice","transport":"chromium","close":"","outcome":"join_queued","queue_len":2,"token":"never-export","message":"private"}"#
     let unknown = line.replacingOccurrences(of: "join_queued", with: "https://private.invalid")
     #expect(Diagnostics.eventLines("[\(line),\(unknown)]") == ["+3ms voice chromium join_queued queue=2"])
+    for event in ["start_queued", "watch_queued", "start_filtered", "socket_written", "socket_write_failed", "media_ready"] {
+        let stream = line.replacingOccurrences(of: "voice", with: "go_live").replacingOccurrences(of: "join_queued", with: event)
+        #expect(Diagnostics.eventLines("[\(stream)]") == ["+3ms go_live chromium \(event) queue=2"])
+    }
     #expect(Diagnostics.eventLines("not json").isEmpty)
     #expect(Diagnostics.eventLines("[" + Array(repeating: line, count: 250).joined(separator: ",") + "]").count == 200)
 }

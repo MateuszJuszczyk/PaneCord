@@ -10,10 +10,15 @@ public struct SignInNotice: View {
         self.onContinue = onContinue
     }
 
-    /// Exercise the bundled localization, icon, SwiftUI view and UniFFI library.
+    /// Exercise bundled resources and the same UniFFI parser used by onOpenURL.
     @MainActor public static func bundlePreview() -> Data? {
-        guard AppIcon.image() != nil, clientIdentity().profileVersion > 0,
+        guard AppIcon.image() != nil, Twemoji.image(for: "😀") != nil,
+              clientIdentity().profileVersion > 0,
               LocalizedString.string("login.accountRisk") != "login.accountRisk" else { return nil }
+        for prefix in ["panecord://", "discord://-/"] {
+            guard let url = URL(string: prefix + "channels/1/2/3"),
+                  DeepLink.parse(url) == .channel(guild: 1, channel: 2, message: 3) else { return nil }
+        }
         let view = NSHostingView(rootView: SignInNotice(onContinue: {}).frame(width: 640, height: 640))
         view.frame.size = view.fittingSize
         view.layoutSubtreeIfNeeded()

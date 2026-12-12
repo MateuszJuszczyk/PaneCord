@@ -445,8 +445,9 @@ enum MessageContentRenderer {
 
     /// Inline markdown with tokens swapped for sentinels before parsing, so names containing
     /// markdown characters are never interpreted.
-    static func rich(_ raw: String, _ mentions: [MentionRef], _ emojiTable: [CustomEmoji], _ accent: AccentChoice) -> RichText {
-        let spans = SpoilerParser.spans(raw)
+    static func rich(_ raw: String, _ mentions: [MentionRef], _ emojiTable: [CustomEmoji], _ accent: AccentChoice,
+                     concealUnclosed: Bool = false) -> RichText {
+        let spans = SpoilerParser.spans(raw, concealUnclosed: concealUnclosed)
         if spans.contains(where: \.concealed) {
             return RichText(parts: [AttributedString("")], emoji: [], segments: spans.map {
                 RichTextSegment(text: richPlain($0.text, mentions, emojiTable, accent), concealed: $0.concealed)

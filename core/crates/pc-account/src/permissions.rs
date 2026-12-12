@@ -202,7 +202,7 @@ impl AccountSnapshot {
 
     /// Final permission bitfield for one user in one channel, or `None` when the
     /// projection is incomplete. Threads inherit their parent's bits.
-    fn permission_bits(&self, guild: &str, channel: &str, user: &str) -> Option<u64> {
+    pub fn permission_bits(&self, guild: &str, channel: &str, user: &str) -> Option<u64> {
         let g = self.guilds.get(guild)?;
         if g.unavailable {
             return None;

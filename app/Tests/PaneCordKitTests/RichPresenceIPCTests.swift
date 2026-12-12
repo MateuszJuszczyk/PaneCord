@@ -47,6 +47,29 @@ import Testing
         #expect(calls == [true, false])
     }
 
+    @Test func accountRefreshAndSignOutDuringSwitchCannotRestartTheListener() async throws {
+        var calls: [Bool] = []
+        var resume: CheckedContinuation<Void, Never>?
+        let ipc = RichPresenceIPC(defaults: nil) { enabled in
+            calls.append(enabled)
+            if calls == [true, false] { await withCheckedContinuation { resume = $0 } }
+            return enabled ? "fixture" : nil
+        }
+        await ipc.configure(account: 1)
+        await ipc.configure(account: 1)
+        #expect(calls == [true])
+        let switching = Task { await ipc.configure(account: 2) }
+        let deadline = ContinuousClock.now + .seconds(2)
+        while resume == nil && ContinuousClock.now < deadline { await Task.yield() }
+        let release = try #require(resume)
+        await ipc.configure(account: nil)
+        release.resume()
+        await switching.value
+        #expect(!ipc.enabled)
+        #expect(ipc.socketPath == nil)
+        #expect(calls == [true, false, false])
+    }
+
     @Test func signingOutStopsTheServer() async {
         var calls: [Bool] = []
         let ipc = RichPresenceIPC(defaults: suite()) { enabled in

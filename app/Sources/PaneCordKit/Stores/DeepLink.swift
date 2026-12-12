@@ -16,7 +16,7 @@ public enum DeepLink: Equatable, Sendable {
     /// An invite code, which the app offers to join.
     case invite(code: String)
 
-    /// Accepts the app scheme (`discord://-/…`), the same scheme with a web host and the web
+    /// Accepts `panecord://channels/…`, `panecord://-/…`, `discord://-/…`, Discord web hosts and the web
     /// client (`https://discord.com/…`, including `ptb`, `canary` and the legacy
     /// `discordapp.com`). Anything the core refuses is not a link this client can open.
     public static func parse(_ url: URL) -> DeepLink? {

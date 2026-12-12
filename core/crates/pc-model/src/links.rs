@@ -20,7 +20,8 @@ pub enum LinkTarget {
     Invite { code: String },
 }
 
-/// Resolve a Discord link. Accepts the app scheme (`discord://-/…`), the same scheme with a
+/// Resolve a PaneCord or Discord link. Accepts `panecord://channels/…` (or `panecord://-/…`),
+/// the Discord app scheme (`discord://-/…`), the same scheme with a
 /// web host (`discord://discord.com/…`) and the web client (`https://discord.com/…`,
 /// including the `ptb` and `canary` hosts and the legacy `discordapp.com`). Anything else —
 /// another scheme, another host, a non-numeric or zero id, a missing or extra path segment —
@@ -37,9 +38,19 @@ pub fn parse_link(url: &str) -> Option<LinkTarget> {
     let app_scheme = scheme == "discord" && host == "-";
     let web = scheme == "https" && is_discord_host(&host);
     let app_web = scheme == "discord" && is_discord_host(&host);
-    if !(app_scheme || web || app_web) {
+    let path = if scheme == "panecord" {
+        // The short form uses the first route component as the URL authority.
+        // Only accept literal routes here, never a web host, userinfo or port.
+        match authority {
+            "-" => path,
+            "channels" | "users" | "invite" => rest,
+            _ => return None,
+        }
+    } else if app_scheme || web || app_web {
+        path
+    } else {
         return None;
-    }
+    };
     // A query or a fragment never changes the destination.
     let path = path.split(['?', '#']).next().unwrap_or_default();
     let segments: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
@@ -129,6 +140,38 @@ fn invite_code(segment: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn panecord_links_use_the_same_destinations_and_validation_as_discord() {
+        for path in [
+            "channels/5",
+            "channels/5/7/9",
+            "channels/@me/7/9?source=example",
+            "users/7#profile",
+            "invite/abc-1_2",
+        ] {
+            let expected = parse_link(&format!("discord://-/{path}")).unwrap();
+            for prefix in ["panecord://", "panecord://-/", "PaneCord://"] {
+                assert_eq!(
+                    parse_link(&format!("{prefix}{path}")).as_ref(),
+                    Some(&expected)
+                );
+            }
+        }
+        for url in [
+            "panecord://example.com/channels/5/7",
+            "panecord://user@-/channels/5/7",
+            "panecord://-:8080/users/7",
+            "panecord://channels/5/0",
+            "panecord://channels/5/7/9/10",
+            "panecord://invite/abc%20def",
+            "panecord://-/users/0",
+            "panecord://settings",
+            "discord://channels/5/7",
+        ] {
+            assert_eq!(parse_link(url), None, "{url}");
+        }
+    }
 
     #[test]
     fn a_guild_channel_link_names_the_guild_and_channel() {

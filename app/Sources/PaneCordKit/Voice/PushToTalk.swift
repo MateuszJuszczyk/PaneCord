@@ -33,7 +33,9 @@ enum PushToTalkInput: Equatable, Sendable {
     init?(_ event: NSEvent) {
         let modifiers = PushToTalkShortcut.relevant(event.modifierFlags)
         switch event.type {
-        case .keyDown: self = .keyDown(code: event.keyCode, modifiers: modifiers)
+        case .keyDown:
+            guard !event.isARepeat else { return nil }
+            self = .keyDown(code: event.keyCode, modifiers: modifiers)
         case .keyUp: self = .keyUp(code: event.keyCode)
         case .flagsChanged: self = .modifiersChanged(modifiers)
         case .otherMouseDown: self = .mouseDown(button: event.buttonNumber, modifiers: modifiers)
@@ -203,6 +205,7 @@ struct PushToTalkRecording {
     /// True when events are only observed in-app: resigning active then
     /// loses the keyUp, so the press must be ended there instead.
     private var inAppOnly = false
+    var requiresFocus = false
     private let isTrusted: () -> Bool
 
     init(isTrusted: @escaping () -> Bool = { AXIsProcessTrusted() }) {
@@ -237,7 +240,8 @@ struct PushToTalkRecording {
         }
         let mask: NSEvent.EventTypeMask = [.keyDown, .keyUp, .flagsChanged, .otherMouseDown, .otherMouseUp]
         global = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
-            self?.handle(event)
+            guard let self, !self.inAppOnly else { return }
+            self.handle(event)
         }
         local = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
             self?.handle(event)
@@ -269,7 +273,16 @@ struct PushToTalkRecording {
     /// App activation was lost. Only in-app-only monitoring can lose the
     /// keyUp here; a trusted global monitor still receives it elsewhere.
     func applicationDidResignActive() {
-        guard inAppOnly else { return }
+        if requiresFocus { forceRelease(); return }
+        guard inAppOnly || (shortcut?.needsAccessibility == true && !isTrusted()) else { return }
+        inAppOnly = true
+        forceRelease()
+    }
+
+    /// Revocation can prevent keyUp even while the app remains in the background.
+    func refreshAccess() {
+        guard !inAppOnly, shortcut?.needsAccessibility == true, !isTrusted() else { return }
+        inAppOnly = true
         forceRelease()
     }
 

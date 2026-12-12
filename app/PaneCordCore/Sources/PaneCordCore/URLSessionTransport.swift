@@ -5,7 +5,7 @@ import Foundation
 extension HttpRequest: Hashable {
     public static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.method == rhs.method && lhs.url == rhs.url && lhs.headers == rhs.headers
-            && lhs.body == rhs.body && lhs.timeoutMs == rhs.timeoutMs
+            && lhs.body == rhs.body && lhs.timeoutMs == rhs.timeoutMs && lhs.responseLimit == rhs.responseLimit
     }
 
     public func hash(into hasher: inout Hasher) {
@@ -14,6 +14,7 @@ extension HttpRequest: Hashable {
         hasher.combine(headers)
         hasher.combine(body)
         hasher.combine(timeoutMs)
+        hasher.combine(responseLimit)
     }
 }
 
@@ -23,14 +24,16 @@ public final class URLSessionHttpTransport: HttpTransport, @unchecked Sendable {
     /// data task collects unbounded). The same budget the Rust transports enforce.
     public static let maxBodyBytes = 64 * 1024 * 1024
 
-    private let session: URLSession
+    private let session: URLSession?
 
     public init(session: URLSession? = nil, proxy: NetworkProxy? = NetworkProxy.current) {
         self.session = session ?? privateSession(proxy: proxy)
     }
 
     public func send(request: HttpRequest) async throws -> HttpResponse {
-        guard let url = URL(string: request.url) else {
+        let bodyLimit = min(Self.maxBodyBytes, request.responseLimit.map(Int.init) ?? Self.maxBodyBytes)
+        guard let session else { throw TransportError.Network(message: "Invalid proxy") }
+        guard let url = URL(string: request.url), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
             throw TransportError.Network(message: "Invalid HTTP URL")
         }
         var native = URLRequest(url: url)
@@ -39,13 +42,16 @@ public final class URLSessionHttpTransport: HttpTransport, @unchecked Sendable {
         for header in request.headers { native.addValue(header.value, forHTTPHeaderField: header.name) }
         do {
             native.httpBody = request.body
-            let delegate = request.uploadProgress.map { BodyProgressDelegate($0) }
+            let delegate = TransportTaskDelegate(request.uploadProgress)
             // Read the response separately from its bytes, including empty 204s.
             // An upload response is subject to the same budget as a GET.
             let (bytes, response) = try await session.bytes(for: native, delegate: delegate)
             var data = Data()
             for try await byte in bytes {
-                guard data.count < Self.maxBodyBytes else { throw TransportError.TooLarge }
+                guard data.count < bodyLimit else {
+                    bytes.task.cancel()
+                    throw TransportError.TooLarge
+                }
                 data.append(byte)
             }
             guard let response = response as? HTTPURLResponse else {
@@ -58,14 +64,21 @@ public final class URLSessionHttpTransport: HttpTransport, @unchecked Sendable {
     }
 }
 
-private final class BodyProgressDelegate: NSObject, URLSessionTaskDelegate {
-    let progress: UploadBodyProgress
-    init(_ progress: UploadBodyProgress) { self.progress = progress }
+private final class TransportTaskDelegate: NSObject, URLSessionTaskDelegate {
+    let progress: UploadBodyProgress?
+    init(_ progress: UploadBodyProgress? = nil) { self.progress = progress }
+
+    // Match Chromium. A redirect must never replay caller headers or upload data.
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
                     totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
         guard bytesSent > 0, totalBytesSent >= 0 else { return }
-        progress.report(sent: UInt64(totalBytesSent))
+        progress?.report(sent: UInt64(totalBytesSent))
     }
 }
 
@@ -82,19 +95,22 @@ public final class URLSessionWsTransport: WsTransport, @unchecked Sendable {
         return data
     }
 
-    private let session: URLSession
+    private let session: URLSession?
 
     public init(session: URLSession? = nil, proxy: NetworkProxy? = NetworkProxy.current) {
         self.session = session ?? privateSession(proxy: proxy)
     }
 
     public func connect(url: String, headers: [HttpHeader], maxMessageBytes: UInt32) async throws -> WsConnectionHandle {
+        guard let session else { throw TransportError.Network(message: "Invalid proxy") }
+        guard !Task.isCancelled else { throw TransportError.Cancelled }
         guard let url = URL(string: url), ["ws", "wss"].contains(url.scheme?.lowercased() ?? "") else {
             throw TransportError.Network(message: "Invalid WebSocket URL")
         }
         var request = URLRequest(url: url)
         for header in headers { request.addValue(header.value, forHTTPHeaderField: header.name) }
         let task = session.webSocketTask(with: request)
+        task.delegate = TransportTaskDelegate()
         task.maximumMessageSize = Int(maxMessageBytes)
         task.resume()
         return WsConnectionHandle(connection: URLSessionWsConnection(task: task))
@@ -161,7 +177,8 @@ private func transportError(_ error: Error) -> TransportError {
     return .Network(message: error.localizedDescription)
 }
 
-private func privateSession(proxy: NetworkProxy?) -> URLSession {
+private func privateSession(proxy: NetworkProxy?) -> URLSession? {
+    guard proxy?.isValid != false else { return nil }
     let configuration = URLSessionConfiguration.ephemeral
     configuration.urlCache = nil
     configuration.requestCachePolicy = .reloadIgnoringLocalCacheData

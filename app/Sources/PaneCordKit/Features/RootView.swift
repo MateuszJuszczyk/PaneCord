@@ -371,6 +371,7 @@ private struct FullSizeTitlebarHost: NSViewRepresentable {
 }
 
 private struct IncomingCallOverlay: View {
+    @State private var ringOwner = UUID()
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -388,14 +389,13 @@ private struct IncomingCallOverlay: View {
         }
         // Answering also updates the sidebar and chat. Only the overlay should animate.
         .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: call?.id)
-        .onChange(of: call?.id, initial: true) { _, id in
-            DiscordSound.incomingCall.stop()
-            if let id, model.ringsAloud(id) { DiscordSound.incomingCall.loop() }
+        .onChange(of: call.map { model.ringsAloud($0.id) } ?? false, initial: true) { _, enabled in
+            DiscordSound.setRinging(enabled, for: ringOwner)
         }
-        .onDisappear { DiscordSound.incomingCall.stop() }
+        .onDisappear { DiscordSound.setRinging(false, for: ringOwner) }
         .task {
             // Audio prefetch must not compete with first paint.
-            try? await Task.sleep(for: .seconds(1.5))
+            do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
             await DiscordSound.prefetch()
         }
     }

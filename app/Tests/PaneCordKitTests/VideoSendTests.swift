@@ -2,6 +2,7 @@ import AVFoundation
 import CoreMedia
 import CoreVideo
 import Foundation
+import Synchronization
 import Testing
 @testable import PaneCordKit
 
@@ -12,13 +13,17 @@ private enum VideoSendFailure: Error {
 /// A voice service that records what the video path handed it.
 private actor VideoSendService: VoiceClientService {
     var state = VoiceSessionState(generation: 7, guild: nil, channel: nil, phase: "idle",
-                                  muted: false, deafened: false, canSendCamera: true)
+                                  muted: false, deafened: false, videoGrant: 0, canSendCamera: true)
     var frames: [Data] = []
     var selfVideoCalls: [Bool] = []
     private var failSelfVideo = false
     private var failFrames = false
     private var packetCount: UInt32 = 1
     func setPacketCount(_ count: UInt32) { packetCount = count }
+    func setVideoGrant(_ value: UInt64?) {
+        liveGrant.withLock { $0 = value }
+        state.videoGrant = value
+    }
     func setReady(_ ready: Bool) { state.canSendCamera = ready }
 
     func setFailSelfVideo(_ value: Bool) { failSelfVideo = value }
@@ -47,15 +52,21 @@ private actor VideoSendService: VoiceClientService {
         state.muted = muted
         state.deafened = deafened
     }
+    private let liveGrant = Mutex<UInt64?>(0)
+    nonisolated func invalidateBeforeNextPoll() { liveGrant.withLock { $0 = nil } }
+    nonisolated func canPublishVideo(generation: UInt64, videoGrant: UInt64) -> Bool {
+        liveGrant.withLock { $0 == videoGrant }
+    }
     func voiceState() async -> VoiceSessionState { state }
     func submitVoicePCM(generation: UInt64, samples: [Int16]) async throws {}
     func receiveVoicePCM(generation: UInt64) async -> [VoiceUserAudioFrame] { [] }
-    func submitVideoFrame(generation: UInt64, frame: Data) async throws -> UInt32 {
+    func submitVideoFrame(generation: UInt64, videoGrant: UInt64, frame: Data) async throws -> UInt32 {
+        guard videoGrant == state.videoGrant else { throw VideoSendFailure.transport }
         if failFrames { throw VideoSendFailure.transport }
         frames.append(frame)
         return packetCount
     }
-    func setSelfVideo(generation: UInt64, selfVideo: Bool) async throws {
+    func setSelfVideo(generation: UInt64, videoGrant: UInt64, selfVideo: Bool) async throws {
         if failSelfVideo { throw VideoSendFailure.transport }
         if holdNextFlag {
             holdNextFlag = false
@@ -88,6 +99,13 @@ private actor VideoSendService: VoiceClientService {
     private(set) var stops = 0
     /// Whether a start leaves the camera running, so a refused camera can be exercised.
     var startsCapture = true
+
+    var beforeOpening: (() -> Void)?
+    func start(whileAllowed: @MainActor () -> Bool) async {
+        beforeOpening?()
+        guard whileAllowed() else { return }
+        await start()
+    }
 
     func start() async {
         starts += 1
@@ -184,6 +202,50 @@ private final class FakeVideoEncoder: VideoFrameEncoding, @unchecked Sendable {
                                                currentID: "A", disconnectedID: "A") == .ignore)
         #expect(CameraCapture.disconnectAction(state: .running, publishing: false,
                                                currentID: "A", disconnectedID: "A") == .switchPreview)
+    }
+
+    @Test func losingVideoPermissionWhileAwaitingTheCameraPromptPreventsOpening() async throws {
+        let service = VideoSendService(), camera = FakeCamera()
+        let controller = try await connected(service: service, audio: VideoSendAudio(), encoder: FakeVideoEncoder())
+        defer { controller.stop() }
+        camera.beforeOpening = { service.invalidateBeforeNextPoll() }
+        await controller.setCameraEnabled(true, camera: camera)
+        #expect(controller.canSendCamera) // Swift still has the previous poll.
+        #expect(camera.starts == 0 && !controller.isSendingCamera)
+        #expect(controller.error == nil)
+        #expect(await service.selfVideoCalls.isEmpty)
+    }
+
+    @Test func renewedVideoGrantRetiresTheOldCameraWithoutRestartingIt() async throws {
+        let service = VideoSendService(), audio = VideoSendAudio(), camera = FakeCamera()
+        let controller = try await connected(service: service, audio: audio, encoder: FakeVideoEncoder())
+        defer { controller.stop() }
+        let old = try #require(controller.videoAccess)
+        await controller.setCameraEnabled(true, camera: camera)
+        #expect(camera.isRunning)
+        await service.setVideoGrant(1) // Revocation and renewal both happened between polls.
+        for _ in 0..<400 where controller.videoAccess == old {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(!controller.mayPublish(old))
+        #expect(!camera.isRunning && camera.starts == 1)
+        #expect(controller.canSendCamera && audio.stops == 0)
+        camera.deliver(at: .zero)
+        #expect(await service.frames.isEmpty)
+        await controller.setCameraEnabled(true, camera: camera)
+        #expect(camera.isRunning && camera.starts == 2)
+        camera.deliver(at: .zero)
+        for _ in 0..<200 where await service.frames.isEmpty {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await service.frames.count == 1)
+        await service.setVideoGrant(nil)
+        for _ in 0..<400 where controller.canSendCamera {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        await controller.setCameraEnabled(true, camera: camera)
+        #expect(!camera.isRunning && camera.starts == 2)
+        #expect(controller.accessNotice != nil && controller.isActive)
     }
 
     @Test func aCapturedFrameReachesTheServiceOnce() async throws {

@@ -175,11 +175,21 @@ struct WebLoginSheet: View {
     }
 }
 
+extension AppSession {
+    // SwiftUI can write back a dismissal after another sheet has opened.
+    func webLoginBinding(for generation: UUID) -> Binding<Bool> {
+        Binding(
+            get: { self.webLoginPresented && self.navigationAttempt == generation },
+            set: { if !$0 && self.navigationAttempt == generation { self.dismissWebLogin() } }
+        )
+    }
+}
+
 extension View {
     /// Presents Discord's hosted login for `session` while it asks for it.
     public func webLoginSheet(_ session: AppSession) -> some View {
-        sheet(isPresented: Binding(get: { session.webLoginPresented }, set: { if !$0 { session.dismissWebLogin() } })) {
-            let generation = session.navigationAttempt
+        let generation = session.navigationAttempt
+        return sheet(isPresented: session.webLoginBinding(for: generation)) {
             WebLoginSheet(onToken: { session.completeWebLogin(token: $0, generation: generation) }, onCancel: {
                 if session.navigationAttempt == generation { session.dismissWebLogin() }
             })

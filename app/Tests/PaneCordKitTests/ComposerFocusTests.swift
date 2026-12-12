@@ -4,8 +4,7 @@ import Testing
 @testable import PaneCordKit
 
 /// Sending with Return must leave the composer focused, so the next message needs no click.
-/// Lives in the serialized `MessageListTests` suite because its live table bumps the global
-/// `PerformanceTrace` counts those tests read.
+/// Run it with the other live ChatView tests so their field editors do not compete.
 extension MessageListTests {
     @Test func returnSendsAndKeepsTheComposerFocused() async throws {
         let service = MockDiscordClient()

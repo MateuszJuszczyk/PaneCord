@@ -45,6 +45,7 @@ public final class WindowModelRegistry {
         }
         let service = (primary.service as? CoreDiscordClient)?.windowClient() ?? primary.service
         let model = AppModel(service: service, persistsAppearance: persistsAppearance,
+                             persistsDrafts: primary.persistsDrafts, localStateDefaults: primary.localStateDefaults,
                              sharedVoice: primary.voice,
                              sharedSessionServices: (custom: primary.customPresence,
                                                      spotify: primary.spotifyPresence,
@@ -64,6 +65,7 @@ public final class WindowModelRegistry {
     private func releaseSubscriptions() {
         (secondaryOwner?.service as? CoreDiscordClient)?.setWindowVisible(false)
         for model in secondaryModels.values {
+            model.retireWindow()
             (model.service as? CoreDiscordClient)?.releaseWindow()
         }
         secondaryModels.removeAll()
@@ -71,6 +73,11 @@ public final class WindowModelRegistry {
 
     /// Releases every registered model, called at the end of a session (sign-out with
     /// windows still open) so no secondary model — or its client tasks — outlives it.
+    func releaseAll(ownedBy primary: AppModel) {
+        guard secondaryOwner === primary else { return }
+        releaseAll()
+    }
+
     public func releaseAll() {
         primaryWindowID = nil
         releaseSubscriptions()
@@ -85,6 +92,7 @@ public final class WindowModelRegistry {
             (secondaryOwner?.service as? CoreDiscordClient)?.setWindowVisible(false)
         }
         if let model = secondaryModels.removeValue(forKey: windowID) {
+            model.retireWindow()
             (model.service as? CoreDiscordClient)?.releaseWindow()
         }
     }

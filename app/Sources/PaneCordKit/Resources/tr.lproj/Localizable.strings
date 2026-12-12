@@ -30,6 +30,7 @@
 "shortcuts.send" = "Mesaj gönder";
 "shortcuts.newline" = "Yeni satır ekle";
 "shortcuts.deleteSelected" = "Seçili mesajı sil…";
+"shortcuts.messageActions" = "Seçili mesajın eylemleri";
 "shortcuts.markServerRead" = "Sunucuyu okundu olarak işaretle";
 "shortcuts.editLast" = "Alan boşken son mesajını düzenle";
 "shortcuts.acceptSuggestion" = "Öneriyi kabul et";
@@ -2392,6 +2393,8 @@
 "settings.shortcuts.unassigned" = "Atanmadı";
 
 /* Accessibility */
+"a11y.rail.mention" = "Bahsetmeler: %d";
+"a11y.rail.mentionsFew" = "Bahsetmeler: %d";
 "a11y.rail.mentions" = "Bahsetmeler: %d";
 "a11y.rail.addServer" = "Sunucu ekle";
 "a11y.rail.folderExpanded" = "Klasör açık";
@@ -2676,7 +2679,7 @@
 "accounts.full" = "En fazla %lld hesap kaydedebilirsin. Başka bir tane eklemek için birini kaldır.";
 "accounts.remove" = "Bu Mac'ten Kaldır";
 "accounts.removeConfirm" = "%@ bu Mac'ten kaldırılsın mı?";
-"accounts.removeDetail" = "Kayıtlı oturum açma silinir. Hesabın kendisi etkilenmez; oturumlarını Ayarlar → Oturumlar bölümünden sonlandır.";
+"accounts.removeDetail" = "Kayıtlı giriş, kanal seçimi, medya önbelleği ve indirme geçmişi silinir. Taslaklar, bahsetmeler, ayarlar ve indirilen dosyalar bu Mac’te kalır. Uzak oturumları Ayarlar → Oturumlar bölümünden sonlandırabilirsin.";
 "accounts.cancelAdd" = "Hesabıma Dön";
 "accounts.savedHint" = "Bu Mac'teki Hesaplar";
 "connection.reconnectNow" = "Şimdi Yeniden Bağlan";
@@ -2764,7 +2767,7 @@
 "proxy.username" = "Kullanıcı adı (isteğe bağlı)";
 "proxy.password" = "Parola";
 "proxy.apply" = "Uygula";
-"proxy.detail.system" = "Chromium aktarımı otomatik proxy yapılandırmasını (PAC) desteklemez. Proxy gerekiyorsa elle ayarlayın.";
+"proxy.detail.system" = "Chromium, PAC betiklerini veya sistemin SOCKS proxy ayarını desteklemez. Proxy gerekiyorsa elle yapılandır.";
 "proxy.detail.custom" = "Yeniden bağlandıktan sonra iletilere, medyaya ve oturum açmaya uygulanır. Sesli aramalar proxy'yi kullanmaz. Parola Anahtar Zinciri'nde tutulur.";
 "proxy.unavailable" = "Proxy parolası kullanılamıyor. Yeniden deneyin veya yeni bir parola girin.";
 "proxy.cleanupFailed" = "Proxy ayarları kaydedildi. Eski parola silinemedi.";
@@ -2814,7 +2817,9 @@
 "notification.attachmentSent" = "Bir ek gönderildi";
 "messages.request.noLongerRequest" = "Bu konuşma artık bir mesaj isteği değil.";
 "messages.request.stillPending" = "İstek hâlâ bekliyor. Yeniden denemeden önce listeyi kontrol edin.";
+"voice.error.deviceRestart" = "Ses yeniden başlatılamadı. Ses ayarlarında seçilen cihazları kontrol edin.";
 "voice.error.microphoneRequired" = "Mikrofon erişimi gerekli. Sistem Ayarları'nda izin verin.";
+"voice.controls.pending" = "Ses ayarları bu Mac’te değişti. Değişiklik henüz Discord’a gönderilmedi.";
 "activity.spotify.localDefaultOff" = "Bu Mac'teki Spotify uygulamasından paylaşım varsayılan olarak kapalıdır. Yerel oynatmayı göstermek için açın.";
 "plugins.error.manifestTooLarge" = "manifest.json 256 KB'den büyük.";
 "plugins.error.memoryLimit" = "Komut çok fazla bellek kullandı ve durduruldu.";
@@ -2957,3 +2962,17 @@
 "login.accountRisk" = "PaneCord, Discord’a masaüstü uygulaması olarak bağlanan resmî olmayan bir istemcidir. Discord bu nedenle hesabını kısıtlayabilir veya askıya alabilir.";
 "login.sessionStorage" = "PaneCord oturumunu Mac anahtar zincirine kaydeder. Son mesajlar ve taslaklar da bu Mac’te saklanır.";
 "login.continueToSignIn" = "Girişe devam et";
+"voice.access.unavailable" = "Bu ses kanalına erişim doğrulanamadı.";
+"voice.access.listenOnly" = "Yalnızca dinleme. Konuşma izni aldıktan ve giriş modunu ayarladıktan sonra kanala tekrar katıl.";
+"voice.access.ptt" = "Konuşmak için PaneCord ön plandayken bas-konuş kısayolunu basılı tut.";
+"voice.access.video" = "Şu anda bu kanalda kameranı açamaz veya ekranını paylaşamazsın.";
+
+"voice.panel.disconnected" = "Bağlantı kesildi";
+"voice.panel.microphonePermission" = "Mikrofon izni bekleniyor";
+"voice.camera.permission" = "Kamera izni bekleniyor";
+"voice.camera.denied" = "Sistem Ayarları’nda kamera erişimine izin verin.";
+"voice.camera.restricted" = "Bu Mac’te kamera erişimi kısıtlı.";
+"voice.camera.notFound" = "Kamera bulunamadı.";
+"voice.camera.unavailable" = "Kamera kullanılamıyor. Bağlantıyı kontrol edip tekrar deneyin.";
+"voice.screen.loadFailed" = "Ekranlar ve pencereler yüklenemedi. Listeyi yenileyin.";
+"voice.screen.captureFailed" = "Ekran veya pencere yakalanamadı. Kaynağı yeniden seçin.";

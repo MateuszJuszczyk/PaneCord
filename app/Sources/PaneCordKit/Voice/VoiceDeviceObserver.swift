@@ -7,11 +7,12 @@ import Foundation
     func stop()
 }
 
-/// Reports additions and removals of audio devices from the HAL.
+/// A default route can change even while both devices remain connected.
 @MainActor final class CoreAudioDeviceObserver: VoiceDeviceObserving {
     private let onChange: @Sendable () -> Void
     private let queue = DispatchQueue(label: "PaneCord.voice.devices")
     private var listener: AudioObjectPropertyListenerBlock?
+    private var registered: [AudioObjectPropertySelector] = []
 
     init(onChange: @escaping @Sendable () -> Void) {
         self.onChange = onChange
@@ -20,24 +21,33 @@ import Foundation
     func start() {
         guard listener == nil else { return }
         let handler: AudioObjectPropertyListenerBlock = { [onChange] _, _ in onChange() }
-        var address = Self.address
-        let status = AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject),
-                                                         &address,
-                                                         queue,
-                                                         handler)
-        guard status == noErr else { return }
-        listener = handler
+        for selector in Self.selectors {
+            var address = Self.address(selector)
+            if AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject),
+                                                   &address, queue, handler) == noErr {
+                registered.append(selector)
+            }
+        }
+        if !registered.isEmpty { listener = handler }
     }
 
     func stop() {
         guard let listener else { return }
-        var address = Self.address
-        AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, queue, listener)
+        for selector in registered {
+            var address = Self.address(selector)
+            AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, queue, listener)
+        }
+        registered.removeAll()
         self.listener = nil
     }
 
-    private static var address: AudioObjectPropertyAddress {
-        AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDevices,
+    isolated deinit { stop() }
+
+    static let selectors = [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultInputDevice,
+                            kAudioHardwarePropertyDefaultOutputDevice]
+
+    private static func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: selector,
                                    mScope: kAudioObjectPropertyScopeGlobal,
                                    mElement: kAudioObjectPropertyElementMain)
     }

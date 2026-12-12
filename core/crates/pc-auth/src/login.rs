@@ -326,6 +326,7 @@ impl LoginClient {
                                 ],
                                 body: None,
                                 timeout_ms: Some(5000),
+                                response_limit: None,
                             })
                             .await
                             .ok()?;
@@ -370,6 +371,7 @@ impl LoginClient {
                                 }],
                                 body: None,
                                 timeout_ms: Some(5000),
+                                response_limit: None,
                             })
                             .await
                             .ok()?;
@@ -415,6 +417,7 @@ impl LoginClient {
                                 headers,
                                 body: None,
                                 timeout_ms: Some(5000),
+                                response_limit: None,
                             })
                             .await
                             .ok()?;
@@ -463,6 +466,7 @@ impl LoginClient {
                     headers: fetch_headers,
                     body: None,
                     timeout_ms: Some(10_000),
+                    response_limit: None,
                 })
                 .await
                 .ok()?;
@@ -496,6 +500,7 @@ impl LoginClient {
             headers: metadata_headers,
             body: None,
             timeout_ms: Some(5000),
+            response_limit: None,
         });
         let _ = tokio::time::timeout(std::time::Duration::from_secs(5), metadata).await;
         // The device's installation ID, asked once; later requests carry it.
@@ -560,6 +565,7 @@ impl LoginClient {
             headers,
             body: Some(body.to_string().into_bytes()),
             timeout_ms: Some(TIMEOUT_MS),
+            response_limit: None,
         };
         let response = self
             .http

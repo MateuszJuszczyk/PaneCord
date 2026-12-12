@@ -65,6 +65,25 @@ struct RowContext: Equatable {
 
 @MainActor @Observable
 final class RowActions {
+    enum KeyboardDestination { case edit, reactions }
+    @ObservationIgnored private var keyboardReturn: (KeyboardDestination, () -> Void)?
+
+    func rememberKeyboardReturn(_ destination: KeyboardDestination, restore: @escaping () -> Void) {
+        keyboardReturn = (destination, restore)
+    }
+
+    func finishKeyboardAction(_ destination: KeyboardDestination) {
+        guard let (pending, restore) = keyboardReturn, pending == destination else { return }
+        keyboardReturn = nil
+        // AppKit still reports the closing sheet as attached from its completion
+        // handler. Let it detach and restore its responder before returning to
+        // the row. A new menu action or a new sheet supersedes this one.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, keyboardReturn == nil else { return }
+            restore()
+        }
+    }
+
     var gifFavorites: AccountGIFFavoriteStore?
     let spoilers = SpoilerRevealState()
     var chooseReaction: ((Message) -> Void)?
@@ -227,7 +246,8 @@ enum MessageAnnouncement {
         let mentions = MessageContentRenderer.mentionTable(message)
         let key = BodyKey(content: message.content, emoji: message.customEmoji, mentions: mentions)
         if let hit = bodyCache[key] { return hit }
-        let rich = MessageContentRenderer.rich(message.content, mentions, message.customEmoji, .monochrome).presentation(revealed: [])
+        let rich = MessageContentRenderer.rich(message.content, mentions, message.customEmoji, .monochrome,
+                                               concealUnclosed: true).presentation(revealed: [])
         var text = ""
         for (index, part) in rich.parts.enumerated() {
             text += String(part.characters)
@@ -275,7 +295,10 @@ enum MessageAnnouncement {
     }
 
     static func attachmentText(_ attachments: [Attachment]) -> String {
-        attachments.map { LocalizedString.string("chat.announcement.attachment", kindWord($0.kind), $0.filename) }.joined(separator: ". ")
+        attachments.map { attachment in
+            let name = attachment.isSpoiler ? LocalizedString.string("composer.format.spoiler") : attachment.filename
+            return LocalizedString.string("chat.announcement.attachment", kindWord(attachment.kind), name)
+        }.joined(separator: ". ")
     }
 
     private static func kindWord(_ kind: Attachment.Kind) -> String {
@@ -382,6 +405,38 @@ private struct DaySeparator: View {
     static func clear() {
         times.removeAll()
         days.removeAll()
+    }
+}
+
+/// Shared between the VoiceOver rotor and the keyboard menu on the native table.
+struct MessageRowQuickActions: View {
+    let message: Message
+    let context: RowContext
+    let actions: RowActions?
+    var beginKeyboardAction: ((RowActions.KeyboardDestination) -> Void)? = nil
+
+    var body: some View {
+        if message.delivery == .sent, let actions {
+            Button(LocalizedString.string("chat.row.reply")) { actions.reply(message) }
+            if let choose = actions.chooseReaction {
+                Button(LocalizedString.string("chat.row.moreReactions")) {
+                    beginKeyboardAction?(.reactions)
+                    choose(message)
+                }
+            }
+            if message.author.id == context.meID, message.isEditable(by: context.meID) {
+                Button(LocalizedString.string("chat.row.edit")) {
+                    beginKeyboardAction?(.edit)
+                    actions.edit(message)
+                }
+            }
+            if !message.content.isEmpty {
+                Button(LocalizedString.string("menu.message.copyText")) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(message.content, forType: .string)
+                }
+            }
+        }
     }
 }
 
@@ -570,26 +625,7 @@ private struct MessageRow: View {
             .accessibilityLabel(announcement)
             .accessibilityAddTraits(.isButton)
             .accessibilityHint(LocalizedString.string("chat.row.openMenu"))
-            .accessibilityActions { accessibilityRowActions }
-        }
-    }
-
-    /// The everyday context-menu entries, offered directly to the VoiceOver actions rotor.
-    @ViewBuilder private var accessibilityRowActions: some View {
-        if message.delivery == .sent, let actions {
-            Button(LocalizedString.string("chat.row.reply")) { actions.reply(message) }
-            if let choose = actions.chooseReaction {
-                Button(LocalizedString.string("chat.row.moreReactions")) { choose(message) }
-            }
-            if message.author.id == context.meID, message.isEditable(by: context.meID) {
-                Button(LocalizedString.string("chat.row.edit")) { actions.edit(message) }
-            }
-            if !message.content.isEmpty {
-                Button(LocalizedString.string("menu.message.copyText")) {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(message.content, forType: .string)
-                }
-            }
+            .accessibilityActions { MessageRowQuickActions(message: message, context: context, actions: actions) }
         }
     }
 

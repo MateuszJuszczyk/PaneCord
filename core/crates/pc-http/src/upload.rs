@@ -167,7 +167,10 @@ impl HttpClient {
         } else {
             self.transport.send(request).await
         };
-        response.map_err(|_| Error::Transport)
+        response.map_err(|error| match error {
+            pc_transport::TransportError::TooLarge => Error::ResponseTooLarge,
+            _ => Error::Transport,
+        })
     }
 
     /// Ask Discord where to put each file. Nothing is uploaded yet; the answer names one
@@ -251,6 +254,7 @@ impl HttpClient {
                 ],
                 body: Some(bytes.into_owned()),
                 timeout_ms: Some(UPLOAD_TIMEOUT_MS),
+                response_limit: None,
             },
             0,
             progress.as_ref(),

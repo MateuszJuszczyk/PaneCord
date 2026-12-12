@@ -32,18 +32,19 @@ public final class RichPresenceIPC {
     /// Called when the signed-in account changes. A new account starts its server again
     /// under its own remembered choice; signing out stops it.
     func configure(account: Snowflake?) async {
-        if self.account != account {
-            // Stop the previous account's listener before adopting the next one, so its
-            // published activity never outlives the session that owned it.
-            if self.account != nil {
-                await stopServer()
-            }
-            self.account = account
-            enabled = account.map { storedEnabled(for: $0) } ?? false
+        // Every account refresh can set currentUser again. Do not start a
+        // second listener while the first start is in flight or already live.
+        guard self.account != account else { return }
+        let wasSignedIn = self.account != nil
+        self.account = account
+        enabled = account.map { storedEnabled(for: $0) } ?? false
+        if wasSignedIn {
+            let stopping = generation + 1
+            await stopServer()
+            // A newer switch, toggle or logout now owns the listener.
+            guard generation == stopping else { return }
         }
-        if enabled, account != nil {
-            await startServer()
-        }
+        if enabled { await startServer() }
     }
 
     func setEnabled(_ value: Bool) async {

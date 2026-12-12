@@ -7,33 +7,43 @@ import SwiftUI
 /// and the preview always shows the latest picture rather than a queue of old ones.
 final class ScreenFrameSink: @unchecked Sendable {
     private let lock = NSLock()
-    private weak var layer: CALayer?
+    // The sidebar and the expanded call can display the same local stream.
+    private let layers = NSHashTable<CALayer>.weakObjects()
     private var pending: CVPixelBuffer?
     private var scheduled = false
 
-    /// Points the sink at the layer that draws the frames. The layer is held weakly, so the
-    /// preview view owns its own lifetime.
-    func attach(_ layer: CALayer) {
+    /// Only frames produced after attachment may reach a new preview.
+    @MainActor func attach(_ layer: CALayer) {
         lock.lock()
-        self.layer = layer
+        if !layers.contains(layer) {
+            pending = nil
+            layers.add(layer)
+        }
         lock.unlock()
     }
 
-    /// Stops drawing into the given layer. A layer that is no longer the sink's target is left
-    /// alone, so a preview rebuilt before the old one is dismantled keeps its frames.
-    func detach(_ layer: CALayer) {
+    /// The producer is already invalidated. Discard both the displayed frame
+    /// and one that may still be waiting for its main-queue callback.
+    @MainActor func clear() {
         lock.lock()
-        if self.layer === layer {
-            self.layer = nil
-            pending = nil
-        }
+        pending = nil
+        let targets = layers.allObjects
         lock.unlock()
+        for target in targets { target.contents = nil }
+    }
+
+    @MainActor func detach(_ layer: CALayer) {
+        lock.lock()
+        layers.remove(layer)
+        if layers.count == 0 { pending = nil }
+        lock.unlock()
+        layer.contents = nil
     }
 
     /// Hands over one frame. Called from the stream's sample handler queue.
     func deliver(_ buffer: CVPixelBuffer) {
         lock.lock()
-        guard layer != nil else {
+        guard layers.count > 0 else {
             lock.unlock()
             return
         }
@@ -47,17 +57,17 @@ final class ScreenFrameSink: @unchecked Sendable {
         DispatchQueue.main.async { self.flush() }
     }
 
-    private func flush() {
+    @MainActor private func flush() {
         lock.lock()
         let buffer = pending
-        let layer = self.layer
+        let targets = layers.allObjects
         pending = nil
         scheduled = false
         lock.unlock()
-        guard let buffer, let layer else { return }
+        guard let buffer else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        layer.contents = buffer
+        for target in targets { target.contents = buffer }
         CATransaction.commit()
     }
 }
@@ -115,6 +125,7 @@ final class ScreenPreviewView: NSView {
 
     func show(_ frames: ScreenFrameSink, cornerRadius: CGFloat) {
         canvas.cornerRadius = cornerRadius
+        if sink !== frames { detach() }
         sink = frames
         frames.attach(canvas)
     }

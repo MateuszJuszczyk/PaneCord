@@ -27,11 +27,24 @@ fn http_err(e: reqwest::Error) -> TransportError {
         err(e)
     }
 }
-#[derive(Default)]
 pub struct NativeHttp(pub reqwest::Client);
+
+impl Default for NativeHttp {
+    fn default() -> Self {
+        // Return redirects to the caller without replaying private headers or bodies.
+        Self(
+            reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .expect("failed to initialize native HTTP client"),
+        )
+    }
+}
+
 #[async_trait::async_trait]
 impl Http for NativeHttp {
     async fn send(&self, req: HttpRequest) -> Result<HttpResponse, TransportError> {
+        let limit = req.body_limit();
         let mut b = self.0.request(req.method.parse().map_err(err)?, &req.url);
         if let Some(ms) = req.timeout_ms {
             b = b.timeout(std::time::Duration::from_millis(u64::from(ms)));
@@ -56,7 +69,7 @@ impl Http for NativeHttp {
         // decompression, instead of after the whole answer is already in memory.
         let mut body = Vec::new();
         while let Some(chunk) = r.chunk().await.map_err(http_err)? {
-            append_body_chunk(&mut body, &chunk)?;
+            append_body_chunk_limited(&mut body, &chunk, limit)?;
         }
         Ok(HttpResponse {
             status,

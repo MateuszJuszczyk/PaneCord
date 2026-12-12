@@ -9,9 +9,9 @@ const PATCH_PATH: &str = "/users/@me/profile";
 const READ_SUFFIX: &str =
     "/profile?with_mutual_guilds=false&with_mutual_friends=false&with_mutual_friends_count=false";
 
-pub(crate) fn exceeds_response_limit(path: &str, len: usize) -> bool {
-    len > MAX_PROFILE_RESPONSE
-        && (path == PATCH_PATH || (path.starts_with("/users/") && path.ends_with(READ_SUFFIX)))
+pub(crate) fn response_limit(path: &str) -> Option<usize> {
+    (path == PATCH_PATH || (path.starts_with("/users/") && path.ends_with(READ_SUFFIX)))
+        .then_some(MAX_PROFILE_RESPONSE)
 }
 
 #[derive(Debug, Default, Serialize)]

@@ -22,12 +22,20 @@ enum PerformanceTrace {
         }
     }
     #if DEBUG
-    // Opt-in, MainActor-isolated counters for synthetic tests only. No production allocation.
-    static var counts: [Operation: Int]?
+    // Counters belong to one test scope. Other suites may render a table on
+    // the same main actor while a benchmark is suspended.
+    @MainActor final class Recorder {
+        var counts: [Operation: Int]?
+    }
+    @TaskLocal nonisolated static var recorder: Recorder?
+    static var counts: [Operation: Int]? {
+        get { recorder?.counts }
+        set { recorder?.counts = newValue }
+    }
     #endif
     static func begin(_ operation: Operation) -> OSSignpostID {
         #if DEBUG
-        if counts != nil { counts![operation, default: 0] += 1 }
+        recorder?.counts?[operation, default: 0] += 1
         #endif
         guard log.signpostsEnabled else { return .invalid }
         let id = OSSignpostID(log: log)

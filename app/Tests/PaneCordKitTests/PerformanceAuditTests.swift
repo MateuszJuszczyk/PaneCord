@@ -97,7 +97,7 @@ private func spreadMessages(_ count: Int) -> [Message] {
     }
 }
 
-@Suite(.serialized) @MainActor struct PerformanceAuditTests {
+@Suite(.serialized, IsolatedPerformanceTrace()) @MainActor struct PerformanceAuditTests {
     private var enabled: Bool { ProcessInfo.processInfo.environment["PANECORD_PERF_BASELINE"] == "1" }
 
     private func loadedController(_ timeline: ChannelTimeline, context: RowContext) -> MessageListController {

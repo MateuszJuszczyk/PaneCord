@@ -1,4 +1,5 @@
 import Foundation
+import enum PaneCordCore.VoiceAccess
 import Testing
 @testable import PaneCordKit
 
@@ -6,6 +7,18 @@ private enum FakeControlsFailure: Error { case rejected }
 
 private actor FakeVoiceService: VoiceClientService {
     var joins = 0
+    var access = VoiceAccess.allowed
+    func grant(_ access: VoiceAccess) {
+        self.access = access
+        state.access = access
+        state.serverInputBlocked = access == .listenOnly
+    }
+    func voiceAccess(guild: UInt64, channel: UInt64) async -> VoiceAccess { access }
+    func joinVoice(guild: UInt64, channel: UInt64, limit: VoiceAccess) async throws {
+        state.access = limit
+        state.serverInputBlocked = limit == .listenOnly
+        try await joinVoice(guild: guild, channel: channel)
+    }
     var leaves = 0
     var submitted = 0
     var state = VoiceSessionState(generation: 1, guild: nil, channel: nil, phase: "idle", muted: false, deafened: false)
@@ -47,7 +60,19 @@ private actor FakeVoiceService: VoiceClientService {
         }
         state.muted = muted; state.deafened = deafened
     }
-    func voiceState() async -> VoiceSessionState { state }
+    private(set) var polls = 0
+    func voiceState() async -> VoiceSessionState {
+        polls += 1
+        return state
+    }
+    func restrictAudio(input: Bool, output: Bool) {
+        state.serverInputBlocked = input || output
+        state.serverOutputBlocked = output
+    }
+    func reportLocalMute(pending: Bool) {
+        state.muted = true
+        state.controlsPending = pending
+    }
     func submitVoicePCM(generation: UInt64, samples: [Int16]) async throws { submitted += 1 }
     func receiveVoicePCM(generation: UInt64) async -> [VoiceUserAudioFrame] { [] }
 }
@@ -59,19 +84,121 @@ private actor VoicePermissionGate {
 }
 @MainActor private final class FakeVoiceAudio: VoiceAudioDevice {
     var starts = 0
+    private(set) var captureAllowed = true
+    private(set) var allowedAtStart: Bool?
+    func setCaptureAllowed(_ allowed: Bool) { captureAllowed = allowed }
     var stops = 0
     var deviceError: String?
+    var captureReady = true
+    var nextDeviceError: String?
     private(set) var gates: [PushToTalkGate] = []
     var lastGate: PushToTalkGate? { gates.last }
-    func start() throws { starts += 1 }
+    func start() throws { starts += 1; allowedAtStart = captureAllowed }
     func stop() { stops += 1 }
-    func clearPlayback() {}
+    private(set) var playbackClears = 0
+    func clearPlayback() { playbackClears += 1 }
     func enqueuePlayback(_ samples: [Int16]) {}
-    func apply(_ settings: VoiceDeviceSettings) -> String? { deviceError }
+    func apply(_ settings: VoiceDeviceSettings) -> String? {
+        deviceError = nextDeviceError
+        return deviceError
+    }
     func setCaptureGate(_ gate: PushToTalkGate) { gates.append(gate) }
 }
 
 @Suite @MainActor struct VoiceControllerTests {
+    @Test(arguments: [VoiceAccess.denied, .unknown, .listenOnly, .pushToTalk])
+    func unavailableInputIsNotRequestedFromMacOS(access: VoiceAccess) async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let service = FakeVoiceService(), audio = FakeVoiceAudio()
+        await service.grant(access)
+        let controller = VoiceController(service: service, permission: {
+            Issue.record("Unexpected microphone request")
+            return false
+        }, makeAudio: { _ in audio }, defaults: defaults)
+        defer { controller.stop() }
+        controller.join(guild: 1, channel: 2, name: "test")
+        for _ in 0..<300 where audio.starts == 0 && controller.failedChannel == nil {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        if access == .denied || access == .unknown {
+            #expect(await service.joins == 0)
+            #expect(!controller.isActive && controller.failedChannel == 2)
+            #expect(audio.starts == 0)
+        } else {
+            #expect(await service.joins == 1)
+            #expect(controller.channelAccess == .listenOnly && controller.accessNotice != nil)
+            #expect(audio.allowedAtStart == false && !controller.captureOpen)
+            #expect(!controller.canToggleMute)
+            controller.setControls(muted: false, deafened: false)
+            controller.reapplyDeviceSettings(hotPlug: true)
+            #expect(!audio.captureAllowed && !controller.captureOpen)
+        }
+    }
+
+    @Test func pttRestrictionNeedsANewFocusedPressAndNoReleaseDelay() async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var settings = VoiceDeviceSettings()
+        settings.inputMode = .pushToTalk
+        settings.pushToTalkShortcut = .legacy("A")
+        settings.pushToTalkReleaseDelay = 2
+        let key = try #require(settings.pushToTalkShortcut?.keyCode)
+        defaults.set(try JSONEncoder().encode(settings), forKey: VoiceDeviceSettings.defaultsKey)
+        let service = FakeVoiceService(), audio = FakeVoiceAudio()
+        let monitor = PushToTalkKeyMonitor(isTrusted: { true })
+        @MainActor final class Focus { var active = true }
+        let focus = Focus()
+        let controller = VoiceController(service: service, permission: { true }, makeAudio: { _ in audio },
+                                         keyMonitor: monitor, isFocused: { focus.active }, defaults: defaults)
+        defer { controller.stop() }
+        controller.join(guild: 1, channel: 2, name: "test")
+        for _ in 0..<300 where audio.starts == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        let down = PushToTalkInput.keyDown(code: key, modifiers: 0)
+        monitor.noteInput(down)
+        try #require(controller.captureOpen)
+        await service.grant(.pushToTalk)
+        for _ in 0..<300 where controller.channelAccess != .pushToTalk {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(!controller.captureOpen)
+        monitor.noteInput(down)
+        #expect(controller.captureOpen)
+        monitor.noteInput(.keyUp(code: key))
+        #expect(!controller.captureOpen)
+        monitor.noteInput(down)
+        focus.active = false
+        monitor.applicationDidResignActive()
+        #expect(!controller.captureOpen)
+        monitor.noteInput(down)
+        #expect(!controller.captureOpen)
+        monitor.noteInput(.keyUp(code: key))
+        focus.active = true
+        #expect(!controller.captureOpen)
+        monitor.noteInput(down)
+        #expect(controller.captureOpen)
+        settings.inputMode = .voiceActivity
+        defaults.set(try JSONEncoder().encode(settings), forKey: VoiceDeviceSettings.defaultsKey)
+        controller.reapplyDeviceSettings()
+        #expect(!controller.captureOpen && !audio.captureAllowed)
+        settings.inputMode = .pushToTalk
+        defaults.set(try JSONEncoder().encode(settings), forKey: VoiceDeviceSettings.defaultsKey)
+        controller.reapplyDeviceSettings()
+        monitor.noteInput(down)
+        #expect(controller.captureOpen && audio.captureAllowed)
+        await service.grant(.listenOnly)
+        for _ in 0..<300 where controller.channelAccess != .listenOnly {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(!controller.captureOpen && !audio.captureAllowed)
+        await service.grant(.denied)
+        for _ in 0..<300 where controller.isActive { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(!controller.isActive && controller.failedChannel == 2)
+        #expect(audio.stops == 1)
+    }
+
     @Test func microphoneValueDistinguishesAClosedPTTGateFromLocalMute() {
         let open = MicrophoneAccessibility.microphone(muted: false, deafened: false, serverMuted: false,
                                                        syncError: nil, captureOpen: true)
@@ -81,6 +208,22 @@ private actor VoicePermissionGate {
         #expect(!open.value.isEmpty && !closed.value.isEmpty && open.value != closed.value)
         #expect(open.label == closed.label)
         #expect(!closed.isSelected)
+    }
+
+    @Test func microphoneNamesTheLocalActionEvenWhenTheServerOrDeafenClosesIt() {
+        for (muted, deafened, server, key) in [
+            (true, false, false, "a11y.voice.muted"),
+            (false, true, false, "a11y.voice.muted"),
+            (false, false, true, "a11y.voice.serverMuted")
+        ] {
+            let status = LocalizedString.string("members.integrations.syncing")
+            let mic = MicrophoneAccessibility.microphone(muted: muted, deafened: deafened,
+                                                         serverMuted: server, syncError: status)
+            #expect(!mic.isLive && mic.isSelected)
+            #expect(mic.label == LocalizedString.string(muted ? "sidebar.panel.unmute" : "sidebar.panel.mute"))
+            #expect(mic.value.contains(LocalizedString.string(key)))
+            #expect(mic.value.contains(status))
+        }
     }
 
     @Test func deniedPermissionDoesNotJoinOrStartAudio() async throws {
@@ -183,6 +326,12 @@ private actor VoicePermissionGate {
         #expect(await service.leaves == 1)
         #expect(await service.joins == 2)
         #expect(await service.state.channel == 3, "the leave finished before the new join")
+        controller.requestJoin(guild: 1, channel: 4, name: "Another call")
+        try #require(controller.pendingSwitch?.channel == 4)
+        controller.stop()
+        controller.confirmSwitch()
+        #expect(controller.pendingSwitch == nil && controller.channel == nil)
+        #expect(await service.joins == 2)
     }
 
     @Test func muteAndDeafenDiscardQueuedAudioAcrossImmediateReopening() async throws {
@@ -205,6 +354,102 @@ private actor VoicePermissionGate {
         capture(samples)
         for _ in 0..<100 where await service.submitted == 0 { try await Task.sleep(for: .milliseconds(2)) }
         #expect(await service.submitted == 1)
+
+        capture(samples)
+        controller.reapplyDeviceSettings(hotPlug: true)
+        capture(samples)
+        for _ in 0..<100 where await service.submitted < 2 { try await Task.sleep(for: .milliseconds(2)) }
+        #expect(await service.submitted == 2)
+    }
+
+    @Test(arguments: [false, true])
+    func serverRestrictionsAreIndependentOfMuteAndHeldPTT(ptt: Bool) async throws {
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var settings = VoiceDeviceSettings()
+        settings.inputMode = ptt ? .pushToTalk : .voiceActivity
+        settings.pushToTalkShortcut = .legacy("A")
+        let code = try #require(settings.pushToTalkShortcut?.keyCode)
+        defaults.set(try JSONEncoder().encode(settings), forKey: VoiceDeviceSettings.defaultsKey)
+        let service = FakeVoiceService(), audio = FakeVoiceAudio()
+        let monitor = PushToTalkKeyMonitor(isTrusted: { false })
+        let down = PushToTalkInput.keyDown(code: code, modifiers: 0)
+        let controller = VoiceController(service: service, permission: { true }, makeAudio: { _ in audio },
+                                         keyMonitor: monitor, defaults: defaults)
+        defer { controller.stop() }
+        func waitForRestrictions(_ input: Bool, _ output: Bool) async throws {
+            await service.restrictAudio(input: input, output: output)
+            for _ in 0..<300 {
+                if controller.serverInputBlocked == input && controller.serverOutputBlocked == output { return }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            Issue.record("Voice state poll missed server restrictions")
+        }
+        controller.join(guild: 1, channel: 2, name: "General")
+        for _ in 0..<200 where audio.starts == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        if ptt { monitor.noteInput(down) }
+        try #require(controller.captureOpen)
+        let clears = audio.playbackClears
+        try await waitForRestrictions(true, false)
+        #expect(!controller.captureOpen && audio.lastGate == .closed)
+        #expect(audio.playbackClears == clears)
+        controller.setControls(muted: false, deafened: false)
+        if ptt { monitor.noteInput(down) }
+        #expect(!controller.captureOpen)
+        try await waitForRestrictions(true, true)
+        #expect(!controller.deafened && !controller.muted)
+        #expect(audio.playbackClears > clears)
+        try await waitForRestrictions(false, false)
+        #expect(controller.captureOpen == !ptt)
+        if ptt { monitor.noteInput(down) }
+        #expect(controller.captureOpen)
+        controller.setControls(muted: true, deafened: false)
+        try await waitForRestrictions(true, false)
+        try await waitForRestrictions(false, false)
+        #expect(controller.muted && !controller.captureOpen)
+    }
+
+    @Test func aMissingMicrophoneClosesCaptureUntilTheSameInputReturns() async throws {
+        let service = FakeVoiceService(), audio = FakeVoiceAudio()
+        let suite = UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var deliver: (@Sendable ([Int16]) -> Void)?
+        let controller = VoiceController(service: service, permission: { true },
+                                         makeAudio: { deliver = $0; return audio }, defaults: defaults)
+        defer { controller.stop() }
+        controller.join(guild: 1, channel: 2, name: "General")
+        for _ in 0..<100 where audio.starts == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        let capture = try #require(deliver)
+        let samples = [Int16](repeating: 1, count: 1_920)
+        try #require(controller.captureOpen)
+        capture(samples)
+        audio.captureReady = false
+        audio.nextDeviceError = "missing microphone"
+        controller.reapplyDeviceSettings(hotPlug: true)
+        let before = await service.polls
+        let deadline = ContinuousClock.now + .seconds(10)
+        while await service.polls < before + 2, ContinuousClock.now < deadline {
+            capture(samples)
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(await service.polls >= before + 2)
+        #expect(!controller.captureOpen && audio.lastGate == .closed)
+        #expect(controller.error == "missing microphone")
+        #expect(controller.isActive && !controller.deafened)
+        #expect(await service.submitted == 0)
+        controller.setControls(muted: true, deafened: false)
+        audio.captureReady = true
+        audio.nextDeviceError = nil
+        controller.reapplyDeviceSettings(hotPlug: true)
+        #expect(!controller.captureOpen && controller.error == nil)
+        controller.setControls(muted: false, deafened: false)
+        capture(samples)
+        for _ in 0..<100 where await service.submitted == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(controller.captureOpen && audio.lastGate?.forwards == true)
+        #expect(await service.submitted == 1)
+        #expect(await service.joins == 1)
     }
 
     @Test func muteAppliesLocallyBeforeTheServiceAnswers() async throws {
@@ -223,6 +468,7 @@ private actor VoicePermissionGate {
         #expect(await service.state.muted == false, "the core has not answered yet")
         for _ in 0..<100 where await !service.hasHeldControls { try await Task.sleep(for: .milliseconds(2)) }
         #expect(await service.hasHeldControls)
+        #expect(controller.controlsInFlight)
         #expect(controller.muted)
 
         await service.releaseHeldControls(failing: false)
@@ -231,6 +477,7 @@ private actor VoicePermissionGate {
         }
         try await Task.sleep(for: .milliseconds(20))
         #expect(controller.controlsSyncError == nil)
+        #expect(!controller.controlsInFlight)
         #expect(controller.muted)
         #expect(await service.state.muted == true)
     }
@@ -254,9 +501,56 @@ private actor VoicePermissionGate {
         #expect(audio.lastGate?.forwards == false)
         // The state poll keeps reporting the service's unmuted snapshot; it
         // must not reopen the microphone while the sync is pending.
-        try await Task.sleep(for: .milliseconds(60))
+        func awaitPoll() async throws {
+            let before = await service.polls
+            let deadline = ContinuousClock.now + .seconds(10)
+            while await service.polls < before + 2, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            try #require(await service.polls >= before + 2)
+        }
+        try await awaitPoll()
+        #expect(controller.controlsSyncError != nil)
         #expect(controller.muted)
         #expect(audio.lastGate?.forwards == false)
+        await service.reportLocalMute(pending: true)
+        try await awaitPoll()
+        #expect(controller.controlsSyncError != nil)
+        await service.reportLocalMute(pending: false)
+        try await awaitPoll()
+        #expect(controller.controlsSyncError == nil)
+        #expect(await service.controlsCalls == 1)
+        #expect(controller.muted)
+        #expect(audio.lastGate?.forwards == false)
+    }
+
+    @Test func aDelayedUnmuteReportedByAPollCannotReopenTheMicrophone() async throws {
+        let service = FakeVoiceService(), audio = FakeVoiceAudio()
+        let controller = VoiceController(service: service, permission: { true }, makeAudio: { _ in audio })
+        defer { controller.stop() }
+        let deadline = ContinuousClock.now + .seconds(10)
+        controller.join(guild: 1, channel: 2, name: "test")
+        while audio.starts == 0 && .now < deadline { await Task.yield() }
+        try #require(audio.starts == 1)
+        controller.setControls(muted: true, deafened: false)
+        while controller.controlsInFlight && .now < deadline { await Task.yield() }
+        await service.holdNextControlsCall()
+        controller.setControls(muted: false, deafened: false)
+        while await !service.hasHeldControls, .now < deadline { await Task.yield() }
+        try #require(await service.hasHeldControls)
+        controller.setControls(muted: true, deafened: false)
+        while controller.controlsInFlight && .now < deadline { await Task.yield() }
+        await service.releaseHeldControls(failing: false)
+        while await service.state.muted, .now < deadline { await Task.yield() }
+        try #require(await service.state.muted == false)
+        let target = await service.polls + 2
+        while await service.polls < target, .now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(await service.polls >= target)
+        #expect(controller.muted && !controller.captureOpen)
+        #expect(audio.lastGate?.forwards == false)
+        #expect(controller.controlsSyncError != nil)
     }
 
     @Test func aStaleControlsCompletionCannotUndoANewerAction() async throws {

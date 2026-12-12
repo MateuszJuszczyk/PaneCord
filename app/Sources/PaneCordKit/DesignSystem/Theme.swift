@@ -527,6 +527,15 @@ struct StatusDot: View {
 
 struct MentionBadge: View {
     var count: Int
+
+    static func announcement(_ count: Int, language: String? = LocalizedString.override) -> String {
+        // Only Polish uses a separate paucal label. Other catalogs reuse
+        // their ordinary plural or a count-neutral label for this key.
+        let few = (2...4).contains(count % 10) && !(12...14).contains(count % 100)
+        let key = count == 1 ? "a11y.rail.mention" : (few ? "a11y.rail.mentionsFew" : "a11y.rail.mentions")
+        return String(format: LocalizedString.string(key, language: language), count)
+    }
+
     var body: some View {
         Text(count > 99 ? "99+" : "\(count)")
             .contentTransition(.numericText())
@@ -538,6 +547,6 @@ struct MentionBadge: View {
             .frame(minWidth: 16, minHeight: 16)
             .fixedSize()
             .background(Capsule().fill(Color(nsColor: .systemRed)))
-            .accessibilityLabel(LocalizedString.string("a11y.rail.mentions", count))
+            .accessibilityLabel(Self.announcement(count))
     }
 }

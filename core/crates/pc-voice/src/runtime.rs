@@ -689,19 +689,18 @@ mod runtime_tests {
         );
         assert!(runtime.microphone_states().is_empty());
     }
-    #[tokio::test]
-    async fn muting_drains_queued_microphone_samples_and_drops_new_ones() {
+    fn offline_microphone() -> VoiceRuntime {
         let (input, rx) = mpsc::sync_channel(QUEUE_FRAMES);
         let rx = Arc::new(Mutex::new(rx));
         let (_output_tx, output) = async_mpsc::channel(QUEUE_FRAMES);
         let (_users_tx, users) = async_mpsc::channel(QUEUE_FRAMES);
         let (status, _) = watch::channel(Status::Connected);
-        let mut runtime = VoiceRuntime {
+        VoiceRuntime {
             camera: CallCamera::screen(false, None, false),
             speakers: Default::default(),
             driver: Driver::new(Config::default()),
             input,
-            input_rx: rx.clone(),
+            input_rx: rx,
             output,
             users,
             activity: Arc::new(Notify::new()),
@@ -710,7 +709,13 @@ mod runtime_tests {
             status,
             muted: false,
             screen: None,
-        };
+        }
+    }
+
+    #[tokio::test]
+    async fn muting_drains_queued_microphone_samples_and_drops_new_ones() {
+        let mut runtime = offline_microphone();
+        let rx = runtime.input_rx.clone();
         let queued = rx.lock_recover().try_recv();
         assert!(matches!(queued, Err(mpsc::TryRecvError::Empty)));
         for _ in 0..QUEUE_FRAMES {
@@ -752,16 +757,45 @@ mod runtime_tests {
         assert_eq!(second, [3, 4, 0, 0]);
     }
 
-    #[test]
-    fn songbird_decodes_the_microphone_input() {
+    #[tokio::test]
+    async fn songbird_decodes_the_microphone_input() {
+        let mut runtime = offline_microphone();
+        let stereo = [8192, -16384].repeat(PCM_SAMPLES_PER_FRAME / 2);
+        verify_microphone_packet(&runtime, &stereo);
+        // ci-local supplies actual output from the Swift capture worker and
+        // UniFFI contract test. Standalone cargo runs still check both channels.
+        if let Some(dir) = std::env::var_os("PANECORD_TEST_PCM_DIR") {
+            for rate in [44100, 48000] {
+                for channels in [1, 2] {
+                    let path = std::path::Path::new(&dir).join(format!("{rate}-{channels}.pcm"));
+                    let bytes = std::fs::read(path).unwrap();
+                    let stride = PCM_SAMPLES_PER_FRAME * 2;
+                    assert_eq!(bytes.len() % stride, 0);
+                    assert!((49..=50).contains(&(bytes.len() / stride)));
+                    // Leave a stale frame queued across a device boundary.
+                    runtime.send_pcm(&stereo).unwrap();
+                    runtime.mute(true);
+                    runtime.mute(false);
+                    for bytes in bytes.chunks_exact(stride) {
+                        let frame = bytes
+                            .as_chunks::<2>()
+                            .0
+                            .iter()
+                            .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
+                            .collect::<Vec<_>>();
+                        verify_microphone_packet(&runtime, &frame);
+                    }
+                }
+            }
+        }
+    }
+
+    fn verify_microphone_packet(runtime: &VoiceRuntime, samples: &[i16]) {
         use songbird::input::{LiveInput, codecs};
         use symphonia::core::audio::{AudioBufferRef, Signal};
 
-        let (tx, rx) = mpsc::sync_channel(1);
-        let samples = [0.25_f32, -0.5].repeat(PCM_SAMPLES_PER_FRAME / 2);
-        tx.send(samples.into_iter().flat_map(f32::to_le_bytes).collect())
-            .unwrap();
-        let Input::Live(input, _) = microphone_input(Arc::new(Mutex::new(rx))) else {
+        runtime.send_pcm(samples).unwrap();
+        let Input::Live(input, _) = microphone_input(runtime.input_rx.clone()) else {
             panic!("expected a live PCM stream");
         };
         let LiveInput::Parsed(mut input) = input
@@ -775,8 +809,10 @@ mod runtime_tests {
             panic!("expected f32 PCM");
         };
         assert_eq!(decoded.frames(), PCM_SAMPLES_PER_FRAME / 2);
-        assert!(decoded.chan(0).iter().all(|sample| *sample == 0.25));
-        assert!(decoded.chan(1).iter().all(|sample| *sample == -0.5));
+        for (i, pair) in samples.as_chunks::<2>().0.iter().enumerate() {
+            assert_eq!(decoded.chan(0)[i], pair[0] as f32 / 32768.0);
+            assert_eq!(decoded.chan(1)[i], pair[1] as f32 / 32768.0);
+        }
     }
 
     #[tokio::test]

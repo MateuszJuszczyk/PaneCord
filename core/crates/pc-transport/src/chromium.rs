@@ -385,7 +385,7 @@ fn client(
     builder.build().map_err(err)
 }
 
-async fn collect_response(r: wreq::Response) -> Result<HttpResponse, TransportError> {
+async fn collect_response(r: wreq::Response, limit: usize) -> Result<HttpResponse, TransportError> {
     let status = r.status().as_u16();
     let headers = r
         .headers()
@@ -401,7 +401,7 @@ async fn collect_response(r: wreq::Response) -> Result<HttpResponse, TransportEr
     use futures_util::TryStreamExt as _;
     let mut chunks = r.bytes_stream();
     while let Some(chunk) = chunks.try_next().await.map_err(http_err)? {
-        append_body_chunk(&mut body, &chunk)?;
+        append_body_chunk_limited(&mut body, &chunk, limit)?;
     }
     Ok(HttpResponse {
         status,
@@ -447,6 +447,7 @@ pub struct ChromiumHttp {
 #[async_trait::async_trait]
 impl Http for ChromiumHttp {
     async fn send(&self, req: HttpRequest) -> Result<HttpResponse, TransportError> {
+        let limit = req.body_limit();
         let client = if is_discord_url(&req.url) {
             &self.emulated
         } else {
@@ -462,7 +463,7 @@ impl Http for ChromiumHttp {
         if let Some(body) = req.body {
             b = b.body(body);
         }
-        collect_response(b.send().await.map_err(http_err)?).await
+        collect_response(b.send().await.map_err(http_err)?, limit).await
     }
 
     async fn send_upload(
@@ -476,6 +477,17 @@ impl Http for ChromiumHttp {
                 None => self.send(req).await,
             };
         }
+        self.stream_upload(req, progress).await
+    }
+}
+
+impl ChromiumHttp {
+    async fn stream_upload(
+        &self,
+        req: HttpRequest,
+        progress: BodyProgress,
+    ) -> Result<HttpResponse, TransportError> {
+        let limit = req.body_limit();
         let mut b = self
             .emulated
             .request(req.method.parse().map_err(err)?, &req.url);
@@ -502,7 +514,7 @@ impl Http for ChromiumHttp {
             }
             None => {}
         }
-        collect_response(b.send().await.map_err(http_err)?).await
+        collect_response(b.send().await.map_err(http_err)?, limit).await
     }
 }
 
@@ -601,6 +613,61 @@ pub fn chromium_clients(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn streamed_upload_through_manual_proxy_returns_redirect_without_replay() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::time::{Duration, timeout};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let route = format!("http://{}", listener.local_addr().unwrap());
+        let http = ChromiumHttp {
+            emulated: client(true, Some(&route), None).unwrap(),
+            plain: client(false, Some(&route), None).unwrap(),
+            fallback: None,
+        };
+        let size = UPLOAD_CHUNK_BYTES + 1;
+        let server = async {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                assert!(head.len() < 8192);
+                head.push(socket.read_u8().await.unwrap());
+            }
+            assert!(
+                String::from_utf8(head)
+                    .unwrap()
+                    .to_lowercase()
+                    .contains(&format!("content-length: {size}"))
+            );
+            let mut body = vec![0; size];
+            socket.read_exact(&mut body).await.unwrap();
+            assert!(body.iter().all(|&b| b == 7));
+            socket.write_all(b"HTTP/1.1 307 Temporary Redirect\r\nLocation: http://target.invalid/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+            drop(listener);
+        };
+        let sent = Arc::new(AtomicU64::new(0));
+        let progress = sent.clone();
+        let upload = http.stream_upload(
+            HttpRequest {
+                method: "PUT".into(),
+                url: "http://upload.invalid/".into(),
+                headers: vec![],
+                body: Some(vec![7; size]),
+                timeout_ms: Some(2000),
+                response_limit: None,
+            },
+            Arc::new(move |n| progress.store(n, Ordering::Relaxed)),
+        );
+        let (_, response) = timeout(Duration::from_secs(5), async {
+            tokio::join!(server, upload)
+        })
+        .await
+        .unwrap();
+        assert_eq!(response.unwrap().status, 307);
+        assert_eq!(sent.load(Ordering::Relaxed), size as u64);
+    }
 
     #[test]
     fn only_discord_hosts_take_the_browser_handshake() {

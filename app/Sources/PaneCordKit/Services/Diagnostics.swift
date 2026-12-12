@@ -85,7 +85,8 @@ extension Diagnostics {
         let reasons: Set<String> = ["", "auth_invalid", "invalid_session", "configuration", "protocol", "rate_limited"]
         let outcomes: Set<String> = [
             "started", "ready_announced", "projection_ok", "projection_failed", "decode_failed",
-            "rate_limited", "stopped", "join_queued", "start_accepted", "start_rejected", "stopped_locally",
+            "rate_limited", "stopped", "join_queued", "start_queued", "watch_queued", "start_rejected",
+            "start_filtered", "socket_written", "socket_write_failed", "media_ready", "stopped_locally",
             "owner_change_failed", "clear_failed", "flush_failed", "confirmed", "rejected", "unknown", "done",
         ]
         return events.suffix(200).compactMap { event in

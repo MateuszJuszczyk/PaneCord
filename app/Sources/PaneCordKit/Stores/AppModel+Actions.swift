@@ -7,7 +7,10 @@ public enum ToolbarPopover: Sendable {
 extension AppModel {
     public var isInVoice: Bool { voice.isActive }
 
+    public var canToggleVoiceMute: Bool { voice.canToggleMute }
+
     public func toggleMute() {
+        guard canToggleVoiceMute else { return }
         voice.setControls(muted: !voice.muted, deafened: voice.deafened)
     }
 

@@ -350,7 +350,7 @@ struct DirectMessageList: View {
 
     @ViewBuilder private func row(_ dm: PrivateChannel) -> some View {
         let selected = model.selectedChannelID == dm.id
-        let call = model.dmCall(channel: dm.id)
+        let call = model.privateCallStatus(dm.id)
         let muted = model.notificationChoice(guild: 0, channel: dm.id).isMuted()
         Button { Task { await model.select(channel: dm.id) } } label: {
             HStack(spacing: 8) {
@@ -361,7 +361,7 @@ struct DirectMessageList: View {
                             .body.weight(dm.hasUnread || selected ? .semibold : .regular),
                             size: 13, weight: dm.hasUnread || selected ? .semibold : .regular))
                         .lineLimit(1)
-                    let subtitle = call.map(Self.callSubtitle)
+                    let subtitle = call?.label
                         ?? (dm.isGroup
                             ? LocalizedString.string("sidebar.dm.memberCount", dm.recipients.count + 1)
                             : dm.recipients.first?.activities.first ?? dm.recipients.first?.status.label ?? "")
@@ -378,11 +378,11 @@ struct DirectMessageList: View {
                         .foregroundStyle(.secondary)
                         .accessibilityLabel(LocalizedString.string("menu.muted"))
                 }
-                if call != nil {
+                if let call {
                     Image(systemName: "phone.fill")
                         .font(.subheadline)
-                        .foregroundStyle(.green)
-                        .accessibilityLabel(LocalizedString.string("sidebar.dm.callActive"))
+                        .foregroundStyle(call.color)
+                        .accessibilityHidden(true)
                 }
                 if dm.mentionCount > 0 { MentionBadge(count: dm.mentionCount).transition(.paneBadge) }
             }
@@ -397,10 +397,8 @@ struct DirectMessageList: View {
 
     /// What the row says instead of a status line while a call is live. An unavailable call
     /// is one Discord cannot describe, so it says so rather than pretending nobody is there.
-    static func callSubtitle(_ call: DiscordCall) -> String {
-        if call.unavailable { return LocalizedString.string("sidebar.dm.callUnavailable") }
-        if !call.ringing.isEmpty { return LocalizedString.string("sidebar.dm.callIncoming") }
-        return LocalizedString.string("sidebar.dm.callActive")
+    static func callSubtitle(_ call: DiscordCall, incoming: Bool = true) -> String {
+        PrivateCallStatus(call: call, incoming: incoming).label
     }
 }
 
@@ -582,16 +580,18 @@ struct UserPanel: View {
             Spacer(minLength: 0)
             HStack(spacing: 1) {
                 let controls = model.callControlAccessibility
-                PanelButton(symbol: model.micMuted ? "mic.slash.fill" : "mic.fill", active: model.micMuted,
-                            help: controls.mic.label) { model.voice.setControls(muted: !model.micMuted, deafened: model.deafened) }.disabled(!model.voice.isActive)
+                let micOff = controls.mic.isSelected || (model.isInVoice && !controls.mic.isLive)
+                PanelButton(symbol: micOff ? "mic.slash.fill" : "mic.fill",
+                            active: controls.mic.isSelected, help: controls.mic.label) { model.toggleMute() }
+                    .disabled(!model.canToggleVoiceMute)
                     .accessibilityValue(controls.mic.value)
-                    .accessibilityAddTraits(controls.mic.isSelected ? .isSelected : [])
-                PanelButton(symbol: model.deafened ? "headphones.slash" : "headphones", active: model.deafened,
-                            help: controls.headphones.label) { model.voice.setControls(muted: model.micMuted, deafened: !model.deafened) }.disabled(!model.voice.isActive)
+                PanelButton(symbol: controls.headphones.isSelected ? "headphones.slash" : "headphones", active: controls.headphones.isSelected,
+                            help: controls.headphones.label) { model.toggleDeafen() }
+                    .disabled(!model.isInVoice)
                     .accessibilityValue(controls.headphones.value)
-                    .accessibilityAddTraits(controls.headphones.isSelected ? .isSelected : [])
                 PanelButton(symbol: "gearshape.fill", active: false, help: LocalizedString.string("sidebar.panel.settings")) { openSettings() }
             }
+            .fixedSize()
         }
         .padding(.leading, 8)
         .padding(.trailing, 6)
@@ -670,6 +670,10 @@ private struct PanelButton: View {
                 .contentTransition(.symbolEffect(.replace))
         }
         .buttonStyle(.plain)
+        // The 26pt frame is the hit target; without it on the button itself the
+        // accessibility frame collapses to the symbol glyph alone.
+        .frame(width: 26, height: 26)
+        .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .help(help)
         .accessibilityLabel(help)

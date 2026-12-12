@@ -80,8 +80,17 @@ pub enum Error {
     #[error("gateway cancelled")]
     Cancelled,
 }
+/// Only for the publisher's op 18. No stream key or other identifying data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StreamStart {
+    Filtered,
+    Written,
+    WriteFailed,
+}
+
 #[derive(Debug)]
 pub enum Event {
+    StreamStart(StreamStart),
     Connecting {
         resuming: bool,
     },
@@ -839,8 +848,16 @@ async fn connection(
             batch = commands.next(), if ready && commands_open => {
                 if let Some(batch) = batch {
                     for command in batch {
+                        let publishing = matches!(command.stream, Some(StreamCommand::Start(_)));
                         if voice_pacer.allows(&command, tokio::time::Instant::now()) {
-                            send_voice_command(&inbound.socket.sender(), command).await?;
+                            let sent = send_voice_command(&inbound.socket.sender(), command).await;
+                            if publishing {
+                                // GatewaySender waits for the socket writer's acknowledgement.
+                                // Diagnostics must never delay signalling behind the consumer.
+                                let result = if sent.is_ok() { StreamStart::Written } else { StreamStart::WriteFailed };
+                                let _ = output.try_send(Event::StreamStart(result));
+                            }
+                            sent?;
                             match command.stream {
                                 Some(StreamCommand::Start(_)) => {
                                     STREAM_STARTS.fetch_add(1, Ordering::Relaxed);
@@ -853,6 +870,8 @@ async fn connection(
                                     VOICE_STATE_UPDATES.fetch_add(1, Ordering::Relaxed);
                                 }
                             }
+                        } else if publishing {
+                            let _ = output.try_send(Event::StreamStart(StreamStart::Filtered));
                         }
                     }
                 } else { commands_open = false; }
@@ -1904,13 +1923,16 @@ mod tests {
         }
         commands.send_replace(Some(start));
         next_start(&mut sent).await;
-        // A second start with no intervening delete is still a repeat. The
-        // marker dispatch proves the gateway consumed the command batch.
+        assert!(matches!(
+            received.recv().await,
+            Some(Event::StreamStart(StreamStart::Written))
+        ));
+        // The second command was consumed but not written.
         commands.send_replace(Some(start));
-        input(&tx, json!({"op":0,"t":"MARKER","s":2,"d":{}})).await;
-        while !matches!(received.recv().await, Some(Event::Dispatch(p)) if p.t.as_deref() == Some("MARKER"))
-        {
-        }
+        assert!(matches!(
+            received.recv().await,
+            Some(Event::StreamStart(StreamStart::Filtered))
+        ));
         // The server ends the stream; no local stop was sent.
         input(
             &tx,
@@ -1922,6 +1944,10 @@ mod tests {
         }
         commands.send_replace(Some(start));
         let payload = next_start(&mut sent).await;
+        assert!(matches!(
+            received.recv().await,
+            Some(Event::StreamStart(StreamStart::Written))
+        ));
         assert_eq!(payload["d"]["channel_id"], "2");
         stop.send(true).unwrap();
         task.await.unwrap().unwrap();

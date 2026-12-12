@@ -142,7 +142,7 @@ pub async fn run(
                             exchange_headers.push(HttpHeader { name: "Referer".into(), value: "https://discord.com/login".into() });
                             exchange_headers.push(HttpHeader { name: "Origin".into(), value: "https://discord.com".into() });
                             if let Some(pre_login) = pre_login { exchange_headers.push(HttpHeader { name: "X-Fingerprint".into(), value: pre_login }); }
-                            let req = HttpRequest { method: "POST".into(), url: "https://discord.com/api/v9/users/@me/remote-auth/login".into(), headers: exchange_headers, body: Some(json!({"ticket":ticket}).to_string().into_bytes()), timeout_ms: Some(30000) };
+                            let req = HttpRequest { method: "POST".into(), url: "https://discord.com/api/v9/users/@me/remote-auth/login".into(), headers: exchange_headers, body: Some(json!({"ticket":ticket}).to_string().into_bytes()), timeout_ms: Some(30000), response_limit: None };
                             let response = tokio::select! { r = http.send(req) => r.map_err(|_| AuthError::Transport)?, _ = stop.changed() => return Err(AuthError::Cancelled), _ = sleep_until(deadline) => return Err(AuthError::Timeout) };
                             if response.status == 429 {
                                 return Err(AuthError::RateLimited(login::retry_seconds(&response.headers, &response.body)));

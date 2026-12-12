@@ -1,4 +1,6 @@
 use pc_model::locks::LockRecover;
+mod access;
+pub use access::VoiceAccess;
 mod screen;
 use crate::{CoreError, PaneClient, rt};
 use pc_voice::runtime::{ConnectionInfo, ReceivedUserPcm, Status, VoiceRuntime};
@@ -17,6 +19,14 @@ pub struct VoiceSnapshot {
     pub phase: String,
     pub muted: bool,
     pub deafened: bool,
+    /// Restrictions from the active voice state, separate from user preferences.
+    pub access: VoiceAccess,
+    pub video_grant: Option<u64>,
+    pub server_input_blocked: bool,
+    pub server_output_blocked: bool,
+    /// Local flags have not yet been enqueued for the Gateway. False does
+    /// not imply that Discord has confirmed the flags.
+    pub controls_pending: bool,
     pub error: Option<String>,
     /// The region the voice server named, derived from its endpoint host. Empty
     /// until the call connects, and empty for an endpoint with no usable label.
@@ -77,6 +87,38 @@ pub struct VoiceVideoFrame {
     pub data: Vec<u8>,
 }
 
+#[derive(Default, PartialEq, Eq, Clone, Copy)]
+struct ServerAudio {
+    muted: bool,
+    deafened: bool,
+    suppressed: bool,
+    request_pending: bool,
+}
+
+impl ServerAudio {
+    fn input_blocked(self) -> bool {
+        self.muted || self.deafened || self.suppressed || self.request_pending
+    }
+
+    fn update(&mut self, data: &serde_json::Value) {
+        // Partial updates and the self_* echo cannot relax a server restriction.
+        for (key, flag) in [
+            ("mute", &mut self.muted),
+            ("deaf", &mut self.deafened),
+            ("suppress", &mut self.suppressed),
+        ] {
+            if let Some(value) = data[key].as_bool() {
+                *flag = value;
+            }
+        }
+        // An unsuppressed Stage invitation still needs explicit acceptance.
+        // Match StageRole.canSpeak; only an explicit null clears the request.
+        if let Some(value) = data.get("request_to_speak_timestamp") {
+            self.request_pending = !value.is_null();
+        }
+    }
+}
+
 #[derive(Default)]
 struct State {
     generation: u64,
@@ -100,6 +142,11 @@ struct State {
     region: Option<String>,
     muted: bool,
     deafened: bool,
+    access: VoiceAccess,
+    server_audio: ServerAudio,
+    video_permitted: bool,
+    video_epoch: u64,
+    video_commands: Option<tokio::sync::mpsc::WeakSender<Vec<pc_gateway::VoiceCommand>>>,
     /// Local control flags whose voice-state update could not be queued yet.
     /// Only the newest flags are kept, for the current generation; a later
     /// successful join, camera or stream command — or the scheduled sync —
@@ -120,6 +167,14 @@ struct State {
     task: Option<tokio::task::JoinHandle<()>>,
 }
 impl State {
+    fn input_blocked(&self) -> bool {
+        self.announced_mute() || self.deafened || self.server_audio.input_blocked()
+    }
+
+    fn output_blocked(&self) -> bool {
+        self.deafened || self.server_audio.deafened
+    }
+
     fn voice_ready(&self) -> bool {
         self.runtime
             .as_ref()
@@ -147,6 +202,7 @@ impl VideoTransport {
 }
 #[derive(Default)]
 pub(crate) struct VoiceCoordinator {
+    session_diagnostics: Option<Arc<crate::diagnostics::Diagnostics>>,
     state: Mutex<State>,
     /// Handshake milestones for the app log, drained by `take_voice_diagnostics`. They
     /// name which step happened, never a token, session id or endpoint.
@@ -247,6 +303,13 @@ fn video_state(video: Option<pc_voice::VideoState>) -> VoiceVideoState {
     })
 }
 impl VoiceCoordinator {
+    pub(crate) fn with_diagnostics(diagnostics: Arc<crate::diagnostics::Diagnostics>) -> Self {
+        Self {
+            session_diagnostics: Some(diagnostics),
+            ..Self::default()
+        }
+    }
+
     fn note(&self, line: String) {
         let mut lines = self.diagnostics.lock_recover();
         if lines.len() == DIAGNOSTIC_LIMIT {
@@ -278,6 +341,11 @@ impl VoiceCoordinator {
             s.video_receive = None;
         }
         s.region = None;
+        s.access = VoiceAccess::default();
+        s.server_audio = ServerAudio::default();
+        s.video_permitted = false;
+        s.video_epoch = 0;
+        s.video_commands = None;
         // A new call starts with no screen share, whatever the last one was doing.
         s.streaming = false;
         s.controls_pending = false;
@@ -298,7 +366,9 @@ impl VoiceCoordinator {
     }
     #[cfg(test)]
     fn join(self: &Arc<Self>, guild: Option<u64>, channel: u64, user: u64) {
-        self.join_locked(&mut self.state.lock_recover(), guild, channel, user);
+        let mut state = self.state.lock_recover();
+        self.join_locked(&mut state, guild, channel, user);
+        state.video_permitted = true;
     }
     fn join_locked(self: &Arc<Self>, s: &mut State, guild: Option<u64>, channel: u64, user: u64) {
         Self::clear(s);
@@ -329,7 +399,7 @@ impl VoiceCoordinator {
             ..command(
                 guild,
                 Some(channel),
-                s.muted,
+                s.announced_mute(),
                 s.deafened,
                 s.streaming || s.screen.advertised(),
             )
@@ -342,11 +412,17 @@ impl VoiceCoordinator {
     /// deafening also drops queued playback and disables watched-screen PCM
     /// without stopping the separate Go Live publication audio.
     fn apply_controls_locked(s: &mut State, muted: bool, deafened: bool) {
-        let was_deafened = s.deafened;
+        let was_deafened = s.output_blocked();
         s.muted = muted;
         s.deafened = deafened;
+        Self::apply_audio_gates_locked(s, was_deafened);
+    }
+
+    fn apply_audio_gates_locked(s: &mut State, was_deafened: bool) {
+        let muted = s.input_blocked();
+        let deafened = s.output_blocked();
         if let Some(runtime) = &mut s.runtime {
-            runtime.mute(muted || deafened);
+            runtime.mute(muted);
             if deafened || was_deafened {
                 while runtime.try_receive_pcm().is_some() {}
                 while runtime.try_receive_pcm_per_user().is_some() {}
@@ -455,18 +531,8 @@ impl VoiceCoordinator {
             "CALL_CREATE" | "CALL_UPDATE" | "CALL_DELETE"
                 if id(d, "channel_id") == Some(channel) =>
             {
-                // Field names and booleans only; ids, regions and tokens stay out of the log.
-                let fields = d.as_object().map_or_else(String::new, |fields| {
-                    fields
-                        .iter()
-                        .map(|(key, value)| match value {
-                            serde_json::Value::Bool(flag) => format!("{key}={flag}"),
-                            _ => key.clone(),
-                        })
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                });
-                self.note(format!("{kind} for the call channel: {fields}"));
+                // Only kind is allowlisted. Even field names can contain private data.
+                self.note(format!("{kind} for the call channel"));
             }
             _ => {}
         }
@@ -496,7 +562,6 @@ impl VoiceCoordinator {
         if kind == "VOICE_STATE_UPDATE"
             && id(d, "guild_id") == guild
             && id(d, "user_id") == Some(user)
-            && has_session
         {
             let new_session = d["session_id"].as_str().filter(|value| !value.is_empty());
             let replaced_session = (s.connecting || s.runtime.is_some())
@@ -505,8 +570,22 @@ impl VoiceCoordinator {
                     .zip(new_session)
                     .is_some_and(|(active, new)| active.expose() != new);
             if id(d, "channel_id") != Some(channel) || replaced_session {
-                Self::clear(&mut s);
+                if has_session {
+                    Self::clear(&mut s);
+                }
                 return;
+            }
+            // The first voice state can already name an audience member.
+            // Subsequent updates still matter after the handshake has finished.
+            let previous = s.server_audio;
+            let was_deafened = s.output_blocked();
+            let had_video = s.video_grant().is_some();
+            s.server_audio.update(d);
+            if had_video && s.video_grant().is_none() {
+                self.revoke_video_locked(&mut s);
+            }
+            if previous != s.server_audio {
+                Self::apply_audio_gates_locked(&mut s, was_deafened);
             }
         }
         if kind == "SPEAKING" {
@@ -601,13 +680,13 @@ impl VoiceCoordinator {
                     failed => {
                         s.error = Some("Voice connection failed".into());
                         owner.note(match failed {
-                            Ok(Err(error)) => format!("voice connect failed: {error:?}"),
+                            Ok(Err(_)) => "voice connect failed".into(),
                             _ => "voice connect failed: timed out after 20 s".into(),
                         });
                         return;
                     }
                 };
-                runtime.mute(s.muted || s.deafened);
+                runtime.mute(s.input_blocked());
                 let status = runtime.subscribe_status();
                 s.runtime = Some(runtime);
                 owner.note("voice connect succeeded".into());
@@ -643,7 +722,14 @@ impl VoiceCoordinator {
         HashMap::new()
     }
     fn snapshot(&self) -> VoiceSnapshot {
-        let s = self.state.lock_recover();
+        let mut s = self.state.lock_recover();
+        let screen = s.screen.snapshot(s.error.is_none() && s.voice_ready());
+        if screen.ready
+            && s.screen.first_ready(screen.publish_serial)
+            && let Some(diag) = &self.session_diagnostics
+        {
+            diag.record("go_live", "media_ready");
+        }
         VoiceSnapshot {
             generation: s.generation,
             guild: s.target.and_then(|t| t.0),
@@ -668,8 +754,14 @@ impl VoiceCoordinator {
             .into(),
             muted: s.muted,
             deafened: s.deafened,
+            access: s.access,
+            video_grant: s.video_grant(),
+            server_input_blocked: s.server_audio.input_blocked()
+                || s.access == VoiceAccess::ListenOnly,
+            server_output_blocked: s.server_audio.deafened,
+            controls_pending: s.controls_pending,
             region: s.region.clone(),
-            screen: s.screen.snapshot(s.error.is_none() && s.voice_ready()),
+            screen,
             connection: connection_info(&s),
             video: if let Some(runtime) = &s.runtime {
                 let (ssrc, ready) = runtime.camera_status();
@@ -753,7 +845,30 @@ fn validate_channel(
 }
 #[uniffi::export(async_runtime = "tokio")]
 impl PaneClient {
+    /// Recheck immediately before the app opens an input or a picker.
+    pub fn can_publish_video(&self, generation: u64, video_grant: u64) -> bool {
+        let s = self.voice.state.lock_recover();
+        generation == s.generation && s.error.is_none() && s.video_grant() == Some(video_grant)
+    }
+
+    pub fn voice_access(&self, guild: u64, channel: u64) -> VoiceAccess {
+        let nav = self.navigation.snapshot();
+        let (Some(user), Ok(guild)) = (nav.user_id, validate_channel(&nav, guild, channel)) else {
+            return VoiceAccess::Unknown;
+        };
+        access::VoicePermissions::resolve(&self.account, guild, channel, user).audio
+    }
+
     pub fn join_voice(&self, guild: u64, channel: u64) -> Result<(), CoreError> {
+        self.join_voice_with_access(guild, channel, VoiceAccess::Allowed)
+    }
+
+    pub fn join_voice_with_access(
+        &self,
+        guild: u64,
+        channel: u64,
+        limit: VoiceAccess,
+    ) -> Result<(), CoreError> {
         let lifecycle = self.lifecycle.lock_recover();
         let session = lifecycle
             .session
@@ -776,6 +891,11 @@ impl PaneClient {
             .try_reserve()
             .map_err(|_| invalid("Voice command queue unavailable"))?;
         let mut state = self.voice.state.lock_recover();
+        let permissions = access::VoicePermissions::resolve(&self.account, guild, channel, user);
+        let access = permissions.audio.restricted_by(limit);
+        if !access.can_join() {
+            return Err(invalid("Voice channel access unavailable"));
+        }
         let mut batch: Vec<_> = state.screen.stops().collect();
         // A call is active when it names a channel; a direct-message call has no guild.
         if let Some((old_guild, _, _)) =
@@ -783,14 +903,29 @@ impl PaneClient {
         {
             batch.push(command(old_guild, None, state.muted, state.deafened, false));
         }
+        self.voice.join_locked(&mut state, guild, channel, user);
+        state.access = access;
+        state.video_permitted = permissions.video;
+        state.video_commands = Some(session.voice_commands.downgrade());
         // A call starts with no screen share, whatever the previous one was doing.
         // Direct-message joins also request Call Connect (op 13) right before op 4.
         batch.push(pc_gateway::VoiceCommand {
             self_video: Some(false),
             call_connect: guild.is_none(),
-            ..command(guild, Some(channel), state.muted, state.deafened, false)
+            ..command(
+                guild,
+                Some(channel),
+                state.announced_mute(),
+                state.deafened,
+                false,
+            )
         });
-        self.voice.join_locked(&mut state, guild, channel, user);
+        // Stage listeners wait for an explicit speaker state.
+        state.server_audio.suppressed = permissions.stage
+            || nav
+                .channels
+                .iter()
+                .any(|c| c.id == channel && c.guild_id == guild && c.kind == 13);
         permit.send(batch);
         self.diagnostics
             .record_event(crate::diagnostics::DiagEvent {
@@ -896,6 +1031,9 @@ impl PaneClient {
             .as_ref()
             .ok_or_else(|| invalid("Gateway is not running"))?;
         let mut s = self.voice.state.lock_recover();
+        if self_stream && s.video_grant().is_none() {
+            return Err(invalid("Video permission unavailable"));
+        }
         if let Some((guild, channel, _)) = s.target {
             session
                 .voice_commands
@@ -904,7 +1042,7 @@ impl PaneClient {
                     ..command(
                         guild,
                         Some(channel),
-                        s.muted,
+                        s.announced_mute(),
                         s.deafened,
                         self_stream || s.screen.advertised(),
                     )
@@ -920,6 +1058,7 @@ impl PaneClient {
         &self,
         generation: u64,
         watch_user: Option<u64>,
+        video_grant: Option<u64>,
     ) -> Result<(), CoreError> {
         let lifecycle = self.lifecycle.lock_recover();
         let session = lifecycle
@@ -932,29 +1071,15 @@ impl PaneClient {
         {
             return Err(invalid("Gateway is not ready"));
         }
-        let result = self.voice.begin_screen(
-            generation,
-            watch_user,
-            &session.voice_commands,
-            &self.account,
-        );
-        self.diagnostics
-            .record_event(crate::diagnostics::DiagEvent {
-                rel_ms: 0,
-                phase: "go_live",
-                attempt: None,
-                transport: "",
-                status: None,
-                close: "",
-                queue_len: session.voice_commands.max_capacity()
-                    - session.voice_commands.capacity(),
-                outcome: if result.is_ok() {
-                    "start_accepted"
-                } else {
-                    "start_rejected"
-                },
-            });
-        result
+        self.voice
+            .begin_screen(
+                generation,
+                watch_user,
+                video_grant,
+                &session.voice_commands,
+                &self.account,
+            )
+            .inspect_err(|_| self.diagnostics.record("go_live", "start_rejected"))
     }
 
     /// Sets what the next Go Live stream announces. Call before `start_voice_screen`; a
@@ -980,16 +1105,20 @@ impl PaneClient {
     pub fn submit_voice_screen_frame(
         &self,
         generation: u64,
+        publish_serial: u64,
         frame: Vec<u8>,
     ) -> Result<u32, CoreError> {
         let mut s = self.voice.state.lock_recover();
         if generation != s.generation || s.error.is_some() {
             return Err(invalid("Voice session is inactive"));
         }
+        if s.video_grant().is_none() {
+            return Err(invalid("Video permission unavailable"));
+        }
         if !s.voice_ready() {
             return Ok(0);
         }
-        s.screen.send(&frame)
+        s.screen.send(publish_serial, &frame)
     }
 
     pub fn receive_voice_screen_frames(&self, generation: u64) -> Vec<VoiceVideoFrame> {
@@ -1029,6 +1158,9 @@ impl PaneClient {
         if generation != s.generation || s.error.is_some() {
             return Err(invalid("Voice session is inactive"));
         }
+        if s.video_grant().is_none() {
+            return Err(invalid("Video permission unavailable"));
+        }
         if !s.voice_ready() {
             return Err(invalid("Voice session is not ready"));
         }
@@ -1041,7 +1173,8 @@ impl PaneClient {
         let Ok(mut s) = self.voice.state.try_lock() else {
             return Vec::new();
         };
-        if generation != s.generation || s.deafened || s.error.is_some() || !s.voice_ready() {
+        if generation != s.generation || s.output_blocked() || s.error.is_some() || !s.voice_ready()
+        {
             return Vec::new();
         }
         s.screen.receive_pcm(watch_serial)
@@ -1063,7 +1196,7 @@ impl PaneClient {
             let (deliverable, notify) = {
                 let mut s = self.voice.state.lock_recover();
                 let deliverable = generation == s.generation
-                    && !s.deafened
+                    && !s.output_blocked()
                     && s.error.is_none()
                     && s.voice_ready();
                 let notify = if deliverable {
@@ -1103,7 +1236,10 @@ impl PaneClient {
             notified.as_mut().enable();
             let samples = {
                 let mut s = self.voice.state.lock_recover();
-                if generation != s.generation || s.deafened || s.error.is_some() || !s.voice_ready()
+                if generation != s.generation
+                    || s.output_blocked()
+                    || s.error.is_some()
+                    || !s.voice_ready()
                 {
                     Vec::new()
                 } else {
@@ -1130,11 +1266,24 @@ impl PaneClient {
         self.voice.take_diagnostics()
     }
     pub fn submit_voice_pcm(&self, generation: u64, samples: Vec<i16>) -> Result<(), CoreError> {
+        self.submit_voice_input(generation, samples, false)
+    }
+
+    pub fn submit_voice_input(
+        &self,
+        generation: u64,
+        samples: Vec<i16>,
+        focused_push_to_talk: bool,
+    ) -> Result<(), CoreError> {
         if samples.len() != 1920 {
             return Err(invalid("Expected 1920 interleaved PCM samples"));
         }
         let s = self.voice.state.lock_recover();
-        if generation != s.generation || s.muted || s.deafened {
+        if generation != s.generation
+            || s.input_blocked()
+            || !s.access.can_join()
+            || (s.access == VoiceAccess::PushToTalk && !focused_push_to_talk)
+        {
             return Err(invalid("Voice session is inactive or muted"));
         }
         s.runtime
@@ -1151,7 +1300,12 @@ impl PaneClient {
     /// is reported as an error instead of a false success. Turning it on
     /// requires both queue room and a ready camera transport, and a failed
     /// start leaves the announced flag untouched.
-    pub fn set_voice_camera(&self, generation: u64, enabled: bool) -> Result<(), CoreError> {
+    pub fn set_voice_camera(
+        &self,
+        generation: u64,
+        video_grant: u64,
+        enabled: bool,
+    ) -> Result<(), CoreError> {
         let sender = {
             let lifecycle = self.lifecycle.lock_recover();
             lifecycle
@@ -1170,6 +1324,13 @@ impl PaneClient {
                 Ok(())
             };
         };
+        if s.video_grant() != Some(video_grant) {
+            return if enabled {
+                Err(invalid("Video permission unavailable"))
+            } else {
+                Ok(())
+            };
+        }
         if enabled {
             let Some(sender) = sender else {
                 return Err(invalid("Gateway is not running"));
@@ -1222,6 +1383,7 @@ impl PaneClient {
     pub async fn submit_voice_video_frame(
         &self,
         generation: u64,
+        video_grant: u64,
         frame: Vec<u8>,
     ) -> Result<u32, CoreError> {
         #[cfg(test)]
@@ -1230,6 +1392,9 @@ impl PaneClient {
             let mut s = self.voice.state.lock_recover();
             if generation != s.generation || s.target.is_none() || s.error.is_some() {
                 return Err(invalid("Voice session is inactive"));
+            }
+            if s.video_grant() != Some(video_grant) {
+                return Err(invalid("Video permission unavailable"));
             }
             if let Some(runtime) = &mut s.runtime {
                 return runtime
@@ -1273,7 +1438,7 @@ impl PaneClient {
                 }) {
                     return None;
                 }
-                let deafened = s.deafened;
+                let deafened = s.output_blocked();
                 if let Some(frame) = s.runtime.as_mut().and_then(|r| r.try_receive_pcm()) {
                     if !deafened {
                         return Some(VoicePcmFrame {
@@ -1304,7 +1469,7 @@ impl PaneClient {
                 }) {
                     return Vec::new();
                 }
-                let deafened = s.deafened;
+                let deafened = s.output_blocked();
                 let frames = s
                     .runtime
                     .as_mut()
@@ -1434,6 +1599,14 @@ mod tests {
         });
         client.navigation.restore(nav);
         client
+            .account
+            .apply_ready(json!({"user":{"id":"3"},"guilds":[{
+                "id":"1","owner_id":"9","roles":[{"id":"1","permissions":"36701696"}],
+                "members":[{"user_id":"3","roles":[]}],
+                "channels":[{"id":"2","type":2,"permission_overwrites":[]}]
+            }]}))
+            .unwrap();
+        client
             .gateway_ready
             .store(true, std::sync::atomic::Ordering::Release);
         let (voice_commands, commands) = tokio::sync::mpsc::channel(16);
@@ -1448,6 +1621,113 @@ mod tests {
             member_requests: pc_gateway::member_requests().0,
         });
         (client, commands)
+    }
+    #[test]
+    fn incomplete_or_denied_channel_never_queues_a_guild_join() {
+        let (client, mut commands) = client_with_session();
+        for permissions in ["0", "1024", "1048576"] {
+            client
+                .account
+                .apply_ready(json!({"user":{"id":"3"},"guilds":[{
+                    "id":"1","owner_id":"9","roles":[{"id":"1","permissions":permissions}],
+                    "members":[{"user_id":"3","roles":[]}],
+                    "channels":[{"id":"2","type":2,"permission_overwrites":[]}]
+                }]}))
+                .unwrap();
+            assert!(client.join_voice(1, 2).is_err());
+            assert!(commands.try_recv().is_err());
+            assert!(client.voice_snapshot().channel.is_none());
+        }
+        client.account.restore(Default::default());
+        assert!(client.join_voice(1, 2).is_err());
+        assert!(commands.try_recv().is_err());
+        client.join_voice(0, 7).unwrap();
+        assert_eq!(commands.try_recv().unwrap().len(), 1);
+    }
+    #[test]
+    fn stage_invitation_does_not_open_microphone_before_acceptance() {
+        let (client, _commands) = client_with_session();
+        let mut nav = client.navigation.snapshot();
+        nav.channels.iter_mut().find(|c| c.id == 2).unwrap().kind = 13;
+        client.navigation.restore(nav);
+        client.join_voice(1, 2).unwrap();
+        assert!(client.voice_snapshot().server_input_blocked);
+        let update = |pending: serde_json::Value| {
+            client.voice.dispatch(
+                "VOICE_STATE_UPDATE",
+                &json!({"guild_id":"1","user_id":"3","channel_id":"2","session_id":"local",
+                    "suppress":false,"request_to_speak_timestamp":pending}),
+            );
+        };
+        assert_eq!(client.voice_snapshot().video_grant, None);
+        update(json!("2024-01-02T03:04:05.000Z"));
+        assert!(client.voice_snapshot().server_input_blocked);
+        assert_eq!(client.voice_snapshot().video_grant, None);
+        update(json!(null));
+        assert!(!client.voice_snapshot().server_input_blocked);
+        assert_eq!(client.voice_snapshot().video_grant, Some(0));
+        client.set_self_stream(true).unwrap();
+        client.voice.dispatch("VOICE_STATE_UPDATE",
+            &json!({"guild_id":"1","user_id":"3","channel_id":"2","session_id":"local","suppress":true}));
+        assert_eq!(client.voice_snapshot().video_grant, None);
+        assert!(!client.voice.state.lock_recover().streaming);
+        update(json!(null));
+        assert_eq!(client.voice_snapshot().video_grant, Some(1));
+    }
+    #[test]
+    fn own_server_restrictions_close_pcm_independently_of_local_controls() {
+        let (client, mut commands) = client_with_session();
+        client.join_voice(1, 2).unwrap();
+        let generation = client.voice_snapshot().generation;
+        commands.try_recv().unwrap();
+        let update = |partial: serde_json::Value| {
+            let mut d = json!({"user_id":"3","guild_id":"1","channel_id":"2","session_id":"local"});
+            d.as_object_mut()
+                .unwrap()
+                .extend(partial.as_object().unwrap().clone());
+            client.voice.dispatch("VOICE_STATE_UPDATE", &d);
+        };
+        let assert_pcm = |expected: &str| {
+            let result = client.submit_voice_pcm(generation, vec![1; 1920]);
+            assert!(
+                matches!(&result, Err(CoreError::InvalidState {message}) if message == expected),
+                "{result:?}"
+            );
+        };
+        let blocked = "Voice session is inactive or muted";
+        let waiting = "Voice session is not ready";
+        update(json!({"mute":true}));
+        assert_pcm(blocked);
+        // The live leg also processes updates after the handshake has started.
+        client.voice.state.lock_recover().connecting = true;
+        client.set_voice_controls(false, false).unwrap();
+        let flags = commands.try_recv().unwrap();
+        assert!(!flags[0].self_mute && !flags[0].self_deaf);
+        assert_pcm(blocked);
+        update(json!({"self_mute":false}));
+        update(json!({"user_id":"7","mute":false}));
+        update(json!({"guild_id":"9","mute":false}));
+        assert_pcm(blocked);
+        update(json!({"mute":false}));
+        assert_pcm(waiting);
+        update(json!({"suppress":true}));
+        assert_pcm(blocked);
+        let stage = client.voice_snapshot();
+        assert!(stage.server_input_blocked && !stage.server_output_blocked);
+        update(json!({"suppress":false,"deaf":true}));
+        assert_pcm(blocked);
+        let deaf = client.voice_snapshot();
+        assert!(deaf.server_output_blocked && deaf.server_input_blocked);
+        assert!(!deaf.muted && !deaf.deafened);
+        client.set_voice_controls(true, false).unwrap();
+        update(json!({"deaf":false}));
+        assert_pcm(blocked);
+        client.set_voice_controls(false, false).unwrap();
+        assert_pcm(waiting);
+        update(json!({"deaf":true}));
+        client.join_voice(0, 7).unwrap();
+        let next = client.voice_snapshot();
+        assert!(!next.server_output_blocked && !next.server_input_blocked);
     }
     #[test]
     fn hevc_capability_survives_joining_a_call() {
@@ -1548,6 +1828,7 @@ mod tests {
                 "{error:?}"
             );
             assert!(client.voice_snapshot().muted);
+            assert!(client.voice_snapshot().controls_pending);
             for _ in 0..10 {
                 assert!(client
                     .submit_voice_pcm(generation, vec![1; 1920])
@@ -1578,7 +1859,7 @@ mod tests {
                 .collect();
             assert_eq!(controls.len(), 1, "{batches:?}");
             assert!(controls[0].self_mute && controls[0].self_deaf);
-            assert!(!client.voice.state.lock_recover().controls_pending);
+            assert!(!client.voice_snapshot().controls_pending);
             assert!(
                 tokio::time::timeout(std::time::Duration::from_millis(100), commands.recv())
                     .await
@@ -1627,7 +1908,7 @@ mod tests {
                 .voice_commands
                 .clone();
             // Start with room but no camera transport: refused, flag untouched.
-            let error = client.set_voice_camera(generation, true).unwrap_err();
+            let error = client.set_voice_camera(generation, 0, true).unwrap_err();
             assert!(
                 matches!(&error, CoreError::InvalidState { message } if message.contains("not ready")),
                 "{error:?}"
@@ -1639,7 +1920,7 @@ mod tests {
                     .try_send(vec![pc_gateway::VoiceCommand::default()])
                     .unwrap();
             }
-            let error = client.set_voice_camera(generation, false).unwrap_err();
+            let error = client.set_voice_camera(generation, 0, false).unwrap_err();
             assert!(
                 matches!(&error, CoreError::InvalidState { message } if message.contains("pending")),
                 "{error:?}"
@@ -1650,11 +1931,11 @@ mod tests {
                 "the local stop is recorded for this generation"
             );
             // A start at the same full queue must not announce or take the flag.
-            assert!(client.set_voice_camera(generation, true).is_err());
+            assert!(client.set_voice_camera(generation, 0, true).is_err());
             assert_eq!(client.voice.state.lock_recover().camera_announced, Some(false));
             // A stale generation can stop silently but never start.
-            assert!(client.set_voice_camera(generation + 1, false).is_ok());
-            assert!(client.set_voice_camera(generation + 1, true).is_err());
+            assert!(client.set_voice_camera(generation + 1, 0, false).is_ok());
+            assert!(client.set_voice_camera(generation + 1, 0, true).is_err());
             client.voice.reset();
         });
     }
@@ -2160,7 +2441,7 @@ mod tests {
             // No video signalling has been learned.
             assert!(
                 client
-                    .submit_voice_video_frame(generation, vec![0x65; 4])
+                    .submit_voice_video_frame(generation, 0, vec![0x65; 4])
                     .await
                     .is_err()
             );
@@ -2168,14 +2449,14 @@ mod tests {
             client.voice.state.lock_recover().video = Some(learned_video());
             assert!(
                 client
-                    .submit_voice_video_frame(generation, vec![0x65; 4])
+                    .submit_voice_video_frame(generation, 0, vec![0x65; 4])
                     .await
                     .is_err()
             );
             // A stale generation is refused before anything else.
             assert!(
                 client
-                    .submit_voice_video_frame(generation.wrapping_add(1), vec![0x65; 4])
+                    .submit_voice_video_frame(generation.wrapping_add(1), 0, vec![0x65; 4])
                     .await
                     .is_err()
             );
@@ -2219,7 +2500,7 @@ mod tests {
             assert!(!client.voice_snapshot().video.ready);
             assert_eq!(
                 client
-                    .submit_voice_video_frame(generation, vec![0x65; 40])
+                    .submit_voice_video_frame(generation, 0, vec![0x65; 40])
                     .await
                     .unwrap(),
                 1
@@ -2366,7 +2647,14 @@ mod tests {
                 &serde_json::json!({"guild_id":"1","endpoint":"secret-host.discord.media:443","token":"super-secret-tok"}),
                 false,
             );
+            client.voice.dispatch_inner(
+                "CALL_UPDATE",
+                &serde_json::json!({"channel_id":"2","super-secret-key":true,"nested":{"super-secret":1}}),
+                false,
+            );
             let joined = client.take_voice_diagnostics().join("\n");
+            assert!(joined.contains("CALL_UPDATE"));
+            assert!(!joined.contains("super-secret-key"));
             assert!(joined.contains("own VOICE_STATE_UPDATE"));
             assert!(joined.contains("VOICE_SERVER_UPDATE"));
             assert!(!joined.contains("super-secret-sess"));

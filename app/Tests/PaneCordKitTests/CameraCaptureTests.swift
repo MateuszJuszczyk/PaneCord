@@ -21,6 +21,13 @@ import Testing
         #expect(CameraDeviceSelection.select(from: devices, savedID: "unplugged", defaultID: "built-in") == builtIn)
     }
 
+    @Test func publishingNeverFallsBackWhenTheExplicitSelectionDisappears() {
+        #expect(CameraDeviceSelection.select(from: [builtIn], savedID: external.id,
+                                              defaultID: builtIn.id, publishing: true) == nil)
+        #expect(CameraDeviceSelection.select(from: [builtIn], savedID: nil,
+                                              defaultID: builtIn.id, publishing: true) == builtIn)
+    }
+
     @Test func noDefaultFallsBackToTheFirstDevice() {
         #expect(CameraDeviceSelection.select(from: [builtIn, external], savedID: nil, defaultID: nil) == builtIn)
         #expect(CameraDeviceSelection.select(from: [builtIn, external], savedID: "unplugged", defaultID: "gone") == builtIn)

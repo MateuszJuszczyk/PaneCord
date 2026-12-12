@@ -49,6 +49,20 @@ step "PaneCordCore: build + test"
 step "app: build"
 "$swiftw" build --package-path "$root/app"
 step "app: test"
+pcm_dir="$(mktemp -d)"
+trap 'rm -rf "$pcm_dir"' EXIT
+export PANECORD_TEST_PCM_DIR="$pcm_dir"
 with_timeout "${APP_TEST_TIMEOUT:-900}" "$swiftw" test --package-path "$root/app"
+
+step "Swift capture to Songbird: four PCM formats"
+for rate in 44100 48000; do
+  for channels in 1 2; do
+    test -s "$pcm_dir/$rate-$channels.pcm"
+  done
+done
+(cd "$root/core" && with_timeout 120 cargo test --all-features -p pc-voice --lib songbird_decodes_the_microphone_input)
+
+step "VideoToolbox to DAVE and back: two H.264 resolutions"
+with_timeout 180 "$root/scripts/test-video-roundtrip.sh" --skip-build
 
 printf '\nci-local: PASS in %ss\n' "$((SECONDS - start))"

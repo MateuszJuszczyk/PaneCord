@@ -200,6 +200,30 @@ private actor UploadFixture: DiscordClientService {
         #expect(budget.retainedBytes == 0)
     }
 
+    @Test func historyConfirmsRetryWithoutDuplicatingNewerGatewayEdit() async throws {
+        let service = UploadFixture()
+        let budget = UploadRetentionBudget(limit: 3)
+        let timeline = ChannelTimeline(channelID: 3, service: service, uploadBudget: budget)
+        await timeline.loadInitial()
+        #expect(!(await timeline.send("caption", author: uploadUser(), files: [file])))
+        let nonce = try #require(timeline.messages.first?.nonce)
+        await service.configure(fail: true, hold: true)
+        let retry = Task { await timeline.retry(nonce: nonce) }
+        await service.waitForSend()
+
+        let history = Message(id: 100, channelID: 3, author: uploadUser(), content: "caption", timestamp: Date(), nonce: nonce)
+        let edit = Message(id: 100, channelID: 3, author: uploadUser(), content: "edited", timestamp: history.timestamp)
+        await service.setHistory([history])
+        timeline.prewarm = { [weak timeline] _ in await timeline?.receive(edit) }
+        await timeline.refreshLatest()
+        #expect(timeline.messages == [edit])
+        await service.finish()
+        #expect(await retry.value)
+        #expect(timeline.lastError == nil)
+        #expect(timeline.messages == [edit])
+        #expect(budget.retainedBytes == 0)
+    }
+
     @Test func teardownRejectsLateResultAndNeverRetriesWithoutFiles() async {
         let service = UploadFixture()
         await service.configure(fail: false, hold: true)

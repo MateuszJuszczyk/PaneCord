@@ -13,7 +13,7 @@ private struct BareTimelineService: DiscordClientService {
     func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message { throw DiscordServiceError.unknownChannel }
 }
 
-@Suite(.serialized) @MainActor struct MessageRenderWave2Tests {
+@Suite(.serialized, IsolatedPerformanceTrace()) @MainActor struct MessageRenderWave2Tests {
     private func message(_ id: Snowflake, author: Snowflake = 1, time: Double, content: String = "row") -> Message {
         Message(id: id, channelID: 9, author: User(id: author, username: "u\(author)", displayName: "U\(author)", avatarHue: 0),
                 content: content, timestamp: Date(timeIntervalSince1970: 1_700_000_000 + time))

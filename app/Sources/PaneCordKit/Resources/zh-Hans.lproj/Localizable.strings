@@ -30,6 +30,7 @@
 "shortcuts.send" = "发送消息";
 "shortcuts.newline" = "插入新行";
 "shortcuts.deleteSelected" = "删除选定的消息...";
+"shortcuts.messageActions" = "所选消息的操作";
 "shortcuts.markServerRead" = "将服务器标记为已读";
 "shortcuts.editLast" = "在空的编辑器中编辑您的最后一条消息";
 "shortcuts.acceptSuggestion" = "接受建议";
@@ -2392,6 +2393,8 @@
 "settings.shortcuts.unassigned" = "未设置";
 
 /* Accessibility */
+"a11y.rail.mention" = "提及：%d";
+"a11y.rail.mentionsFew" = "提及：%d";
 "a11y.rail.mentions" = "提及：%d";
 "a11y.rail.addServer" = "添加服务器";
 "a11y.rail.folderExpanded" = "文件夹已打开";
@@ -2676,7 +2679,7 @@
 "accounts.full" = "最多可保存 %lld 个帐户。删除一个可再添加一个。";
 "accounts.remove" = "从此 Mac 移除";
 "accounts.removeConfirm" = "从此 Mac 移除 %@？";
-"accounts.removeDetail" = "已保存的登录将被删除。帐户本身不受影响；在设置 → 会话中结束其会话。";
+"accounts.removeDetail" = "将移除已保存的登录信息、频道选择、媒体缓存和下载历史记录。草稿、提及、设置和已下载的文件将保留在这台 Mac 上。请在“设置 → 会话”中结束远程会话。";
 "accounts.cancelAdd" = "返回我的帐户";
 "accounts.savedHint" = "此 Mac 上的帐户";
 "connection.reconnectNow" = "立即重新连接";
@@ -2764,7 +2767,7 @@
 "proxy.username" = "用户名（可选）";
 "proxy.password" = "密码";
 "proxy.apply" = "应用";
-"proxy.detail.system" = "Chromium 传输不支持代理自动配置（PAC）。如需代理，请手动设置。";
+"proxy.detail.system" = "Chromium 不支持 PAC 脚本和系统 SOCKS 代理。如需代理，请手动设置。";
 "proxy.detail.custom" = "重新连接后应用于消息、媒体和登录。语音通话不使用代理。密码保存在钥匙串中。";
 "proxy.unavailable" = "无法读取代理密码。请重试或输入新密码。";
 "proxy.cleanupFailed" = "代理设置已保存。无法删除旧密码。";
@@ -2814,7 +2817,9 @@
 "notification.attachmentSent" = "发送了附件";
 "messages.request.noLongerRequest" = "此对话不再是消息请求。";
 "messages.request.stillPending" = "该请求仍在等待中。请先查看列表再重试。";
+"voice.error.deviceRestart" = "无法重新启动音频。请在语音设置中检查所选设备。";
 "voice.error.microphoneRequired" = "需要麦克风访问权限。请在系统设置中允许。";
+"voice.controls.pending" = "已在这台 Mac 上更改音频设置。更改尚未发送至 Discord。";
 "activity.spotify.localDefaultOff" = "此 Mac 上 Spotify 应用的共享默认关闭。打开即可显示本地播放。";
 "plugins.error.manifestTooLarge" = "manifest.json 大于 256 KB。";
 "plugins.error.memoryLimit" = "脚本使用内存过多，已停止。";
@@ -2957,3 +2962,17 @@
 "login.accountRisk" = "PaneCord 是非官方客户端，连接 Discord 时会将自身标识为 Discord 桌面应用。使用它可能导致 Discord 限制或停用你的账号。";
 "login.sessionStorage" = "PaneCord 将会话保存在 Mac 钥匙串中。最近的消息和草稿也会保存在这台 Mac 上。";
 "login.continueToSignIn" = "继续登录";
+"voice.access.unavailable" = "无法确认此语音频道的访问权限。";
+"voice.access.listenOnly" = "当前只能收听。获得发言权限并设置好输入模式后，请重新加入以使用麦克风。";
+"voice.access.ptt" = "请将 PaneCord 保持在前台，按住按键说话快捷键即可发言。";
+"voice.access.video" = "当前无法在此频道开启摄像头或共享屏幕。";
+
+"voice.panel.disconnected" = "已断开连接";
+"voice.panel.microphonePermission" = "正在等待麦克风权限";
+"voice.camera.permission" = "正在等待摄像头权限";
+"voice.camera.denied" = "请在系统设置中允许访问摄像头。";
+"voice.camera.restricted" = "这台 Mac 的摄像头访问权限受限。";
+"voice.camera.notFound" = "未找到摄像头。";
+"voice.camera.unavailable" = "摄像头不可用。请检查连接并重试。";
+"voice.screen.loadFailed" = "无法加载屏幕和窗口。请刷新列表。";
+"voice.screen.captureFailed" = "无法捕捉此屏幕或窗口。请重新选择来源。";

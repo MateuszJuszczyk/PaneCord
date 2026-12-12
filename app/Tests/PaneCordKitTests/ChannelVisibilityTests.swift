@@ -166,3 +166,33 @@ private actor VisibilityService: DiscordClientService {
     await oldRead.value
     #expect(model.channelsByGuild[100]?.map(\.id) == [101])
 }
+
+@Test @MainActor func theSameChannelRevocationAndResetReachEveryWindow() async throws {
+    let source = VisibilityService()
+    let registry = WindowModelRegistry()
+    let session = AppSession(credentials: TokenSlot(nil))
+    session.windowRegistry = registry
+    let primary = AppModel(service: source, persistsAppearance: false, persistsDrafts: false)
+    defer { registry.releaseAll(); primary.retireWindow() }
+    _ = registry.model(for: UUID(), primary: primary)
+    let other = registry.model(for: UUID(), primary: primary, persistsAppearance: false)
+    for model in [primary, other] {
+        await model.bootstrap()
+        try #require(model.selectedChannelID == 101)
+    }
+    await source.setPolicy([101: .denied, 102: .allowed])
+    session.consume(ChangeBatch(epoch: 1, seq: 1, changes: [.channelsChanged(guild: 100)]), model: primary)
+    let deadline = ContinuousClock.now + .seconds(5)
+    while (primary.selectedChannelID != nil || other.selectedChannelID != nil) && ContinuousClock.now < deadline {
+        await Task.yield()
+    }
+    for model in [primary, other] {
+        #expect(model.selectedChannelID == nil)
+        #expect(model.channelsByGuild[100]?.map(\.id) == [102])
+    }
+    let oldA = primary.timeline(for: 101)
+    let oldB = other.timeline(for: 101)
+    session.consume(ChangeBatch(epoch: 2, seq: 1, changes: [.reset]), model: primary)
+    #expect(primary.timeline(for: 101) !== oldA)
+    #expect(other.timeline(for: 101) !== oldB)
+}

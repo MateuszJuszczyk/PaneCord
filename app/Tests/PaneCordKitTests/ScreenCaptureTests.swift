@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreMedia
 import Foundation
+import QuartzCore
 import Synchronization
 import Testing
 @testable import PaneCordKit
@@ -53,6 +54,87 @@ import Testing
                                             primaryDisplayID: builtIn.id, allowFallback: false) == nil)
         #expect(ScreenSourceSelection.select(from: [reused], savedID: nil,
                                             primaryDisplayID: nil, allowFallback: false) == nil)
+    }
+
+    @Test @MainActor func systemStopClearsTheCurrentAndPendingImageWithoutReopening() async throws {
+        let capture = ScreenCapture(preflight: { false }, requestAccess: { false })
+        let canvas = CALayer()
+        capture.frames.attach(canvas)
+        var storage: CVPixelBuffer?
+        try #require(CVPixelBufferCreate(nil, 16, 16, kCVPixelFormatType_32BGRA, nil, &storage) == kCVReturnSuccess)
+        let frame = try #require(storage)
+        canvas.contents = frame
+        #expect(canvas.contents != nil)
+        capture.frames.deliver(frame)
+        capture.streamStopped(generation: 0, byUser: true)
+        #expect(canvas.contents == nil)
+        #expect(capture.state == .idle && capture.stoppedByUser)
+        capture.streamStopped(generation: 0, byUser: false)
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        #expect(canvas.contents == nil && capture.state == .idle)
+        #expect(capture.sources.isEmpty)
+    }
+
+    @Test @MainActor func replacingAPreviewDoesNotDisplayFramesQueuedForThePreviousLayer() async throws {
+        let sink = ScreenFrameSink(), first = CALayer(), next = CALayer()
+        sink.attach(first)
+        var storage: CVPixelBuffer?
+        try #require(CVPixelBufferCreate(nil, 16, 16, kCVPixelFormatType_32BGRA, nil, &storage) == kCVReturnSuccess)
+        let frame = try #require(storage)
+        sink.deliver(frame)
+        sink.attach(next)
+        sink.detach(first)
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        #expect(next.contents == nil)
+        sink.deliver(frame)
+        sink.attach(next)
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        #expect(next.contents != nil)
+        sink.clear()
+        #expect(next.contents == nil)
+    }
+
+    @Test @MainActor func closingWorkspaceDoesNotFreezeTheSidebarPreview() async throws {
+        let sink = ScreenFrameSink(), sidebar = CALayer(), workspace = CALayer()
+        func nextFrame() async throws {
+            var storage: CVPixelBuffer?
+            try #require(CVPixelBufferCreate(nil, 16, 16, kCVPixelFormatType_32BGRA, nil, &storage) == kCVReturnSuccess)
+            sink.deliver(try #require(storage))
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+        }
+        sink.attach(sidebar)
+        sink.attach(workspace)
+        try await nextFrame()
+        #expect(sidebar.contents != nil && workspace.contents != nil)
+        sink.clear()
+        #expect(sidebar.contents == nil && workspace.contents == nil)
+        try await nextFrame()
+        sink.detach(workspace)
+        #expect(workspace.contents == nil)
+        sidebar.contents = nil
+        try await nextFrame()
+        #expect(sidebar.contents != nil && workspace.contents == nil)
+    }
+
+    @Test @MainActor func openingPreviewOptionsNeverPromptsForPermission() async {
+        let capture = ScreenCapture(preflight: { false }, requestAccess: {
+            Issue.record("Opening preview options must not ask for recording access")
+            return false
+        })
+        capture.select("window:91")
+        await capture.refreshSources()
+        capture.dismissSourceList()
+        #expect(capture.selectedID == "window:91")
+        #expect(capture.sources.isEmpty)
+        #expect(capture.state == .idle)
     }
 
     @Test func noSourcesSelectNothing() {

@@ -58,6 +58,7 @@ public final class AppSession {
     public private(set) var signInProblem: SignInProblem?
     /// Whether the hosted Discord login page is showing in a sheet.
     public private(set) var webLoginPresented = false
+    @ObservationIgnored var webLoginLifetime: Duration = .seconds(600)
     /// The accounts this Mac can switch between, in the order they were added.
     public private(set) var savedAccounts: [SavedAccount] = []
     /// The account the running session belongs to, once it has connected.
@@ -78,6 +79,7 @@ public final class AppSession {
     @ObservationIgnored private let lifecycle: SessionLifecycle
     @ObservationIgnored private var client: PaneClient?
     @ObservationIgnored private var sessionToken: String?
+    @ObservationIgnored private var closedVoiceControls: (account: Snowflake, muted: Bool, deafened: Bool)?
     @ObservationIgnored private var mediaStarted = false
     @ObservationIgnored private var qrLogin: QrLogin?
     @ObservationIgnored private var loginTask: Task<Void, Never>?
@@ -94,7 +96,10 @@ public final class AppSession {
     @ObservationIgnored private var pendingNotification: (intent: NotificationIntent, account: Snowflake)?
     @ObservationIgnored private var changeEpoch: UInt32?
     @ObservationIgnored private var attempt = UUID()
-    public var navigationAttempt: UUID { attempt }
+    // onOpenURL can arrive before SwiftUI schedules restore(). Only the
+    // initial restore may adopt this ticket, never a retry or account change.
+    @ObservationIgnored private var launchTicket: UUID? = UUID()
+    public var navigationAttempt: UUID { launchTicket ?? attempt }
 
     func takeDiagnosticEvents() -> [String] {
         guard let client else { return [] }
@@ -180,7 +185,7 @@ public final class AppSession {
         guard !requiresSignInNotice, !restored else { return }
         restored = true
         isRestoring = true
-        let generation = resetAttempt()
+        let generation = resetAttempt(restoringLaunch: true)
         status = LocalizedString.string("session.status.restoring")
         // Keychain IPC and SQLite cache hydration are independent; run them in parallel on
         // production launches so both finish while the main window is coming up.
@@ -474,9 +479,19 @@ public final class AppSession {
         // form instead of starting another network request behind the sheet.
         usePasswordSignIn()
         webLoginPresented = true
+        let generation = attempt
+        loginTask = Task { [weak self, webLoginLifetime] in
+            do { try await Task.sleep(for: webLoginLifetime) } catch { return }
+            guard let self, self.attempt == generation, self.webLoginPresented else { return }
+            self.dismissWebLogin()
+            self.fail(LocalizedString.string("error.authInvalid"))
+        }
     }
 
     public func dismissWebLogin() {
+        guard webLoginPresented else { return }
+        loginTask?.cancel()
+        loginTask = nil
         webLoginPresented = false
     }
 
@@ -496,16 +511,24 @@ public final class AppSession {
 
     // MARK: Connection
 
-    /// Skips the reconnect back-off: the same nudge a network change gives the gateway.
+    /// Probe a live connection without changing its state or shortening retry delays.
     /// After the gateway loop stopped for good there is nothing left to nudge, so the
     /// session starts over explicitly (one fresh loop, never two).
     public func reconnectNow() {
         if gatewayStopped {
-            retry()
+            // A failed Keychain write may leave the previous account on disk.
+            // Reconnect only the confirmed owner of the in-memory session.
+            if let id = activeAccountID, let token = rotatedToken ?? sessionToken {
+                guard loginAllowed() else { return }
+                fallbackAccount = nil
+                let current = accounts.account(id) ?? SavedAccount(id: id, username: "", displayName: "")
+                beginLoading(account: current, token: token)
+            } else {
+                retry()
+            }
             return
         }
         client?.systemEvent(event: .networkChanged)
-        connectionStatus = LocalizedString.string("session.connection.reconnecting")
     }
 
     /// Puts a changed proxy in effect and reconnects the running account through it.
@@ -713,8 +736,20 @@ public final class AppSession {
         if self.retiringClient == retiringClient { self.retiringClient = nil }
     }
 
-    @discardableResult private func resetAttempt(logout: Bool = false, clearMedia: Bool? = nil) -> UUID {
+    @discardableResult private func resetAttempt(logout: Bool = false, clearMedia: Bool? = nil, restoringLaunch: Bool = false) -> UUID {
         lifecycle.stop()
+        if logout || clearMedia == true {
+            closedVoiceControls = nil
+        } else if let model, let owner = activeAccountID {
+            let voice = model.voice
+            closedVoiceControls = voice.muted || voice.deafened ? (owner, voice.muted, voice.deafened) : nil
+        }
+        // Retire every projection before a new account can install. SwiftUI can
+        // coalesce the nil transition, particularly when restoring from cache.
+        if let model {
+            model.retireWindow()
+            windowRegistry.releaseAll(ownedBy: model)
+        }
         rotatedToken = nil
         CaptchaCenter.shared.cancelAll()
         DownloadCenter.shared.activate(account: nil)
@@ -736,22 +771,13 @@ public final class AppSession {
         mediaStarted = false
         sessionToken = nil
         EmojiStore.shared.clear()
-        PluginHost.shared.clearAccountData()
+        accountPlugins.clearAccountData()
         MediaViewer.shared.dismiss()
-        model?.voice.stop()
-        model?.speech.stop()
-        model?.localGames?.configure(account: nil, allowed: false)
-        model?.localGames = nil
-        model?.gifFavorites.reset(account: nil)
-        model?.resetFriends()
-        model?.stopAutoRead()
-        model?.clearTyping()
-        model?.discardUploadPayloads()
-        model?.flushDrafts()
         pendingNotification = nil
         model = nil
         changeEpoch = nil
-        attempt = UUID()
+        attempt = restoringLaunch ? (launchTicket ?? UUID()) : UUID()
+        launchTicket = nil
         loginTask?.cancel()
         changesTask?.cancel()
         projectionTask?.cancel()
@@ -923,6 +949,8 @@ public final class AppSession {
     }
 
     @ObservationIgnored var windowRegistry = WindowModelRegistry.shared
+    @ObservationIgnored lazy var accountPlugins = PluginHost.shared
+    @ObservationIgnored var makeModel: (CoreDiscordClient) -> AppModel = { AppModel(service: $0) }
 
     func consume(_ batch: ChangeBatch, model: AppModel) {
         let trace = PerformanceTrace.begin(.consume)
@@ -1205,7 +1233,7 @@ public final class AppSession {
         guard !mediaStarted else { return }
         mediaStarted = true
         DownloadCenter.shared.activate(account: core.currentUserId())
-        PluginHost.shared.resumeAccountScripts()
+        accountPlugins.resumeAccountScripts()
         let namespace = core.currentUserId().flatMap { $0 == 0 ? nil : Self.mediaNamespace(account: $0) }
         mediaPipeline.beginAccount(namespace: namespace)
         mediaPipeline.urlRefresher = { [weak core] urls in
@@ -1214,7 +1242,11 @@ public final class AppSession {
         }
     }
     private func install(core: PaneClient, generation: UUID, offline: Bool) {
-        let model = AppModel(service: CoreDiscordClient(client: core))
+        let model = makeModel(CoreDiscordClient(client: core))
+        if let controls = closedVoiceControls, controls.account == core.currentUserId() {
+            model.voice.restoreClosedControls(muted: controls.muted, deafened: controls.deafened)
+        }
+        closedVoiceControls = nil
         model.localGames = LocalGameActivity(observe: { changed in
             let games = RunningGames(loadCatalog: { try await core.macGameCatalog() }, changed: changed)
             return { games.stop() }
@@ -1227,13 +1259,17 @@ public final class AppSession {
         }
         model.restoredSelection = lastSelection
         model.notificationAccountRouter = { [weak self] account, intent in
-            await self?.routeNotification(intent: intent, account: account)
+            guard let self, self.attempt == generation else { return }
+            await self.routeNotification(intent: intent, account: account)
         }
         if let pending = pendingNotification {
             pendingNotification = nil
             Task { await self.performPendingNotification(pending, model: model) }
         }
-        model.selectionDidChange = { [weak self] selection in self?.remember(selection) }
+        model.selectionDidChange = { [weak self] selection in
+            guard let self, self.attempt == generation else { return }
+            self.remember(selection)
+        }
         self.model = model
         registerActiveAccount(core: core)
         isRestoring = false

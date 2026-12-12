@@ -61,6 +61,7 @@ struct ReviewFindingsCacheTests {
     @Test func dmCallsRefetchOnlyWhenCallsChanged() async throws {
         let client = MockDiscordClient()
         let model = AppModel(service: client, persistsAppearance: false, persistsDrafts: false)
+        await model.bootstrap()
         await client.mockSetDMCall(DiscordCall(channelID: 42, ringing: [7]))
 
         await model.refreshAccountChanges(ids: [], all: false, privateChanged: false, broad: false)

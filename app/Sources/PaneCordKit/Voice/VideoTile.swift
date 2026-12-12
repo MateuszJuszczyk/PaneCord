@@ -42,13 +42,16 @@ private struct VideoTileImage: NSViewRepresentable {
     let fitsContent: Bool
 
     func makeNSView(context: Context) -> VideoTileImageView {
-        let view = VideoTileImageView(frame: .zero)
-        view.show(buffer, fitsContent: fitsContent)
-        return view
+        VideoTileImageView(frame: .zero)
     }
 
     func updateNSView(_ view: VideoTileImageView, context: Context) {
         view.show(buffer, fitsContent: fitsContent)
+    }
+
+    static func dismantleNSView(_ view: VideoTileImageView, coordinator: ()) {
+        // The retiring layer can outlive the share and retain its last IOSurface.
+        view.layer?.contents = nil
     }
 }
 

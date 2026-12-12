@@ -3,6 +3,7 @@ import CoreMedia
 import CoreVideo
 import Foundation
 import Observation
+import Synchronization
 
 /// A camera reduced to the facts the selection rule and the picker need.
 struct CameraDevice: Identifiable, Equatable, Sendable {
@@ -10,11 +11,12 @@ struct CameraDevice: Identifiable, Equatable, Sendable {
     let name: String
 }
 
-/// Chooses the camera to open. A saved id wins while that device is present, then the system
-/// default, then the first device. Nil when the system reports no camera at all.
+/// A local preview may fall back to another device. A broadcast with a known source may not.
 enum CameraDeviceSelection {
-    static func select(from devices: [CameraDevice], savedID: String?, defaultID: String?) -> CameraDevice? {
+    static func select(from devices: [CameraDevice], savedID: String?, defaultID: String?,
+                       publishing: Bool = false) -> CameraDevice? {
         if let savedID, let saved = devices.first(where: { $0.id == savedID }) { return saved }
+        if publishing, savedID != nil { return nil }
         if let defaultID, let fallback = devices.first(where: { $0.id == defaultID }) { return fallback }
         return devices.first
     }
@@ -101,8 +103,20 @@ enum CameraCaptureError: Error {
 }
 
 /// AVCaptureSession is safe to start and stop off the main actor but is not marked Sendable.
-private struct CameraSessionBox: @unchecked Sendable {
+private final class CameraSessionBox: @unchecked Sendable {
     let session: AVCaptureSession
+    private let cancelled = Mutex(false)
+
+    init(session: AVCaptureSession) { self.session = session }
+
+    func start() -> Bool {
+        // A previous session may still be stopping ahead of us on the serial queue.
+        guard !cancelled.withLock({ $0 }) else { return false }
+        session.startRunning()
+        return session.isRunning
+    }
+
+    func cancel() { cancelled.withLock { $0 = true } }
 }
 
 /// The frame consumer, replaced on the main actor and read on the capture queue.
@@ -110,9 +124,13 @@ private final class CameraFrameSink: @unchecked Sendable {
     private let lock = NSLock()
     private var handler: (@Sendable (CVPixelBuffer, CMTime) -> Void)?
 
-    var onFrame: (@Sendable (CVPixelBuffer, CMTime) -> Void)? {
-        get { lock.lock(); defer { lock.unlock() }; return handler }
-        set { lock.lock(); handler = newValue; lock.unlock() }
+    func setHandler(_ handler: (@Sendable (CVPixelBuffer, CMTime) -> Void)?) {
+        lock.withLock { self.handler = handler }
+    }
+
+    func deliver(_ buffer: CVPixelBuffer, at timestamp: CMTime) {
+        // Once stop clears the handler, a queued callback cannot still invoke a saved copy.
+        lock.withLock { handler?(buffer, timestamp) }
     }
 }
 
@@ -128,9 +146,8 @@ private final class CameraFrameOutput: NSObject, AVCaptureVideoDataOutputSampleB
     func captureOutput(_ output: AVCaptureOutput,
                        didOutput sampleBuffer: CMSampleBuffer,
                        from connection: AVCaptureConnection) {
-        guard let handler = sink.onFrame,
-              let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        handler(buffer, CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
+        guard let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        sink.deliver(buffer, at: CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
     }
 }
 
@@ -144,7 +161,8 @@ final class CameraCapture {
     /// gone is kept, so it is retried when the camera comes back.
     private(set) var selectedID: String?
     /// The session the preview renders. Nil while capture is stopped.
-    private(set) var session: AVCaptureSession?
+    private var activeSession: CameraSessionBox?
+    var session: AVCaptureSession? { activeSession?.session }
     /// The session preset the next start uses. The video send path sets it to the size the
     /// encoder was configured for, so a captured frame never has to be scaled before encoding.
     var preset: AVCaptureSession.Preset = .high
@@ -153,7 +171,7 @@ final class CameraCapture {
     /// valid for the duration of the call.
     var onFrame: (@Sendable (CVPixelBuffer, CMTime) -> Void)? {
         didSet {
-            if onFrame == nil { frameSink?.onFrame = nil }
+            if onFrame == nil { frameSink?.setHandler(nil) }
         }
     }
 
@@ -165,9 +183,11 @@ final class CameraCapture {
     @ObservationIgnored private var frameOutput: CameraFrameOutput?
     @ObservationIgnored private let requestAccess: @Sendable () async -> Bool
     @ObservationIgnored private let authorization: @Sendable () -> CameraAuthorization
-    @ObservationIgnored private var permission = CameraPermissionMachine()
+    @ObservationIgnored private var permissionRequest: Task<Bool, Never>?
+    @ObservationIgnored private let inventory: @MainActor () -> (devices: [CameraDevice], defaultID: String?)
+    @ObservationIgnored private var defaultID: String?
     @ObservationIgnored private var input: AVCaptureDeviceInput?
-    @ObservationIgnored private var disconnectObserver: NSObjectProtocol?
+    @ObservationIgnored private var deviceObservers: [NSObjectProtocol] = []
     /// Bumped by stop, so a permission answer that arrives late cannot start a session.
     @ObservationIgnored private var generation = 0
 
@@ -176,36 +196,82 @@ final class CameraCapture {
          },
          authorization: @escaping @Sendable () -> CameraAuthorization = {
              CameraAuthorization(AVCaptureDevice.authorizationStatus(for: .video))
+         },
+         inventory: @escaping @MainActor () -> (devices: [CameraDevice], defaultID: String?) = {
+             (CameraCapture.listDevices(), AVCaptureDevice.default(for: .video)?.uniqueID)
          }) {
         self.requestAccess = requestAccess
         self.authorization = authorization
+        self.inventory = inventory
     }
 
-    deinit {
-        if let disconnectObserver { NotificationCenter.default.removeObserver(disconnectObserver) }
+    isolated deinit {
+        for observer in deviceObservers { NotificationCenter.default.removeObserver(observer) }
     }
 
-    /// Re-reads the camera list. Enumerating needs no permission; only starting does.
+    /// Keep the picker current even when the last device was unplugged and Start is disabled.
     func refreshDevices() {
-        devices = Self.listDevices()
+        if deviceObservers.isEmpty {
+            for name in [AVCaptureDevice.wasConnectedNotification, AVCaptureDevice.wasDisconnectedNotification] {
+                let observer = NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) {
+                    [weak self] note in
+                    guard (note.object as? AVCaptureDevice)?.hasMediaType(.video) == true else { return }
+                    Task { @MainActor in self?.refreshDevices() }
+                }
+                deviceObservers.append(observer)
+            }
+        }
+        (devices, defaultID) = inventory()
+        clearMissingCameraIfAvailable()
+        // Reconcile against the current input. A notification from a retired session can arrive late.
+        if let current = input?.device, !current.isConnected || !devices.contains(where: { $0.id == current.uniqueID }) {
+            deviceDisconnected(current.uniqueID)
+        }
+    }
+
+    private func clearMissingCameraIfAvailable() {
+        if state == .noCamera, !devices.isEmpty,
+           selectedID == nil || devices.contains(where: { $0.id == selectedID }) { state = .idle }
+    }
+
+    private func requestPermission() async -> Bool {
+        // A stop retires its caller, but cannot dismiss the system prompt. A restart can join it.
+        if let permissionRequest { return await permissionRequest.value }
+        let request = Task { [weak self, requestAccess] in
+            defer { self?.permissionRequest = nil }
+            guard self?.state == .requestingPermission else { return false }
+            return await requestAccess()
+        }
+        permissionRequest = request
+        return await request.value
     }
 
     /// Starts capture. Permission is asked at most once; a denial is reported as `denied` and
     /// the session is never started.
     func start() async {
+        await start(whileAllowed: { true })
+    }
+
+    func start(whileAllowed: @MainActor () -> Bool) async {
         guard state != .running, state != .starting, state != .requestingPermission else { return }
+        guard !Task.isCancelled, whileAllowed() else { return }
         generation += 1
         let token = generation
         refreshDevices()
-        guard !devices.isEmpty else { state = .noCamera; return }
-        permission.adopt(authorization())
-        if permission.state == .unknown {
-            guard permission.beginRequest() else { return }
+        let publishing = onFrame != nil
+        guard let initial = CameraDeviceSelection.select(from: devices, savedID: selectedID,
+                                                        defaultID: defaultID, publishing: publishing) else {
+            state = .noCamera
+            return
+        }
+        var permission = CameraPermissionMachine(state: CameraPermissionState(authorization()))
+        if permission.beginRequest() {
             state = .requestingPermission
-            let granted = await requestAccess()
-            permission.resolve(granted: granted)
+            let granted = await requestPermission()
             guard token == generation else { return }
-            if Task.isCancelled { stop(); return }
+            guard !Task.isCancelled, whileAllowed() else { stop(); return }
+            permission.resolve(granted: granted)
+            refreshDevices()
         }
         switch permission.state {
         case .granted:
@@ -220,40 +286,42 @@ final class CameraCapture {
             state = .denied
             return
         }
-        let device = if onFrame != nil, let selectedID {
-            devices.first { $0.id == selectedID }
-        } else {
-            CameraDeviceSelection.select(from: devices, savedID: selectedID, defaultID: Self.defaultDeviceID())
-        }
+        // The system default may have changed while the prompt was up. Do not send a
+        // different camera from the one selected at the start of this broadcast.
+        let device = CameraDeviceSelection.select(from: devices, savedID: publishing ? initial.id : selectedID,
+                                                  defaultID: defaultID, publishing: publishing)
         guard let device else {
             state = .noCamera
             return
         }
+        guard !Task.isCancelled, whileAllowed() else { stop(); return }
         do {
             let session = try open(device)
-            self.session = session
-            observeDisconnects()
             let box = CameraSessionBox(session: session)
+            activeSession = box
             state = .starting
             let running = await withCheckedContinuation { continuation in
                 queue.async {
-                    box.session.startRunning()
-                    continuation.resume(returning: box.session.isRunning)
+                    continuation.resume(returning: box.start())
                 }
             }
             guard token == generation else { return }
-            guard !Task.isCancelled, input?.device.isConnected == true else {
+            guard !Task.isCancelled, whileAllowed() else { stop(); return }
+            guard input?.device.isConnected == true else {
                 stop()
-                if !Task.isCancelled { state = .noCamera }
+                state = .noCamera
+                refreshDevices()
                 return
             }
-            if running { state = .running }
-            else {
+            if running {
+                frameSink?.setHandler(onFrame)
+                state = .running
+            } else {
                 stop()
-                state = .failed("Could not start the camera.")
+                state = .failed(LocalizedString.string("voice.camera.unavailable"))
             }
         } catch {
-            state = .failed("Could not start the camera.")
+            state = .failed(LocalizedString.string("voice.camera.unavailable"))
         }
     }
 
@@ -261,35 +329,37 @@ final class CameraCapture {
     /// explaining why the camera cannot start.
     func stop() {
         generation += 1
-        frameSink?.onFrame = nil
+        frameSink?.setHandler(nil)
         frameSink = nil
         frameOutput = nil
-        if let disconnectObserver {
-            NotificationCenter.default.removeObserver(disconnectObserver)
-            self.disconnectObserver = nil
-        }
-        if let session {
-            let box = CameraSessionBox(session: session)
+        if let box = activeSession {
+            box.cancel()
+            CameraPreviewView.detachAll(from: box.session)
             queue.async { box.session.stopRunning() }
         }
-        session = nil
+        activeSession = nil
         input = nil
-        if state != .denied, state != .restricted { state = .idle }
+        if state != .denied, state != .restricted, state != .noCamera { state = .idle }
     }
 
     /// Chooses the camera to open. A running session switches to it immediately; a stopped one
     /// picks it up on the next start.
     func select(_ id: String?) {
-        selectedID = id
-        guard state == .running, let session,
-              let device = CameraDeviceSelection.select(from: devices,
-                                                        savedID: id,
-                                                        defaultID: Self.defaultDeviceID()) else { return }
+        guard state != .requestingPermission, state != .starting else { return }
+        guard state == .running, let session else {
+            selectedID = id
+            clearMissingCameraIfAvailable()
+            return
+        }
+        guard onFrame == nil else { return }
+        guard let device = CameraDeviceSelection.select(from: devices, savedID: id,
+                                                        defaultID: defaultID) else { return }
         do {
             try switchInput(to: device, on: session)
+            selectedID = id
         } catch {
             stop()
-            state = .failed("Could not switch the camera.")
+            state = .failed(LocalizedString.string("voice.camera.unavailable"))
         }
     }
 
@@ -308,7 +378,6 @@ final class CameraCapture {
         }
         session.addInput(input)
         let sink = CameraFrameSink()
-        sink.onFrame = onFrame
         let frameOutput = CameraFrameOutput(sink: sink)
         let output = AVCaptureVideoDataOutput()
         // A frame the consumer cannot keep up with is dropped rather than queued, so the capture
@@ -330,8 +399,10 @@ final class CameraCapture {
     /// Replaces the session's input. A device that cannot be added leaves the previous input in
     /// place and the failure is reported to the caller.
     private func switchInput(to device: CameraDevice, on session: AVCaptureSession) throws {
+        if input?.device.uniqueID == device.id, input?.device.isConnected == true { return }
         guard let captureDevice = Self.captureDevice(id: device.id) else { throw CameraCaptureError.deviceUnavailable }
         let next = try AVCaptureDeviceInput(device: captureDevice)
+        let previews = CameraPreviewView.detachAll(from: session)
         session.beginConfiguration()
         if let input { session.removeInput(input) }
         guard session.canAddInput(next) else {
@@ -342,6 +413,7 @@ final class CameraCapture {
         session.addInput(next)
         session.commitConfiguration()
         input = next
+        for preview in previews { preview.attach(session) }
     }
 
     enum DisconnectAction { case ignore, stop, switchPreview }
@@ -353,21 +425,6 @@ final class CameraCapture {
         return publishing || state == .starting ? .stop : .switchPreview
     }
 
-    /// Watches for a camera that disappears mid-session.
-    private func observeDisconnects() {
-        guard disconnectObserver == nil else { return }
-        let token = generation
-        disconnectObserver = NotificationCenter.default.addObserver(forName: AVCaptureDevice.wasDisconnectedNotification,
-                                                                   object: nil,
-                                                                   queue: .main) { [weak self] note in
-            guard let id = (note.object as? AVCaptureDevice)?.uniqueID else { return }
-            Task { @MainActor in
-                guard let self, self.generation == token else { return }
-                self.deviceDisconnected(id)
-            }
-        }
-    }
-
     /// Only a running local preview can switch to a replacement device.
     /// The saved selection is left alone so the next start retries it.
     private func deviceDisconnected(_ id: String) {
@@ -375,7 +432,6 @@ final class CameraCapture {
         let action = Self.disconnectAction(state: state, publishing: onFrame != nil,
                                            currentID: input?.device.uniqueID, disconnectedID: id)
         guard action != .ignore else { return }
-        refreshDevices()
         if action == .stop {
             stop()
             state = .noCamera
@@ -383,7 +439,7 @@ final class CameraCapture {
         }
         guard let fallback = CameraDeviceSelection.select(from: devices,
                                                           savedID: nil,
-                                                          defaultID: Self.defaultDeviceID()) else {
+                                                          defaultID: defaultID) else {
             stop()
             state = .noCamera
             return
@@ -392,20 +448,16 @@ final class CameraCapture {
             try switchInput(to: fallback, on: session)
         } catch {
             stop()
-            state = .failed("The camera disconnected. Turn it back on to try again.")
+            state = .failed(LocalizedString.string("voice.camera.unavailable"))
         }
     }
 
     private static func listDevices() -> [CameraDevice] {
-        discovery().devices.map { CameraDevice(id: $0.uniqueID, name: $0.localizedName) }
+        discovery().devices.filter(\.isConnected).map { CameraDevice(id: $0.uniqueID, name: $0.localizedName) }
     }
 
     private static func captureDevice(id: String) -> AVCaptureDevice? {
-        discovery().devices.first { $0.uniqueID == id }
-    }
-
-    private static func defaultDeviceID() -> String? {
-        AVCaptureDevice.default(for: .video)?.uniqueID
+        discovery().devices.first { $0.uniqueID == id && $0.isConnected }
     }
 
     private static func discovery() -> AVCaptureDevice.DiscoverySession {

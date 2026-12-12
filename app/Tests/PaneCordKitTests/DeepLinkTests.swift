@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PaneCordKit
 
-private actor DeepLinkFixture: DiscordClientService {
+actor DeepLinkFixture: DiscordClientService {
     static let guild: Snowflake = 100
     static let general: Snowflake = 101
     static let random: Snowflake = 102
@@ -104,6 +104,24 @@ private func link(_ text: String) -> DeepLink? {
 }
 
 @Suite @MainActor struct DeepLinkNavigationTests {
+    @Test func registeredSchemesReachTheSameMessage() async throws {
+        for prefix in ["panecord://", "panecord://-/", "discord://-/"] {
+            let service = DeepLinkFixture()
+            let model = AppModel(service: service, persistsAppearance: false)
+            await model.bootstrap()
+            let destination = try #require(link(prefix + "channels/100/102/900"))
+            await model.open(link: destination)
+            #expect(model.selectedChannelID == DeepLinkFixture.random)
+            #expect(await service.jumps() == [DeepLinkFixture.message])
+            #expect(model.selectedTimeline?.focus?.id == DeepLinkFixture.message)
+            #expect(model.deepLinkError == nil)
+        }
+        #expect(link("panecord://unknown/channels/100/102") == nil)
+        #expect(link("panecord://channels/100/0") == nil)
+        #expect(link("panecord://-/users/400") == .user(400))
+        #expect(link("panecord://channels/@me/300") == .directMessageChannel(channel: 300, message: nil))
+    }
+
     @Test func linkSelectsTheChannelItNames() async {
         let service = DeepLinkFixture()
         let model = AppModel(service: service, persistsAppearance: false)

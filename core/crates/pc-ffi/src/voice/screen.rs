@@ -46,6 +46,7 @@ pub(super) struct ScreenSessions {
     outgoing: Option<Session>,
     viewer: Option<Session>,
     next: u64,
+    reported_ready: Option<u64>,
     error: Option<&'static str>,
     /// What the next published stream announces. `None` keeps the default screen profile.
     pub(super) quality: Option<pc_voice::VideoQuality>,
@@ -126,6 +127,13 @@ impl Drop for Session {
 }
 
 impl ScreenSessions {
+    pub(super) fn first_ready(&mut self, serial: Option<u64>) -> bool {
+        let Some(serial) = serial else {
+            return false;
+        };
+        self.reported_ready.replace(serial) != Some(serial)
+    }
+
     pub(super) fn snapshot(&self, voice_ready: bool) -> VoiceScreenState {
         let outgoing = self.active(true);
         let viewer = self.active(false);
@@ -189,10 +197,11 @@ impl ScreenSessions {
             .map(Session::stop_command)
     }
 
-    pub(super) fn send(&mut self, data: &[u8]) -> Result<u32, CoreError> {
+    pub(super) fn send(&mut self, publish_serial: u64, data: &[u8]) -> Result<u32, CoreError> {
         let Some(runtime) = self
             .outgoing
             .as_mut()
+            .filter(|session| session.phase == Phase::Active && session.serial == publish_serial)
             .and_then(|session| session.runtime.as_mut())
         else {
             return Ok(0);
@@ -297,6 +306,7 @@ impl VoiceCoordinator {
         self: &Arc<Self>,
         generation: u64,
         user_to_watch: Option<u64>,
+        video_grant: Option<u64>,
         commands: &Commands,
         account: &pc_account::AccountState,
     ) -> Result<(), CoreError> {
@@ -309,6 +319,9 @@ impl VoiceCoordinator {
             return Err(invalid("Cannot watch your own screen share"));
         }
         let publish = user_to_watch.is_none();
+        if publish && (video_grant.is_none() || state.video_grant() != video_grant) {
+            return Err(invalid("Video permission unavailable"));
+        }
         let target = target(guild, channel, user_to_watch.unwrap_or(user))?;
         if !publish && !can_watch(account, target) {
             return Err(invalid("That user is not sharing in your voice channel"));
@@ -381,6 +394,24 @@ impl VoiceCoordinator {
         } else {
             StreamCommand::Watch(target)
         };
+        // The permit reserves capacity. Record before handing the batch to the
+        // writer so a very fast socket cannot report a write before enqueue.
+        if let Some(diag) = &self.session_diagnostics {
+            diag.record_event(crate::diagnostics::DiagEvent {
+                rel_ms: 0,
+                phase: "go_live",
+                attempt: None,
+                transport: "",
+                status: None,
+                close: "",
+                queue_len: commands.max_capacity() - commands.capacity(),
+                outcome: if publish {
+                    "start_queued"
+                } else {
+                    "watch_queued"
+                },
+            });
+        }
         permit.send(vec![command.into()]);
         Ok(())
     }
@@ -557,7 +588,7 @@ impl VoiceCoordinator {
                 if state.generation != generation {
                     return;
                 }
-                let deafened = state.deafened;
+                let deafened = state.output_blocked();
                 let Some(session) = state.screen.attempt(publish, serial, Phase::Active) else {
                     return;
                 };
@@ -713,6 +744,62 @@ mod tests {
         let target = target(guild, channel, user).unwrap();
         voice.start_screen_locked(&mut state, publish, target, sender)?;
         Ok(target)
+    }
+
+    #[test]
+    fn revoked_publication_keeps_watching_even_if_stream_create_arrives_late() {
+        let (client, mut commands) = super::super::tests::client_with_session();
+        client.join_voice(1, 2).unwrap();
+        let sender = client
+            .lifecycle
+            .lock_recover()
+            .session
+            .as_ref()
+            .unwrap()
+            .voice_commands
+            .clone();
+        let share = start(&client.voice, true, 3, &sender).unwrap();
+        start(&client.voice, false, 4, &sender).unwrap();
+        for _ in 0..3 {
+            commands.try_recv().unwrap();
+        }
+        let before = client.voice_snapshot();
+        assert!(before.screen.sharing);
+        super::super::access::tests::deny(&client, 1 << 9);
+        client.voice.dispatch_inner(
+            "STREAM_CREATE",
+            &serde_json::json!({"stream_key":share.key()}),
+            false,
+        );
+        let after = client.voice_snapshot();
+        assert!(!after.screen.sharing);
+        assert!(after.screen.publish_closing);
+        assert_eq!(after.screen.watching, Some(4));
+        assert_eq!(after.screen.watch_serial, before.screen.watch_serial);
+        assert_eq!(after.generation, before.generation);
+        assert_eq!(commands.try_recv().unwrap().len(), 1);
+        assert!(commands.try_recv().is_err());
+    }
+
+    #[test]
+    fn start_diagnostics_do_not_count_idempotent_starts_or_duplicate_ready_polls() {
+        let diag = crate::diagnostics::Diagnostics::new();
+        let voice = Arc::new(VoiceCoordinator::with_diagnostics(diag.clone()));
+        voice.join(Some(1), 2, 3);
+        let (sender, mut commands) = mpsc::channel(1);
+        start(&voice, true, 3, &sender).unwrap();
+        start(&voice, true, 3, &sender).unwrap();
+        assert_eq!(commands.try_recv().unwrap().len(), 1);
+        assert!(commands.try_recv().is_err());
+        assert!(!voice.snapshot().screen.ready);
+        let log = diag.take();
+        assert_eq!(log.matches("start_queued").count(), 1);
+        assert!(!log.contains("media_ready"));
+        let mut state = voice.state.lock_recover();
+        assert!(!state.screen.first_ready(None));
+        assert!(state.screen.first_ready(Some(1)));
+        assert!(!state.screen.first_ready(Some(1)));
+        assert!(state.screen.first_ready(Some(2)));
     }
 
     #[test]

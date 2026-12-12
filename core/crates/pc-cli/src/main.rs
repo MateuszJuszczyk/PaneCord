@@ -24,6 +24,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     headers: vec![],
                     body: None,
                     timeout_ms: None,
+                    response_limit: None,
                 })
                 .await?;
             println!(

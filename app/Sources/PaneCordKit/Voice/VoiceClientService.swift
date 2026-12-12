@@ -12,10 +12,16 @@ struct VoiceSessionState: Sendable, Equatable {
     var phase: String
     var muted: Bool
     var deafened: Bool
+    var access: VoiceAccess = .allowed
+    var serverInputBlocked = false
+    var serverOutputBlocked = false
+    var controlsPending = false
     var error: String?
     /// The region the voice server named, derived from its endpoint host. Nil until the
     /// handshake arrives, and nil for an endpoint with no usable label.
     var region: String? = nil
+    /// Identifies one uninterrupted grant to publish video within this voice leg.
+    var videoGrant: UInt64?
     /// A connected camera transport capable of sending DAVE-protected frames on this generation.
     var canSendCamera = false
     /// A Go Live stream requires its own RTC session.
@@ -65,6 +71,10 @@ struct VoiceRemoteVideoFrame: Equatable, Sendable {
 }
 
 protocol VoiceClientService: Sendable {
+    nonisolated func canPublishVideo(generation: UInt64, videoGrant: UInt64) -> Bool
+    func voiceAccess(guild: UInt64, channel: UInt64) async -> VoiceAccess
+    func joinVoice(guild: UInt64, channel: UInt64, limit: VoiceAccess) async throws
+    func submitVoiceInput(generation: UInt64, samples: [Int16], focusedPushToTalk: Bool) async throws
     func joinVoice(guild: UInt64, channel: UInt64) async throws
     func leaveVoice() async throws
     func setVoiceControls(muted: Bool, deafened: Bool) async throws
@@ -76,13 +86,13 @@ protocol VoiceClientService: Sendable {
     func voiceParticipants(guild: UInt64, channel: UInt64) async throws -> [VoiceParticipant]
     /// Hands one encoded video frame to the core, which packetizes and encrypts it. Returns the
     /// number of packets sent.
-    func submitVideoFrame(generation: UInt64, frame: Data) async throws -> UInt32
+    func submitVideoFrame(generation: UInt64, videoGrant: UInt64, frame: Data) async throws -> UInt32
     /// Hands a frame to the separate Go Live transport.
-    func submitScreenFrame(generation: UInt64, frame: Data) async throws -> UInt32
+    func submitScreenFrame(generation: UInt64, publishSerial: UInt64, frame: Data) async throws -> UInt32
     func submitScreenPCM(generation: UInt64, publishSerial: UInt64, audioEpoch: UInt64, samples: [Int16]) async throws
     /// Tells Discord whether the camera is on, so the roster shows the truth.
-    func setSelfVideo(generation: UInt64, selfVideo: Bool) async throws
-    func startScreenSession(generation: UInt64, watching: UInt64?) async throws
+    func setSelfVideo(generation: UInt64, videoGrant: UInt64, selfVideo: Bool) async throws
+    func startScreenSession(generation: UInt64, watching: UInt64?, videoGrant: UInt64?) async throws
     /// Throws when the stop could not be signalled: local capture has
     /// already stopped by then, and the caller reports that distinction
     /// instead of treating the stop as fully confirmed.
@@ -105,15 +115,23 @@ protocol VoiceClientService: Sendable {
 }
 
 extension VoiceClientService {
+    nonisolated func canPublishVideo(generation: UInt64, videoGrant: UInt64) -> Bool { false }
+    func voiceAccess(guild: UInt64, channel: UInt64) async -> VoiceAccess { .allowed }
+    func joinVoice(guild: UInt64, channel: UInt64, limit: VoiceAccess) async throws {
+        try await joinVoice(guild: guild, channel: channel)
+    }
+    func submitVoiceInput(generation: UInt64, samples: [Int16], focusedPushToTalk: Bool) async throws {
+        try await submitVoicePCM(generation: generation, samples: samples)
+    }
     /// Services without a voice roster simply report nobody.
     func voiceParticipants(guild: UInt64, channel: UInt64) async throws -> [VoiceParticipant] { [] }
     /// Services without a video transport accept frames and send nothing.
-    func submitVideoFrame(generation: UInt64, frame: Data) async throws -> UInt32 { 0 }
-    func submitScreenFrame(generation: UInt64, frame: Data) async throws -> UInt32 { 0 }
+    func submitVideoFrame(generation: UInt64, videoGrant: UInt64, frame: Data) async throws -> UInt32 { 0 }
+    func submitScreenFrame(generation: UInt64, publishSerial: UInt64, frame: Data) async throws -> UInt32 { 0 }
     func submitScreenPCM(generation: UInt64, publishSerial: UInt64, audioEpoch: UInt64, samples: [Int16]) async throws {}
     /// Services without video signalling report success without telling Discord.
-    func setSelfVideo(generation: UInt64, selfVideo: Bool) async throws {}
-    func startScreenSession(generation: UInt64, watching: UInt64?) async throws {
+    func setSelfVideo(generation: UInt64, videoGrant: UInt64, selfVideo: Bool) async throws {}
+    func startScreenSession(generation: UInt64, watching: UInt64?, videoGrant: UInt64?) async throws {
         throw DiscordServiceError.sendFailed("Screen sharing is unavailable")
     }
     func stopScreenSession(generation: UInt64, watching: Bool) async throws {}
@@ -144,13 +162,24 @@ extension VoiceClientService {
 }
 
 extension CoreDiscordClient: VoiceClientService {
+    nonisolated func canPublishVideo(generation: UInt64, videoGrant: UInt64) -> Bool {
+        client.canPublishVideo(generation: generation, videoGrant: videoGrant)
+    }
+    func voiceAccess(guild: UInt64, channel: UInt64) async -> VoiceAccess {
+        client.voiceAccess(guild: guild, channel: channel)
+    }
     func joinVoice(guild: UInt64, channel: UInt64) async throws {
+        try await joinVoice(guild: guild, channel: channel, limit: .allowed)
+    }
+    func joinVoice(guild: UInt64, channel: UInt64, limit: VoiceAccess) async throws {
+        try Task.checkCancellation()
         // The core offers receive-only H.265 only when this Mac can hardware-decode HEVC.
         client.setVoiceHevcReceive(enabled: VideoDecoder.hevcHardwareDecodeSupported)
-        try client.joinVoice(guild: guild, channel: channel)
+        try client.joinVoiceWithAccess(guild: guild, channel: channel, limit: limit)
     }
     func leaveVoice() async throws { try await client.leaveVoice() }
     func setVoiceControls(muted: Bool, deafened: Bool) async throws {
+        try Task.checkCancellation()
         try client.setVoiceControls(muted: muted, deafened: deafened)
     }
     func voiceState() async -> VoiceSessionState {
@@ -159,7 +188,10 @@ extension CoreDiscordClient: VoiceClientService {
         for line in client.takeVoiceDiagnostics() { voiceLog.notice("\(line, privacy: .public)") }
         return VoiceSessionState(generation: state.generation, guild: state.guild, channel: state.channel,
                                  phase: state.phase, muted: state.muted, deafened: state.deafened,
-                                 error: state.error, region: state.region, canSendCamera: state.video.ready,
+                                 access: state.access, serverInputBlocked: state.serverInputBlocked,
+                                 serverOutputBlocked: state.serverOutputBlocked,
+                                 controlsPending: state.controlsPending, error: state.error, region: state.region,
+                                 videoGrant: state.videoGrant, canSendCamera: state.videoGrant != nil && state.video.ready,
                                  canShareScreen: state.screen.ready, sharingScreen: state.screen.sharing,
                                  screenPublishSerial: state.screen.publishSerial,
                                  screenPublishAudioEpoch: state.screen.publishAudioEpoch,
@@ -186,25 +218,29 @@ extension CoreDiscordClient: VoiceClientService {
     func submitVoicePCM(generation: UInt64, samples: [Int16]) async throws {
         try client.submitVoicePcm(generation: generation, samples: samples)
     }
+    func submitVoiceInput(generation: UInt64, samples: [Int16], focusedPushToTalk: Bool) async throws {
+        try Task.checkCancellation()
+        try client.submitVoiceInput(generation: generation, samples: samples, focusedPushToTalk: focusedPushToTalk)
+    }
     func receiveVoicePCM(generation: UInt64) async -> [VoiceUserAudioFrame] {
         await client.receiveVoicePcmPerUser(generation: generation).map {
             VoiceUserAudioFrame(generation: $0.generation, userId: $0.userId, samples: $0.samples)
         }
     }
-    func submitVideoFrame(generation: UInt64, frame: Data) async throws -> UInt32 {
-        try await client.submitVoiceVideoFrame(generation: generation, frame: frame)
+    func submitVideoFrame(generation: UInt64, videoGrant: UInt64, frame: Data) async throws -> UInt32 {
+        try await client.submitVoiceVideoFrame(generation: generation, videoGrant: videoGrant, frame: frame)
     }
-    func setSelfVideo(generation: UInt64, selfVideo: Bool) async throws {
-        try client.setVoiceCamera(generation: generation, enabled: selfVideo)
+    func setSelfVideo(generation: UInt64, videoGrant: UInt64, selfVideo: Bool) async throws {
+        try client.setVoiceCamera(generation: generation, videoGrant: videoGrant, enabled: selfVideo)
     }
-    func startScreenSession(generation: UInt64, watching: UInt64?) async throws {
-        try client.startVoiceScreen(generation: generation, watchUser: watching)
+    func startScreenSession(generation: UInt64, watching: UInt64?, videoGrant: UInt64?) async throws {
+        try client.startVoiceScreen(generation: generation, watchUser: watching, videoGrant: videoGrant)
     }
     func stopScreenSession(generation: UInt64, watching: Bool) async throws {
         try client.stopVoiceScreen(generation: generation, watching: watching)
     }
-    func submitScreenFrame(generation: UInt64, frame: Data) async throws -> UInt32 {
-        try client.submitVoiceScreenFrame(generation: generation, frame: frame)
+    func submitScreenFrame(generation: UInt64, publishSerial: UInt64, frame: Data) async throws -> UInt32 {
+        try client.submitVoiceScreenFrame(generation: generation, publishSerial: publishSerial, frame: frame)
     }
     func submitScreenPCM(generation: UInt64, publishSerial: UInt64, audioEpoch: UInt64, samples: [Int16]) async throws {
         try client.submitVoiceScreenPcm(generation: generation, publishSerial: publishSerial,

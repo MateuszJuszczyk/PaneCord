@@ -30,6 +30,7 @@
 "shortcuts.send" = "Gửi tin nhắn";
 "shortcuts.newline" = "Chèn một dòng mới";
 "shortcuts.deleteSelected" = "Xóa tin nhắn đã chọn…";
+"shortcuts.messageActions" = "Thao tác với tin nhắn đã chọn";
 "shortcuts.markServerRead" = "Đánh dấu máy chủ là đã đọc";
 "shortcuts.editLast" = "Chỉnh sửa tin nhắn cuối cùng của bạn trong một trình soạn thảo trống";
 "shortcuts.acceptSuggestion" = "Chấp nhận đề xuất";
@@ -2392,6 +2393,8 @@
 "settings.shortcuts.unassigned" = "Chưa đặt";
 
 /* Accessibility */
+"a11y.rail.mention" = "Đề cập: %d";
+"a11y.rail.mentionsFew" = "Đề cập: %d";
 "a11y.rail.mentions" = "Đề cập: %d";
 "a11y.rail.addServer" = "Thêm máy chủ";
 "a11y.rail.folderExpanded" = "Thư mục đang mở";
@@ -2676,7 +2679,7 @@
 "accounts.full" = "Bạn có thể lưu tối đa %lld tài khoản. Xóa một tài khoản để thêm tài khoản khác.";
 "accounts.remove" = "Xóa khỏi máy Mac này";
 "accounts.removeConfirm" = "Xóa %@ khỏi máy Mac này?";
-"accounts.removeDetail" = "Đăng nhập đã lưu sẽ bị xóa. Bản thân tài khoản không bị ảnh hưởng; hãy kết thúc các phiên của nó trong Cài đặt → Phiên.";
+"accounts.removeDetail" = "Thông tin đăng nhập đã lưu, lựa chọn kênh, bộ nhớ đệm đa phương tiện và lịch sử tải xuống sẽ bị xóa. Bản nháp, lượt nhắc, cài đặt và tệp đã tải xuống vẫn còn trên máy Mac này. Kết thúc phiên từ xa trong Cài đặt → Phiên.";
 "accounts.cancelAdd" = "Quay lại Tài khoản của tôi";
 "accounts.savedHint" = "Tài khoản trên máy Mac này";
 "connection.reconnectNow" = "Kết nối lại ngay";
@@ -2764,7 +2767,7 @@
 "proxy.username" = "Tên người dùng (tùy chọn)";
 "proxy.password" = "Mật khẩu";
 "proxy.apply" = "Áp dụng";
-"proxy.detail.system" = "Kết nối Chromium không hỗ trợ cấu hình proxy tự động (PAC). Nếu cần proxy, hãy thiết lập thủ công.";
+"proxy.detail.system" = "Chromium không hỗ trợ tập lệnh PAC hoặc proxy SOCKS của hệ thống. Nếu cần proxy, hãy thiết lập thủ công.";
 "proxy.detail.custom" = "Áp dụng cho tin nhắn, phương tiện và đăng nhập sau khi kết nối lại. Cuộc gọi thoại không dùng proxy. Mật khẩu được giữ trong Chuỗi khóa.";
 "proxy.unavailable" = "Không đọc được mật khẩu proxy. Hãy thử lại hoặc nhập mật khẩu mới.";
 "proxy.cleanupFailed" = "Đã lưu cài đặt proxy. Không thể xóa mật khẩu cũ.";
@@ -2814,7 +2817,9 @@
 "notification.attachmentSent" = "Đã gửi một tệp đính kèm";
 "messages.request.noLongerRequest" = "Cuộc trò chuyện này không còn là yêu cầu nhắn tin nữa.";
 "messages.request.stillPending" = "Yêu cầu vẫn đang chờ. Hãy kiểm tra danh sách trước khi thử lại.";
+"voice.error.deviceRestart" = "Không thể khởi động lại âm thanh. Hãy kiểm tra các thiết bị đã chọn trong phần cài đặt giọng nói.";
 "voice.error.microphoneRequired" = "Cần quyền truy cập micro. Hãy cho phép trong Cài đặt hệ thống.";
+"voice.controls.pending" = "Cài đặt âm thanh trên máy Mac này đã thay đổi. Thay đổi chưa được gửi đến Discord.";
 "activity.spotify.localDefaultOff" = "Chia sẻ từ ứng dụng Spotify trên máy Mac này được tắt theo mặc định. Hãy bật để hiển thị phát lại cục bộ.";
 "plugins.error.manifestTooLarge" = "manifest.json lớn hơn 256 KB.";
 "plugins.error.memoryLimit" = "Tập lệnh đã dùng quá nhiều bộ nhớ và bị dừng.";
@@ -2957,3 +2962,17 @@
 "login.accountRisk" = "PaneCord là ứng dụng không chính thức và tự nhận là ứng dụng máy tính của Discord khi kết nối. Discord có thể hạn chế hoặc đình chỉ tài khoản của bạn nếu bạn sử dụng PaneCord.";
 "login.sessionStorage" = "PaneCord lưu phiên đăng nhập vào chuỗi khóa của máy Mac. Tin nhắn gần đây và bản nháp cũng được lưu trên máy Mac này.";
 "login.continueToSignIn" = "Tiếp tục đăng nhập";
+"voice.access.unavailable" = "Không thể xác nhận quyền truy cập kênh thoại này.";
+"voice.access.listenOnly" = "Chỉ nghe. Hãy tham gia lại khi bạn có quyền nói và đã đặt chế độ đầu vào.";
+"voice.access.ptt" = "Để nói, hãy giữ phím tắt nhấn để nói khi cửa sổ PaneCord đang hoạt động.";
+"voice.access.video" = "Hiện bạn không thể bật camera hoặc chia sẻ màn hình trong kênh này.";
+
+"voice.panel.disconnected" = "Đã ngắt kết nối";
+"voice.panel.microphonePermission" = "Đang chờ quyền dùng micrô";
+"voice.camera.permission" = "Đang chờ quyền dùng camera";
+"voice.camera.denied" = "Cho phép truy cập camera trong Cài đặt hệ thống.";
+"voice.camera.restricted" = "Quyền truy cập camera bị hạn chế trên máy Mac này.";
+"voice.camera.notFound" = "Không tìm thấy camera.";
+"voice.camera.unavailable" = "Camera không khả dụng. Kiểm tra kết nối rồi thử lại.";
+"voice.screen.loadFailed" = "Không tải được màn hình và cửa sổ. Hãy làm mới danh sách.";
+"voice.screen.captureFailed" = "Không thể chụp màn hình hoặc cửa sổ này. Hãy chọn lại nguồn.";

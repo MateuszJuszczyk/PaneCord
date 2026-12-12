@@ -9,7 +9,7 @@ import Testing
 /// cost measured at 1k/10k rows. No windows are shown and no
 /// AppKit mouse/keyboard events are synthesized; controllers are driven
 /// directly.
-@Suite(.serialized) @MainActor struct MessageListLifecycleTests {
+@Suite(.serialized, IsolatedPerformanceTrace()) @MainActor struct MessageListLifecycleTests {
     private func message(_ id: Snowflake, channel: Snowflake = 9, time: Double = 0, content: String = "row") -> Message {
         Message(id: id, channelID: channel, author: User(id: 1, username: "synthetic", displayName: "Synthetic", avatarHue: 0),
                 content: content, timestamp: Date(timeIntervalSince1970: 1_700_000_000 + time))
@@ -164,6 +164,29 @@ import Testing
         #expect(weakController == nil)
     }
 
+    @Test func keyboardMenuFollowsSearchTargetAcrossHistoryAndFocusChanges() throws {
+        let original = [message(2, time: 20), message(3, time: 30)]
+        let controller = loadedController(original)
+        controller.focusMessage(ChannelTimeline.Focus(id: 2, token: UUID()))
+        let table = controller.tableView
+        table.onFocusChange?(true)
+        let menu = try #require(controller.selectedActions())
+        #expect(menu.message.id == 2)
+        #expect(menu.actions === controller.actions)
+        table.onFocusChange?(false)
+        #expect(controller.selectedActions() == nil)
+        let older = [message(1, time: 10)] + original
+        controller.update(channelID: 9, items: Timeline.build(older), revision: 2, change: .reload,
+                          rowContext: context, topInset: 0, bottomInset: 0)
+        table.onFocusChange?(true)
+        #expect(controller.selectedActions()?.message.id == 2)
+        table.onNavigate?(.down)
+        #expect(controller.selectedActions()?.message.id == 3)
+        controller.dismantle()
+        #expect(table.onShowActions == nil)
+        #expect(controller.selectedActions() == nil)
+    }
+
     @Test func spoilerRowsMatchReusedIdsAndSkipRemovedOnes() {
         let day = Date(timeIntervalSince1970: 1_700_000_000)
         let rows: [TimelineItem] = [
@@ -203,6 +226,50 @@ import Testing
     /// (target at the end, plus a missing identity: both scan the whole list).
     /// Correctness is asserted; the printed timings are the evidence for whether
     /// an index would be justified. To stderr, which the test runner streams.
+    @Test func longHistoryRetainsItsAnchorThroughScrollResizePrependAndEdit() throws {
+        for count in [1_000, 10_000] {
+            var messages = (1...count).map { message(Snowflake($0), time: Double($0) * 60) }
+            let controller = loadedController(messages)
+            let scroll = controller.scrollView
+            let previous = PerformanceTrace.counts
+            PerformanceTrace.counts = [:]
+            defer {
+                PerformanceTrace.counts = previous
+                controller.dismantle()
+            }
+            var samples: [Double] = []
+            for frame in 0..<24 {
+                let started = ContinuousClock.now
+                scroll.contentView.scroll(to: NSPoint(x: 0, y: 1_000 + CGFloat(frame) * 55))
+                NotificationCenter.default.post(name: NSView.boundsDidChangeNotification, object: scroll.contentView)
+                if frame.isMultiple(of: 4) {
+                    scroll.frame.size.width = frame.isMultiple(of: 8) ? 560 : 700
+                    scroll.tile()
+                }
+                scroll.layoutSubtreeIfNeeded()
+                let elapsed = started.duration(to: .now).components
+                samples.append(Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15)
+            }
+            let before = try #require(controller.captureAnchor())
+            let measured = PerformanceTrace.counts?[.heightCalculation, default: 0] ?? 0
+            let previousRows = (1...20).map { message(Snowflake(count + $0), time: Double($0 - 21) * 60) }
+            messages.insert(contentsOf: previousRows, at: 0)
+            controller.update(channelID: 9, items: Timeline.build(messages), revision: 2, change: .prepend(count: 20),
+                              rowContext: context, topInset: 0, bottomInset: 0)
+            let after = try #require(controller.captureAnchor())
+            #expect(before.itemID == after.itemID)
+            #expect(abs(before.offset - after.offset) < 1)
+            messages[messages.count - 1].content = "edited ||hidden||"
+            controller.update(channelID: 9, items: Timeline.build(messages), revision: 3, change: .update,
+                              rowContext: context, topInset: 0, bottomInset: 0)
+            let edited = try #require(controller.captureAnchor())
+            #expect(edited.itemID == before.itemID)
+            #expect(abs(edited.offset - before.offset) < 1)
+            let p95 = samples.sorted()[22]
+            FileHandle.standardError.write(Data("HISTORY rows=\(count) scrollResizeP95ms=\(p95) measured=\(measured) drift=\(abs(edited.offset - before.offset))\n".utf8))
+        }
+    }
+
     @Test func spoilerMatchingCostAt1000And10000Rows() {
         let author = User(id: 1, username: "synthetic", displayName: "Synthetic", avatarHue: 0)
         func ms(_ duration: Duration) -> Double {

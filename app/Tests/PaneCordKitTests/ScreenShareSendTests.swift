@@ -19,7 +19,7 @@ private struct ScreenAudioSubmission: Sendable, Equatable {
 /// A voice service that records what the screen path handed it.
 private actor ScreenSendService: VoiceClientService {
     var state = VoiceSessionState(generation: 7, guild: nil, channel: nil, phase: "idle",
-                                  muted: false, deafened: false, canShareScreen: true)
+                                  muted: false, deafened: false, videoGrant: 0, canShareScreen: true)
     var frames: [Data] = []
     var selfStreamCalls: [Bool] = []
     var audioSubmissions: [ScreenAudioSubmission] = []
@@ -54,6 +54,7 @@ private actor ScreenSendService: VoiceClientService {
     }
 
     func setPacketCount(_ count: UInt32) { packetCount = count }
+    func setVideoGrant(_ value: UInt64?) { state.videoGrant = value }
     func setReady(_ ready: Bool) { state.canShareScreen = ready }
     func deferPublishStopAcknowledgement() { requiresPublishStopAcknowledgement = true }
     func acknowledgePublishStop() { state.screenPublishClosing = false }
@@ -76,6 +77,7 @@ private actor ScreenSendService: VoiceClientService {
         state.muted = muted
         state.deafened = deafened
     }
+    nonisolated func canPublishVideo(generation: UInt64, videoGrant: UInt64) -> Bool { true }
     func voiceState() async -> VoiceSessionState {
         let snapshot = state
         if holdNextVoiceState {
@@ -91,7 +93,8 @@ private actor ScreenSendService: VoiceClientService {
     }
     func submitVoicePCM(generation: UInt64, samples: [Int16]) async throws {}
     func receiveVoicePCM(generation: UInt64) async -> [VoiceUserAudioFrame] { [] }
-    func submitScreenFrame(generation: UInt64, frame: Data) async throws -> UInt32 {
+    func submitScreenFrame(generation: UInt64, publishSerial: UInt64, frame: Data) async throws -> UInt32 {
+        guard publishSerial == state.screenPublishSerial else { throw ScreenSendFailure.transport }
         if failFrames { throw ScreenSendFailure.transport }
         frames.append(frame)
         return packetCount
@@ -103,7 +106,7 @@ private actor ScreenSendService: VoiceClientService {
               let sample = samples.first else { throw ScreenSendFailure.transport }
         audioSubmissions.append(ScreenAudioSubmission(serial: publishSerial, epoch: audioEpoch, sample: sample))
     }
-    func startScreenSession(generation: UInt64, watching: UInt64?) async throws {
+    func startScreenSession(generation: UInt64, watching: UInt64?, videoGrant: UInt64?) async throws {
         if failSelfStream { throw ScreenSendFailure.transport }
         if let watching {
             nextWatchSerial += 1
@@ -111,7 +114,7 @@ private actor ScreenSendService: VoiceClientService {
             state.screenWatchSerial = nextWatchSerial
             return
         }
-        guard !state.screenPublishClosing else { throw ScreenSendFailure.transport }
+        guard let videoGrant, videoGrant == state.videoGrant, !state.screenPublishClosing else { throw ScreenSendFailure.transport }
         nextPublishSerial += 1
         state.screenPublishSerial = nextPublishSerial
         state.sharingScreen = true
@@ -179,6 +182,7 @@ private actor ScreenSendService: VoiceClientService {
 
 /// A screen that delivers frames on demand, the way the stream's queue would.
 @MainActor private final class FakeScreen: ScreenFrameSource {
+    var stoppedByUser = false
     var isRunning = false
     var captureSize: (width: Int, height: Int)?
     var onFrame: (@Sendable (CVPixelBuffer, CMTime) -> Void)?
@@ -203,6 +207,11 @@ private actor ScreenSendService: VoiceClientService {
             return await withCheckedContinuation { heldPrepare = $0 }
         }
         return !isRunning
+    }
+
+    func start(whileAllowed: @MainActor () -> Bool) async {
+        guard whileAllowed() else { return }
+        await start()
     }
 
     func start() async {
@@ -296,6 +305,52 @@ private final class FakeScreenEncoder: VideoFrameEncoding, @unchecked Sendable {
         }
         #expect(audio.starts == 1)
         return controller
+    }
+
+    @Test func lostVideoPermissionStopsScreenAndItsSoundButKeepsTheViewer() async throws {
+        let service = ScreenSendService(), audio = ScreenSendAudio(), screen = FakeScreen()
+        let controller = try await connected(service: service, audio: audio, encoder: FakeScreenEncoder())
+        defer { controller.stop() }
+        await controller.watchScreen(3)
+        await controller.setScreenEnabled(true, screen: screen, includeAudio: true)
+        #expect(screen.isRunning && screen.audioOutput != nil)
+        await service.setVideoGrant(nil)
+        for _ in 0..<400 where controller.isSharingScreen {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(!screen.isRunning && screen.audioOutput == nil)
+        #expect(controller.watchingScreen == 3 && controller.canRequestScreenShare)
+        #expect(!controller.canStartScreenShare && audio.stops == 0)
+        await controller.setScreenEnabled(true, screen: screen)
+        #expect(screen.starts == 1)
+        await service.setVideoGrant(1)
+        for _ in 0..<400 where !controller.canStartScreenShare {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(controller.canStartScreenShare && !controller.isSharingScreen)
+        #expect(await service.selfStreamCalls == [true, false])
+        #expect(controller.watchingScreen == 3)
+    }
+
+    @Test func permissionLossDuringScreenPreparationInvalidatesTheOriginalRequest() async throws {
+        let service = ScreenSendService(), screen = FakeScreen()
+        let controller = try await connected(service: service, audio: ScreenSendAudio(), encoder: FakeScreenEncoder())
+        defer { controller.stop() }
+        screen.holdPrepare = true
+        let task = Task { await controller.setScreenEnabled(true, screen: screen, includeAudio: true) }
+        for _ in 0..<400 where !screen.hasHeldPrepare {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(screen.hasHeldPrepare)
+        await service.setVideoGrant(1)
+        for _ in 0..<400 where controller.videoGrant != 1 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        screen.releasePrepare(true)
+        await task.value
+        #expect(controller.canStartScreenShare && !controller.isSharingScreen)
+        #expect(screen.starts == 0 && screen.audioOutput == nil)
+        #expect(await service.selfStreamCalls.isEmpty)
     }
 
     @Test func reopeningTheSameStreamDropsALateReadAndPreservesCallAudio() async throws {
@@ -787,6 +842,27 @@ private final class FakeScreenEncoder: VideoFrameEncoding, @unchecked Sendable {
         #expect(!controller.isSharingScreen)
         #expect(controller.isActive)
         #expect(controller.screenError != nil)
+    }
+
+    @Test func aSystemStopReleasesPreviewOwnershipBeforeBroadcastAndEndsSound() async throws {
+        let service = ScreenSendService(), screen = FakeScreen(), audio = ScreenSendAudio()
+        let controller = try await connected(service: service, audio: audio, encoder: FakeScreenEncoder())
+        defer { controller.stop() }
+        controller.togglePreview(screen, for: .screen)
+        for _ in 0..<400 where !screen.isRunning { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(screen.starts == 1)
+        screen.stop() // Stopped outside the panel, e.g. by Control Center.
+        await controller.setScreenEnabled(true, screen: screen, includeAudio: true)
+        controller.stopPreviews()
+        try #require(controller.isSharingScreen && screen.isRunning && screen.starts == 2)
+        #expect(screen.audioOutput != nil)
+        screen.stoppedByUser = true
+        screen.stop()
+        for _ in 0..<400 where controller.isSharingScreen { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(!controller.isSharingScreen && screen.audioOutput == nil)
+        #expect(controller.screenError == nil && controller.isActive)
+        #expect(audio.stops == 0)
+        #expect(screen.starts == 2)
     }
 
     @Test func theMockRecordsTheStreamFlag() async throws {

@@ -16,6 +16,7 @@ struct MessageListView: NSViewRepresentable {
     var bottomInset: CGFloat
     var actions: RowActions
     var focus: ChannelTimeline.Focus? = nil
+    var focusSource: ChannelTimeline? = nil
     /// Last-read message id for this channel; nil when read state is unknown.
     var lastReadID: Snowflake? = nil
     var hasUnread: Bool = false
@@ -43,12 +44,22 @@ struct MessageListView: NSViewRepresentable {
         controller.actions.spoilers.didRevealMessage = { [weak controller] identity in controller?.spoilerDidReveal(identity) }
         controller.selectOptions = selectOptions
         controller.update(channelID: channelID, items: items, revision: revision, change: change, appendBase: appendBase, rowContext: self.context, topInset: topInset, bottomInset: bottomInset, lastReadID: lastReadID, hasUnread: hasUnread)
-        controller.focusMessage(focus)
+        controller.focusMessage(focus, source: focusSource)
         controller.queueVisibilityReport()
     }
 }
 
 final class AnchoredScrollView: NSScrollView {
+    // While AppKit sizes the table it briefly clamps the clip to the document
+    // edge, excluding the composer inset. This is not a user scroll.
+    private(set) var isSizingContent = false
+    override func setFrameSize(_ newSize: NSSize) {
+        let wasSizing = isSizingContent
+        isSizingContent = true
+        defer { isSizingContent = wasSizing }
+        super.setFrameSize(newSize)
+    }
+
     var onEndLiveResize: (() -> Void)?
     var onWindowChange: (() -> Void)?
     override func viewDidMoveToWindow() {
@@ -67,6 +78,7 @@ final class MessageTable: NSTableView {
 
     var onNavigate: ((MessageListKeyboard.Key) -> Void)?
     var onDeleteSelection: (() -> Void)?
+    var onShowActions: (() -> Void)?
     var onFocusChange: ((Bool) -> Void)?
     /// True when Tab moves backwards out of the list.
     var onLeave: ((Bool) -> Void)?
@@ -91,6 +103,8 @@ final class MessageTable: NSTableView {
             return super.keyDown(with: event)
         }
         switch special {
+        case .f10 where modifiers.contains(.shift):
+            if !event.isARepeat { onShowActions?() }
         case .backspace, .delete, .deleteForward:
             if !event.isARepeat, !modifiers.contains(.shift) { onDeleteSelection?() }
         case .tab: onLeave?(false)
@@ -159,9 +173,8 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
 
     private struct HeightKey: Hashable { let id: TimelineItem.ID; let revision: Int; let layout: RowLayoutKey; let width: CGFloat; let divider: Bool }
     private var rowVersions: [TimelineItem.ID: Int] = [:]
-    var retainedHeightCount: Int { heights.count + staleHeights.count }
+    var retainedHeightCount: Int { heights.count }
     private var heights: [TimelineItem.ID: (key: HeightKey, height: CGFloat)] = [:]
-    private var staleHeights: [TimelineItem.ID: CGFloat] = [:]
     private var daySeparatorHeight: (width: CGFloat, layout: RowLayoutKey, height: CGFloat)?
     private var measuredWidth: CGFloat = 0
     private var isLiveWidthResizing = false
@@ -192,6 +205,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         tableView.delegate = self
         tableView.onNavigate = { [weak self] key in self?.navigate(key) }
         tableView.onDeleteSelection = { [weak self] in self?.requestSelectedDeletion() }
+        tableView.onShowActions = { [weak self] in self?.showSelectedActions() }
         tableView.onFocusChange = { [weak self] focused in self?.setKeyboardFocus(focused) }
         tableView.onLeave = { [weak self] backwards in self?.leaveList(backwards: backwards) }
 
@@ -218,6 +232,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         scrollView.onWindowChange = { [weak self] in
             self?.queueVisibilityReport()
             self?.joinKeyViewLoop()
+            self?.scheduleResultFocus()
         }
 
         NotificationCenter.default.addObserver(self, selector: #selector(boundsChanged), name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
@@ -258,6 +273,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         scrollView.onWindowChange = nil
         tableView.onNavigate = nil
         tableView.onDeleteSelection = nil
+        tableView.onShowActions = nil
         tableView.onFocusChange = nil
         tableView.onLeave = nil
         onNearTop = {}
@@ -333,7 +349,6 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             }
             rowVersions = versions
             heights.removeAll()
-            staleHeights.removeAll()
             restoreHeights(channel: newChannel, context: newContext)
             reloadTable()
             clearSelection()
@@ -349,7 +364,6 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
                 let anchor = captureAnchor()
                 dividerIndex = divider
                 heights.removeAll()
-                staleHeights.removeAll()
                 reloadTable()
                 applyInsets()
                 if atBottom { scrollToBottom(animated: false) } else { restore(anchor) }
@@ -398,7 +412,6 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
                 let id = items[row].id
                 rowVersions.removeValue(forKey: id)
                 heights.removeValue(forKey: id)
-                staleHeights.removeValue(forKey: id)
             }
             for row in plan.insertions {
                 let id = newItems[row].id
@@ -408,11 +421,9 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
                 let id = newItems[row].id
                 rowVersions[id] = (rowVersions[id] ?? 0) + 1
                 heights.removeValue(forKey: id)
-                staleHeights.removeValue(forKey: id)
             }
             if layoutChanged {
                 heights.removeAll(keepingCapacity: true)
-                staleHeights.removeAll(keepingCapacity: true)
             }
         } else {
             let previous = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -423,14 +434,9 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             rowVersions = nextVersions
             if layoutChanged {
                 heights.removeAll(keepingCapacity: true)
-                staleHeights.removeAll(keepingCapacity: true)
             } else {
                 if !heights.isEmpty {
                     heights = heights.filter { rowVersions[$0.key] == $0.value.key.revision }
-                }
-                if !staleHeights.isEmpty {
-                    let unchangedIDs = Set(newItems.filter { previous[$0.id] == $0 }.map(\.id))
-                    staleHeights = staleHeights.filter { unchangedIDs.contains($0.key) }
                 }
             }
         }
@@ -627,6 +633,38 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         max(1, tableView.rows(in: clip.bounds).length)
     }
 
+    func selectedActions() -> MessageRowQuickActions? {
+        let row = tableView.selectedRow
+        guard !isDismantled, hasKeyboardFocus, items.indices.contains(row), let rowContext,
+              let message = items[row].message, message.channelID == channelID,
+              message.delivery == .sent else { return nil }
+        return MessageRowQuickActions(message: message, context: rowContext, actions: actions,
+                                      beginKeyboardAction: { [weak self] destination in
+            guard let self, let window = tableView.window, selectedMessageMatches(message) else { return }
+            actions.rememberKeyboardReturn(destination) { [weak self, weak window] in
+                guard let self, let window, window === tableView.window, window.attachedSheet == nil,
+                      selectedMessageMatches(message) else { return }
+                window.makeFirstResponder(tableView)
+            }
+        })
+    }
+
+    private func selectedMessageMatches(_ message: Message) -> Bool {
+        let row = tableView.selectedRow
+        return !isDismantled && channelID == message.channelID && items.indices.contains(row)
+            && items[row].message?.id == message.id
+    }
+
+    private func showSelectedActions() {
+        guard let content = selectedActions(), tableView.window != nil else { return }
+        let row = tableView.selectedRow
+        tableView.scrollRowToVisible(row)
+        let visible = tableView.rect(ofRow: row).intersection(tableView.visibleRect)
+        guard !visible.isEmpty else { return }
+        let menu = NSHostingMenu(rootView: content)
+        menu.popUp(positioning: nil, at: NSPoint(x: visible.midX, y: visible.midY), in: tableView)
+    }
+
     private func requestSelectedDeletion() {
         let row = tableView.selectedRow
         guard hasKeyboardFocus, items.indices.contains(row), let me = rowContext?.meID,
@@ -671,6 +709,11 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     }
 
     private func setKeyboardFocus(_ focused: Bool) {
+        if hasKeyboardFocus && !focused && tableView.selectedRow >= 0 {
+            // Once the reader has visited the search result, dismiss only
+            // the flash. Its timer must not clear the selection mid-edit.
+            tableView.selectionHighlightStyle = .none
+        }
         hasKeyboardFocus = focused
         let fromMouse = NSApp.currentEvent.map { [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains($0.type) } ?? false
         if focused, !fromMouse, tableView.selectedRow < 0, !items.isEmpty {
@@ -760,8 +803,26 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
 
     private var focusedToken: UUID?
     private var highlightTask: Task<Void, Never>?
-    func focusMessage(_ request: ChannelTimeline.Focus?) {
+    private weak var focusSource: ChannelTimeline?
+
+    private func scheduleResultFocus() {
+        guard !isDismantled, let token = focusedToken, let source = focusSource,
+              let window = tableView.window else { return }
+        // SwiftUI can install a new composer and a table in the same update.
+        // Wait for installation, then check the target again before moving focus.
+        DispatchQueue.main.async { [weak self, weak source, weak window] in
+            guard let self, let source, let window, !isDismantled, tableView.window === window,
+                  window.attachedSheet == nil, focusedToken == token, source.channelID == channelID,
+                  items.indices.contains(tableView.selectedRow),
+                  items[tableView.selectedRow].message?.id == source.focus?.id,
+                  source.takeKeyboardTarget(token) else { return }
+            window.makeFirstResponder(tableView)
+        }
+    }
+
+    func focusMessage(_ request: ChannelTimeline.Focus?, source: ChannelTimeline? = nil) {
         guard !isDismantled, request?.token != focusedToken else { return }
+        focusSource = source
         highlightTask?.cancel()
         tableView.deselectAll(nil)
         tableView.selectionHighlightStyle = .none
@@ -775,12 +836,17 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         tableView.scrollRowToVisible(row)
         pinnedToBottom = false
         tableView.selectionHighlightStyle = .regular
+        selectedItemID = items[row].id
         tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        refreshFocusRing()
+        scheduleResultFocus()
         highlightTask = Task { @MainActor [weak self] in
             do { try await Task.sleep(for: .seconds(2)) } catch { return }
-            guard let self, focusedToken == request.token else { return }
-            tableView.deselectAll(nil)
+            guard let self, focusedToken == request.token, tableView.selectionHighlightStyle == .regular else { return }
             tableView.selectionHighlightStyle = .none
+            // A search flash may expire after keyboard navigation or while a
+            // menu is open. Never discard the reader's selection in that case.
+            if !hasKeyboardFocus { clearSelection() }
         }
     }
 
@@ -932,7 +998,9 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         guard !isDismantled else { return }
         queueVisibilityReport()
         if let id = hoveredID, let (row, _) = hoveredRow(id) { positionHoverBar(row: row) }
-        if !isAdjusting && !isAnimatingToBottom { pinnedToBottom = isAtBottom }
+        if !isAdjusting && !isAnimatingToBottom && !scrollView.isSizingContent {
+            pinnedToBottom = isAtBottom
+        }
         if clip.bounds.minY + topInset < 1_400, !items.isEmpty { onNearTop() }
     }
 
@@ -974,13 +1042,12 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         let atBottom = pinnedToBottom
         let anchor = captureAnchor()
         if abs(clip.bounds.width - measuredWidth) > 0.5 {
-            for (id, entry) in heights { staleHeights[id] = entry.height }
-            heights.removeAll(keepingCapacity: true)
+            // The width is already part of each key. Keep the last measurement
+            // in place instead of copying the entire history during a drag.
             daySeparatorHeight = nil
             measuredWidth = clip.bounds.width
         }
         if full {
-            staleHeights.removeAll()
             tableView.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<items.count))
         } else {
             let range = tableView.rows(in: clip.bounds)
@@ -1062,11 +1129,9 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         let anchor = captureAnchor()
         if clearAll {
             heights.removeAll(keepingCapacity: true)
-            staleHeights.removeAll(keepingCapacity: true)
         } else {
             for row in rows {
                 heights.removeValue(forKey: items[row].id)
-                staleHeights.removeValue(forKey: items[row].id)
             }
         }
         lastRemeasuredRows = rows
@@ -1094,7 +1159,6 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         let width = clip.bounds.width > 10 ? clip.bounds.width : 700
         let liveResizing = scrollView.inLiveResize || isLiveWidthResizing
         if abs(width - measuredWidth) > 0.5 && !liveResizing {
-            heights.removeAll(keepingCapacity: true)
             daySeparatorHeight = nil
             measuredWidth = width
         }
@@ -1102,13 +1166,17 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         let isDivider = row == dividerIndex
         let key = HeightKey(id: item.id, revision: rowVersions[item.id] ?? 0, layout: rowContext.layoutKey, width: width, divider: isDivider)
         let uniqueIdentities = rowVersions.count == items.count
-        if uniqueIdentities, let cached = heights[key.id], cached.key == key { return cached.height }
-        if uniqueIdentities, liveResizing, clip.bounds.height > 0, let stale = staleHeights[key.id], !tableView.rows(in: clip.bounds).contains(row) { return stale }
+        if uniqueIdentities, let cached = heights[key.id] {
+            if cached.key == key { return cached.height }
+            // Only a width mismatch may be deferred, and only offscreen.
+            if liveResizing, clip.bounds.height > 0, cached.key.revision == key.revision,
+               cached.key.layout == key.layout, cached.key.divider == key.divider,
+               !tableView.rows(in: clip.bounds).contains(row) { return cached.height }
+        }
         if case .day = item, !isDivider, let cachedDay = daySeparatorHeight,
            cachedDay.width == width, cachedDay.layout == rowContext.layoutKey {
             if uniqueIdentities {
                 heights[key.id] = (key, cachedDay.height)
-                staleHeights.removeValue(forKey: key.id)
             }
             return cachedDay.height
         }
@@ -1128,7 +1196,6 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         }
         if uniqueIdentities {
             heights[key.id] = (key, height)
-            staleHeights.removeValue(forKey: key.id)
         }
         return height
     }

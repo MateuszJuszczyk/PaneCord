@@ -1,14 +1,65 @@
 import SwiftUI
 
+enum PrivateCallStatus: String {
+    case failed = "call.failed"
+    case ringing = "call.ringing"
+    case connecting = "call.connecting"
+    case active = "sidebar.dm.callActive"
+    case incoming = "sidebar.dm.callIncoming"
+    case unavailable = "sidebar.dm.callUnavailable"
+
+    init(call: DiscordCall, incoming: Bool) {
+        if call.unavailable { self = .unavailable }
+        else if incoming && !call.ringing.isEmpty { self = .incoming }
+        else { self = .active }
+    }
+
+    var label: String { LocalizedString.string(rawValue) }
+
+    var color: Color {
+        switch self {
+        case .failed: .red
+        case .ringing, .connecting: .orange
+        case .active, .incoming: .green
+        case .unavailable: .secondary
+        }
+    }
+}
+
+extension AppModel {
+    /// The local voice leg can precede Discord's first call event. Once the event arrives,
+    /// its empty ringing list ends the outgoing indication even before local cleanup.
+    func privateCallStatus(_ id: Snowflake) -> PrivateCallStatus? {
+        let call = dmCall(channel: id)
+        if voice.channel == id {
+            if isRinging(id), call?.ringing.isEmpty != true { return .ringing }
+            return voice.canPreview ? .active : .connecting
+        }
+        if voice.failedChannel == id { return .failed }
+        return call.map { PrivateCallStatus(call: $0, incoming: isIncomingCall($0)) }
+    }
+
+    func privateCallAction(_ id: Snowflake) -> (label: String, disabled: Bool) {
+        if voice.channel == id { return (LocalizedString.string("voice.panel.disconnect"), false) }
+        let call = dmCall(channel: id)
+        let key = voice.failedChannel == id ? "common.retry" : call == nil ? "chat.header.startCall" : "sidebar.dm.joinCall"
+        return (LocalizedString.string(key), !voice.isAvailable || isMessageRequest(id) || call?.unavailable == true)
+    }
+
+    func isIncomingCall(_ call: DiscordCall) -> Bool {
+        guard let me = currentUser?.id else { return false }
+        return !call.unavailable && voice.channel != call.channelID
+            && !voice.dismissedIncomingRings.contains(call.channelID) && call.isRinging(me)
+    }
+}
+
 struct ConversationCallButton: View {
     @Environment(AppModel.self) private var model
     let channel: PrivateChannel
 
     var body: some View {
         let active = model.voice.channel == channel.id
-        let call = model.dmCall(channel: channel.id)
-        let key = active ? "voice.panel.disconnect" : call == nil ? "chat.header.startCall" : "sidebar.dm.joinCall"
-        let label = LocalizedString.string(key)
+        let (label, disabled) = model.privateCallAction(channel.id)
         Button(label, systemImage: active ? "phone.down.fill" : "phone.fill") {
             if active {
                 model.leavePrivateCall(channel.id)
@@ -19,7 +70,7 @@ struct ConversationCallButton: View {
         .labelStyle(.iconOnly)
         .help(label)
         .accessibilityLabel(label)
-        .disabled(!active && (!model.voice.isAvailable || call?.unavailable == true))
+        .disabled(disabled)
     }
 }
 
@@ -31,98 +82,9 @@ struct ConversationCallView: View {
     var body: some View {
         let voice = model.voice
         let active = voice.channel == channel.id
-        let call = model.dmCall(channel: channel.id)
-        let failed = voice.failedChannel == channel.id
+        let status = model.privateCallStatus(channel.id) ?? .active
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                Circle()
-                    .fill(statusColor(active: active, failed: failed))
-                    .frame(width: 8, height: 8)
-                    .accessibilityHidden(true)
-
-                HStack(spacing: 6) {
-                    Text(channel.displayName)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    Text("·")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.tertiary)
-                    Text(status)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(statusColor(active: active, failed: failed))
-                        .lineLimit(1)
-                    if active, let start = voice.channelStartTime {
-                        Text("·")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.tertiary)
-                        TimelineView(.periodic(from: .now, by: 1)) { context in
-                            let clock = VoiceCallDuration.clock(since: start, now: context.date)
-                            Text(clock)
-                                .font(.system(size: 12).monospacedDigit())
-                                .foregroundStyle(.secondary)
-                                .accessibilityLabel(LocalizedString.string("voice.callDuration", clock))
-                        }
-                    }
-                }
-
-                Spacer(minLength: 8)
-
-                HStack(spacing: 6) {
-                    if active {
-                        let controls = model.callControlAccessibility
-                        CallBannerIconButton(
-                            symbol: voice.muted ? "mic.slash.fill" : "mic.fill",
-                            label: controls.mic.label,
-                            activeColor: voice.muted ? .red : nil,
-                            disabled: !voice.canPreview
-                        ) {
-                            voice.setControls(muted: !voice.muted, deafened: voice.deafened)
-                        }
-                        .accessibilityValue(controls.mic.value)
-                        .accessibilityAddTraits(controls.mic.isSelected ? .isSelected : [])
-
-                        CallBannerIconButton(
-                            symbol: voice.deafened ? "speaker.slash.fill" : "headphones",
-                            label: controls.headphones.label,
-                            activeColor: voice.deafened ? .red : nil,
-                            disabled: !voice.canPreview
-                        ) {
-                            voice.setControls(muted: voice.muted, deafened: !voice.deafened)
-                        }
-                        .accessibilityValue(controls.headphones.value)
-                        .accessibilityAddTraits(controls.headphones.isSelected ? .isSelected : [])
-
-                        if model.isRinging(channel.id) {
-                            CallBannerPillButton(
-                                title: LocalizedString.string("chat.header.stopRinging"),
-                                tint: nil
-                            ) {
-                                Task { await model.stopRinging(channel.id) }
-                            }
-                        }
-
-                        CallBannerActionButton(
-                            symbol: "phone.down.fill",
-                            label: LocalizedString.string("voice.panel.disconnect"),
-                            fill: .red
-                        ) {
-                            model.leavePrivateCall(channel.id)
-                        }
-                    } else {
-                        let key = call == nil ? "chat.header.startCall" : "sidebar.dm.joinCall"
-                        let disabled = !voice.isAvailable || call?.unavailable == true
-                        CallBannerPillButton(
-                            title: LocalizedString.string(key),
-                            symbol: "phone.fill",
-                            tint: .green,
-                            disabled: disabled
-                        ) {
-                            model.startPrivateCall(channel)
-                        }
-                    }
-                }
-            }
+            header(status: status, active: active)
 
             if active {
                 if !voice.participants.isEmpty {
@@ -145,12 +107,16 @@ struct ConversationCallView: View {
                     ScrollView(.horizontal) {
                         HStack(spacing: 8) {
                             if let tile = voice.screenTile {
-                                VideoTile(name: displayName(tile.user), buffer: tile.buffer, fitsContent: true)
+                                let name = displayName(tile.user)
+                                VideoTile(name: name, buffer: tile.buffer, fitsContent: true)
                                     .frame(width: 212)
+                                    .accessibilityLabel(LocalizedString.string("voice.screen.watching", name))
                             }
                             ForEach(voice.videoTiles) { tile in
-                                VideoTile(name: displayName(tile.user), buffer: tile.buffer)
+                                let name = displayName(tile.user)
+                                VideoTile(name: name, buffer: tile.buffer)
                                     .frame(width: 160)
+                                    .accessibilityLabel([name, LocalizedString.string("a11y.voice.camera")].joined(separator: ", "))
                             }
                         }
                     }
@@ -158,11 +124,13 @@ struct ConversationCallView: View {
                 }
             }
 
-            if active || failed, let error = voice.error ?? (active ? model.ringError : nil) {
+            if active || status == .failed, let error = voice.error ?? (active ? model.ringError : nil) {
                 Text(error)
                     .font(.caption)
                     .foregroundStyle(.red)
+                    .lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
+                    .help(error)
             }
         }
         .padding(.horizontal, 16)
@@ -170,7 +138,7 @@ struct ConversationCallView: View {
         .background {
             ZStack {
                 Rectangle().fill(.regularMaterial)
-                Rectangle().fill(statusColor(active: active, failed: failed).opacity(0.06))
+                Rectangle().fill(status.color.opacity(0.06))
             }
         }
         .overlay(alignment: .bottom) {
@@ -181,27 +149,124 @@ struct ConversationCallView: View {
         .accessibilityElement(children: .contain)
     }
 
-    private func statusColor(active: Bool, failed: Bool) -> Color {
-        if failed { return .red }
-        if active {
-            if !model.voice.canPreview { return .orange }
-            if model.isRinging(channel.id), model.dmCall(channel: channel.id)?.ringing.isEmpty != true {
-                return .orange
+    private func header(status: PrivateCallStatus, active: Bool) -> some View {
+        let voice = model.voice
+        let summary = HStack(spacing: 6) {
+            Circle()
+                .fill(status.color)
+                .frame(width: 8, height: 8)
+                .accessibilityHidden(true)
+            Text(channel.displayName)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.primary)
+                .help(channel.displayName)
+                .lineLimit(1)
+            Text("·").accessibilityHidden(true)
+                .font(.system(size: 12))
+                .foregroundStyle(.tertiary)
+            Text(status.label)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(status.color)
+                .lineLimit(1)
+                .layoutPriority(1)
+            if active, let start = voice.channelStartTime {
+                Text("·").accessibilityHidden(true)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.tertiary)
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    let clock = VoiceCallDuration.clock(since: start, now: context.date)
+                    Text(clock)
+                        .font(.system(size: 12).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                        .accessibilityLabel(LocalizedString.string("voice.callDuration", clock))
+                }
             }
-            return .green
         }
-        return .green
+        .accessibilityElement(children: .combine)
+
+        let actions = HStack(spacing: 6) {
+            if active {
+                let controls = model.callControlAccessibility
+                CallBannerIconButton(
+                    symbol: controls.mic.isLive ? "mic.fill" : "mic.slash.fill",
+                    label: controls.mic.label,
+                    activeColor: controls.mic.isSelected ? .red : nil,
+                    disabled: !voice.canPreview || !model.canToggleVoiceMute
+                ) {
+                    model.toggleMute()
+                }
+                .accessibilityValue(controls.mic.value)
+                .accessibilityAddTraits(controls.mic.isSelected ? .isSelected : [])
+
+                CallBannerIconButton(
+                    symbol: controls.headphones.isSelected ? "speaker.slash.fill" : "headphones",
+                    label: controls.headphones.label,
+                    activeColor: controls.headphones.isSelected ? .red : nil,
+                    disabled: !voice.canPreview
+                ) {
+                    model.toggleDeafen()
+                }
+                .accessibilityValue(controls.headphones.value)
+                .accessibilityAddTraits(controls.headphones.isSelected ? .isSelected : [])
+
+                if let watched = voice.watchingScreen {
+                    CallBannerIconButton(symbol: "eye.slash.fill", label: LocalizedString.string("voice.screen.watch.stop")) {
+                        voice.stopWatchingScreen()
+                    }
+                    .accessibilityValue(LocalizedString.string("voice.screen.watching", displayName(watched)))
+                }
+                if voice.isSharingScreen {
+                    CallBannerIconButton(symbol: "rectangle.on.rectangle.slash",
+                                         label: LocalizedString.string("voice.screen.broadcast.stop"),
+                                         activeColor: voice.hasScreenFrames ? .green : .orange) {
+                        voice.stopScreenShare()
+                    }
+                    .accessibilityValue(LocalizedString.string(voice.hasScreenFrames ? "voice.screen.sharing" : "voice.screen.waiting"))
+                }
+                if status == .ringing {
+                    let stop = LocalizedString.string("chat.header.stopRinging")
+                    ViewThatFits(in: .horizontal) {
+                        CallBannerPillButton(title: stop, action: stopRinging).fixedSize()
+                        CallBannerIconButton(symbol: "bell.slash.fill", label: stop, action: stopRinging)
+                    }
+                }
+
+                CallBannerActionButton(
+                    symbol: "phone.down.fill",
+                    label: LocalizedString.string("voice.panel.disconnect"),
+                    fill: .red
+                ) {
+                    model.leavePrivateCall(channel.id)
+                }
+            } else {
+                let (label, disabled) = model.privateCallAction(channel.id)
+                CallBannerPillButton(
+                    title: label,
+                    symbol: "phone.fill",
+                    tint: .green,
+                    disabled: disabled
+                ) {
+                    model.startPrivateCall(channel)
+                }
+            }
+        }
+
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                summary
+                Spacer(minLength: 8)
+                actions
+            }
+            VStack(alignment: .trailing, spacing: 6) {
+                summary.frame(maxWidth: .infinity, alignment: .leading)
+                actions
+            }
+        }
     }
 
-    private var status: String {
-        if model.voice.failedChannel == channel.id { return LocalizedString.string("call.failed") }
-        if model.voice.channel == channel.id {
-            if model.isRinging(channel.id), model.dmCall(channel: channel.id)?.ringing.isEmpty != true {
-                return LocalizedString.string("call.ringing")
-            }
-            if !model.voice.canPreview { return LocalizedString.string("call.connecting") }
-        }
-        return LocalizedString.string("sidebar.dm.callActive")
+    private func stopRinging() {
+        Task { await model.stopRinging(channel.id) }
     }
 
     private func displayName(_ id: Snowflake) -> String {
@@ -241,6 +306,8 @@ private struct CallParticipantChip: View {
 
             Text(name)
                 .font(.system(size: 12, weight: participant.speaking ? .semibold : .medium))
+                .frame(maxWidth: 180, alignment: .leading)
+                .help(name)
                 .foregroundStyle(.primary)
                 .lineLimit(1)
 

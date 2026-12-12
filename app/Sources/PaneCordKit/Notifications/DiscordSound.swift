@@ -1,6 +1,23 @@
 import PaneCordCore
 import AppKit
 
+/// One ringtone for all visible windows. A load that finishes after the last
+/// window was dismissed must not start playing, even if a new call has arrived.
+struct RingtoneRequests {
+    private var owners: Set<UUID> = []
+    private(set) var ticket: UUID?
+
+    mutating func update(_ window: UUID, ringing: Bool) {
+        if ringing {
+            if owners.isEmpty { ticket = UUID() }
+            owners.insert(window)
+        } else {
+            owners.remove(window)
+            if owners.isEmpty { ticket = nil }
+        }
+    }
+}
+
 /// The sounds of Discord's own client. They are Discord's, so none ships with PaneCord: each
 /// is fetched from discord.com once, without credentials, and kept in the caches folder.
 @MainActor
@@ -50,19 +67,23 @@ enum DiscordSound: CaseIterable {
         }
     }
 
-    /// Repeats until `stop`, for a ringing call.
-    func loop() {
-        guard Self.isAudible else { return }
+    private static var ringtone = RingtoneRequests()
+
+    static func setRinging(_ enabled: Bool, for window: UUID) {
+        guard isAudible else { return }
+        let previous = ringtone.ticket
+        ringtone.update(window, ringing: enabled)
+        guard previous != ringtone.ticket else { return }
+        guard let ticket = ringtone.ticket else {
+            loaded[.incomingCall]?.loops = false
+            loaded[.incomingCall]?.stop()
+            return
+        }
         Task {
-            guard let sound = await load() else { return }
+            guard let sound = await incomingCall.load(), ringtone.ticket == ticket else { return }
             sound.loops = true
             sound.play()
         }
-    }
-
-    func stop() {
-        Self.loaded[self]?.loops = false
-        Self.loaded[self]?.stop()
     }
 
     private func load() async -> NSSound? {

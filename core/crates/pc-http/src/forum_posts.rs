@@ -330,6 +330,7 @@ mod tests {
         for (_, request) in requests.iter() {
             assert_eq!(request.method, "GET");
             assert!(request.url.ends_with("/channels/31"));
+            assert_eq!(request.response_limit, Some(MAX_FORUM_BYTES as u32));
             assert!(request.body.is_none());
             assert!(request.headers.iter().any(|header| {
                 header.name == "Authorization" && header.value == "secret-token"
@@ -559,6 +560,7 @@ mod tests {
             let requests = http.requests.lock().unwrap();
             assert_eq!(requests.len(), 2);
             assert!(requests[1].1.url.ends_with("/guilds/10/threads/active"));
+            assert_eq!(requests[1].1.response_limit, Some(MAX_GUILD_BYTES as u32));
         }
     }
 

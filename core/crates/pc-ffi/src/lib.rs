@@ -30,7 +30,7 @@ mod messages;
 mod voice;
 mod voice_quality;
 mod voice_regions;
-pub use voice::{VoicePcmFrame, VoiceSnapshot, VoiceVideoState};
+pub use voice::{VoiceAccess, VoicePcmFrame, VoiceSnapshot, VoiceVideoState};
 mod emoji_frecency;
 mod forum_actions;
 mod forum_activity;
@@ -74,6 +74,8 @@ pub struct HttpRequest {
     pub headers: Vec<HttpHeader>,
     pub body: Option<Vec<u8>>,
     pub timeout_ms: Option<u32>,
+    #[uniffi(default = None)]
+    pub response_limit: Option<u32>,
     #[uniffi(default = None)]
     pub upload_progress: Option<Arc<UploadBodyProgress>>,
 }
@@ -624,6 +626,7 @@ impl From<pc_transport::HttpRequest> for HttpRequest {
             headers: req.headers.into_iter().map(Into::into).collect(),
             body: req.body,
             timeout_ms: req.timeout_ms,
+            response_limit: req.response_limit,
             upload_progress: None,
         }
     }
@@ -1523,7 +1526,9 @@ impl PaneClient {
             next_channel_generation: std::sync::atomic::AtomicU64::new(1),
             messages: Arc::new(Mutex::new(pc_store::MessageCache::default())),
             narrow_account: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            voice: Arc::new(voice::VoiceCoordinator::default()),
+            voice: Arc::new(voice::VoiceCoordinator::with_diagnostics(
+                diagnostics.clone(),
+            )),
             gateway_ready: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             member_nonce: std::sync::atomic::AtomicU64::new(1),
             cache,
@@ -1635,6 +1640,7 @@ impl PaneClient {
         let session_rest = self.rest.lock_recover().clone().unwrap();
         let mut settings_stop = receiver.clone();
         let (voice_commands, voice_receiver) = tokio::sync::mpsc::channel(16);
+        let voice_access_commands = voice_commands.clone();
         let (presence_sender, presence_receiver) = pc_gateway::presence_commands();
         let presence_commands = presence::SessionPresence::new(presence_sender);
         let gateway_presence = presence_commands.clone();
@@ -1737,6 +1743,11 @@ impl PaneClient {
                 };
                 use pc_gateway::Event;
                 match event {
+                    Event::StreamStart(result) => session_diag.record("go_live", match result {
+                        pc_gateway::StreamStart::Filtered => "start_filtered",
+                        pc_gateway::StreamStart::Written => "socket_written",
+                        pc_gateway::StreamStart::WriteFailed => "socket_write_failed",
+                    }),
                     Event::Connecting { resuming } => {
                         projection_valid &= resuming;
                         hub.push(pc_store::Change::Connection {
@@ -1880,6 +1891,9 @@ impl PaneClient {
                                 Vec::new()
                             };
                             let applied = account.apply_dispatch_ref(kind, &payload.d).is_ok();
+                            if applied {
+                                voice.permissions_changed(&account, &voice_access_commands, kind);
+                            }
                             if applied && matches!(kind, "USER_SETTINGS_UPDATE" | "USER_SETTINGS_PROTO_UPDATE") {
                                 gateway_presence.settings(&account, payload.d.get("status").is_some(), payload.d.get("custom_status").is_some());
                             }
@@ -6116,6 +6130,7 @@ impl PaneClient {
                 headers: vec![],
                 body: None,
                 timeout_ms: None,
+                response_limit: None,
             })
             .await
             .map(|r| r.status)

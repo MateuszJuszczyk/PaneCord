@@ -5,6 +5,48 @@ import Testing
 /// One model per main window: the first window keeps the session model, later windows
 /// get their own selection state over the same account and service.
 @MainActor @Suite struct WindowModelRegistryTests {
+    @Test(arguments: [1, 2, 4])
+    func repeatedWindowResolutionKeepsOneServerAndFlushesClosingEditors(count: Int) async throws {
+        let name = "WindowModelRegistryTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let registry = WindowModelRegistry()
+        let service = MockDiscordClient()
+        let primary = AppModel(service: service, persistsAppearance: false, localStateDefaults: defaults)
+        defer { registry.releaseAll(); primary.retireWindow() }
+        var editors: [(UUID, AppModel)] = []
+        for i in 1...count {
+            let id = UUID()
+            let model = registry.model(for: id, primary: primary, persistsAppearance: false)
+            await model.bootstrap()
+            try #require(model.currentUser != nil)
+            model.setDraft("draft \(i)", for: Snowflake(i))
+            editors.append((id, model))
+        }
+        let owner = try #require(primary.currentUser?.id)
+        for (id, editor) in editors {
+            let resolved = registry.model(for: id, primary: primary, persistsAppearance: false)
+            #expect(resolved === editor)
+            #expect(resolved.voice === primary.voice)
+            #expect(resolved.spotifyPresence === primary.spotifyPresence)
+            #expect(resolved.customPresence === primary.customPresence)
+            #expect(resolved.richPresenceIPC === primary.richPresenceIPC)
+        }
+        if let (id, closing) = editors.last, closing !== primary {
+            closing.setDraft("last keystroke", for: 99)
+            registry.release(id)
+            let data = try #require(defaults.data(forKey: AppModel.draftsStorageKey(owner)))
+            let persisted = try JSONDecoder().decode([String: String].self, from: data)
+            #expect(persisted["99"] == "last keystroke")
+            #expect(persisted["1"] == "draft 1")
+            #expect(!primary.isRetired)
+        }
+        await primary.refreshAccount()
+        let deadline = ContinuousClock.now + .seconds(2)
+        while await service.richPresenceIPCRequests.isEmpty && ContinuousClock.now < deadline { await Task.yield() }
+        #expect(await service.richPresenceIPCRequests == [true])
+    }
+
     @Test func theFirstWindowKeepsTheSessionModelAndLaterWindowsGetTheirOwn() {
         let registry = WindowModelRegistry()
         let primary = AppModel(service: MockDiscordClient(), persistsAppearance: false)

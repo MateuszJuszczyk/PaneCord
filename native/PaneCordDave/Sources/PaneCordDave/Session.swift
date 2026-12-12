@@ -215,15 +215,18 @@ public final class DaveSession {
         private let decryptor: DAVEDecryptorHandle?
         private let ssrc: UInt32
 
-        fileprivate init(session: DaveSession, generation: UInt64, ratchet: DAVEKeyRatchetHandle,
+        private let resources: MediaResources
+
+        fileprivate init(resources: MediaResources, session: DaveSession, generation: UInt64, ratchet: DAVEKeyRatchetHandle,
                          encryptor: DAVEEncryptorHandle?, decryptor: DAVEDecryptorHandle?, ssrc: UInt32) {
+            self.resources = resources
             self.session = session; self.generation = generation; self.ratchet = ratchet
             self.encryptor = encryptor; self.decryptor = decryptor; self.ssrc = ssrc
         }
         deinit {
-            if let encryptor { daveEncryptorDestroy(encryptor) }
-            if let decryptor { daveDecryptorDestroy(decryptor) }
-            daveKeyRatchetDestroy(ratchet)
+            if let encryptor { resources.destroyEncryptor(encryptor) }
+            if let decryptor { resources.destroyDecryptor(decryptor) }
+            resources.destroyRatchet(ratchet)
         }
         /// Lock order: VoiceReceiver codec lock, then this session lock. Session
         /// signaling never acquires a receiver lock. Keep generation validation
@@ -276,7 +279,17 @@ public final class DaveSession {
     func opusReceiver(userID: String) throws -> OpusMedia {
         try makeOpusMedia(userID: userID, ssrc: 0, sender: false)
     }
-    func makeOpusMedia(userID: String, ssrc: UInt32, sender: Bool, reserveVoiceSender: Bool = false) throws -> OpusMedia {
+    struct MediaResources {
+        var ratchet = daveSessionGetKeyRatchet
+        var encryptor = daveEncryptorCreate
+        var decryptor = daveDecryptorCreate
+        var destroyRatchet = daveKeyRatchetDestroy
+        var destroyEncryptor = daveEncryptorDestroy
+        var destroyDecryptor = daveDecryptorDestroy
+    }
+
+    func makeOpusMedia(userID: String, ssrc: UInt32, sender: Bool, reserveVoiceSender: Bool = false,
+                       resources: MediaResources = MediaResources()) throws -> OpusMedia {
         try Self.validate(userID)
         guard !sender || ssrc != 0 else { throw DaveError.invalidInput }
         lock.lock(); defer { lock.unlock() }
@@ -285,19 +298,19 @@ public final class DaveSession {
         if reserveVoiceSender {
             guard voiceSenderGeneration != generation else { throw DaveError.voiceSenderAlreadyReserved }
         }
-        guard let ratchet = userID.withCString({ daveSessionGetKeyRatchet(handle, $0) }) else { throw DaveError.notReady }
+        guard let ratchet = userID.withCString({ resources.ratchet(handle, $0) }) else { throw DaveError.notReady }
         if sender {
-            guard let encryptor = daveEncryptorCreate() else { daveKeyRatchetDestroy(ratchet); throw DaveError.creationFailed }
+            guard let encryptor = resources.encryptor() else { resources.destroyRatchet(ratchet); throw DaveError.creationFailed }
             // Only a successfully created sender consumes the generation's
             // one reservation; a failed attempt above leaves a clean retry.
             if reserveVoiceSender { voiceSenderGeneration = generation }
             daveEncryptorSetPassthroughMode(encryptor, false)
             daveEncryptorAssignSsrcToCodec(encryptor, ssrc, DAVE_CODEC_OPUS)
             daveEncryptorSetKeyRatchet(encryptor, ratchet)
-            return OpusMedia(session: self, generation: generation, ratchet: ratchet, encryptor: encryptor, decryptor: nil, ssrc: ssrc)
+            return OpusMedia(resources: resources, session: self, generation: generation, ratchet: ratchet, encryptor: encryptor, decryptor: nil, ssrc: ssrc)
         }
-        guard let decryptor = daveDecryptorCreate() else { daveKeyRatchetDestroy(ratchet); throw DaveError.creationFailed }
+        guard let decryptor = resources.decryptor() else { resources.destroyRatchet(ratchet); throw DaveError.creationFailed }
         daveDecryptorTransitionToKeyRatchet(decryptor, ratchet)
-        return OpusMedia(session: self, generation: generation, ratchet: ratchet, encryptor: nil, decryptor: decryptor, ssrc: 0)
+        return OpusMedia(resources: resources, session: self, generation: generation, ratchet: ratchet, encryptor: nil, decryptor: decryptor, ssrc: 0)
     }
 }

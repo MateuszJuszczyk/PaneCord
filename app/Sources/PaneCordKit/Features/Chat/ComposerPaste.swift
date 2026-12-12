@@ -117,13 +117,18 @@ struct ComposerPasteMonitor: NSViewRepresentable {
             remove()
             guard window != nil else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard let self, isActive, event.window === window,
+                guard let self, acceptsPaste(in: event.window),
                       event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
                       event.charactersIgnoringModifiers?.lowercased() == "v",
                       let content = ComposerPaste.content(of: .general) else { return event }
                 paste(content)
                 return nil
             }
+        }
+
+        func acceptsPaste(in target: NSWindow?) -> Bool {
+            guard isActive, monitor != nil, let target else { return false }
+            return window === target
         }
 
         func remove() {

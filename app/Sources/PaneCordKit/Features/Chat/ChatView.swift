@@ -35,7 +35,7 @@ struct ChatView: View {
                 let topInsetSignature = "\(model.selectedPrivateChannel.map { $0.id == channelID && (model.voice.channel == $0.id || model.voice.failedChannel == $0.id || model.dmCall(channel: $0.id) != nil) } ?? false)|\(model.selectedChannel?.kind == .stage)|\(timeline.contextTarget ?? 0)|\(timeline.isLoadingContext)|\(timeline.isHistoryCapped)|\(timeline.lastError ?? "")|\(model.isMessageRequest(channelID))"
                 ZStack(alignment: .bottom) {
                     MessageListView(channelID: channelID, items: timeline.items, revision: timeline.revision, change: timeline.lastChange, appendBase: timeline.tailAppendBase,
-                                    context: rowContext, topInset: 0, bottomInset: composerInset, actions: actions, focus: timeline.focus,
+                                    context: rowContext, topInset: 0, bottomInset: composerInset, actions: actions, focus: timeline.focus, focusSource: timeline,
                                     lastReadID: model.lastReadID(for: channelID),
                                     hasUnread: model.selectedChannel?.hasUnread ?? model.selectedPrivateChannel?.hasUnread ?? false,
                                     selectOptions: model.selectOptions(guild: model.selectedChannel?.guildID),
@@ -80,7 +80,7 @@ struct ChatView: View {
                             ChannelTypingIndicator(channelID: channelID)
                                 .frame(height: LayoutMetrics.typingIndicatorHeight, alignment: .leading)
                             Composer(channelID: channelID, placeholder: placeholder, replyState: replyState, editState: editState)
-                                .disabled(timeline.contextTarget != nil)
+                                .disabled(!editState.canUseComposer(in: timeline))
                         }
                     }
                     .transition(.opacity)
@@ -122,7 +122,12 @@ struct ChatView: View {
                 .safeAreaInset(edge: .top, spacing: 0) {
                     if let dm = model.selectedPrivateChannel, dm.id == channelID,
                        model.voice.channel == dm.id || model.voice.failedChannel == dm.id || model.dmCall(channel: dm.id) != nil {
-                        ConversationCallView(channel: dm).id(dm.id).transition(.paneBanner)
+                        // Split-view sizing first proposes zero width. At that width
+                        // a wrapping device warning would force the entire window taller.
+                        ConversationCallView(channel: dm)
+                            .frame(minWidth: 240)
+                            .id(dm.id)
+                            .transition(.paneBanner)
                     }
                     if let stage = model.selectedChannel, stage.kind == .stage {
                         StagePanel(channel: stage).transition(.paneBanner)
@@ -170,7 +175,12 @@ struct ChatView: View {
                 .onChange(of: timeline.isLoadingContext) { model.reevaluateAutoRead() }
                 .onChange(of: model.selectedChannel?.latestMessageID ?? model.selectedPrivateChannel?.latestMessageID) { model.reevaluateAutoRead() }
                 .onDisappear { model.updateAutoReadVisibility(channel: channelID, message: nil) }
-                .onAppear {
+                .onChange(of: channelID, initial: true) {
+                    // Stored row handlers must not close over ChatView. Its State
+                    // owns the very same RowActions, retaining the whole account.
+                    let model = self.model
+                    let replyState = self.replyState
+                    let editState = self.editState
                     replyState.switchChannel(channelID)
                     editState.switchChannel(channelID)
                     deleting = nil
@@ -207,11 +217,11 @@ struct ChatView: View {
                         guard model?.selectedChannelID == message.channelID, message.delivery == .sent else { return }
                         target.wrappedValue = message
                     }
-                    actions.react = { [weak model, weak timeline, channel = channelID] message, reaction in
+                    actions.react = { [weak model, weak timeline = timeline, channel = channelID] message, reaction in
                         guard let model, let timeline, model.selectedChannelID == channel, message.channelID == channel else { return }
                         Task { await timeline.toggleReaction(message: message.id, reaction: reaction) }
                     }
-                    actions.reactBurst = { [weak model, weak timeline, channel = channelID] message, reaction in
+                    actions.reactBurst = { [weak model, weak timeline = timeline, channel = channelID] message, reaction in
                         guard let model, let timeline, model.selectedChannelID == channel, message.channelID == channel else { return }
                         Task { await timeline.toggleReaction(message: message.id, reaction: reaction, burst: true) }
                     }
@@ -220,20 +230,23 @@ struct ChatView: View {
                         burst.wrappedValue = true
                         target.wrappedValue = message
                     }
-                    actions.reactionPending = { [weak timeline] message, reaction in timeline?.isReactionPending(message: message.id, reaction: reaction) == true }
-                    actions.reactionUsers = { [weak timeline] message, reaction, after in
+                    actions.reactionPending = { [weak timeline = timeline] message, reaction in timeline?.isReactionPending(message: message.id, reaction: reaction) == true }
+                    actions.reactionUsers = { [weak timeline = timeline] message, reaction, after in
                         await timeline?.reactionUsers(message: message.id, reaction: reaction, after: after) ?? []
                     }
-                    actions.retry = { [weak timeline] nonce in Task { await timeline?.retry(nonce: nonce) } }
-                    actions.reply = { message in replyState.select(message, channelID: channelID) }
+                    actions.retry = { [weak timeline = timeline] nonce in Task { await timeline?.retry(nonce: nonce) } }
+                    actions.reply = { [weak timeline = timeline, weak model] message in
+                        guard let timeline, model?.selectedChannelID == channelID else { return }
+                        replyState.prepare(message, in: timeline)
+                    }
                     actions.edit = { message in
-                        guard model.selectedChannelID == channelID, message.author.id == model.currentUser?.id else { return }
+                        guard model.selectedChannelID == channelID, message.isEditable(by: model.currentUser?.id) else { return }
                         editState.select(message, channelID: channelID)
                     }
-                    actions.delete = { message in
+                    actions.delete = { [target = $deleting] message in
                         guard model.selectedChannelID == channelID, message.channelID == channelID,
                               message.author.id == model.currentUser?.id || model.canModerateMessages(in: channelID) else { return }
-                        deleting = message
+                        target.wrappedValue = message
                     }
                     actions.canModerate = { [weak model] message in
                         message.author.id != model?.currentUser?.id && model?.canModerateMessages(in: channelID) == true
@@ -243,9 +256,9 @@ struct ChatView: View {
                         guard model.selectedChannelID == channelID, message.channelID == channelID else { return }
                         Task { await model.setPinned(message, pinned: pinned) }
                     }
-                    actions.forward = { message in
+                    actions.forward = { [target = $forwarding] message in
                         guard model.selectedChannelID == channelID, message.channelID == channelID, message.delivery == .sent else { return }
-                        forwarding = message
+                        target.wrappedValue = message
                     }
                     actions.canMarkUnread = { [weak model] message in model?.canMarkUnread(message) == true }
                     actions.markUnread = { [weak model] message in Task { await model?.markUnread(message) } }
@@ -285,127 +298,16 @@ struct ChatView: View {
                         return AnyView(UserMenuItems(model: model, user: user))
                     }
                 }
-                .onChange(of: channelID) {
-                    replyState.switchChannel(channelID)
-                    editState.switchChannel(channelID)
-                    deleting = nil
-                    creatingThread = nil
-                    let creation = $creatingThread
-                    actions.canCreateThread = { [weak model] message in model?.canCreateThread(from: message) == true }
-                    actions.componentInteraction = { [weak model, channel = channelID] interaction in
-                        guard let model, model.selectedChannelID == channel,
-                              interaction.channel == channel else { return }
-                        await model.sendComponentInteraction(interaction)
-                    }
-                    actions.createThread = { [weak model] message in
-                        guard model?.canCreateThread(from: message) == true else { return }
-                        creation.wrappedValue = message
-                    }
-                    actions.pollVote = { [weak pollModel = model, weak pollTimeline = timeline, channel = channelID] message, ids in
-                        guard let model = pollModel, let timeline = pollTimeline, model.selectedChannelID == channel, message.channelID == channel, let polls = model.service as? any PollClientService else { throw DiscordServiceError.unknownChannel }
-                        try await polls.votePoll(channel: channel, message: message.id, answers: ids)
-                        guard let baseline = timeline.messages.first(where: { $0.id == message.id }) else { return }
-                        let page = try await model.service.messagesAround(channel: channel, message: message.id, limit: 1)
-                        guard model.selectedChannelID == channel, model.selectedTimeline === timeline, timeline.messages.first(where: { $0.id == message.id }) == baseline else { return }
-                        if let updated = page.first(where: { $0.id == message.id && $0.channelID == channel }) { timeline.receive(updated) }
-                    }
-                    actions.pollEnd = { [weak pollModel = model, weak pollTimeline = timeline, channel = channelID] message in
-                        guard let model = pollModel, let timeline = pollTimeline, model.selectedChannelID == channel, message.channelID == channel, message.author.id == model.currentUser?.id, let polls = model.service as? any PollClientService else { throw DiscordServiceError.unknownChannel }
-                        try await polls.endPoll(channel: channel, message: message.id)
-                        guard let baseline = timeline.messages.first(where: { $0.id == message.id }) else { return }
-                        let page = try await model.service.messagesAround(channel: channel, message: message.id, limit: 1)
-                        guard model.selectedChannelID == channel, model.selectedTimeline === timeline, timeline.messages.first(where: { $0.id == message.id }) == baseline else { return }
-                        if let updated = page.first(where: { $0.id == message.id && $0.channelID == channel }) { timeline.receive(updated) }
-                    }
-                    reactingTo = nil
-                    actions.chooseReaction = { [weak model, target = $reactingTo] message in
-                        guard model?.selectedChannelID == message.channelID, message.delivery == .sent else { return }
-                        target.wrappedValue = message
-                    }
-                    actions.react = { [weak model, weak timeline, channel = channelID] message, reaction in
-                        guard let model, let timeline, model.selectedChannelID == channel, message.channelID == channel else { return }
-                        Task { await timeline.toggleReaction(message: message.id, reaction: reaction) }
-                    }
-                    actions.reactBurst = { [weak model, weak timeline, channel = channelID] message, reaction in
-                        guard let model, let timeline, model.selectedChannelID == channel, message.channelID == channel else { return }
-                        Task { await timeline.toggleReaction(message: message.id, reaction: reaction, burst: true) }
-                    }
-                    actions.chooseBurstReaction = { [weak model, target = $reactingTo, burst = $superReacting] message in
-                        guard model?.selectedChannelID == message.channelID, message.delivery == .sent else { return }
-                        burst.wrappedValue = true
-                        target.wrappedValue = message
-                    }
-                    actions.reactionPending = { [weak timeline] message, reaction in timeline?.isReactionPending(message: message.id, reaction: reaction) == true }
-                    actions.reactionUsers = { [weak timeline] message, reaction, after in
-                        await timeline?.reactionUsers(message: message.id, reaction: reaction, after: after) ?? []
-                    }
-                    actions.retry = { [weak timeline] nonce in Task { await timeline?.retry(nonce: nonce) } }
-                    actions.reply = { message in replyState.select(message, channelID: channelID) }
-                    actions.edit = { message in
-                        guard model.selectedChannelID == channelID, message.author.id == model.currentUser?.id else { return }
-                        editState.select(message, channelID: channelID)
-                    }
-                    actions.delete = { message in
-                        guard model.selectedChannelID == channelID, message.channelID == channelID,
-                              message.author.id == model.currentUser?.id || model.canModerateMessages(in: channelID) else { return }
-                        deleting = message
-                    }
-                    actions.canModerate = { [weak model] message in
-                        message.author.id != model?.currentUser?.id && model?.canModerateMessages(in: channelID) == true
-                    }
-                    actions.canPin = { [weak model] _ in model?.canModerateMessages(in: channelID) == true }
-                    actions.pin = { message, pinned in
-                        guard model.selectedChannelID == channelID, message.channelID == channelID else { return }
-                        Task { await model.setPinned(message, pinned: pinned) }
-                    }
-                    actions.forward = { message in
-                        guard model.selectedChannelID == channelID, message.channelID == channelID, message.delivery == .sent else { return }
-                        forwarding = message
-                    }
-                    actions.canMarkUnread = { [weak model] message in model?.canMarkUnread(message) == true }
-                    actions.markUnread = { [weak model] message in Task { await model?.markUnread(message) } }
-                    actions.canPublish = { [weak model] _ in
-                        model?.selectedChannel?.kind == .announcement && model?.canModerateMessages(in: channelID) == true
-                    }
-                    actions.publish = { message in
-                        guard model.selectedChannelID == channelID, message.channelID == channelID, message.delivery == .sent else { return }
-                        Task { await model.crosspostMessage(message) }
-                    }
-                    actions.report = { [weak model] message in
-                        guard let model, model.selectedChannelID == channelID, message.channelID == channelID,
-                              message.delivery == .sent, message.author.id != model.currentUser?.id else { return }
-                        let guild: Snowflake? = if case .guild(let id) = model.scope { id } else { nil }
-                        let preview = message.content.isEmpty ? message.author.displayName : message.content
-                        model.menuRequest = .report(.message(channel: channelID, message: message.id, guild: guild),
-                                                     preview: preview)
-                    }
-                    actions.loadProfile = { id in await model.loadProfile(user: id) }
-                    actions.openLink = { [weak model] link in Task { await model?.open(link: link) } }
-                    actions.threadCard = { [weak model] message in model?.threadCard(for: message) }
-                    actions.openThread = { [weak model] id in Task { await model?.openThreadCard(id) } }
-                    actions.invitePreview = { [weak model] code in await model?.invitePreviewCached(code) }
-                    actions.joinInvite = { [weak model] code in await model?.joinInvite(code) != nil }
-                    actions.isGuildMember = { [weak model] guild in model?.guild(guild) != nil }
-                    actions.liveAuthor = { [weak model] id in model?.liveAuthor(id) }
-                    actions.loadBadges = { id in await model.loadUserBadges(id) }
-                    actions.tagSource = model
-                    actions.profileExtras = { id in ProfileCardLoaders(model, user: id) }
-                    actions.loadProfileEffect = { sku in await model.loadProfileEffect(sku) }
-                    actions.note = { [weak model] id in model?.note(for: id) }
-                    actions.saveNote = { [weak model] id, text in await model?.setUserNote(id, note: text) ?? false }
-                    actions.messageUser = { [weak model] id, text in await model?.sendDirectMessage(to: id, text: text) ?? false }
-                    actions.userMenu = { [weak model] user in
-                        guard let model else { return AnyView(EmptyView()) }
-                        return AnyView(UserMenuItems(model: model, user: user))
-                    }
-                }
             } else {
                 ContentUnavailableView(LocalizedString.string("chat.timeline.noChannelTitle"), systemImage: "bubble.left.and.bubble.right", description: Text(LocalizedString.string("chat.timeline.noChannelDetail")))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .sheet(item: $creatingThread) { message in ThreadCreationView(message: message) }
-        .sheet(item: $reactingTo) { message in
+        .onChange(of: editState.message?.id) { previous, current in
+            if previous != nil, current == nil { actions.finishKeyboardAction(.edit) }
+        }
+        .sheet(item: $reactingTo, onDismiss: { actions.finishKeyboardAction(.reactions) }) { message in
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
                     Text(LocalizedString.string(superReacting ? "chat.row.superReact" : "chat.row.react")).font(.headline)
@@ -1166,13 +1068,20 @@ struct Composer: View {
 
     private func send() {
         guard canSend else { return }
-        if let message = editState.message, let user = model.currentUser, model.selectedChannelID == channelID {
+        if let message = editState.message {
+            guard let user = model.currentUser, model.selectedChannelID == channelID,
+                  message.channelID == channelID, message.isEditable(by: user.id) else { return }
             let text = editState.draft
             let generation = editState.generation
             editState.saving = true
             Task {
                 // Link cleaning, then plugin hook: a plugin may rewrite the edit or cancel it.
                 guard let text = await model.applyPluginEditHooks(text, channel: channelID) else {
+                    if editState.generation == generation { editState.saving = false }
+                    return
+                }
+                guard editState.generation == generation, editState.message?.id == message.id,
+                      model.selectedChannelID == channelID, model.currentUser?.id == user.id else {
                     if editState.generation == generation { editState.saving = false }
                     return
                 }
@@ -1795,6 +1704,26 @@ final class ReplyComposerState {
         reply = ReplyPreview(messageID: message.id, author: message.author, excerpt: message.content, hasMedia: !message.attachments.isEmpty || !message.embeds.isEmpty || !message.stickers.isEmpty)
         generation += 1
     }
+    /// Replies go to the live channel. Keep the original reference while
+    /// fetching its latest page, and leave the existing draft alone on failure.
+    @discardableResult
+    func prepare(_ message: Message, in timeline: ChannelTimeline) -> Task<Void, Never>? {
+        let channel = timeline.channelID
+        guard channelID == channel, message.channelID == channel, message.delivery == .sent else { return nil }
+        guard timeline.contextTarget != nil else {
+            select(message, channelID: channel)
+            return nil
+        }
+        generation += 1
+        let request = generation
+        return Task { [weak self] in
+            guard let self, generation == request, channelID == channel else { return }
+            await timeline.returnToLatest()
+            guard generation == request, channelID == channel, timeline.contextTarget == nil else { return }
+            select(message, channelID: channel)
+        }
+    }
+
     func cancel() { reply = nil; generation += 1 }
     func complete(generation: Int, channelID: Snowflake) {
         guard self.channelID == channelID, self.generation == generation else { return }
@@ -1814,6 +1743,12 @@ final class EditComposerState {
         self.channelID = channelID
         cancel()
     }
+    func canUseComposer(in timeline: ChannelTimeline) -> Bool {
+        guard timeline.contextTarget != nil else { return true }
+        guard let message, message.channelID == timeline.channelID else { return false }
+        return timeline.messages.contains { $0.id == message.id && $0.delivery == .sent }
+    }
+
     func selectLatest(in messages: [Message], author: Snowflake, channel: Snowflake) -> Bool {
         guard message == nil, !saving, channelID == channel,
               let latest = messages.last(where: { $0.channelID == channel && !$0.content.isEmpty && $0.isEditable(by: author) }) else { return false }

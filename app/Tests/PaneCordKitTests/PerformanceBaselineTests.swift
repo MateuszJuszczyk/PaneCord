@@ -4,6 +4,18 @@ import Foundation
 import Testing
 @testable import PaneCordKit
 
+/// Suites opt in to counting their own work, including child tasks.
+struct IsolatedPerformanceTrace: SuiteTrait, TestScoping {
+    func provideScope(for test: Test, testCase: Test.Case?, performing function: @Sendable () async throws -> Void) async throws {
+        #if DEBUG
+        let recorder = await MainActor.run { PerformanceTrace.Recorder() }
+        try await PerformanceTrace.$recorder.withValue(recorder) { try await function() }
+        #else
+        try await function()
+        #endif
+    }
+}
+
 #if DEBUG
 private struct StressService: DiscordClientService {
     func currentUser() async throws -> User { MockStress.messages()[0].author }
@@ -17,7 +29,7 @@ private struct StressService: DiscordClientService {
     func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message { throw DiscordServiceError.unknownChannel }
 }
 
-@Suite(.serialized) @MainActor struct PerformanceBaselineTests {
+@Suite(.serialized, IsolatedPerformanceTrace()) @MainActor struct PerformanceBaselineTests {
     @Test func fixtureGuardsAndDeterminism() {
         #expect(!MockStress.allows(mock: false, requested: true))
         #expect(!MockStress.allows(mock: true, requested: false))
