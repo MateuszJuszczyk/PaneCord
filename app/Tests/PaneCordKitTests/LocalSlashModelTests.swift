@@ -85,3 +85,14 @@ private actor LocalSlashFixture: DiscordClientService {
     #expect(await service.nicknames.isEmpty)
     #expect(await model.performLocalSlash(.nickname(String(repeating: "n", count: 33))) == .failed(LocalizedString.string("slash.local.cantNick")))
 }
+
+@MainActor @Test func msgPrefersLoginAndRejectsAmbiguousDisplayNames() {
+    let adam = User(id: 1, username: "adam", displayName: "Ola", avatarHue: 0)
+    let ola = User(id: 2, username: "ola", displayName: "Ola", avatarHue: 0)
+    let other = User(id: 3, username: "other", displayName: "Ola", avatarHue: 0)
+    for users in [[adam, ola], [ola, adam]] {
+        #expect(AppModel.uniqueRecipient(named: "ola", among: users, excluding: nil) == 2)
+    }
+    #expect(AppModel.uniqueRecipient(named: "ola", among: [adam, other], excluding: nil) == nil)
+    #expect(AppModel.uniqueRecipient(named: "ola", among: [adam, adam], excluding: nil) == 1)
+}

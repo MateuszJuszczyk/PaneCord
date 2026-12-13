@@ -1353,7 +1353,10 @@ public final class AppModel {
             PluginHost.shared.media.retainGuilds(Set(allGuilds.map(\.id)))
             if let folderLayout { draw(rail: folderLayout) }
         }
-        if privateChannels != presentation.privateChannels { privateChannels = presentation.privateChannels }
+        if privateChannels != presentation.privateChannels {
+            await replacePrivateChannels(presentation.privateChannels)
+            guard generation == accountRefreshGeneration else { return }
+        }
         // The rail layout lives in the settings blob, not in the gateway payload, so it is
         // read once per session rather than on every account refresh.
         if folderLayout == nil { await loadGuildFolders() }
@@ -1437,12 +1440,24 @@ public final class AppModel {
         if privateChanged {
             let channels = try? await service.privateChannels()
             guard generation == accountRefreshGeneration else { return }
-            if let channels { privateChannels = channels; await refreshReadStates(ids: Set(channels.map(\.id))) }
+            if let channels {
+                await replacePrivateChannels(channels)
+                guard generation == accountRefreshGeneration else { return }
+                await refreshReadStates(ids: Set(channels.map(\.id)))
+            }
             await refreshRelationships()
         }
         rebuildKnownUserIndex()
         // DM calls are refetched only when the gateway said they changed.
         if callsChanged { await refreshDMCalls() }
+    }
+
+    private func replacePrivateChannels(_ channels: [PrivateChannel]) async {
+        let previous = selectedPrivateChannel
+        privateChannels = channels
+        if let previous, previous.isGroup, !channels.contains(where: { $0.id == previous.id }) {
+            await selectFriends()
+        }
     }
 
     @ObservationIgnored private var dmCallRead: UInt64 = 0
@@ -4129,6 +4144,8 @@ public final class AppModel {
         let timeline = isForum ? nil : timeline(for: id)
         let history: Task<Void, Never>? = timeline.flatMap { timeline in
             guard loadHistory else { return nil }
+            // Closing the last viewer invalidates the core's pending snapshot.
+            if timeline.isLoadingInitial && service.loadsChannelsOnDemand { return timeline.resync() }
             let refresh = timeline.isLoaded && service.loadsChannelsOnDemand
             return Task { if refresh { await timeline.refreshLatest() } else { await timeline.loadInitial() } }
         }
@@ -4266,24 +4283,27 @@ public final class AppModel {
         }
     }
 
-    /// Go ▸ Back: reopens the previously visited channel.
-    public func goBack() async {
-        // Away from the current entry (Friends, or a channel that failed to open): return to it first.
-        if let current = channelHistory.current, selectedChannelID != current {
-            await open(channel: current)
-            return
-        }
-        guard let id = channelHistory.back() else { return }
-        await open(channel: id)
-        // A channel that no longer opens leaves the position where the window still is.
-        if selectedChannelID != id { _ = channelHistory.forward() }
+    public var canNavigateBack: Bool {
+        channelHistory.canGoBack || (channelHistory.current != nil && selectedChannelID != channelHistory.current)
     }
 
-    /// Go ▸ Forward: reopens the channel left with Back.
-    public func goForward() async {
-        guard let id = channelHistory.forward() else { return }
-        await open(channel: id)
-        if selectedChannelID != id { _ = channelHistory.back() }
+    public func goBack() async { await navigateHistory(backward: true) }
+    public func goForward() async { await navigateHistory(backward: false) }
+
+    private func navigateHistory(backward: Bool) async {
+        let original = channelHistory
+        let intent = beginNavigationIntent()
+        searchNavigationGeneration += 1
+        var returnToCurrent = backward && selectedChannelID != channelHistory.current
+        while let id = returnToCurrent ? channelHistory.current : (backward ? channelHistory.back() : channelHistory.forward()) {
+            returnToCurrent = false
+            // Skip missing entries without deleting them. A later refresh may restore access.
+            guard privateChannels.contains(where: { $0.id == id }) || guild(owningChannel: id) != nil else { continue }
+            await openChannel(id)
+            guard navigationIntent == intent else { return }
+            if selectedChannelID == id { return }
+        }
+        channelHistory = original
     }
 
     /// Jumps to any channel (used by the quick switcher).
@@ -4306,6 +4326,7 @@ public final class AppModel {
                 guard visibilityByGuild[gid]?[id] != .denied,
                       channelsByGuild[gid]?.contains(where: { $0.id == id }) == true || threads[id]?.guildID == gid else { return }
             }
+            guard visibilityByGuild[gid]?[id] != .denied else { return }
             // Scope and channel change together in `selectChannel`, which also loads members.
             scope = .guild(gid)
         } else { return }
@@ -5449,6 +5470,10 @@ public final class AppModel {
 
     @discardableResult
     public func addGroupRecipient(_ channel: Snowflake, user: Snowflake) async -> Bool {
+        guard canAddGroupRecipient(channel), addableGroupRecipients(channel).contains(where: { $0.id == user }) else {
+            loadError = ServiceErrorMessage.text(DiscordServiceError.unknownChannel)
+            return false
+        }
         do {
             try await service.addGroupRecipient(channel: channel, user: user)
             await reloadPrivateChannels()
@@ -5498,7 +5523,7 @@ public final class AppModel {
         let existing = Set(groupDMRecipients(channel).map(\.id))
         let me = currentUser?.id
         var seen: Set<Snowflake> = []
-        return friends.compactMap(\.user).filter { user in
+        return friends.filter { $0.kind == 1 }.compactMap(\.user).filter { user in
             guard user.id != me, !existing.contains(user.id) else { return false }
             return seen.insert(user.id).inserted
         }
@@ -5507,15 +5532,16 @@ public final class AppModel {
     /// Whether one more recipient can be added. Discord caps a group DM at ten people, and a
     /// channel this client does not know cannot take one at all.
     public func canAddGroupRecipient(_ channel: Snowflake) -> Bool {
-        guard privateChannels.contains(where: { $0.id == channel }) else { return false }
-        return groupDMRecipients(channel).count < 10
+        guard let group = privateChannels.first(where: { $0.id == channel }), group.isGroup else { return false }
+        let others = group.recipients.filter { $0.id != currentUser?.id }
+        return Set(others.map(\.id)).count < Self.maximumGroupRecipients
     }
 
     @discardableResult
     public func leaveConversation(_ channel: Snowflake) async -> Bool {
         do {
             try await service.leaveGroupDM(channel)
-            if selectedChannelID == channel { selectedChannelID = nil }
+            if selectedChannelID == channel { await selectFriends() }
             // Drop the row locally first: the account projection may not have caught up, and
             // a conversation this account has left must not stay in the list.
             privateChannels.removeAll { $0.id == channel }

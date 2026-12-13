@@ -34,6 +34,8 @@ import PaneCordCore
         let me = try #require(model.currentUser?.id)
         let addable = model.addableGroupRecipients(group.id)
 
+        let friends = Set(model.friends.filter { $0.kind == 1 }.map(\.id))
+        #expect(addable.allSatisfy { friends.contains($0.id) })
         #expect(addable.allSatisfy { !existing.contains($0.id) })
         #expect(addable.allSatisfy { $0.id != me })
         #expect(Set(addable.map(\.id)).count == addable.count, "no duplicates")
@@ -44,6 +46,11 @@ import PaneCordCore
         let group = try groupChannel(model)
 
         #expect(model.canAddGroupRecipient(group.id), "the seeded group is below the cap")
+        let members = (100...108).map { User(id: UInt64($0), username: "member", displayName: "Member", avatarHue: 0) }
+        model.privateChannels = [PrivateChannel(id: group.id, recipients: Array(members.prefix(8)), isGroup: true)]
+        #expect(model.canAddGroupRecipient(group.id))
+        model.privateChannels[0].recipients = members
+        #expect(!model.canAddGroupRecipient(group.id))
         #expect(model.canAddGroupRecipient(999) == false, "an unknown channel cannot take one")
     }
 

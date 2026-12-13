@@ -55,8 +55,10 @@ struct ChannelHistoryTests {
     let channels = try await service.channels(guild: guild).filter { $0.kind == .text }
     let (a, b) = (channels[0].id, channels[1].id)
     await model.select(channel: a, loadHistory: false)
+    await model.select(channel: 99999999, loadHistory: false)
     await model.select(channel: b, loadHistory: false)
     await model.selectFriends()
+    #expect(model.canNavigateBack)
     await model.goBack()
     #expect(model.selectedChannelID == b)
     await model.goBack()

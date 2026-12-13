@@ -112,6 +112,14 @@ impl MessageCache {
             mark: self.mark,
         }
     }
+    pub fn is_current(&self, ticket: SnapshotTicket) -> bool {
+        ticket.epoch == self.epoch
+            && self
+                .mutations
+                .get(&ticket.channel)
+                .is_some_and(|m| m.incarnation == ticket.incarnation)
+    }
+
     /// Missing channel metadata means eviction/close invalidated this request. Reject it
     /// rather than treating its old snapshot as authoritative after reopening.
     pub fn merge_snapshot(
@@ -120,12 +128,7 @@ impl MessageCache {
         page: Vec<Message>,
         is_open: bool,
     ) -> Vec<Message> {
-        if ticket.epoch != self.epoch
-            || self
-                .mutations
-                .get(&ticket.channel)
-                .is_none_or(|m| m.incarnation != ticket.incarnation)
-        {
+        if !self.is_current(ticket) {
             return vec![];
         }
         if is_open {

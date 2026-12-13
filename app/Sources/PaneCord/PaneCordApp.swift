@@ -58,6 +58,7 @@ enum PaneCordMain {
 }
 
 struct PaneCordApp: App {
+    @FocusedValue(AppModel.self) private var focusedModel
     @Environment(\.openWindow) private var openWindow
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var session: AppSession
@@ -159,19 +160,19 @@ struct PaneCordApp: App {
             }
             CommandMenu(LocalizedString.string("app.menu.format")) {
                 ForEach(ComposerFormatStyle.allCases) { style in
-                    Button(LocalizedString.string(style.titleKey), systemImage: style.symbol) { activeModel?.requestComposerFormat(style) }
+                    Button(LocalizedString.string(style.titleKey), systemImage: style.symbol) { focusedModel?.requestComposerFormat(style) }
                         .keyboardShortcut(Self.formatShortcut(style))
-                        .disabled(activeModel?.selectedChannelID == nil)
+                        .disabled(focusedModel?.selectedChannelID == nil)
                 }
             }
             SidebarCommands()
             CommandGroup(after: .sidebar) {
                 Toggle(NavigationCommand.memberList.title, isOn: Binding(
-                    get: { activeModel?.isMemberListShown ?? false },
-                    set: { _ in activeModel?.toggleMemberList() }
+                    get: { focusedModel?.isMemberListShown ?? false },
+                    set: { _ in focusedModel?.toggleMemberList() }
                 ))
                 .keyboardShortcut(menuShortcuts[.memberList])
-                .disabled(activeModel == nil || activeModel?.showingFriends == true || activeModel?.showingPulse == true)
+                .disabled(focusedModel == nil || focusedModel?.showingFriends == true || focusedModel?.showingPulse == true)
             }
             CommandMenu(LocalizedString.string("app.menu.voice")) {
                 Button(NavigationCommand.toggleMute.title) { activeModel?.toggleMute() }
@@ -182,27 +183,27 @@ struct PaneCordApp: App {
                     .keyboardShortcut(menuShortcuts[.disconnectVoice]).disabled(activeModel?.isInVoice != true)
             }
             CommandMenu(LocalizedString.string("app.menu.go")) {
-                Button(NavigationCommand.back.title) { Task { await activeModel?.goBack() } }
+                Button(NavigationCommand.back.title) { Task { [focusedModel] in await focusedModel?.goBack() } }
                     .keyboardShortcut(menuShortcuts[.back])
-                    .disabled(activeModel?.channelHistory.canGoBack != true)
-                Button(NavigationCommand.forward.title) { Task { await activeModel?.goForward() } }
+                    .disabled(focusedModel?.canNavigateBack != true)
+                Button(NavigationCommand.forward.title) { Task { [focusedModel] in await focusedModel?.goForward() } }
                     .keyboardShortcut(menuShortcuts[.forward])
-                    .disabled(activeModel?.channelHistory.canGoForward != true)
+                    .disabled(focusedModel?.channelHistory.canGoForward != true)
                 Divider()
-                Button(NavigationCommand.quickSwitcher.title) { activeModel?.isQuickSwitcherPresented = true }
-                    .keyboardShortcut(menuShortcuts[.quickSwitcher]).disabled(activeModel == nil)
-                Button(NavigationCommand.searchMessages.title) { activeModel?.search.requestFocus() }
-                    .keyboardShortcut(menuShortcuts[.searchMessages]).disabled(activeModel == nil)
+                Button(NavigationCommand.quickSwitcher.title) { focusedModel?.isQuickSwitcherPresented = true }
+                    .keyboardShortcut(menuShortcuts[.quickSwitcher]).disabled(focusedModel == nil)
+                Button(NavigationCommand.searchMessages.title) { focusedModel?.search.requestFocus() }
+                    .keyboardShortcut(menuShortcuts[.searchMessages]).disabled(focusedModel == nil)
                 Divider()
-                Button(NavigationCommand.directMessages.title) { Task { await activeModel?.selectFriends() } }
-                    .keyboardShortcut(menuShortcuts[.directMessages]).disabled(activeModel == nil)
-                Button(NavigationCommand.mentionInbox.title) { activeModel?.requestedPopover = .mentionInbox }
-                    .keyboardShortcut(menuShortcuts[.mentionInbox]).disabled(activeModel == nil)
-                Button(NavigationCommand.pinnedMessages.title) { activeModel?.requestedPopover = .pinnedMessages }
-                    .keyboardShortcut(menuShortcuts[.pinnedMessages]).disabled(activeModel?.canShowPins != true)
-                Button(NavigationCommand.threads.title) { activeModel?.requestedPopover = .threads }
-                    .keyboardShortcut(menuShortcuts[.threads]).disabled(activeModel?.canShowThreads != true)
-                if let model = activeModel, case .guild(let guild) = model.scope {
+                Button(NavigationCommand.directMessages.title) { Task { [focusedModel] in await focusedModel?.selectFriends() } }
+                    .keyboardShortcut(menuShortcuts[.directMessages]).disabled(focusedModel == nil)
+                Button(NavigationCommand.mentionInbox.title) { focusedModel?.requestedPopover = .mentionInbox }
+                    .keyboardShortcut(menuShortcuts[.mentionInbox]).disabled(focusedModel == nil)
+                Button(NavigationCommand.pinnedMessages.title) { focusedModel?.requestedPopover = .pinnedMessages }
+                    .keyboardShortcut(menuShortcuts[.pinnedMessages]).disabled(focusedModel?.canShowPins != true)
+                Button(NavigationCommand.threads.title) { focusedModel?.requestedPopover = .threads }
+                    .keyboardShortcut(menuShortcuts[.threads]).disabled(focusedModel?.canShowThreads != true)
+                if let model = focusedModel, case .guild(let guild) = model.scope {
                     Divider()
                     Button(NavigationCommand.markServerRead.title) {
                         Task { await model.markScopeRead(in: .guild(guild)) }
@@ -274,6 +275,7 @@ private struct MainWindowRoot: View {
                     RootView(connectionStatus: session.connectionStatus ?? session.sessionWarning,
                              onReconnect: mockModel == nil ? { session.reconnectNow() } : nil)
                         .environment(windowModel)
+                        .focusedSceneValue(windowModel)
                         .id(ObjectIdentifier(windowModel))
                         .onAppear { windowModel.applyAppearanceMode() }
                         .transition(.opacity)

@@ -9,7 +9,16 @@ private func retainedMessage(_ id: UInt64, delivery: DeliveryState = .sent) -> M
 private actor RetentionService: DiscordClientService {
     var historyCalls = 0
     var latest: [UInt64]?
-    func setLatest(_ ids: [UInt64]) { latest = ids }
+    var nextOverride: Snowflake?
+    func setLatest(_ ids: [UInt64], nextBefore: Snowflake? = nil) {
+        latest = ids
+        nextOverride = nextBefore
+    }
+    func historyPage(channel: Snowflake, before: Snowflake?, limit: Int) async throws -> (messages: [Message], nextBefore: Snowflake?) {
+        let page = try await messages(channel: channel, before: before, limit: limit)
+        let cursor = page.count == limit ? page.first?.id : nil
+        return (page, before == nil ? nextOverride ?? cursor : cursor)
+    }
     var lastDraft: MessageDraft?
     var sendWaiter: CheckedContinuation<Message, any Error>?
     func currentUser() async throws -> User { retainedMessage(1).author }
@@ -38,6 +47,10 @@ private actor RetentionService: DiscordClientService {
         let timeline = ChannelTimeline(channelID: 1, service: service, pageSize: 3)
         await timeline.loadInitial()
         await timeline.loadOlder()
+        await service.setLatest([9998, 10000], nextBefore: 9998)
+        await timeline.resync().value
+        #expect(timeline.messages.map(\.id) == [9995, 9996, 9997, 9998, 10000])
+        #expect(timeline.hasMoreOlder)
         await service.setLatest([9998, 10000, 10001])
         await timeline.resync().value
         #expect(timeline.messages.map(\.id) == [9995, 9996, 9997, 9998, 10000, 10001])

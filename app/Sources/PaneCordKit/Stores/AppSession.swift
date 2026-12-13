@@ -114,6 +114,8 @@ public final class AppSession {
     @ObservationIgnored private var pendingNotice: String?
     /// A token Discord issued in place of the running one, not yet used for a connection.
     @ObservationIgnored private var rotatedToken: String?
+    // The old connection may remain open while the security sheet shows backup codes.
+    private var preferredToken: String? { rotatedToken ?? sessionToken }
 
     /// Where the presented-profile version a stored token was issued under is recorded.
     /// Injected so tests never touch the real defaults.
@@ -518,7 +520,7 @@ public final class AppSession {
         if gatewayStopped {
             // A failed Keychain write may leave the previous account on disk.
             // Reconnect only the confirmed owner of the in-memory session.
-            if let id = activeAccountID, let token = rotatedToken ?? sessionToken {
+            if let id = activeAccountID, let token = preferredToken {
                 guard loginAllowed() else { return }
                 fallbackAccount = nil
                 let current = accounts.account(id) ?? SavedAccount(id: id, username: "", displayName: "")
@@ -549,7 +551,7 @@ public final class AppSession {
             switchAccount(to: pending.id)
             return
         }
-        guard model != nil, let id = activeAccountID, let account = accounts.account(id), let token = sessionToken else {
+        guard model != nil, let id = activeAccountID, let account = accounts.account(id), let token = preferredToken else {
             if signInMethod == .password {
                 usePasswordSignIn()
             } else {
@@ -571,7 +573,7 @@ public final class AppSession {
     /// only written when it changed: with a changed code signature every Keychain write asks
     /// for the login password.
     private func registerActiveAccount(core: PaneClient) {
-        guard let token = sessionToken, let id = core.currentUserId(), id != 0 else { return }
+        guard let token = preferredToken, let id = core.currentUserId(), id != 0 else { return }
         activeAccountID = id
         let known = accounts.account(id)
         guard accounts.upsert(known ?? SavedAccount(id: id, username: "", displayName: "")) else {
@@ -610,7 +612,7 @@ public final class AppSession {
             toasts.show(LocalizedString.string("accounts.switchFailed", target.displayName), kind: .error)
             return
         }
-        if fallbackAccount == nil, let current = activeAccountID, let currentToken = sessionToken {
+        if fallbackAccount == nil, let current = activeAccountID, let currentToken = preferredToken {
             fallbackAccount = (current, currentToken)
         }
         beginLoading(account: target, token: token)
@@ -683,7 +685,7 @@ public final class AppSession {
     /// the one that comes back if the person cancels.
     public func beginAddingAccount() {
         guard canAddAccount, model != nil else { return }
-        if let current = activeAccountID, let token = sessionToken { fallbackAccount = (current, token) }
+        if let current = activeAccountID, let token = preferredToken { fallbackAccount = (current, token) }
         signIn()
         isAddingAccount = true
     }
@@ -705,7 +707,7 @@ public final class AppSession {
                try stored == accounts.tokens.token(for: id) ||
                    (sessionToken != nil && stored != sessionToken && stored != rotatedToken) {
                 try credentials.remove()
-                if let replacement = rotatedToken ?? sessionToken, replacement != stored {
+                if let replacement = preferredToken, replacement != stored {
                     do { try credentials.save(replacement) }
                     catch { sessionWarning = Self.persistenceWarning }
                 }
@@ -969,7 +971,7 @@ public final class AppSession {
             for window in windows {
                 window.handleSessionReset(reconcilingSameAccount: Self.reconcilesSameAccount(shown: window.currentUser?.id, live: live))
             }
-            if let token = sessionToken {
+            if let token = preferredToken {
                 do { try credentials.save(token) }
                 catch { sessionWarning = Self.persistenceWarning }
             }

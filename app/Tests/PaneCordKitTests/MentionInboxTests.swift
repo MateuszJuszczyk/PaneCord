@@ -26,6 +26,37 @@ private func suiteDefaults() -> UserDefaults {
 @MainActor
 @Suite("Mention inbox")
 struct MentionInboxTests {
+    @Test func compactingDismissalsDoesNotHideAnotherChannel() {
+        let defaults = suiteDefaults()
+        let inbox = MentionInboxStore(defaults: defaults)
+        inbox.activate(account: 7)
+        for id in UInt64(10)...210 {
+            inbox.record(mention(message: id))
+            inbox.dismiss(id)
+        }
+        let restored = MentionInboxStore(defaults: defaults)
+        restored.activate(account: 7)
+        restored.record(mention(message: 10))
+        restored.record(mention(channel: 20, message: 9))
+        #expect(restored.entries.map(\.message) == [9])
+    }
+
+    @Test func spoilersStayHiddenAcrossTruncationAndMigration() throws {
+        let defaults = suiteDefaults()
+        let inbox = MentionInboxStore(defaults: defaults)
+        inbox.activate(account: 7)
+        inbox.record(mention(message: 5, content: "ok ||secret" + String(repeating: "x", count: 160) + "||"))
+        var row = try #require(inbox.entries.first)
+        #expect(!row.preview.contains("secret"))
+        row.preview = "ok ||secret"
+        let key = MentionInboxStore.storageKey(7)
+        defaults.set(try JSONEncoder().encode([row]), forKey: key)
+        let restored = MentionInboxStore(defaults: defaults)
+        restored.activate(account: 7)
+        #expect(try #require(restored.entries.first).preview.contains("secret") == false)
+        #expect(!String(decoding: try #require(defaults.data(forKey: key)), as: UTF8.self).contains("secret"))
+    }
+
     @Test func recordsOnlyMentionsAndSkipsDMs() {
         let inbox = MentionInboxStore()
         inbox.record(mention(message: 5))

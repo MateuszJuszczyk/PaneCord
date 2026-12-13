@@ -338,6 +338,13 @@ fn search_query(request: SearchRequest) -> pc_http::SearchQuery {
     }
 }
 #[derive(uniffi::Record)]
+pub struct HistoryPage {
+    pub messages: Vec<MessageView>,
+    /// Exclusive cursor from the wire page, before gateway tombstones are removed.
+    pub next_before: Option<u64>,
+}
+
+#[derive(uniffi::Record)]
 pub struct SearchPage {
     pub total_results: u64,
     pub consumed_count: u32,
@@ -3524,9 +3531,9 @@ impl PaneClient {
         }
         Ok(())
     }
-    /// Leave a group conversation or close a one-to-one DM.
     /// Leave a group direct message without deleting it for the other recipients.
     pub async fn leave_group_dm(&self, channel: u64) -> Result<(), CoreError> {
+        let epoch = self.navigation.epoch();
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
         rt().spawn(async move {
@@ -3535,7 +3542,8 @@ impl PaneClient {
                 .map_err(|error| rest_error(error, &changes))
         })
         .await
-        .map_err(|_| CoreError::Cancelled)?
+        .map_err(|_| CoreError::Cancelled)??;
+        self.remove_private_channel(channel, epoch)
     }
     pub async fn leave_channel(&self, channel: u64) -> Result<(), CoreError> {
         let epoch = self.navigation.epoch();
@@ -3548,17 +3556,7 @@ impl PaneClient {
         })
         .await
         .map_err(|_| CoreError::Cancelled)??;
-        let _barrier = self.projection_barrier.lock_recover();
-        let lifecycle = self.lifecycle.lock_recover();
-        if lifecycle.closed || self.navigation.epoch() != epoch {
-            return Err(CoreError::Cancelled);
-        }
-        let _ = self.account.apply_dispatch(
-            "CHANNEL_DELETE",
-            serde_json::json!({"id": channel.to_string()}),
-        );
-        self.hub.push(pc_store::Change::PrivateChannelsChanged);
-        Ok(())
+        self.remove_private_channel(channel, epoch)
     }
     /// Accept a currently pending one-to-one message request for the active account.
     pub async fn accept_message_request(&self, channel: u64) -> Result<(), CoreError> {
@@ -5537,6 +5535,15 @@ impl PaneClient {
         .await
         .unwrap_or_default()
     }
+    pub async fn channel_history_page(
+        &self,
+        channel: u64,
+        before: Option<u64>,
+        limit: u32,
+    ) -> Result<HistoryPage, CoreError> {
+        self.message_snapshot(channel, MessageCursor::Before(before), limit)
+            .await
+    }
     pub async fn channel_messages(
         &self,
         channel: u64,
@@ -5545,6 +5552,7 @@ impl PaneClient {
     ) -> Result<Vec<MessageView>, CoreError> {
         self.message_snapshot(channel, MessageCursor::Before(before), limit)
             .await
+            .map(|page| page.messages)
     }
     pub async fn channel_messages_after(
         &self,
@@ -5554,6 +5562,7 @@ impl PaneClient {
     ) -> Result<Vec<MessageView>, CoreError> {
         self.message_snapshot(channel, MessageCursor::After(after), limit)
             .await
+            .map(|page| page.messages)
     }
     pub async fn channel_messages_around(
         &self,
@@ -5563,6 +5572,7 @@ impl PaneClient {
     ) -> Result<Vec<MessageView>, CoreError> {
         self.message_snapshot(channel, MessageCursor::Around(around), limit)
             .await
+            .map(|page| page.messages)
     }
     pub async fn search_messages(
         &self,
@@ -6395,7 +6405,7 @@ impl PaneClient {
         channel: u64,
         cursor: MessageCursor,
         limit: u32,
-    ) -> Result<Vec<MessageView>, CoreError> {
+    ) -> Result<HistoryPage, CoreError> {
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
         let cache = self.messages.clone();
@@ -6431,7 +6441,13 @@ impl PaneClient {
                             .filter_map(|(_, json)| serde_json::from_str(&json).ok())
                             .collect();
                         if !cached.is_empty() {
-                            return Ok(cached.iter().map(|m| projector.project(m)).collect());
+                            if !cache.lock_recover().is_current(ticket) {
+                                return Err(CoreError::Cancelled);
+                            }
+                            return Ok(HistoryPage {
+                                next_before: cached.first().map(|m| m.id.0),
+                                messages: cached.iter().map(|m| projector.project(m)).collect(),
+                            });
                         }
                     }
                     return Err(CoreError::Network {
@@ -6444,6 +6460,14 @@ impl PaneClient {
             // Never persist the raw REST page: it may predate a deletion or edit.
             let open = open_channels.lock_recover();
             let mut messages = cache.lock_recover();
+            if matches!(cursor, MessageCursor::Before(_)) && !messages.is_current(ticket) {
+                return Err(CoreError::Cancelled);
+            }
+            let next_before = if page.len() == limit as usize {
+                page.iter().map(|m| m.id.0).min()
+            } else {
+                None
+            };
             let page = messages.merge_snapshot(ticket, page, open.contains_key(&channel));
             if let Some(disk) = &disk {
                 let upserts = page
@@ -6458,10 +6482,26 @@ impl PaneClient {
             }
             drop(messages);
             drop(open);
-            Ok(page.iter().map(|m| projector.project(m)).collect())
+            Ok(HistoryPage {
+                messages: page.iter().map(|m| projector.project(m)).collect(),
+                next_before,
+            })
         })
         .await
         .map_err(|_| CoreError::Cancelled)?
+    }
+    fn remove_private_channel(&self, channel: u64, epoch: u32) -> Result<(), CoreError> {
+        let _barrier = self.projection_barrier.lock_recover();
+        let lifecycle = self.lifecycle.lock_recover();
+        if lifecycle.closed || self.navigation.epoch() != epoch {
+            return Err(CoreError::Cancelled);
+        }
+        let _ = self.account.apply_dispatch(
+            "CHANNEL_DELETE",
+            serde_json::json!({"id": channel.to_string()}),
+        );
+        self.hub.push(pc_store::Change::PrivateChannelsChanged);
+        Ok(())
     }
     fn apply_recipient_change(&self, channel: u64, user: u64, added: bool, epoch: u32) -> bool {
         let _barrier = self.projection_barrier.lock_recover();
@@ -9077,7 +9117,14 @@ fn project_account(snapshot: &pc_account::AccountSnapshot) -> AccountProjection 
                 recipients: c
                     .recipient_ids
                     .iter()
-                    .filter_map(|id| snapshot.user(id).and_then(project_user))
+                    .filter_map(|id| match snapshot.user(id) {
+                        Some(user) => project_user(user),
+                        None if c.kind == Some(3) => project_user(&pc_account::User {
+                            id: id.clone(),
+                            ..Default::default()
+                        }),
+                        None => None,
+                    })
                     .collect(),
                 applied_tags: Vec::new(),
                 rtc_region: None,
@@ -10621,6 +10668,40 @@ mod tests {
         serde_json::to_vec(&serde_json::json!([{"id":"10","channel_id":"3","author":{"id":"1","username":"fixture"},"content":"stale","timestamp":"2026-11-09T10:00:00Z"}])).unwrap()
     }
     #[tokio::test]
+    async fn reopened_history_is_cancelled_instead_of_reporting_an_empty_channel() {
+        let (client, http, release) = gated_client();
+        client.open_channel(3);
+        let reader = client.clone();
+        let request = tokio::spawn(async move { reader.channel_history_page(3, None, 50).await });
+        http.entered.notified().await;
+        client.close_channel(3);
+        client.open_channel(3);
+        release.send(fixture_page()).unwrap();
+        assert!(matches!(request.await.unwrap(), Err(CoreError::Cancelled)));
+    }
+
+    #[tokio::test]
+    async fn leaving_a_group_updates_the_projection_without_gateway_echo() {
+        let (client, http, release) = gated_client();
+        client.account.apply_ready(serde_json::json!({"user":{"id":"1","username":"me"},"guilds":[],"private_channels":[{"id":"3","type":3,"recipient_ids":["2","4"]}]})).unwrap();
+        assert_eq!(client.projected_private_channels()[0].recipients.len(), 2);
+        let writer = client.clone();
+        let request = tokio::spawn(async move { writer.leave_group_dm(3).await });
+        http.entered.notified().await;
+        assert!(
+            http.request
+                .lock_recover()
+                .as_ref()
+                .unwrap()
+                .url
+                .ends_with("/channels/3/recipients/@me")
+        );
+        release.send(b"{}".to_vec()).unwrap();
+        request.await.unwrap().unwrap();
+        assert!(client.projected_private_channels().is_empty());
+    }
+
+    #[tokio::test]
     async fn around_closed_and_reset_requests_are_discarded() {
         for reset in [false, true] {
             let (client, http, release) = gated_client();
@@ -10710,7 +10791,9 @@ mod tests {
         )
         .unwrap();
         client.messages.lock_recover().apply(delete, None);
-        let live = client.channel_messages(10, None, 50).await.unwrap();
+        let history = client.channel_history_page(10, None, 2).await.unwrap();
+        assert_eq!(history.next_before, Some(11));
+        let live = history.messages;
         assert_eq!(live.iter().map(|m| m.id).collect::<Vec<_>>(), [12]);
         client.disk.as_ref().unwrap().flush();
         let cached = client.cached_channel_messages(10, 50).await;

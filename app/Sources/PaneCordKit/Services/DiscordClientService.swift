@@ -8,6 +8,7 @@ public protocol DiscordClientService: NavigationAdminService, ProfileExtrasServi
     /// The newest page kept on disk from an earlier fetch, without a network request.
     /// Shown while the live page loads; empty when nothing is cached.
     func cachedMessages(channel: Snowflake, limit: Int) async -> [Message]
+    func historyPage(channel: Snowflake, before: Snowflake?, limit: Int) async throws -> (messages: [Message], nextBefore: Snowflake?)
     func readStates(ids: [Snowflake]) async throws -> [ChannelReadState]
     func acknowledge(channel: Snowflake, message: Snowflake) async throws
     /// Moves the channel's read marker back to `cursor` (Discord's manual acknowledge), so the
@@ -554,6 +555,10 @@ public extension DiscordClientService {
     var loadsChannelsOnDemand: Bool { false }
     var supportsReadStates: Bool { false }
     func cachedMessages(channel: Snowflake, limit: Int) async -> [Message] { [] }
+    func historyPage(channel: Snowflake, before: Snowflake?, limit: Int) async throws -> (messages: [Message], nextBefore: Snowflake?) {
+        let page = try await messages(channel: channel, before: before, limit: limit)
+        return (page, page.count == limit ? page.map(\.id).min() : nil)
+    }
     func readStates(ids: [Snowflake]) async throws -> [ChannelReadState] { [] }
     func acknowledge(channel: Snowflake, message: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func acknowledgeBulk(_ states: [(channel: Snowflake, message: Snowflake)]) async throws -> Int { 0 }

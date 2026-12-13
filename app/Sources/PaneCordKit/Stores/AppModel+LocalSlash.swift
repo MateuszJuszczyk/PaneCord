@@ -33,13 +33,19 @@ extension AppModel {
         }
         if token.count >= 15, let id = UInt64(token), id > 0 { return id == currentUser?.id ? nil : id }
         let name = (query.hasPrefix("@") ? String(query.dropFirst()) : query).lowercased()
-        guard !name.isEmpty else { return nil }
+        guard !name.isEmpty, name != currentUser?.username.lowercased() else { return nil }
         let candidates = currentMembers.map(\.user) + friends.compactMap(\.user) + privateChannels.flatMap(\.recipients)
-        let me = currentUser?.id
-        func match(_ user: User) -> Bool {
-            user.id != me && (user.username.lowercased() == name || user.displayName.lowercased() == name)
-        }
-        return candidates.first(where: match)?.id
+        return Self.uniqueRecipient(named: name, among: candidates, excluding: currentUser?.id)
+    }
+
+    static func uniqueRecipient(named name: String, among candidates: [User], excluding me: Snowflake?) -> Snowflake? {
+        // The same person can occur in the guild, friends and several DMs.
+        let logins = Set(candidates.filter { $0.username.lowercased() == name }.map(\.id))
+        let matches = logins.isEmpty
+            ? Set(candidates.filter { $0.displayName.lowercased() == name }.map(\.id))
+            : logins
+        guard matches.count == 1, let id = matches.first, id != me else { return nil }
+        return id
     }
 
     /// Runs one local command that is not plain message text. `.send` is the composer's own

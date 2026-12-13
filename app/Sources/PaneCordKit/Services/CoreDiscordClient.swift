@@ -606,6 +606,19 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
         try await client.channelPins(channel: channel).map(Self.message)
     }
 
+    public func historyPage(channel: Snowflake, before: Snowflake?, limit: Int) async throws -> (messages: [Message], nextBefore: Snowflake?) {
+        var cursor = before
+        while true {
+            try Task.checkCancellation()
+            let page = try await client.channelHistoryPage(channel: channel, before: cursor, limit: UInt32(clamping: limit))
+            // A whole wire page may have been deleted while it was loading.
+            guard page.messages.isEmpty, let next = page.nextBefore, next < (cursor ?? .max) else {
+                return (page.messages.map(Self.message), page.nextBefore)
+            }
+            cursor = next
+        }
+    }
+
     public func messages(channel: Snowflake, before: Snowflake?, limit: Int) async throws -> [Message] {
         return try await client.channelMessages(channel: channel, before: before, limit: UInt32(clamping: limit)).map(Self.message)
     }

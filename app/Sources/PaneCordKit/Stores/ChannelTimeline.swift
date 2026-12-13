@@ -252,11 +252,11 @@ public final class ChannelTimeline {
         }
         let baseline = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
         do {
-            let page = try await service.messages(channel: channelID, before: nil, limit: min(pageSize, messageLimit))
+            let (page, nextBefore) = try await service.historyPage(channel: channelID, before: nil, limit: min(pageSize, messageLimit))
             await prewarm?(page)
             guard ticket == generation else { return }
             isLoaded = true
-            hasMoreOlder = page.count == min(pageSize, messageLimit)
+            hasMoreOlder = nextBefore != nil
             // Cached rows the gateway has not touched since give way to the live page, so a
             // row deleted while away does not survive and no gap is left below the page.
             let unconfirmed = unconfirmedCachedIDs
@@ -310,19 +310,19 @@ public final class ChannelTimeline {
         let ticket = generation
         let baseline = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
         do {
-            let page = try await service.messages(channel: channelID, before: nil, limit: min(pageSize, messageLimit))
+            let (page, nextBefore) = try await service.historyPage(channel: channelID, before: nil, limit: min(pageSize, messageLimit))
             await prewarm?(page)
             guard ticket == generation else { return }
             let newestKnown = baseline.values.filter { $0.delivery == .sent }.map(\.id).max()
-            let gap = page.isEmpty || page.map(\.id).min().map { oldest in newestKnown.map { oldest > $0 } ?? true } ?? false
+            let lower = nextBefore ?? page.map(\.id).min()
+            let gap = page.isEmpty || lower.map { oldest in newestKnown.map { oldest > $0 } ?? true } ?? false
             // Start a contiguous newest window so absence never leaves an unpageable gap.
-            let lower = page.map(\.id).min()
             let changed = messages.filter { message in
                 guard message.delivery != .sent || baseline[message.id] != message else { return false }
                 return !restrictToLatest || message.delivery != .sent || (lower.map { message.id >= $0 } ?? false)
             }
             let shown = messages
-            let fullPage = page.count == min(pageSize, messageLimit)
+            let fullPage = nextBefore != nil
             if reconcile, !gap, !restrictToLatest, fullPage, let lower {
                 // In the covered range, absence confirms a deletion. Keep older
                 // pages and live changes made while this snapshot was in flight.
@@ -464,10 +464,10 @@ public final class ChannelTimeline {
         beginSnapshot()
         defer { if ticket == generation { isLoadingOlder = false }; endSnapshot() }
         do {
-            let page = try await service.messages(channel: channelID, before: oldest.id, limit: requestLimit)
+            let (page, nextBefore) = try await service.historyPage(channel: channelID, before: oldest.id, limit: requestLimit)
             await prewarm?(page)
             guard ticket == generation else { return }
-            hasMoreOlder = page.count == requestLimit
+            hasMoreOlder = nextBefore != nil
             let known = Set(messages.map(\.id))
             let fresh = page.filter { !known.contains($0.id) && !deletedDuringSnapshots.contains($0.id) }
             guard !fresh.isEmpty else { return }

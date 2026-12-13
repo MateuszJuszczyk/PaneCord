@@ -37,16 +37,32 @@ public final class MentionInboxStore {
         var through: Snowflake = 0
         var dismissed: Set<Snowflake> = []
 
-        // Fold the oldest half into a history cutoff. Keep already displayed
-        // entries intact, even if they precede the new cutoff.
-        @MainActor mutating func compact() {
-            guard dismissed.count > 2 * MentionInboxStore.limit else { return }
-            let newest = dismissed.sorted(by: >)
-            through = max(through, newest[MentionInboxStore.limit])
-            dismissed = Set(newest.prefix(MentionInboxStore.limit))
+        // Optional for stores written before dismissals tracked their channel.
+        var channels: [Snowflake: Snowflake]?
+        var cutoffs: [Snowflake: Snowflake]?
+
+        mutating func dismiss(_ id: Snowflake, channel: Snowflake) {
+            dismissed.insert(id)
+            if channels == nil { channels = [:] }
+            channels?[id] = channel
         }
 
-        func contains(_ id: Snowflake) -> Bool { id <= through || dismissed.contains(id) }
+        @MainActor mutating func compact() {
+            let limit = MentionInboxStore.limit
+            guard dismissed.count > 2 * limit else { return }
+            var marks = cutoffs ?? [:]
+            for id in dismissed.sorted(by: >).dropFirst(limit) {
+                dismissed.remove(id)
+                guard let channel = channels?.removeValue(forKey: id) else { continue }
+                marks[channel] = max(marks[channel] ?? 0, id)
+            }
+            cutoffs = Dictionary(uniqueKeysWithValues: marks.sorted { $0.value > $1.value }
+                .prefix(2 * limit).map { ($0.key, $0.value) })
+        }
+
+        func contains(_ id: Snowflake, channel: Snowflake) -> Bool {
+            id <= through || dismissed.contains(id) || id <= (cutoffs?[channel] ?? 0)
+        }
     }
     @ObservationIgnored private var exclusions = Exclusions()
 
@@ -75,7 +91,12 @@ public final class MentionInboxStore {
         }
         if let data = defaults.data(forKey: Self.storageKey(account)),
            let decoded = try? JSONDecoder().decode([MentionInboxEntry].self, from: data) {
-            entries = Array(decoded.prefix(Self.limit))
+            entries = decoded.prefix(Self.limit).map {
+                var row = $0
+                row.preview = Self.preview(row.preview)
+                return row
+            }
+            if entries != decoded { save() }
         }
     }
 
@@ -84,7 +105,7 @@ public final class MentionInboxStore {
     /// Records a mention candidate. Non-mentions, DMs and duplicates are ignored.
     public func record(_ event: IncomingNotification) {
         guard event.mentionsMe, !event.isDM, event.message != 0, event.channel != 0 else { return }
-        guard !exclusions.contains(event.message), !entries.contains(where: { $0.message == event.message }) else { return }
+        guard !exclusions.contains(event.message, channel: event.channel), !entries.contains(where: { $0.message == event.message }) else { return }
         insert(MentionInboxEntry(
             channel: event.channel,
             message: event.message,
@@ -102,7 +123,7 @@ public final class MentionInboxStore {
     public func backfill(_ messages: [Message], channel: Snowflake, guild: Snowflake?) {
         var added = false
         for message in messages where message.mentionsMe && message.id != 0 {
-            guard !exclusions.contains(message.id), !entries.contains(where: { $0.message == message.id }) else { continue }
+            guard !exclusions.contains(message.id, channel: channel), !entries.contains(where: { $0.message == message.id }) else { continue }
             insert(MentionInboxEntry(
                 channel: channel,
                 message: message.id,
@@ -139,7 +160,7 @@ public final class MentionInboxStore {
 
     public func dismiss(_ message: Snowflake) {
         guard let index = entries.firstIndex(where: { $0.message == message }) else { return }
-        exclusions.dismissed.insert(message)
+        exclusions.dismiss(message, channel: entries[index].channel)
         exclusions.compact()
         saveExclusions()
         entries.remove(at: index)
@@ -148,7 +169,7 @@ public final class MentionInboxStore {
 
     public func clear() {
         exclusions.through = max(exclusions.through, entries.first?.message ?? 0, exclusions.dismissed.max() ?? 0)
-        exclusions.dismissed.removeAll()
+        exclusions = Exclusions(through: max(exclusions.through, exclusions.cutoffs?.values.max() ?? 0))
         saveExclusions()
         entries.removeAll()
         save()
@@ -175,7 +196,7 @@ public final class MentionInboxStore {
     }
 
     public static func preview(_ content: String) -> String {
-        let collapsed = content
+        let collapsed = SpoilerParser.preview(content, mayBeTruncated: true)
             .split(whereSeparator: \.isWhitespace)
             .joined(separator: " ")
         return String(collapsed.prefix(previewLimit))

@@ -275,6 +275,7 @@ final class ClientSequence: @unchecked Sendable {
     // Held strongly so the replacement cannot reuse its address.
     let before = session.model
     session.storeRotatedToken("token-one-rotated-value")
+    session.consume(ChangeBatch(epoch: 1, seq: 1, changes: [.reset]), model: try #require(before))
     #expect(try slot.load() == "token-one-rotated-value")
     #expect(try accounts.tokens.token(for: 1) == "token-one-rotated-value")
     #expect(session.model === before, "the open screen stays until it is done")
