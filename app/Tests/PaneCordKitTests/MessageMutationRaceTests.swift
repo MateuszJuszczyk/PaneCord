@@ -42,6 +42,26 @@ private var fixture: Message {
 }
 
 @MainActor @Suite struct MessageMutationRaceTests {
+    @Test func resyncKeepsGatewayEditsAndNewMessagesWhileRemovingMissingRows() async {
+        let service = MutationService()
+        let timeline = ChannelTimeline(channelID: 9, service: service, pageSize: 2)
+        func row(_ id: Snowflake) -> Message {
+            Message(id: id, channelID: 9, author: fixture.author, content: "row", timestamp: fixture.timestamp)
+        }
+        let initial = Task { await timeline.loadInitial() }
+        await service.waitFor(.history)
+        await service.finish(.history, [fixture, row(11)])
+        await initial.value
+        let refresh = timeline.resync()
+        await service.waitFor(.history)
+        var edited = fixture
+        edited.content = "edited"
+        timeline.apply([.upsert(edited), .upsert(row(13))])
+        await service.finish(.history, [fixture, row(12)])
+        await refresh.value
+        #expect(timeline.messages == [edited, row(12), row(13)])
+    }
+
     @Test func orderedBatchMatchesSequentialAndOriginalReducer() {
         let batch = ChannelTimeline(channelID: 9, service: MutationService())
         let sequential = ChannelTimeline(channelID: 9, service: MutationService())

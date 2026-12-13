@@ -26,6 +26,9 @@ pub(crate) enum DiskOp {
         account: serde_json::Value,
         navigation: Box<pc_store::NavigationSnapshot>,
     },
+    ClearContent {
+        done: mpsc::Sender<Result<(), String>>,
+    },
     /// Drain prior work, optionally clear, report the result and exit.
     Finish {
         clear: bool,
@@ -107,6 +110,16 @@ impl DiskWriter {
         }
     }
 
+    /// Order manual clearing behind admitted writes without closing the session.
+    pub(crate) fn clear_content(&self) -> Result<(), String> {
+        let (done, wait) = mpsc::channel();
+        self.queue
+            .send(DiskOp::ClearContent { done })
+            .map_err(|_| "cache writer stopped".to_owned())?;
+        wait.recv()
+            .map_err(|_| "cache clear did not finish".to_owned())?
+    }
+
     /// Wait for all admitted writes and optional account cleanup.
     /// Blocking; call off async workers.
     pub(crate) fn finish(&self, clear: bool) -> Result<(), String> {
@@ -164,6 +177,9 @@ fn apply(cache: &pc_cache::CacheStore, op: DiskOp, diag: &Diagnostics) {
             if written.is_err() {
                 diag.record("cache", "write_failed");
             }
+        }
+        DiskOp::ClearContent { done } => {
+            let _ = done.send(cache.clear_content().map_err(|error| error.to_string()));
         }
         DiskOp::Finish { clear, done } => {
             let result = if clear {
@@ -506,6 +522,33 @@ mod tests {
         let reopened = open();
         assert_eq!(reopened.account_hash().as_deref(), Some("b"));
         assert_eq!(reopened.messages(10, 10), vec![(11, "new owner".into())]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn manual_clear_drains_old_writes_and_allows_new_ones() {
+        let (cache, dir) = temp_cache();
+        cache.bind_session("a").unwrap();
+        let writer = DiskWriter::start(
+            cache.clone(),
+            Arc::new(AtomicBool::new(true)),
+            Diagnostics::new(),
+        );
+        let write = |id| {
+            writer.submit(DiskOp::Messages {
+                channel: 1,
+                upserts: vec![(id, "{}".into())],
+                removes: vec![],
+            })
+        };
+        writer.submit(ready("a", "first"));
+        write(1);
+        writer.clear_content().unwrap();
+        assert!(cache.ready_pair().is_none());
+        assert!(cache.messages(1, 10).is_empty());
+        write(2);
+        writer.finish(false).unwrap();
+        assert_eq!(cache.messages(1, 10), vec![(2, "{}".into())]);
         let _ = std::fs::remove_dir_all(dir);
     }
 

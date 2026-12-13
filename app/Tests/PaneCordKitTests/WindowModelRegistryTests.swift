@@ -1,10 +1,38 @@
-import Foundation
+import AppKit
 import Testing
 @testable import PaneCordKit
 
 /// One model per main window: the first window keeps the session model, later windows
 /// get their own selection state over the same account and service.
 @MainActor @Suite struct WindowModelRegistryTests {
+    @Test func notificationFocusFollowsTheRegisteredWindowEvenAboveTheNewestRow() async {
+        let registry = WindowModelRegistry()
+        let primary = AppModel(persistsAppearance: false, persistsDrafts: false)
+        let first = UUID(), second = UUID()
+        defer { registry.releaseAll(); primary.retireWindow() }
+        _ = registry.model(for: first, primary: primary)
+        let other = registry.model(for: second, primary: primary, persistsAppearance: false)
+        let a = NSWindow(), b = NSWindow()
+        await primary.select(channel: 10, loadHistory: false)
+        await other.select(channel: 20, loadHistory: false)
+        primary.updateAutoReadVisibility(channel: 10, message: nil, window: a)
+        other.updateAutoReadVisibility(channel: 20, message: nil, window: b)
+        #expect(registry.readingChannel(for: primary, keyWindow: a) == 10)
+        #expect(registry.readingChannel(for: primary, keyWindow: b) == 20)
+        registry.release(first)
+        primary.pulse.addNickname("Aurora")
+        for id: Snowflake in [10, 20] {
+            let event = IncomingNotification(channel: id, message: id, guild: 1, authorID: 2,
+                                             authorName: "Ada", content: "Hello Aurora", mentionsMe: false,
+                                             isDM: false, desktopEligible: false)
+            primary.handleNotification(event, reading: registry.readingChannel(for: primary, keyWindow: b))
+        }
+        #expect(primary.pulse.mentions.map(\.channel) == [10])
+        #expect(registry.readingChannel(for: primary, keyWindow: a) == nil)
+        #expect(registry.readingChannel(for: primary, keyWindow: b) == 20)
+        #expect(registry.readingChannel(for: primary, keyWindow: nil) == nil)
+    }
+
     @Test(arguments: [1, 2, 4])
     func repeatedWindowResolutionKeepsOneServerAndFlushesClosingEditors(count: Int) async throws {
         let name = "WindowModelRegistryTests.\(UUID())"

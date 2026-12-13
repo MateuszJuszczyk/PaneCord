@@ -8,6 +8,8 @@ private func retainedMessage(_ id: UInt64, delivery: DeliveryState = .sent) -> M
 
 private actor RetentionService: DiscordClientService {
     var historyCalls = 0
+    var latest: [UInt64]?
+    func setLatest(_ ids: [UInt64]) { latest = ids }
     var lastDraft: MessageDraft?
     var sendWaiter: CheckedContinuation<Message, any Error>?
     func currentUser() async throws -> User { retainedMessage(1).author }
@@ -17,6 +19,7 @@ private actor RetentionService: DiscordClientService {
     func members(guild: Snowflake) async throws -> [Member] { [] }
     func messages(channel: Snowflake, before: Snowflake?, limit: Int) async throws -> [Message] {
         historyCalls += 1
+        if before == nil, let latest { return latest.map { retainedMessage($0) } }
         let end = before ?? 10_001
         return (max(1, end - UInt64(limit))..<end).map { retainedMessage($0) }
     }
@@ -30,6 +33,20 @@ private actor RetentionService: DiscordClientService {
 }
 
 @MainActor @Suite struct TimelineRetentionTests {
+    @Test func resyncDropsMissingRowsButKeepsOlderHistoryAndLiveChanges() async {
+        let service = RetentionService()
+        let timeline = ChannelTimeline(channelID: 1, service: service, pageSize: 3)
+        await timeline.loadInitial()
+        await timeline.loadOlder()
+        await service.setLatest([9998, 10000, 10001])
+        await timeline.resync().value
+        #expect(timeline.messages.map(\.id) == [9995, 9996, 9997, 9998, 10000, 10001])
+        await service.setLatest([10000, 10001])
+        await timeline.resync().value
+        #expect(timeline.messages.map(\.id) == [10000, 10001])
+        #expect(!timeline.hasMoreOlder)
+    }
+
     @Test func paginationStopsAtProductionBoundAndRefreshReopensHistory() async {
         let service = RetentionService()
         let timeline = ChannelTimeline(channelID: 1, service: service, pageSize: 127)

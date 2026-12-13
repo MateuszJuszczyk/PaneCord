@@ -158,6 +158,25 @@ struct MentionInboxPersistenceTests {
         #expect(restored.entries.count == 3)
     }
 
+    @Test func repeatedDismissalsStayBoundedWithoutRevivingOldMentions() throws {
+        let defaults = suiteDefaults()
+        let inbox = MentionInboxStore(defaults: defaults)
+        inbox.activate(account: 1)
+        inbox.record(mention(message: 1))
+        for id: Snowflake in 2...502 {
+            inbox.record(mention(message: id))
+            inbox.dismiss(id)
+        }
+        let data = try #require(defaults.data(forKey: MentionInboxStore.storageKey(1) + ".excluded"))
+        struct Saved: Decodable { let dismissed: [Snowflake] }
+        let saved = try JSONDecoder().decode(Saved.self, from: data)
+        #expect(saved.dismissed.count <= 2 * MentionInboxStore.limit)
+        inbox.activate(account: nil)
+        inbox.activate(account: 1)
+        for id: Snowflake in 2...503 { inbox.record(mention(message: id)) }
+        #expect(inbox.entries.map(\.message) == [503, 1])
+    }
+
     @Test func entriesSurviveAReload() {
         let defaults = suiteDefaults()
         let first = MentionInboxStore(defaults: defaults)

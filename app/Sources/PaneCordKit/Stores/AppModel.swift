@@ -677,7 +677,7 @@ public final class AppModel {
     /// Channels the user marked unread by hand. Auto-read leaves them alone until the
     /// selection changes, or the marker would jump straight back to the newest message.
     @ObservationIgnored var manualUnreadChannels: Set<Snowflake> = []
-    @ObservationIgnored private weak var visibleReadWindow: NSWindow?
+    @ObservationIgnored private(set) weak var visibleReadWindow: NSWindow?
     @ObservationIgnored private var visibleReadTarget: (channel: Snowflake, message: Snowflake)?
     @ObservationIgnored private lazy var autoRead = AutoReadScheduler { [weak self] target in
         guard let self, self.autoReadTarget() == target else { throw CancellationError() }
@@ -860,8 +860,7 @@ public final class AppModel {
             if !privateChannels.contains(where: { $0.id == channel.id }) { privateChannels.insert(channel, at: 0) }
             await open(channel: channel.id)
             guard selectedChannelID == channel.id else { return false }
-            await send(text)
-            return true
+            return await send(text)
         } catch {
             loadError = ServiceErrorMessage.text(error)
             return false
@@ -4444,10 +4443,13 @@ public final class AppModel {
         if expandedFolders.contains(id) { expandedFolders.remove(id) } else { expandedFolders.insert(id) }
     }
 
-    public func send(_ text: String) async {
-        guard let timeline = selectedTimeline, let me = currentUser else { return }
-        guard let channel = selectedChannelID, slowmodeRemaining(for: channel) == 0 else { return }
-        if await timeline.send(text, author: me) { recordPulseOutgoing(channel: channel) }
+    @discardableResult
+    public func send(_ text: String) async -> Bool {
+        guard let timeline = selectedTimeline, let me = currentUser,
+              let channel = selectedChannelID, slowmodeRemaining(for: channel) == 0,
+              await timeline.send(text, author: me) else { return false }
+        recordPulseOutgoing(channel: channel)
+        return true
     }
 
     /// Per-channel slowmode cooldown deadline, recorded after a successful send.
@@ -6033,13 +6035,17 @@ public final class AppModel {
 
     /// Records inbox entries independently of server settings and the local desktop switches.
     public func handleNotification(_ event: IncomingNotification) {
+        handleNotification(event, reading: WindowModelRegistry.shared.readingChannel(for: self))
+    }
+
+    func handleNotification(_ event: IncomingNotification, reading channel: Snowflake?) {
         inbox.record(event)
-        recordPulse(event)
+        recordPulse(event, reading: channel)
         var stamped = event
         stamped.account = currentUser?.id
         NotificationDelivery.live.deliver(
             stamped,
-            selectedChannel: selectedChannelID,
+            selectedChannel: channel,
             presence: currentUser?.status ?? .offline,
             preferences: NotificationPreferencesStore().load()
         )
@@ -6551,8 +6557,14 @@ extension AppModel {
         guard !ids.isEmpty else { return }
         guard service.supportsReadStates else { ids.forEach { markRead($0) }; return }
         do {
-            let states = Dictionary(try await service.readStates(ids: ids).map { ($0.channelID, $0) },
-                                    uniquingKeysWith: { _, new in new })
+            // Collect every page before acknowledging anything. A failed read must
+            // not mark just the first part of the server as read.
+            var states: [Snowflake: ChannelReadState] = [:]
+            for batch in ReadStateStore.batches(ids) {
+                for state in try await service.readStates(ids: batch) {
+                    states[state.channelID] = state
+                }
+            }
             let targets = channels.compactMap { channel -> (channel: Snowflake, message: Snowflake)? in
                 guard let latest = channel.latest, let state = states[channel.id],
                       state.unread(latest: latest) == true || (state.projectedMentionCount ?? 0) > 0 else { return nil }

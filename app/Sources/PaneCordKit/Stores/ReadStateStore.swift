@@ -23,6 +23,11 @@ final class ReadStateStore {
     private var epoch: UInt64 = 0
     func reset() { epoch += 1; states.removeAll(); versions.removeAll() }
     func invalidate(_ ids: Set<Snowflake>) { for id in ids { states.removeValue(forKey: id) } }
+    // PaneClient.channel_read_states accepts at most 256 IDs.
+    static func batches(_ ids: [Snowflake]) -> [[Snowflake]] {
+        stride(from: 0, to: ids.count, by: 256).map { Array(ids[$0..<min($0 + 256, ids.count)]) }
+    }
+
     func refresh(ids: Set<Snowflake>, service: any DiscordClientService) async {
         guard service.supportsReadStates else { return }
         let ordered = ids.sorted()
@@ -33,8 +38,7 @@ final class ReadStateStore {
             requestVersions[id] = versions[id]
             states.removeValue(forKey: id)
         }
-        for start in stride(from: 0, to: ordered.count, by: 256) {
-            let chunk = Array(ordered[start..<min(start + 256, ordered.count)])
+        for chunk in Self.batches(ordered) {
             guard self.epoch == epoch else { return }
             let result = try? await service.readStates(ids: chunk)
             guard self.epoch == epoch else { return }

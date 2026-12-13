@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 /// Vends one `AppModel` per main window.
 ///
@@ -21,6 +21,12 @@ public final class WindowModelRegistry {
     func projections(for primary: AppModel) -> [AppModel] {
         guard secondaryOwner === primary else { return [primary] }
         return [primary] + secondaryModels.values
+    }
+
+    func readingChannel(for primary: AppModel, keyWindow: NSWindow? = NSApp?.isActive == true ? NSApp?.keyWindow : nil) -> Snowflake? {
+        guard secondaryOwner === primary, let keyWindow else { return nil }
+        if primaryWindowID != nil, primary.visibleReadWindow === keyWindow { return primary.selectedChannelID }
+        return secondaryModels.values.first { $0.visibleReadWindow === keyWindow }?.selectedChannelID
     }
 
     init() {}

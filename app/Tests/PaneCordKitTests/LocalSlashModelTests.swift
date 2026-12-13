@@ -4,6 +4,8 @@ import Testing
 
 private actor LocalSlashFixture: DiscordClientService {
     var nicknames: [(Snowflake, Snowflake, String?, Bool)] = []
+    var reject = false
+    func rejectSend() { reject = true }
     var opened: [Snowflake] = []
     var sent: [(Snowflake, String)] = []
     static let me = User(id: 1, username: "me", displayName: "Me", avatarHue: 0)
@@ -24,6 +26,7 @@ private actor LocalSlashFixture: DiscordClientService {
     }
     func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message {
         sent.append((channel, draft.content))
+        if reject { throw DiscordServiceError.unknownChannel }
         return Message(id: 500, channelID: channel, author: Self.me, content: draft.content, timestamp: .now)
     }
 }
@@ -37,6 +40,19 @@ private actor LocalSlashFixture: DiscordClientService {
     #expect(model.resolveRecipient("<@!123456789012345678>") == 123456789012345678)
     #expect(model.resolveRecipient("@me") == nil)             // never the account itself
     #expect(model.resolveRecipient("@ghost") == nil)
+}
+
+@Test @MainActor func msgFailureSurvivesOpeningTheConversation() async {
+    let service = LocalSlashFixture()
+    let model = AppModel(service: service, persistsAppearance: false)
+    await model.bootstrap()
+    await service.rejectSend()
+    let outcome = await model.performLocalSlash(.message(recipient: "@wumpus", text: "hi"))
+    #expect(outcome == .failed(LocalizedString.string("slash.local.cantMessage", "@wumpus")))
+    #expect(await service.sent.count == 1)
+    #expect(model.selectedTimeline?.messages.last?.delivery == .failed)
+    #expect(await model.sendDirectMessage(to: 7, text: "@silent") == false)
+    #expect(await service.sent.count == 1)
 }
 
 @Test @MainActor func msgOpensTheDMAndSendsTheText() async {

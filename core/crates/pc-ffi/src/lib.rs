@@ -2020,9 +2020,9 @@ impl PaneClient {
                             && open_channels.lock_recover().contains_key(&channel)
                         {
                             let poll_message = match &event { pc_model::GatewayEvent::PollVote {message_id, ..} => Some(message_id.0), _ => None };
-                            let ops = message_cache
-                                .lock_recover()
-                                .apply(event, navigation.user_id());
+                            let user = navigation.user_id();
+                            let mut messages = message_cache.lock_recover();
+                            let ops = messages.apply(event, user);
                             if !ops.is_empty() {
                                 if let Some(disk) = &disk {
                                     let mut upserts = Vec::new();
@@ -2040,6 +2040,7 @@ impl PaneClient {
                                     }
                                     disk.submit(disk::DiskOp::Messages { channel, upserts, removes });
                                 }
+                                drop(messages);
                                 hub.push(pc_store::Change::Messages { channel, ops });
                                 if let Some(message) = poll_message
                                     && let Some(incarnation) = open_channels.lock_recover().get(&channel).copied() {
@@ -6060,7 +6061,7 @@ impl PaneClient {
     }
     /// Deletes the cached history on disk. The running session is unaffected.
     pub fn clear_message_cache(&self) -> Result<(), CoreError> {
-        let Some(cache) = &self.cache else {
+        let Some(cache) = &self.disk else {
             return Ok(());
         };
         if !self.cache_enabled.load(std::sync::atomic::Ordering::SeqCst) {
@@ -6420,7 +6421,10 @@ impl PaneClient {
             let page = match page {
                 Ok(page) => page,
                 Err(pc_http::Error::Transport) => {
-                    if let Some(disk) = &disk_cache {
+                    // A latest-page cache cannot answer a cursor-relative request.
+                    if matches!(cursor, MessageCursor::Before(None))
+                        && let Some(disk) = &disk_cache
+                    {
                         let cached: Vec<pc_model::Message> = disk
                             .messages(channel, limit as usize)
                             .into_iter()
@@ -6436,6 +6440,11 @@ impl PaneClient {
                 }
                 Err(error) => return Err(rest_error(error, &changes)),
             };
+            // Keep the merge and disk admission ordered with gateway mutations.
+            // Never persist the raw REST page: it may predate a deletion or edit.
+            let open = open_channels.lock_recover();
+            let mut messages = cache.lock_recover();
+            let page = messages.merge_snapshot(ticket, page, open.contains_key(&channel));
             if let Some(disk) = &disk {
                 let upserts = page
                     .iter()
@@ -6447,12 +6456,8 @@ impl PaneClient {
                     removes: vec![],
                 });
             }
-            // Match close_channel lock order; keep membership stable through merge.
-            let open = open_channels.lock_recover();
-            let page =
-                cache
-                    .lock_recover()
-                    .merge_snapshot(ticket, page, open.contains_key(&channel));
+            drop(messages);
+            drop(open);
             Ok(page.iter().map(|m| projector.project(m)).collect())
         })
         .await
@@ -10677,6 +10682,44 @@ mod tests {
         client
     }
     #[tokio::test]
+    async fn stale_history_cannot_restore_a_deleted_message_on_disk() {
+        let dir = std::env::temp_dir().join(format!("panecord-deleted-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: dir.to_string_lossy().into_owned(),
+            },
+            Arc::new(MessagePageHttp {
+                requests: Mutex::new(vec![]),
+            }),
+            Arc::new(Ws),
+        );
+        client.cache.as_ref().unwrap().bind_session("test").unwrap();
+        client
+            .cache_enabled
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        client.open_channel(10);
+        let delete = pc_model::GatewayEvent::from_dispatch(
+            "MESSAGE_DELETE",
+            serde_json::json!({"channel_id":"10", "id":"11"}),
+        )
+        .unwrap();
+        client.messages.lock_recover().apply(delete, None);
+        let live = client.channel_messages(10, None, 50).await.unwrap();
+        assert_eq!(live.iter().map(|m| m.id).collect::<Vec<_>>(), [12]);
+        client.disk.as_ref().unwrap().flush();
+        let cached = client.cached_channel_messages(10, 50).await;
+        assert_eq!(cached.iter().map(|m| m.id).collect::<Vec<_>>(), [12]);
+        client.shutdown(false).await;
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
     async fn channel_messages_after_requests_the_after_cursor_and_projects_views() {
         let http = Arc::new(MessagePageHttp {
             requests: std::sync::Mutex::new(vec![]),
@@ -12705,6 +12748,13 @@ mod tests {
         let messages = client.channel_messages(10, None, 50).await.unwrap();
         assert_eq!(messages.len(), 1);
         assert_eq!(messages[0].content, "cached");
+        for page in [
+            client.channel_messages(10, Some(50), 50).await,
+            client.channel_messages_after(10, 150, 50).await,
+            client.channel_messages_around(10, 500, 50).await,
+        ] {
+            assert!(matches!(page, Err(CoreError::Network { .. })));
+        }
         client.shutdown(false).await;
         let _ = std::fs::remove_dir_all(dir);
     }

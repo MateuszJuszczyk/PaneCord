@@ -9,6 +9,9 @@ private actor BulkReadFixture: DiscordClientService {
     var bulkCalls: [[(Snowflake, Snowflake)]] = []
     var singleCalls: [(Snowflake, Snowflake)] = []
     var shouldFail = false
+    var readSizes: [Int] = []
+    var failingPage: Int?
+    func failRead(_ page: Int) { failingPage = page }
     /// What `readStates` reports as acknowledged, so a refresh can confirm the action.
     var marker: Snowflake? = 10
 
@@ -27,6 +30,8 @@ private actor BulkReadFixture: DiscordClientService {
         singleCalls.append((channel, message))
     }
     func readStates(ids: [Snowflake]) async throws -> [ChannelReadState] {
+        readSizes.append(ids.count)
+        guard ids.count <= 256, readSizes.count != failingPage else { throw DiscordServiceError.unknownChannel }
         let captured = marker
         return ids.map { ChannelReadState(channelID: $0, known: true, acknowledgedID: captured, projectedMentionCount: 0) }
     }
@@ -58,6 +63,24 @@ private actor BulkReadFixture: DiscordClientService {
         await model.bootstrap()
         await model.select(scope: .home)
         return model
+    }
+
+    @Test(arguments: [256, 257, 500])
+    func serverReadUsesBoundedPages(count: Int) async {
+        let service = BulkReadFixture()
+        let model = AppModel(service: service, persistsAppearance: false)
+        await model.markRead((1...count).map { (Snowflake($0), 20) })
+        #expect(await service.readSizes == (count == 256 ? [256] : [256, count - 256]))
+        #expect(await service.bulkCalls.first?.count == count)
+    }
+
+    @Test func failedSecondPageDoesNotAcknowledgeTheFirst() async {
+        let service = BulkReadFixture()
+        await service.failRead(2)
+        let model = AppModel(service: service, persistsAppearance: false)
+        await model.markRead((1...257).map { (Snowflake($0), 20) })
+        #expect(await service.bulkCalls.isEmpty)
+        #expect(model.loadError != nil)
     }
 
     @Test func targetsSkipAChannelWithNoLatestMessage() async {

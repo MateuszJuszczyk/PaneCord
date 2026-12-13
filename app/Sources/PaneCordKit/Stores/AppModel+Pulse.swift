@@ -36,9 +36,9 @@ struct PulseSnapshot {
 
 extension AppModel {
     /// Feeds one live message to Pulse. The core already drops the account's own messages.
-    func recordPulse(_ event: IncomingNotification) {
+    func recordPulse(_ event: IncomingNotification, reading channel: Snowflake?) {
         let names = [currentUser?.displayName, currentUser?.username].compactMap { $0 }
-        pulse.record(event, names: names, viewing: event.channel == selectedChannelID)
+        pulse.record(event, names: names, viewing: event.channel == channel)
     }
 
     /// The user sent a message: a DM's recipients count as an interaction, and the

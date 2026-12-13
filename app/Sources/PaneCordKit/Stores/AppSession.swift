@@ -1033,7 +1033,8 @@ public final class AppSession {
                 model.handleNotification(IncomingNotification(
                     channel: event.channel, message: event.message, guild: event.guild,
                     authorID: event.author, authorName: event.authorName, content: event.content,
-                    mentionsMe: event.mentionsMe, isDM: event.isDm, desktopEligible: event.desktopEligible))
+                    mentionsMe: event.mentionsMe, isDM: event.isDm, desktopEligible: event.desktopEligible),
+                    reading: windowRegistry.readingChannel(for: model))
             case .messages(let channel, let ops):
                 let viewers = windows.filter { $0.selectedChannelID == channel }
                 guard !viewers.isEmpty else { continue }

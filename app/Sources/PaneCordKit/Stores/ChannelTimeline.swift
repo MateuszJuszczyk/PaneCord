@@ -322,8 +322,15 @@ public final class ChannelTimeline {
                 return !restrictToLatest || message.delivery != .sent || (lower.map { message.id >= $0 } ?? false)
             }
             let shown = messages
-            if !reconcile || gap || restrictToLatest { messages = changed }
-            hasMoreOlder = page.count == min(pageSize, messageLimit)
+            let fullPage = page.count == min(pageSize, messageLimit)
+            if reconcile, !gap, !restrictToLatest, fullPage, let lower {
+                // In the covered range, absence confirms a deletion. Keep older
+                // pages and live changes made while this snapshot was in flight.
+                messages.removeAll { $0.delivery == .sent && $0.id >= lower && baseline[$0.id] == $0 }
+            } else {
+                messages = changed
+            }
+            hasMoreOlder = fullPage
             let merged = merge(page: page, baseline: baseline)
             if merged == shown, isLoaded {
                 messages = shown

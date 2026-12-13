@@ -37,6 +37,15 @@ public final class MentionInboxStore {
         var through: Snowflake = 0
         var dismissed: Set<Snowflake> = []
 
+        // Fold the oldest half into a history cutoff. Keep already displayed
+        // entries intact, even if they precede the new cutoff.
+        @MainActor mutating func compact() {
+            guard dismissed.count > 2 * MentionInboxStore.limit else { return }
+            let newest = dismissed.sorted(by: >)
+            through = max(through, newest[MentionInboxStore.limit])
+            dismissed = Set(newest.prefix(MentionInboxStore.limit))
+        }
+
         func contains(_ id: Snowflake) -> Bool { id <= through || dismissed.contains(id) }
     }
     @ObservationIgnored private var exclusions = Exclusions()
@@ -61,6 +70,8 @@ public final class MentionInboxStore {
         if let data = defaults.data(forKey: Self.storageKey(account) + ".excluded"),
            let saved = try? JSONDecoder().decode(Exclusions.self, from: data) {
             exclusions = saved
+            exclusions.compact()
+            if exclusions.dismissed.count != saved.dismissed.count { saveExclusions() }
         }
         if let data = defaults.data(forKey: Self.storageKey(account)),
            let decoded = try? JSONDecoder().decode([MentionInboxEntry].self, from: data) {
@@ -129,6 +140,7 @@ public final class MentionInboxStore {
     public func dismiss(_ message: Snowflake) {
         guard let index = entries.firstIndex(where: { $0.message == message }) else { return }
         exclusions.dismissed.insert(message)
+        exclusions.compact()
         saveExclusions()
         entries.remove(at: index)
         save()

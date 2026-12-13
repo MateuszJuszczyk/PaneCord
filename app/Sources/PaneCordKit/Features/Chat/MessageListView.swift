@@ -290,17 +290,20 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         guard !isDismantled else { return }
         guard NSApp?.isActive == true, let window = scrollView.window, window.isKeyWindow,
               window.isVisible, !window.isMiniaturized, window.occlusionState.contains(.visible),
-              clip.bounds.height > 0, clip.bounds.maxY >= documentHeight + bottomInset - 1,
+              clip.bounds.height > 0 else { onVisibleNewest(nil, nil); return }
+        // Keep the focused conversation even when the newest row is offscreen.
+        // Only a visible newest message may trigger an automatic acknowledgement.
+        guard clip.bounds.maxY >= documentHeight + bottomInset - 1,
               let row = items.lastIndex(where: {
                   if case .message(let message, _) = $0 { return message.delivery == .sent }
                   return false
-              }) else { onVisibleNewest(nil, nil); return }
+              }) else { onVisibleNewest(nil, window); return }
         var visible = clip.bounds
         visible.origin.y += topInset
         visible.size.height -= topInset + bottomInset
         let rect = tableView.rect(ofRow: row)
         guard visible.height > 0, rect.intersects(visible), rect.maxY <= visible.maxY + 1,
-              case .message(let message, _) = items[row] else { onVisibleNewest(nil, nil); return }
+              case .message(let message, _) = items[row] else { onVisibleNewest(nil, window); return }
         onVisibleNewest(message.id, scrollView.window)
     }
 
