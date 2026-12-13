@@ -1090,7 +1090,7 @@ public final class AppModel {
 
     /// The designated initializer behind the public one, with an optional shared voice
     /// controller for a second main window (see `WindowModelRegistry`).
-    init(service: any DiscordClientService = MockDiscordClient(), persistsAppearance: Bool = true, persistsDrafts: Bool = true, typingLifetime: Duration = .seconds(9), localStateDefaults: UserDefaults? = nil, sharedVoice: VoiceController? = nil, sharedSessionServices: (custom: CustomPresence?, spotify: SpotifyPresence?, ipc: RichPresenceIPC?)? = nil, sharedInbox: MentionInboxStore? = nil) {
+    init(service: any DiscordClientService = MockDiscordClient(), persistsAppearance: Bool = true, persistsDrafts: Bool = true, typingLifetime: Duration = .seconds(9), localStateDefaults: UserDefaults? = nil, sharedVoice: VoiceController? = nil, sharedSessionServices: (custom: CustomPresence?, spotify: SpotifyPresence?, ipc: RichPresenceIPC?)? = nil, sharedInbox: MentionInboxStore? = nil, sharedPulse: PulseStore? = nil) {
         self.service = service
         self.ownsSessionServices = sharedSessionServices == nil
         self.gifFavorites = AccountGIFFavoriteStore(service: service as? any AccountGIFFavoritesService)
@@ -1118,7 +1118,7 @@ public final class AppModel {
         // suite so account switching can be exercised without the real defaults).
         self.localStateDefaults = localStateDefaults ?? (persistsDrafts ? UserDefaults.standard : nil)
         self.inbox = sharedInbox ?? MentionInboxStore(defaults: localStateDefaults ?? (persistsAppearance ? .standard : nil))
-        self.pulse = PulseStore(defaults: localStateDefaults ?? (persistsAppearance ? .standard : nil))
+        self.pulse = sharedPulse ?? PulseStore(defaults: localStateDefaults ?? (persistsAppearance ? .standard : nil))
         self.channelList = ChannelListPreferences(defaults: persistsAppearance ? .standard : nil)
         self.persistsAppearance = persistsAppearance
         self.persistsDrafts = persistsDrafts
@@ -1156,7 +1156,7 @@ public final class AppModel {
     func retireWindow() {
         guard !isRetired else { return }
         isRetired = true
-        if ownsSessionServices { voice.stop() }
+        if ownsSessionServices { voice.stop(); pulse.flush() }
         accountRefreshGeneration &+= 1
         cancelBulkSeries()
         selectionDidChange = nil
@@ -4538,8 +4538,10 @@ public final class AppModel {
     /// Loads this account's drafts and inbox, or clears them while signed out. Drafts and
     /// mentions are per account. Legacy blobs without an owner stay unassigned.
     func activateAccountLocalState(_ account: Snowflake?) {
-        if ownsSessionServices { inbox.activate(account: account) }
-        pulse.activate(account: account)
+        if ownsSessionServices {
+            inbox.activate(account: account)
+            pulse.activate(account: account)
+        }
         activateDrafts(account: account)
     }
 
@@ -4630,7 +4632,7 @@ public final class AppModel {
         clearDrafts()
     }
     /// Sign-out also discards the persisted inbox.
-    public func clearLocalInbox() { inbox.clear() }
+    public func clearLocalInbox() { inbox.resetForSignOut() }
 
     /// At most one typing request per channel every eight seconds; Discord expires
     /// the indicator after ten. Failures are silent because typing is best effort.

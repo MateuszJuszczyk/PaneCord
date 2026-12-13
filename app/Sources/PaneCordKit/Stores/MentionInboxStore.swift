@@ -32,6 +32,15 @@ public final class MentionInboxStore {
     @ObservationIgnored private let defaults: UserDefaults?
     @ObservationIgnored private var account: Snowflake?
 
+    // Retain only IDs, never the text of removed mentions. Snowflakes sort by time.
+    private struct Exclusions: Codable {
+        var through: Snowflake = 0
+        var dismissed: Set<Snowflake> = []
+
+        func contains(_ id: Snowflake) -> Bool { id <= through || dismissed.contains(id) }
+    }
+    @ObservationIgnored private var exclusions = Exclusions()
+
     /// `nil` disables persistence, which is how tests keep the real defaults clean.
     /// Nothing loads until `activate(account:)` names the account this store belongs to:
     /// entries are per account, so another account's mentions never show here.
@@ -47,7 +56,12 @@ public final class MentionInboxStore {
         guard account != self.account else { return }
         self.account = account
         entries = []
+        exclusions = Exclusions()
         guard let account, let defaults else { return }
+        if let data = defaults.data(forKey: Self.storageKey(account) + ".excluded"),
+           let saved = try? JSONDecoder().decode(Exclusions.self, from: data) {
+            exclusions = saved
+        }
         if let data = defaults.data(forKey: Self.storageKey(account)),
            let decoded = try? JSONDecoder().decode([MentionInboxEntry].self, from: data) {
             entries = Array(decoded.prefix(Self.limit))
@@ -59,7 +73,7 @@ public final class MentionInboxStore {
     /// Records a mention candidate. Non-mentions, DMs and duplicates are ignored.
     public func record(_ event: IncomingNotification) {
         guard event.mentionsMe, !event.isDM, event.message != 0, event.channel != 0 else { return }
-        guard !entries.contains(where: { $0.message == event.message }) else { return }
+        guard !exclusions.contains(event.message), !entries.contains(where: { $0.message == event.message }) else { return }
         insert(MentionInboxEntry(
             channel: event.channel,
             message: event.message,
@@ -77,7 +91,7 @@ public final class MentionInboxStore {
     public func backfill(_ messages: [Message], channel: Snowflake, guild: Snowflake?) {
         var added = false
         for message in messages where message.mentionsMe && message.id != 0 {
-            guard !entries.contains(where: { $0.message == message.id }) else { continue }
+            guard !exclusions.contains(message.id), !entries.contains(where: { $0.message == message.id }) else { continue }
             insert(MentionInboxEntry(
                 channel: channel,
                 message: message.id,
@@ -114,11 +128,28 @@ public final class MentionInboxStore {
 
     public func dismiss(_ message: Snowflake) {
         guard let index = entries.firstIndex(where: { $0.message == message }) else { return }
+        exclusions.dismissed.insert(message)
+        saveExclusions()
         entries.remove(at: index)
         save()
     }
 
     public func clear() {
+        exclusions.through = max(exclusions.through, entries.first?.message ?? 0, exclusions.dismissed.max() ?? 0)
+        exclusions.dismissed.removeAll()
+        saveExclusions()
+        entries.removeAll()
+        save()
+    }
+
+    private func saveExclusions() {
+        guard let defaults, let account, let data = try? JSONEncoder().encode(exclusions) else { return }
+        defaults.set(data, forKey: Self.storageKey(account) + ".excluded")
+    }
+
+    func resetForSignOut() {
+        exclusions = Exclusions()
+        if let account { defaults?.removeObject(forKey: Self.storageKey(account) + ".excluded") }
         entries.removeAll()
         save()
     }

@@ -127,6 +127,37 @@ struct MentionInboxTests {
 @MainActor
 @Suite("Mention inbox persistence")
 struct MentionInboxPersistenceTests {
+    @Test func removedMentionsStayHiddenAcrossHistoryLoadsAndAccountSwitches() {
+        let defaults = suiteDefaults()
+        let inbox = MentionInboxStore(defaults: defaults)
+        let author = User(id: 99, username: "ada", displayName: "Ada", avatarHue: 0)
+        let history = [10, 20, 30].map {
+            Message(id: Snowflake($0), channelID: 10, author: author, content: "hi", timestamp: Date(), mentionsMe: true)
+        }
+        inbox.activate(account: 1)
+        inbox.backfill(history, channel: 10, guild: 1)
+        inbox.dismiss(20)
+        inbox.activate(account: 2)
+        inbox.record(mention(message: 20))
+        #expect(inbox.unreadCount == 1)
+        inbox.activate(account: 1)
+        inbox.backfill(history, channel: 10, guild: 1)
+        inbox.record(mention(message: 20))
+        #expect(inbox.entries.map(\.message) == [30, 10])
+        inbox.clear()
+        let restored = MentionInboxStore(defaults: defaults)
+        restored.activate(account: 1)
+        restored.backfill(history, channel: 10, guild: 1)
+        restored.record(mention(message: 40))
+        #expect(restored.entries.map(\.message) == [40])
+        #expect(restored.unreadCount == 1)
+        restored.resetForSignOut()
+        restored.activate(account: nil)
+        restored.activate(account: 1)
+        restored.backfill(history, channel: 10, guild: 1)
+        #expect(restored.entries.count == 3)
+    }
+
     @Test func entriesSurviveAReload() {
         let defaults = suiteDefaults()
         let first = MentionInboxStore(defaults: defaults)

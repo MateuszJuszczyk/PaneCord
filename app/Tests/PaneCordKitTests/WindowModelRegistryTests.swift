@@ -24,7 +24,13 @@ import Testing
             editors.append((id, model))
         }
         let owner = try #require(primary.currentUser?.id)
+        primary.pulse.addNickname("Aurora")
+        editors.last?.1.pulse.recordOpen(channel: 123)
+        let restored = PulseStore(defaults: defaults)
+        restored.activate(account: owner)
+        #expect(restored.nicknames.contains("Aurora"))
         for (id, editor) in editors {
+            #expect(editor.pulse === primary.pulse)
             let resolved = registry.model(for: id, primary: primary, persistsAppearance: false)
             #expect(resolved === editor)
             #expect(resolved.voice === primary.voice)

@@ -50,7 +50,7 @@ public final class WindowModelRegistry {
                              sharedSessionServices: (custom: primary.customPresence,
                                                      spotify: primary.spotifyPresence,
                                                      ipc: primary.richPresenceIPC),
-                             sharedInbox: primary.inbox)
+                             sharedInbox: primary.inbox, sharedPulse: primary.pulse)
         model.isMemberListVisible = primary.isMemberListVisible
         model.restoredSelection = nil
         // The secondary model never gets AppSession's install step, which is where the

@@ -142,6 +142,19 @@ final class ClientSequence: @unchecked Sendable {
     return (session, slot)
 }
 
+@MainActor @Test func revocationRemovesDeliveredNotificationsForTheDepartingAccount() async throws {
+    let (session, _) = makeSession(plan: [("1", false)], token: "token-one", accounts: .inMemory(), toasts: ToastCenter())
+    defer { session.stop() }
+    var removed: [Snowflake] = []
+    session.removeDeliveredNotifications = { removed.append($0) }
+    session.restore()
+    try await waitUntil { session.model != nil }
+    let model = try #require(session.model)
+    session.consume(ChangeBatch(epoch: 1, seq: 1, changes: [.authInvalid]), model: model)
+    #expect(removed == [1])
+    #expect(session.model == nil)
+}
+
 @MainActor @Test func aConnectedAccountIsSavedForSwitching() async throws {
     let accounts = AccountRoster.inMemory()
     let (session, _) = makeSession(plan: [("1", false)], token: "token-one", accounts: accounts, toasts: ToastCenter())

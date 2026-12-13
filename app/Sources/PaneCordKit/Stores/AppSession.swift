@@ -447,7 +447,7 @@ public final class AppSession {
         forgetSelection()
         if let departing {
             Self.deleteSelection(for: departing)
-            NotificationService.shared.removeDelivered(forAccount: departing)
+            removeDeliveredNotifications(departing)
         }
         if let departing {
             // Roster removal and the active credential are separate stores: report a
@@ -657,7 +657,7 @@ public final class AppSession {
         isAddingAccount = false
         forgetSelection()
         if let departing = activeAccountID {
-            NotificationService.shared.removeDelivered(forAccount: departing)
+            removeDeliveredNotifications(departing)
         }
         // The active credential is persisted only after the account itself connects
         // (see `connect`): saving the target here would make a failed switch look
@@ -722,7 +722,7 @@ public final class AppSession {
         DownloadCenter.shared.forget(account: id)
         Self.deleteSelection(for: id)
         mediaPipeline.purgeNamespace(Self.mediaNamespace(account: id))
-        NotificationService.shared.removeDelivered(forAccount: id)
+        removeDeliveredNotifications(id)
         refreshRoster()
     }
 
@@ -948,6 +948,9 @@ public final class AppSession {
         return digest.map { String(format: "%02x", $0) }.joined().prefix(32).description
     }
 
+    @ObservationIgnored var removeDeliveredNotifications: (Snowflake) -> Void = {
+        NotificationService.shared.removeDelivered(forAccount: $0)
+    }
     @ObservationIgnored var windowRegistry = WindowModelRegistry.shared
     @ObservationIgnored lazy var accountPlugins = PluginHost.shared
     @ObservationIgnored var makeModel: (CoreDiscordClient) -> AppModel = { AppModel(service: $0) }
@@ -1064,6 +1067,7 @@ public final class AppSession {
                 do { try credentials.remove() }
                 catch { sessionWarning = Self.persistenceWarning }
                 if let revoked {
+                    removeDeliveredNotifications(revoked)
                     do { try accounts.remove(revoked) }
                     catch { sessionWarning = Self.persistenceWarning }
                     DownloadCenter.shared.forget(account: revoked)
