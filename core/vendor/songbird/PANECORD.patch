@@ -1674,7 +1674,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
  
          info!("Reconnected to: {}", &self.info.endpoint);
          Ok(())
-@@ -347,14 +505,39 @@
+@@ -347,14 +505,62 @@
  
  impl Drop for Connection {
      fn drop(&mut self) {
@@ -1691,7 +1691,30 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 -fn generate_url(endpoint: &str) -> Result<Url> {
 -    Url::parse(&format!("wss://{endpoint}/?v={VOICE_GATEWAY_VERSION}")).or(Err(Error::EndpointUrl))
 +fn generate_url(endpoint: &str, version: u8) -> Result<Url> {
-+    Url::parse(&format!("wss://{endpoint}/?v={version}")).or(Err(Error::EndpointUrl))
++    let raw = if endpoint.starts_with("wss://") {
++        endpoint.to_owned()
++    } else {
++        format!("wss://{endpoint}")
++    };
++    let mut url = Url::parse(&raw).or(Err(Error::EndpointUrl))?;
++    if url.scheme() != "wss" || !url.username().is_empty() || url.password().is_some() {
++        return Err(Error::EndpointUrl);
++    }
++    url.set_fragment(None);
++    let kept: Vec<(String, String)> = url
++        .query_pairs()
++        .filter(|(k, _)| !k.eq_ignore_ascii_case("v"))
++        .map(|(k, v)| (k.into_owned(), v.into_owned()))
++        .collect();
++    {
++        let mut pairs = url.query_pairs_mut();
++        pairs.clear();
++        for (k, v) in kept {
++            pairs.append_pair(&k, &v);
++        }
++        pairs.append_pair("v", &version.to_string());
++    }
++    Ok(url)
  }
  
 +fn validate_heartbeat(milliseconds: f64) -> Result<()> {
@@ -1716,7 +1739,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
  #[inline]
  async fn init_cipher(
      client: &mut WsStream,
-@@ -369,10 +552,22 @@
+@@ -369,10 +575,22 @@
  
          match value {
              GatewayEvent::SessionDescription(desc) => {
@@ -1739,7 +1762,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
                  let dave_session =
                      if let Some(version) = NonZeroU16::new(desc.dave_protocol_version) {
                          let mut session = davey::DaveSession::new(
-@@ -406,7 +601,7 @@
+@@ -406,7 +624,7 @@
              other => {
                  // Discord can and will send user-specific payload packets during this time
                  // which are needed to map SSRCs to `UserId`s.

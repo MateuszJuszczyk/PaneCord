@@ -516,7 +516,30 @@ impl Drop for Connection {
 }
 
 fn generate_url(endpoint: &str, version: u8) -> Result<Url> {
-    Url::parse(&format!("wss://{endpoint}/?v={version}")).or(Err(Error::EndpointUrl))
+    let raw = if endpoint.starts_with("wss://") {
+        endpoint.to_owned()
+    } else {
+        format!("wss://{endpoint}")
+    };
+    let mut url = Url::parse(&raw).or(Err(Error::EndpointUrl))?;
+    if url.scheme() != "wss" || !url.username().is_empty() || url.password().is_some() {
+        return Err(Error::EndpointUrl);
+    }
+    url.set_fragment(None);
+    let kept: Vec<(String, String)> = url
+        .query_pairs()
+        .filter(|(k, _)| !k.eq_ignore_ascii_case("v"))
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
+    {
+        let mut pairs = url.query_pairs_mut();
+        pairs.clear();
+        for (k, v) in kept {
+            pairs.append_pair(&k, &v);
+        }
+        pairs.append_pair("v", &version.to_string());
+    }
+    Ok(url)
 }
 
 fn validate_heartbeat(milliseconds: f64) -> Result<()> {

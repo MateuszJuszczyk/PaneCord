@@ -19,18 +19,142 @@ pub fn voice_url(endpoint: &str) -> Result<Url, DriverError> {
         || endpoint
             .bytes()
             .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
-        || endpoint.contains(['/', '?', '#', '@', '\\'])
+        || endpoint.contains(['#', '@', '\\'])
     {
         return Err(DriverError::Endpoint);
     }
-    let mut url = Url::parse(&format!("wss://{endpoint}/")).map_err(|_| DriverError::Endpoint)?;
+    let raw = if let Some(rest) = endpoint.strip_prefix("wss://") {
+        if rest.is_empty() {
+            return Err(DriverError::Endpoint);
+        }
+        endpoint.to_owned()
+    } else if endpoint.contains("://") {
+        return Err(DriverError::Endpoint);
+    } else {
+        format!("wss://{endpoint}")
+    };
+    let without_scheme = endpoint.strip_prefix("wss://").unwrap_or(endpoint);
+    let raw_path = without_scheme
+        .split_once('?')
+        .map_or(without_scheme, |(before_q, _)| before_q)
+        .split_once('/')
+        .map_or("", |(_, path)| path);
+    if raw_path
+        .split('/')
+        .any(|segment| segment == ".." || segment == ".")
+    {
+        return Err(DriverError::Endpoint);
+    }
+    let mut url = Url::parse(&raw).map_err(|_| DriverError::Endpoint)?;
+    if url.scheme() != "wss"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.fragment().is_some()
+        || url.port() == Some(0)
+    {
+        return Err(DriverError::Endpoint);
+    }
     let host = url.host_str().ok_or(DriverError::Endpoint)?;
-    if !(host.ends_with(".discord.media") || host.ends_with(".discord.gg")) || url.port() == Some(0)
-    {
+    if !(host.ends_with(".discord.media") || host.ends_with(".discord.gg")) {
         return Err(DriverError::Endpoint);
     }
-    url.query_pairs_mut().append_pair("v", "8");
+    let mut kept: Vec<(String, String)> = Vec::new();
+    for (key, value) in url.query_pairs() {
+        let lower = key.to_ascii_lowercase();
+        if matches!(
+            lower.as_str(),
+            "token" | "authorization" | "auth" | "session_id"
+        ) {
+            return Err(DriverError::Endpoint);
+        }
+        if lower != "v" {
+            kept.push((key.into_owned(), value.into_owned()));
+        }
+    }
+    {
+        let mut pairs = url.query_pairs_mut();
+        pairs.clear();
+        for (key, value) in kept {
+            pairs.append_pair(&key, &value);
+        }
+        pairs.append_pair("v", "8");
+    }
     Ok(url)
+}
+
+/// Safe diagnostic category for why `voice_url` rejected an endpoint, omitting the host label.
+pub fn voice_url_rejection(endpoint: &str) -> String {
+    if endpoint.is_empty() {
+        return "empty".into();
+    }
+    if endpoint.len() > 255 {
+        return "too-long".into();
+    }
+    if endpoint
+        .bytes()
+        .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+    {
+        return "whitespace-or-control".into();
+    }
+    if endpoint.contains(['#', '@', '\\']) {
+        return "disallowed-char".into();
+    }
+    if endpoint.contains("://") && !endpoint.starts_with("wss://") {
+        return "non-wss-scheme".into();
+    }
+    let raw = if endpoint.starts_with("wss://") {
+        endpoint.to_owned()
+    } else {
+        format!("wss://{endpoint}")
+    };
+    let Ok(url) = Url::parse(&raw) else {
+        return "url-parse".into();
+    };
+    if !url.username().is_empty() || url.password().is_some() {
+        return "userinfo".into();
+    }
+    if url.port() == Some(0) {
+        return "port-zero".into();
+    }
+    let Some(host) = url.host_str() else {
+        return "missing-host".into();
+    };
+    if !(host.ends_with(".discord.media") || host.ends_with(".discord.gg")) {
+        let parts: Vec<&str> = host.split('.').collect();
+        let suffix = if parts.len() >= 2 {
+            format!("{}.{}", parts[parts.len() - 2], parts[parts.len() - 1])
+        } else {
+            "single-label".into()
+        };
+        let safe_suffix: String = suffix
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-')
+            .take(32)
+            .collect();
+        return format!("untrusted-suffix({safe_suffix})");
+    }
+    let without_scheme = endpoint.strip_prefix("wss://").unwrap_or(endpoint);
+    let raw_path = without_scheme
+        .split_once('?')
+        .map_or(without_scheme, |(before_q, _)| before_q)
+        .split_once('/')
+        .map_or("", |(_, path)| path);
+    if raw_path
+        .split('/')
+        .any(|segment| segment == ".." || segment == ".")
+    {
+        return "dot-segment".into();
+    }
+    "disallowed-query".into()
+}
+
+/// Safe structural summary of an endpoint string for logs (no host, path text, or values).
+pub fn voice_endpoint_shape(endpoint: &str) -> String {
+    let scheme = endpoint.contains("://");
+    let after_scheme = endpoint.split_once("://").map_or(endpoint, |(_, r)| r);
+    let path = after_scheme.contains('/');
+    let query = after_scheme.contains('?');
+    format!("scheme={scheme}, path={path}, query={query}")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -212,6 +336,26 @@ mod tests {
             voice_url("abc.discord.media:443").unwrap().as_str(),
             "wss://abc.discord.media/?v=8"
         );
+        assert_eq!(
+            voice_url("wss://abc.discord.media:443").unwrap().as_str(),
+            "wss://abc.discord.media/?v=8"
+        );
+        assert_eq!(
+            voice_url("abc.discord.media:443/").unwrap().as_str(),
+            "wss://abc.discord.media/?v=8"
+        );
+        assert_eq!(
+            voice_url("abc.discord.media:443/rtc/edge")
+                .unwrap()
+                .as_str(),
+            "wss://abc.discord.media/rtc/edge?v=8"
+        );
+        assert_eq!(
+            voice_url("abc.discord.media:443/rtc?e=1&v=4")
+                .unwrap()
+                .as_str(),
+            "wss://abc.discord.media/rtc?e=1&v=8"
+        );
         for bad in [
             "evil.test",
             "\tabc.discord.media",
@@ -219,11 +363,14 @@ mod tests {
             "discord.media.evil.test",
             "abc.discord.media@evil.test",
             "abc.discord.media/?token=x",
-            "wss://abc.discord.media",
+            "ws://abc.discord.media",
+            "https://abc.discord.media",
+            "abc.discord.media/../other",
+            "abc.discord.media\\evil",
             "abc.discord.media#x",
             "abc.discord.media:0",
         ] {
-            assert_eq!(voice_url(bad), Err(DriverError::Endpoint));
+            assert_eq!(voice_url(bad), Err(DriverError::Endpoint), "bad={bad}");
         }
     }
     #[tokio::test(start_paused = true)]

@@ -259,9 +259,14 @@ fn learn_ssrc(s: &mut State, guild: Option<u64>, channel: u64, d: &serde_json::V
 /// stays inside `server`; only the host is exposed.
 fn connection_info(s: &State) -> VoiceConnectionInfo {
     let endpoint = s.server.as_ref().map(|(endpoint, _)| {
-        endpoint
-            .rsplit_once(':')
-            .map_or(endpoint.as_str(), |(host, _)| host)
+        let bare = endpoint
+            .split_once("://")
+            .map_or(endpoint.as_str(), |(_, rest)| rest)
+            .split(['/', '?', '#'])
+            .next()
+            .unwrap_or(endpoint.as_str());
+        bare.rsplit_once(':')
+            .map_or(bare, |(host, _)| host)
             .to_owned()
     });
     let stats = s
@@ -647,14 +652,17 @@ impl VoiceCoordinator {
         if let Some(task) = s.task.take() {
             task.abort();
         }
-        self.note("voice connect started".into());
+        self.note(format!(
+            "voice connect started ({})",
+            pc_voice::driver::voice_endpoint_shape(&endpoint)
+        ));
         let generation = s.generation;
         let hevc_receive = s.hevc_receive;
         let coordinator = Arc::downgrade(self);
         s.task = Some(rt().spawn(async move {
             let result = tokio::time::timeout(
                 std::time::Duration::from_secs(20),
-                VoiceRuntime::connect(ConnectionInfo {
+                VoiceRuntime::connect_diagnosed(ConnectionInfo {
                     // A direct-message call identifies its voice server by the channel id.
                     guild: guild.unwrap_or(channel),
                     channel,
@@ -680,7 +688,7 @@ impl VoiceCoordinator {
                     failed => {
                         s.error = Some("Voice connection failed".into());
                         owner.note(match failed {
-                            Ok(Err(_)) => "voice connect failed".into(),
+                            Ok(Err((_, detail))) => format!("voice connect failed: {detail}"),
                             _ => "voice connect failed: timed out after 20 s".into(),
                         });
                         return;

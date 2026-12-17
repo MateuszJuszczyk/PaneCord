@@ -1,11 +1,16 @@
 //! Live Songbird voice session. PCM is interleaved stereo at 48 kHz.
 pub use crate::camera::ReceivedCameraFrame;
-use crate::{Secret, camera::CallCamera, driver::voice_url};
+use crate::{
+    Secret,
+    camera::CallCamera,
+    driver::{voice_url, voice_url_rejection},
+};
 use pc_model::locks::LockRecover;
 use songbird::{
     Config, ConnectionInfo as SongbirdInfo,
     driver::{Channels, DecodeConfig, DecodeMode, Driver, MixMode, SampleRate},
-    events::{CoreEvent, Event, EventContext, EventHandler},
+    error::ConnectionError,
+    events::{CoreEvent, Event, EventContext, EventHandler, context_data::DisconnectReason},
     id::{ChannelId, GuildId, UserId},
     input::{Input, RawAdapter},
 };
@@ -193,6 +198,29 @@ impl EventHandler for Events {
         None
     }
 }
+/// Privacy-safe label for a Songbird connection failure (never includes URLs, tokens or payloads).
+fn describe_connection_error(why: &ConnectionError) -> String {
+    match why {
+        ConnectionError::AttemptDiscarded => "driver: attempt-discarded".into(),
+        ConnectionError::Crypto(_) => "driver: crypto".into(),
+        ConnectionError::CryptoInvalidLength => "driver: crypto-key-length".into(),
+        ConnectionError::CryptoModeInvalid => "driver: crypto-mode-or-dave-invalid".into(),
+        ConnectionError::CryptoModeUnavailable => "driver: crypto-mode-unavailable".into(),
+        ConnectionError::DaveCreateKeyPackageError(_) => "driver: dave-key-package".into(),
+        ConnectionError::DaveInitializationError(_) => "driver: dave-init".into(),
+        ConnectionError::EndpointUrl => "driver: endpoint-url".into(),
+        ConnectionError::IllegalDiscoveryResponse => "driver: illegal-discovery".into(),
+        ConnectionError::IllegalIp => "driver: illegal-ip".into(),
+        ConnectionError::IllegalVideoNegotiation => "driver: illegal-video".into(),
+        ConnectionError::Io(err) => format!("driver: io({:?})", err.kind()),
+        ConnectionError::Json(_) => "driver: json".into(),
+        ConnectionError::InterconnectFailure(_) => "driver: interconnect".into(),
+        ConnectionError::TimedOut => "driver: timed-out".into(),
+        ConnectionError::Ws(_) => format!("driver: ws({:?})", DisconnectReason::from(why)),
+        _ => format!("driver: {:?}", DisconnectReason::from(why)),
+    }
+}
+
 /// Owns one connection. No audio devices are opened.
 pub struct VoiceRuntime {
     camera: CallCamera,
@@ -211,6 +239,13 @@ pub struct VoiceRuntime {
 }
 impl VoiceRuntime {
     pub async fn connect(info: ConnectionInfo) -> Result<Self, Error> {
+        Self::connect_media(info, None, None)
+            .await
+            .map_err(|(err, _)| err)
+    }
+
+    /// Connects a voice leg and returns a privacy-safe failure reason when it fails.
+    pub async fn connect_diagnosed(info: ConnectionInfo) -> Result<Self, (Error, String)> {
         Self::connect_media(info, None, None).await
     }
 
@@ -221,32 +256,42 @@ impl VoiceRuntime {
         publish: bool,
         quality: Option<crate::camera::VideoQuality>,
     ) -> Result<Self, Error> {
-        Self::connect_media(info, Some(publish), quality).await
+        Self::connect_media(info, Some(publish), quality)
+            .await
+            .map_err(|(err, _)| err)
     }
 
     async fn connect_media(
         info: ConnectionInfo,
         screen: Option<bool>,
         quality: Option<crate::camera::VideoQuality>,
-    ) -> Result<Self, Error> {
-        voice_url(&info.endpoint).map_err(|_| Error::InvalidConnection)?;
-        let nz = |value| NonZeroU64::new(value).ok_or(Error::InvalidConnection);
-        if info.session.expose().is_empty() || info.token.expose().is_empty() {
-            return Err(Error::InvalidConnection);
+    ) -> Result<Self, (Error, String)> {
+        if voice_url(&info.endpoint).is_err() {
+            return Err((
+                Error::InvalidConnection,
+                format!("invalid endpoint: {}", voice_url_rejection(&info.endpoint)),
+            ));
         }
-        let guild = nz(info.guild)?;
+        let nz = |value, field: &str| {
+            NonZeroU64::new(value)
+                .ok_or_else(|| (Error::InvalidConnection, format!("zero {field}")))
+        };
+        if info.session.expose().is_empty() || info.token.expose().is_empty() {
+            return Err((Error::InvalidConnection, "empty session or token".into()));
+        }
+        let guild = nz(info.guild, "guild")?;
         // Go Live uses its RTC server ID for Identify and RTC server ID minus one for MLS.
         let group = if screen.is_some() {
-            nz(info.guild - 1)?
+            nz(info.guild - 1, "screen-group")?
         } else {
-            nz(info.channel)?
+            nz(info.channel, "channel")?
         };
         // The patched dependency enforces nonzero supported DAVE negotiation and
         // gates both media paths until a real MLS session is ready.
         let connection = SongbirdInfo {
             guild_id: GuildId(guild),
             channel_id: ChannelId(group),
-            user_id: UserId(nz(info.user)?),
+            user_id: UserId(nz(info.user, "user")?),
             endpoint: info.endpoint,
             session_id: info.session.expose().to_owned(),
             token: info.token.expose().to_owned(),
@@ -300,10 +345,15 @@ impl VoiceRuntime {
         }
         match tokio::time::timeout(Duration::from_secs(20), driver.connect(connection)).await {
             Ok(Ok(())) => {}
-            _ => {
+            Ok(Err(why)) => {
                 driver.leave();
                 status.send_replace(Status::Failed);
-                return Err(Error::ConnectionFailed);
+                return Err((Error::ConnectionFailed, describe_connection_error(&why)));
+            }
+            Err(_) => {
+                driver.leave();
+                status.send_replace(Status::Failed);
+                return Err((Error::ConnectionFailed, "driver connect timed out".into()));
             }
         }
         Ok(Self {
