@@ -155,6 +155,47 @@ private actor InCallVoiceService: VoiceClientService {
         model.leavePrivateCall(group.id)
         #expect(!model.voice.isActive)
     }
+
+    @Test func rootViewSurvivesSwitchingIntoAnActiveDMCallDisplayCycle() async throws {
+        let service = MockDiscordClient(messagesPerChannel: 20)
+        let model = AppModel(service: service, persistsAppearance: false, persistsDrafts: false)
+
+        let window = NSWindow(
+            contentRect: NSRect(x: -4000, y: -4000, width: 1371, height: 935),
+            styleMask: [.titled, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.toolbar = NSToolbar()
+        window.toolbarStyle = .unified
+        let host = NSHostingView(rootView: RootView().environment(model))
+        window.contentView = host
+        window.orderBack(nil)
+        defer {
+            window.orderOut(nil)
+            window.contentView = nil
+        }
+
+        for _ in 0..<200 where model.currentUser == nil || model.isBootstrapping {
+            window.updateConstraintsIfNeeded()
+            window.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let dm = try #require(model.acceptedPrivateChannels.first { !$0.isGroup })
+        let other = try #require(dm.recipients.first?.id)
+        await service.mockSetDMCall(DiscordCall(channelID: dm.id, ringing: [other]))
+        await model.refreshDMCalls()
+
+        await model.select(scope: .home)
+        await model.select(channel: dm.id)
+        for _ in 0..<10 {
+            window.updateConstraintsIfNeeded()
+            window.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(model.selectedChannelID == dm.id)
+        #expect(model.dmCall(channel: dm.id) != nil)
+    }
 }
 
 // Run live ChatViews sequentially with the composer focus checks.

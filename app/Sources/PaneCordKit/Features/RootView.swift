@@ -38,6 +38,9 @@ public struct RootView: View {
         let palette = model.appearance.communityTheme?.palette(for: scheme, contrast: contrast)
         NavigationSplitView(columnVisibility: $splitVisibility) {
             SidebarView()
+                // Keep column min/max heights constant so macOS's SplitViewChildController
+                // never enters an updateConstraints/layout oscillation when banners appear.
+                .frame(minHeight: 0, maxHeight: .infinity)
                 .navigationSplitViewColumnWidth(min: LayoutMetrics.sidebarMinWidth, ideal: 316, max: 420)
         } detail: {
             DetailPanelContainer(
@@ -54,6 +57,9 @@ public struct RootView: View {
                     ChatView()
                 }
             }
+            // Window min size (940x600) already bounds the window; clamping the detail column's
+            // reported minSize stops SizeConstraints.update <-> ToolbarBridge display-cycle loops.
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
                     if let dm = model.selectedPrivateChannel, !model.isMessageRequest(dm.id) {
