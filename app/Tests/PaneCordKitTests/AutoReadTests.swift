@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import Testing
 @testable import PaneCordKit
 
@@ -54,13 +55,15 @@ import Testing
 
 @Test @MainActor func autoReadRetriesFailureOnlyOnceAndCanCancelRetry() async throws {
     enum Failure: Error { case network }
+    @MainActor final class Ref { var scheduler: AutoReadScheduler? }
+    let ref = Ref()
     var attempts = 0
-    var scheduler: AutoReadScheduler!
-    scheduler = AutoReadScheduler(delay: .milliseconds(10)) { _ in
+    let scheduler = AutoReadScheduler(delay: .milliseconds(10)) { _ in
         attempts += 1
-        if attempts == 3 { scheduler.update(nil) }
+        if attempts == 3 { ref.scheduler?.update(nil) }
         throw Failure.network
     }
+    ref.scheduler = scheduler
     let target = AutoReadScheduler.Target(channel: 1, message: 10, generation: 1)
     scheduler.update(target)
     try await waitUntil { attempts == 2 }
@@ -116,4 +119,25 @@ import Testing
         controller.queueVisibilityReport()
     }
     #expect(reported)
+}
+
+@MainActor @Observable
+private final class LazyAutoReadOwner {
+    var sent: [AutoReadScheduler.Target] = []
+    @ObservationIgnored lazy var scheduler = AutoReadScheduler(delay: .milliseconds(10)) { [weak self] target in
+        MainActor.assertIsolated()
+        guard let self else { return }
+        self.record(target)
+    }
+    private func record(_ target: AutoReadScheduler.Target) {
+        sent.append(target)
+    }
+}
+
+@Test @MainActor func autoReadSendRunsOnMainActorFromLazyProperty() async throws {
+    let owner = LazyAutoReadOwner()
+    let target = AutoReadScheduler.Target(channel: 1, message: 10, generation: 1)
+    owner.scheduler.update(target)
+    try await waitUntil { owner.sent == [target] }
+    #expect(owner.sent == [target])
 }

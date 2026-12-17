@@ -13,7 +13,7 @@ final class AutoReadScheduler {
         let generation: UInt64
     }
     private let delay: Duration
-    private let send: (Target) async throws -> Void
+    private let send: @MainActor (Target) async throws -> Void
     private var desired: Target?
     private var accepted: [Snowflake: Snowflake] = [:]
     private var acceptedOrder: [Snowflake] = []
@@ -22,7 +22,7 @@ final class AutoReadScheduler {
     private var epoch: UInt64 = 0
     private var failures = 0
 
-    init(delay: Duration = .milliseconds(750), send: @escaping (Target) async throws -> Void) {
+    init(delay: Duration = .milliseconds(750), send: @escaping @MainActor (Target) async throws -> Void) {
         self.delay = delay
         self.send = send
     }
