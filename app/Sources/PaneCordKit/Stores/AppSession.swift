@@ -439,6 +439,19 @@ public final class AppSession {
         _ = resetAttempt()
     }
 
+    /// Stops the session and waits up to `timeout` for the retiring core client to flush
+    /// any active voice leave and close the cache cleanly before the process exits.
+    public func stopAndAwaitShutdown(timeout: Duration = .seconds(1.5)) async {
+        stop()
+        guard let retiring = retiringClient else { return }
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await retiring.value }
+            group.addTask { try? await Task.sleep(for: timeout) }
+            _ = await group.next()
+            group.cancelAll()
+        }
+    }
+
     public func signOut() {
         model?.clearLocalDrafts()
         model?.clearLocalInbox()

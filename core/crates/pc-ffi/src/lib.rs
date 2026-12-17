@@ -5958,7 +5958,7 @@ impl PaneClient {
         };
         self.gateway_ready
             .store(false, std::sync::atomic::Ordering::Release);
-        self.voice.reset();
+        let leave_batch = self.voice.take_leave_and_reset();
         // Close the cache to new writes before waiting on the network, so the final
         // clear cannot be overtaken by a write queued while logout is in flight.
         if let Some(disk) = &self.disk {
@@ -5976,6 +5976,15 @@ impl PaneClient {
                 // Keep ownership even if the FFI caller cancels its wait.
                 let _gate = gate;
                 if let Some(session) = &session {
+                    if !leave_batch.is_empty()
+                        && let Ok(Ok(permit)) = tokio::time::timeout(
+                            std::time::Duration::from_millis(250),
+                            session.voice_commands.reserve(),
+                        )
+                        .await
+                    {
+                        permit.send(leave_batch);
+                    }
                     let _ = session.stop.send(true);
                 }
                 if let Some(disk) = disk {

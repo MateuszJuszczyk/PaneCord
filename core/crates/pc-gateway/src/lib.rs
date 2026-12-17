@@ -588,6 +588,24 @@ impl VoiceInput {
             Self::Queue(receiver) => while receiver.try_recv().is_ok() {},
         }
     }
+    fn drain_ready(&mut self) -> Vec<VoiceCommand> {
+        let mut pending = Vec::new();
+        match self {
+            Self::Latest(receiver) => {
+                if receiver.has_changed().unwrap_or(false)
+                    && let Some(command) = *receiver.borrow_and_update()
+                {
+                    pending.push(command);
+                }
+            }
+            Self::Queue(receiver) => {
+                while let Ok(batch) = receiver.try_recv() {
+                    pending.extend(batch);
+                }
+            }
+        }
+        pending
+    }
 }
 /// Whether a run of consecutive invalid-session replies has spent the local budget.
 fn invalid_session_exhausted(consecutive: u32) -> bool {
@@ -631,11 +649,31 @@ async fn run_with_command_input(
         let mut connection_stop = stop.clone();
         subscription.probe.send_replace(None);
         let mut probe = subscription.probe.subscribe();
-        let result = tokio::select! {
-            biased;
-            _ = cancelled(&mut stop) => return Ok(()),
-            _ = probe_expired(&mut probe) => Err(Error::Reconnect),
-            result = connection(&*connector, &token, &properties, &mut resume, &output, &mut connection_stop, &mut subscription, &mut commands, &mut presence, &mut members) => result,
+        let result = {
+            let conn_fut = connection(
+                &*connector,
+                &token,
+                &properties,
+                &mut resume,
+                &output,
+                &mut connection_stop,
+                &mut subscription,
+                &mut commands,
+                &mut presence,
+                &mut members,
+            );
+            tokio::pin!(conn_fut);
+            tokio::select! {
+                biased;
+                _ = cancelled(&mut stop) => {
+                    // Give the connection a brief bounded chance to flush any queued
+                    // voice leave / stream stop commands before dropping the socket.
+                    let _ = timeout(Duration::from_secs(1), &mut conn_fut).await;
+                    return Ok(());
+                }
+                _ = probe_expired(&mut probe) => Err(Error::Reconnect),
+                result = &mut conn_fut => result,
+            }
         };
         match result {
             Err(Error::RateLimited) => return Err(Error::RateLimited),
@@ -747,23 +785,29 @@ async fn connection(
             value,
         })
         .collect();
-    let conn = timeout(
-        Duration::from_secs(30),
-        connector.connect(
-            resume.url.as_deref().unwrap_or(GATEWAY),
-            &ws_headers,
-            MAX_PAYLOAD as u32,
-        ),
-    )
-    .await
-    .map_err(|_| TransportError::Timeout)??;
+    let conn = tokio::select! {
+        biased;
+        _ = cancelled(stop) => return Err(Error::Cancelled),
+        result = timeout(
+            Duration::from_secs(30),
+            connector.connect(
+                resume.url.as_deref().unwrap_or(GATEWAY),
+                &ws_headers,
+                MAX_PAYLOAD as u32,
+            ),
+        ) => result.map_err(|_| TransportError::Timeout)??,
+    };
     let mut inbound = Inbound::new(GatewaySocket::spawn(
         conn,
         &tokio::runtime::Handle::current(),
     ))?;
-    let hello = timeout(Duration::from_secs(30), inbound.next())
-        .await
-        .map_err(|_| TransportError::Timeout)??;
+    let hello = tokio::select! {
+        biased;
+        _ = cancelled(stop) => return Err(Error::Cancelled),
+        result = timeout(Duration::from_secs(30), inbound.next()) => {
+            result.map_err(|_| TransportError::Timeout)??
+        }
+    };
     let interval = hello
         .d
         .get("heartbeat_interval")
@@ -807,7 +851,31 @@ async fn connection(
     loop {
         let payload = tokio::select! {
             biased;
-            _ = cancelled(stop) => return Err(Error::Cancelled),
+            _ = cancelled(stop) => {
+                if ready {
+                    // Flush already-queued voice leave / stream stop commands before
+                    // closing the socket so quitting drops the user from the call.
+                    let pending = commands.drain_ready();
+                    if !pending.is_empty() {
+                        let _ = timeout(Duration::from_secs(1), async {
+                            for command in pending {
+                                let is_leave =
+                                    command.stream.is_none() && command.channel_id.is_none();
+                                let is_stop =
+                                    matches!(command.stream, Some(StreamCommand::Stop(_)));
+                                if (is_leave || is_stop)
+                                    && voice_pacer.allows(&command, tokio::time::Instant::now())
+                                {
+                                    let _ =
+                                        send_voice_command(&inbound.socket.sender(), command).await;
+                                }
+                            }
+                        })
+                        .await;
+                    }
+                }
+                return Err(Error::Cancelled);
+            }
             _ = async { tokio::time::sleep_until(probe_deadline.unwrap()).await }, if probe_deadline.is_some() => return Err(Error::Reconnect),
             changed = subscription.wake.changed() => {
                 if changed.is_err() { return Err(Error::Cancelled); }
@@ -3020,6 +3088,87 @@ mod tests {
         while sent.recv().await.unwrap()["op"] != 40 {}
         stop.send(true).unwrap();
         task.await.unwrap().unwrap();
+        assert!(!conn.closes.lock_recover().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stop_flushes_queued_voice_leave_before_closing_socket() {
+        let (conn, tx, mut sent) = fake();
+        let (events, mut received) = mpsc::channel(32);
+        let (stop, stop_rx) = watch::channel(false);
+        let (_select, selection) = watch::channel(None);
+        let (_wake, wake) = watch::channel(0);
+        let (commands, command_rx) = mpsc::channel(16);
+        let (_presence, presence_rx) = presence_commands();
+        let (_members, members_rx) = member_requests();
+        let task = tokio::spawn(run_with_voice_queue_presence_and_members(
+            Arc::new(Connector(conn.clone())),
+            "fixture".into(),
+            json!({}),
+            events,
+            stop_rx,
+            selection,
+            wake,
+            command_rx,
+            presence_rx,
+            members_rx,
+        ));
+        input(&tx, json!({"op":10,"d":{"heartbeat_interval":60000}})).await;
+        assert_eq!(sent.recv().await.unwrap()["op"], 2);
+        input(
+            &tx,
+            json!({"op":0,"t":"READY","s":1,"d":{"session_id":"s"}}),
+        )
+        .await;
+        loop {
+            if let Event::ProjectionReady(ack) = received.recv().await.unwrap() {
+                ack.send(Ok(())).unwrap();
+                break;
+            }
+        }
+        // Enter a DM call first so the gateway is ready and in an active call.
+        commands
+            .try_send(vec![VoiceCommand {
+                channel_id: NonZeroU64::new(42),
+                ..VoiceCommand::default()
+            }])
+            .unwrap();
+        let join = loop {
+            let frame = sent.recv().await.unwrap();
+            if frame["op"] == 4 {
+                break frame;
+            }
+        };
+        assert_eq!(join["d"]["channel_id"], "42");
+        // Queue a stale join + a DM leave right before stopping (same tick as quit).
+        commands
+            .try_send(vec![
+                VoiceCommand {
+                    channel_id: NonZeroU64::new(99),
+                    ..VoiceCommand::default()
+                },
+                VoiceCommand {
+                    guild_id: None,
+                    channel_id: None,
+                    self_mute: false,
+                    self_deaf: false,
+                    ..VoiceCommand::default()
+                },
+            ])
+            .unwrap();
+        stop.send(true).unwrap();
+        task.await.unwrap().unwrap();
+        let mut saw_leave = false;
+        while let Ok(frame) = sent.try_recv() {
+            if frame["op"] == 4 {
+                assert!(
+                    frame["d"]["channel_id"].is_null(),
+                    "shutdown must only flush leave commands, not stale joins: {frame}"
+                );
+                saw_leave = true;
+            }
+        }
+        assert!(saw_leave, "queued voice leave must be written before close");
         assert!(!conn.closes.lock_recover().is_empty());
     }
 

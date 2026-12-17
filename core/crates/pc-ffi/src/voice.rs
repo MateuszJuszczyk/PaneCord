@@ -362,6 +362,17 @@ impl VoiceCoordinator {
     pub(crate) fn reset(&self) {
         Self::clear(&mut self.state.lock_recover());
     }
+    /// Clears local voice state and returns any gateway leave/stop commands needed
+    /// to end an active call before the session shuts down.
+    pub(crate) fn take_leave_and_reset(&self) -> Vec<pc_gateway::VoiceCommand> {
+        let mut state = self.state.lock_recover();
+        let mut batch: Vec<_> = state.screen.stops().collect();
+        if let Some((guild, _, _)) = state.target {
+            batch.push(command(guild, None, state.muted, state.deafened, false));
+        }
+        Self::clear(&mut state);
+        batch
+    }
     #[cfg(test)]
     fn reset_if_generation(&self, generation: u64) {
         let mut state = self.state.lock_recover();
@@ -1991,6 +2002,24 @@ mod tests {
             "the local generation ended despite the queued-out leave"
         );
         client.voice.reset();
+    }
+    #[test]
+    fn shutdown_queues_voice_leave_when_still_in_a_call() {
+        rt().block_on(async {
+            let (client, mut commands) = client_with_session();
+            // Direct-message call (guild 0 -> guild_id: None, seeded DM channel 7).
+            client.join_voice(0, 7).unwrap();
+            let join_batch = commands.try_recv().unwrap();
+            assert_eq!(join_batch[0].channel_id, std::num::NonZeroU64::new(7));
+            client.shutdown(false).await;
+            let leave_batch = commands
+                .try_recv()
+                .expect("shutdown must enqueue voice leave before stopping gateway");
+            assert_eq!(leave_batch.len(), 1);
+            assert_eq!(leave_batch[0].guild_id, None);
+            assert_eq!(leave_batch[0].channel_id, None);
+            assert_eq!(client.voice_snapshot().phase, "idle");
+        });
     }
     #[test]
     fn direct_message_handshake_matches_the_channel_alone() {

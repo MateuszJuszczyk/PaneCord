@@ -636,3 +636,19 @@ private actor MessageRequestTransport: HttpTransport {
     }
     await core.shutdown(logout: false)
 }
+
+@MainActor @Test func stopAndAwaitShutdownCompletesClientShutdownWithinTimeout() async throws {
+    let credentials = MemoryCredentials()
+    let session = AppSession(credentials: credentials, clientFactory: {
+        PaneClient(config: ClientConfig(locale: "en", cacheDir: ""), http: AccountHttp(), ws: AccountWs())
+    })
+    session.mediaPipeline = MediaPipeline(diskCache: false)
+    session.restore()
+    let deadline = Date().addingTimeInterval(5)
+    while session.model == nil && session.error == nil && Date() < deadline {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    try #require(session.model != nil)
+    await session.stopAndAwaitShutdown(timeout: .seconds(1.5))
+    #expect(session.model == nil)
+}

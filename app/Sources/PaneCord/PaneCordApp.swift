@@ -3,7 +3,11 @@ import AVFoundation
 import PaneCordKit
 import SwiftUI
 
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    static var onTerminate: (@MainActor () async -> Void)?
+    private var isTerminating = false
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         if Bundle.main.object(forInfoDictionaryKey: "CFBundleIconName") == nil,
@@ -12,6 +16,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         NSApp.activate()
     }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard !isTerminating, let onTerminate = Self.onTerminate else { return .terminateNow }
+        isTerminating = true
+        Task { @MainActor in
+            await onTerminate()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { !MenuBarItem.isEnabled() }
 }
 
@@ -83,6 +98,7 @@ struct PaneCordApp: App {
         }
         // Not tied to the window: with the menu bar item on, the app can quit without one.
         if mock == nil {
+            AppDelegate.onTerminate = { await session.stopAndAwaitShutdown() }
             NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
                 MainActor.assumeIsolated { session.stop() }
             }
