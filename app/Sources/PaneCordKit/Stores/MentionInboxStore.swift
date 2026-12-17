@@ -38,6 +38,7 @@ public final class MentionInboxStore {
         var dismissed: Set<Snowflake> = []
 
         // Optional for stores written before dismissals tracked their channel.
+        var legacy: Set<Snowflake>?
         var channels: [Snowflake: Snowflake]?
         var cutoffs: [Snowflake: Snowflake]?
 
@@ -50,6 +51,14 @@ public final class MentionInboxStore {
         @MainActor mutating func compact() {
             let limit = MentionInboxStore.limit
             guard dismissed.count > 2 * limit else { return }
+            // Older versions saved up to 200 IDs with no channel. They cannot
+            // safely advance a cutoff, so keep them until an explicit clear.
+            let unscoped = dismissed.filter { channels?[$0] == nil }
+            if !unscoped.isEmpty {
+                legacy = Set((legacy ?? []).union(unscoped).sorted(by: >).prefix(2 * limit))
+                dismissed.subtract(unscoped)
+            }
+            guard dismissed.count > 2 * limit else { return }
             var marks = cutoffs ?? [:]
             for id in dismissed.sorted(by: >).dropFirst(limit) {
                 dismissed.remove(id)
@@ -61,7 +70,7 @@ public final class MentionInboxStore {
         }
 
         func contains(_ id: Snowflake, channel: Snowflake) -> Bool {
-            id <= through || dismissed.contains(id) || id <= (cutoffs?[channel] ?? 0)
+            id <= through || legacy?.contains(id) == true || dismissed.contains(id) || id <= (cutoffs?[channel] ?? 0)
         }
     }
     @ObservationIgnored private var exclusions = Exclusions()
@@ -138,11 +147,40 @@ public final class MentionInboxStore {
         if added { save() }
     }
 
+    /// Apply edits and removals once per session, including channels without a viewer.
+    func apply(_ mutations: [ChannelTimeline.Mutation], channel: Snowflake) {
+        guard entries.contains(where: { $0.channel == channel }) else { return }
+        var rows = entries
+        for mutation in mutations {
+            switch mutation {
+            case .remove(let id):
+                rows.removeAll { $0.channel == channel && $0.message == id }
+            case .upsert(let message):
+                guard let index = rows.firstIndex(where: { $0.channel == channel && $0.message == message.id }) else { continue }
+                if message.mentionsMe {
+                    rows[index].preview = Self.preview(message.content)
+                } else {
+                    rows.remove(at: index)
+                }
+            }
+        }
+        guard rows != entries else { return }
+        entries = rows
+        save()
+    }
+
     /// Opening a channel clears its rows. Returns whether anything changed.
     @discardableResult
-    public func markRead(channel: Snowflake) -> Bool {
+    public func markRead(channel: Snowflake, through: Snowflake = .max) -> Bool {
+        markRead(through: [channel: through])
+    }
+
+    @discardableResult
+    func markRead(through markers: [Snowflake: Snowflake]) -> Bool {
         var changed = false
-        for index in entries.indices where entries[index].channel == channel && entries[index].isUnread {
+        for index in entries.indices where entries[index].isUnread {
+            let entry = entries[index]
+            guard let marker = markers[entry.channel], entry.message <= marker else { continue }
             entries[index].isUnread = false
             changed = true
         }
@@ -168,7 +206,7 @@ public final class MentionInboxStore {
     }
 
     public func clear() {
-        exclusions.through = max(exclusions.through, entries.first?.message ?? 0, exclusions.dismissed.max() ?? 0)
+        exclusions.through = max(exclusions.through, entries.first?.message ?? 0, exclusions.dismissed.max() ?? 0, exclusions.legacy?.max() ?? 0)
         exclusions = Exclusions(through: max(exclusions.through, exclusions.cutoffs?.values.max() ?? 0))
         saveExclusions()
         entries.removeAll()

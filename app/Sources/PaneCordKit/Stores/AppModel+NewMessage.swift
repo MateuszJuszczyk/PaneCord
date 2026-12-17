@@ -45,17 +45,21 @@ extension AppModel {
     /// Opens the DM with one person and switches to it. False when it could not be opened.
     @discardableResult
     public func openDirectMessage(with user: Snowflake) async -> Bool {
-        guard user != 0, user != currentUser?.id else { return false }
-        do {
-            let channel = try await service.openDM(user: user)
-            guard channel.recipients.isEmpty || (channel.recipients.count == 1 && channel.recipients[0].id == user) else { return false }
-            if !privateChannels.contains(where: { $0.id == channel.id }) { privateChannels.insert(channel, at: 0) }
-            await select(scope: .home)
-            await open(channel: channel.id)
-            return selectedChannelID == channel.id
-        } catch {
-            return false   // The picker shows its own failure line.
-        }
+        do { return try await resolveAndOpenDM(user) != nil }
+        catch { return false } // The picker shows its own failure line.
+    }
+
+    func resolveAndOpenDM(_ user: Snowflake) async throws -> Snowflake? {
+        guard !isRetired, user != 0, user != currentUser?.id else { return nil }
+        let intent = beginNavigationIntent(), selection = selectionGeneration, epoch = resetGeneration
+        let channel = try await service.openDM(user: user)
+        guard !Task.isCancelled, !isRetired, epoch == resetGeneration, intent == navigationIntent,
+              selection == selectionGeneration, !channel.isGroup,
+              channel.recipients.isEmpty || (channel.recipients.count == 1 && channel.recipients[0].id == user) else { return nil }
+        if !privateChannels.contains(where: { $0.id == channel.id }) { privateChannels.insert(channel, at: 0) }
+        await open(channel: channel.id)
+        guard !isRetired, !Task.isCancelled, epoch == resetGeneration, selectedChannelID == channel.id else { return nil }
+        return channel.id
     }
 
     /// Starts the right conversation for the chosen people: a DM for one, a group for several.

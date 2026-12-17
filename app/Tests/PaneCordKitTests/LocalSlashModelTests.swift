@@ -6,6 +6,12 @@ private actor LocalSlashFixture: DiscordClientService {
     var nicknames: [(Snowflake, Snowflake, String?, Bool)] = []
     var reject = false
     func rejectSend() { reject = true }
+    var shouldPause = false
+    var pending: CheckedContinuation<Void, Never>?
+    func pauseOpen() { shouldPause = true }
+    func resumeOpen() { pending?.resume(); pending = nil }
+    func userSettings() async -> UserSettings? { UserSettings(enableTtsCommand: false) }
+    var spoken: [Bool] = []
     var opened: [Snowflake] = []
     var sent: [(Snowflake, String)] = []
     static let me = User(id: 1, username: "me", displayName: "Me", avatarHue: 0)
@@ -18,6 +24,7 @@ private actor LocalSlashFixture: DiscordClientService {
     func messages(channel: Snowflake, before: Snowflake?, limit: Int) async throws -> [Message] { [] }
     func openDM(user: Snowflake) async throws -> PrivateChannel {
         opened.append(user)
+        if shouldPause { await withCheckedContinuation { pending = $0 } }
         return PrivateChannel(id: 300, recipients: [Self.wumpus])
     }
     func modifyGuildMember(guild: Snowflake, user: Snowflake, nick: String?, clearNick: Bool, roles: [Snowflake]?) async throws -> Member {
@@ -25,6 +32,7 @@ private actor LocalSlashFixture: DiscordClientService {
         return Member(user: Self.me, nickname: nick, roles: [])
     }
     func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message {
+        spoken.append(draft.tts)
         sent.append((channel, draft.content))
         if reject { throw DiscordServiceError.unknownChannel }
         return Message(id: 500, channelID: channel, author: Self.me, content: draft.content, timestamp: .now)
@@ -95,4 +103,27 @@ private actor LocalSlashFixture: DiscordClientService {
     }
     #expect(AppModel.uniqueRecipient(named: "ola", among: [adam, other], excluding: nil) == nil)
     #expect(AppModel.uniqueRecipient(named: "ola", among: [adam, adam], excluding: nil) == 1)
+}
+
+@Test @MainActor func directMessageHonoursDisabledTTS() async {
+    let service = LocalSlashFixture()
+    let model = AppModel(service: service, persistsAppearance: false)
+    await model.bootstrap()
+    #expect(await model.sendDirectMessage(to: 7, text: "/tts hello"))
+    #expect(await service.sent.map(\.1) == ["/tts hello"])
+    #expect(await service.spoken == [false])
+}
+
+@Test @MainActor func lateDMDoesNotOverrideFriendsOrSendToAnotherChannel() async {
+    let service = LocalSlashFixture()
+    let model = AppModel(service: service, persistsAppearance: false)
+    await model.bootstrap()
+    await service.pauseOpen()
+    let request = Task { await model.sendDirectMessage(to: 7, text: "hello") }
+    while await service.opened.isEmpty { await Task.yield() }
+    await model.selectFriends()
+    await service.resumeOpen()
+    #expect(!(await request.value))
+    #expect(model.showingFriends)
+    #expect(await service.sent.isEmpty)
 }

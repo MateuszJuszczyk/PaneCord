@@ -1146,7 +1146,10 @@ struct Composer: View {
 
     private func runLocalSlash(_ action: LocalSlashCommand.Action, typed: String) {
         let channel = channelID
+        let owner = pickerToken
+        isEnqueuing = true
         Task {
+            defer { if pickerToken == owner { isEnqueuing = false } }
             let outcome = await model.performLocalSlash(action)
             let stillHere = model.selectedChannelID == channel
             switch outcome {
@@ -1390,16 +1393,27 @@ struct Composer: View {
     }
 
     private func sendSticker(_ sticker: Sticker) {
-        guard editState.message == nil, model.selectedChannelID == channelID, let author = model.currentUser else { return }
+        guard editState.message == nil, !isEnqueuing, model.selectedChannelID == channelID,
+              model.slowmodeRemaining(for: channelID) == 0, let author = model.currentUser else { return }
         let timeline = model.timeline(for: channelID)
+        let owner = pickerToken
+        isEnqueuing = true
         Task {
-            // Plugin hook: a plugin may turn the sticker into a link or an attachment.
+            defer { if pickerToken == owner { isEnqueuing = false } }
             guard let outgoing = await model.applyPluginSendHooks(OutgoingMessage(content: "", stickerIDs: [sticker.id]),
-                                                                  channel: channelID) else { return }
+                                                                  channel: channelID),
+                  pickerToken == owner, model.selectedChannelID == channelID,
+                  model.slowmodeRemaining(for: channelID) == 0 else { return }
             if !outgoing.content.isEmpty || !outgoing.attachments.isEmpty {
-                _ = await timeline.send(outgoing.content, author: author, files: outgoing.attachments)
+                if await timeline.send(outgoing.content, author: author, files: outgoing.attachments,
+                                       ttsAllowed: model.userSettings?.enableTtsCommand ?? true) {
+                    model.noteSent(to: channelID)
+                }
             }
-            if outgoing.stickerIDs.contains(sticker.id) { _ = await timeline.sendSticker(sticker, author: author) }
+            if outgoing.stickerIDs.contains(sticker.id), model.slowmodeRemaining(for: channelID) == 0,
+               await timeline.sendSticker(sticker, author: author) {
+                model.noteSent(to: channelID)
+            }
         }
     }
 }

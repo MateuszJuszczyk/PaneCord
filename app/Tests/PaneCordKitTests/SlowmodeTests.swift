@@ -34,6 +34,7 @@ import Testing
         await model.select(channel: announcements.id)
         #expect(model.slowmodeSeconds(for: announcements.id) == 5)
 
+        await model.selectFriends() // The send may finish after the user leaves the guild.
         let now = Date()
         model.noteSent(to: general.id, now: now)
         #expect(model.slowmodeRemaining(for: general.id, now: now) == 0)

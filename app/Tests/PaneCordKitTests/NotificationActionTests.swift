@@ -179,7 +179,7 @@ private actor NotificationFixture: DiscordClientService {
     func channels(guild: Snowflake) async throws -> [Channel] {
         if guild == 200 { return [Channel(id: 201, guildID: guild, name: "other", kind: .text, position: 0)] }
         return [Channel(id: Self.general, guildID: guild, name: "general", kind: .text, position: 0),
-         Channel(id: Self.random, guildID: guild, name: "random", kind: .text, position: 1)]
+         Channel(id: Self.random, guildID: guild, name: "random", kind: .text, position: 1, slowmode: 60)]
     }
     func members(guild: Snowflake) async throws -> [Member] { [] }
     func messages(channel: Snowflake, before: Snowflake?, limit: Int) async throws -> [Message] {
@@ -238,6 +238,9 @@ private actor NotificationFixture: DiscordClientService {
         #expect(sent.first?.channel == NotificationFixture.random)
         #expect(sent.first?.content == "on my way")
         #expect(model.deepLinkError == nil)
+        #expect(model.slowmodeRemaining(for: NotificationFixture.random) > 0)
+        await model.performNotificationAction(.reply(channel: NotificationFixture.random, text: "too soon"))
+        #expect(await service.sentMessages().count == 1)
     }
 
     @Test func failedReplyIsReported() async {
@@ -256,8 +259,13 @@ private actor NotificationFixture: DiscordClientService {
         let model = AppModel(service: service, persistsAppearance: false)
         await model.bootstrap()
 
+        for id in [NotificationFixture.message, NotificationFixture.message + 1] {
+            model.inbox.record(IncomingNotification(channel: NotificationFixture.random, message: id, guild: fixtureGuild,
+                authorID: 2, authorName: "Ada", content: "hey", mentionsMe: true, isDM: false))
+        }
         await model.performNotificationAction(.markRead(channel: NotificationFixture.random,
                                                         message: NotificationFixture.message))
+        #expect(model.inbox.entries.map(\.isUnread) == [true, false])
         let acknowledged = await service.acknowledgements()
         #expect(acknowledged.count == 1)
         #expect(acknowledged.first?.channel == NotificationFixture.random)

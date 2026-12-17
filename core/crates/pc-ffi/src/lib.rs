@@ -6460,7 +6460,7 @@ impl PaneClient {
             // Never persist the raw REST page: it may predate a deletion or edit.
             let open = open_channels.lock_recover();
             let mut messages = cache.lock_recover();
-            if matches!(cursor, MessageCursor::Before(_)) && !messages.is_current(ticket) {
+            if !messages.is_current(ticket) {
                 return Err(CoreError::Cancelled);
             }
             let next_before = if page.len() == limit as usize {
@@ -9789,7 +9789,7 @@ mod tests {
         .await
         .unwrap();
         release.send(fixture_page()).unwrap();
-        assert!(request.await.unwrap().unwrap().is_empty());
+        assert!(matches!(request.await.unwrap(), Err(CoreError::Cancelled)));
         client.shutdown(false).await;
     }
     fn gated_client() -> (
@@ -10681,6 +10681,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn reopened_after_page_is_cancelled_instead_of_reporting_an_empty_channel() {
+        let (client, http, release) = gated_client();
+        client.open_channel(3);
+        let reader = client.clone();
+        let request = tokio::spawn(async move { reader.channel_messages_after(3, 10, 50).await });
+        http.entered.notified().await;
+        client.close_channel(3);
+        client.open_channel(3);
+        release.send(fixture_page()).unwrap();
+        assert!(matches!(request.await.unwrap(), Err(CoreError::Cancelled)));
+    }
+
+    #[tokio::test]
     async fn leaving_a_group_updates_the_projection_without_gateway_echo() {
         let (client, http, release) = gated_client();
         client.account.apply_ready(serde_json::json!({"user":{"id":"1","username":"me"},"guilds":[],"private_channels":[{"id":"3","type":3,"recipient_ids":["2","4"]}]})).unwrap();
@@ -10719,7 +10732,7 @@ mod tests {
                 client.open_channel(3);
             }
             release.send(fixture_page()).unwrap();
-            assert!(request.await.unwrap().unwrap().is_empty());
+            assert!(matches!(request.await.unwrap(), Err(CoreError::Cancelled)));
             assert!(client.messages.lock_recover().get(3, 10).is_none());
         }
     }

@@ -26,6 +26,51 @@ private func suiteDefaults() -> UserDefaults {
 @MainActor
 @Suite("Mention inbox")
 struct MentionInboxTests {
+    @Test func previewRequiresCurrentAccessAndAgeConfirmation() async throws {
+        let model = AppModel(service: MockDiscordClient(), persistsAppearance: false, persistsDrafts: false)
+        await model.bootstrap()
+        let guild = try #require(model.guildNodes.first?.allGuilds.first?.id)
+        model.channelsByGuild[guild] = [Channel(id: 10, guildID: guild, name: "restricted", kind: .text, position: 0, isNSFW: true)]
+        model.inbox.record(mention(message: 20, guild: guild))
+        let entry = try #require(model.inbox.entries.first { $0.message == 20 })
+        #expect(!model.canPreviewMention(entry))
+        model.acknowledgeAgeRestriction(10)
+        #expect(model.canPreviewMention(entry))
+        model.channelsByGuild[guild] = []
+        #expect(!model.canPreviewMention(entry))
+    }
+
+    @Test func legacyDismissalsSurviveCompaction() throws {
+        let defaults = suiteDefaults()
+        let key = MentionInboxStore.storageKey(7) + ".excluded"
+        let data = try JSONSerialization.data(withJSONObject: ["through": 0, "dismissed": Array(1...200)] as [String: Any])
+        defaults.set(data, forKey: key)
+        let inbox = MentionInboxStore(defaults: defaults)
+        inbox.activate(account: 7)
+        inbox.record(mention(message: 201))
+        inbox.dismiss(201)
+        inbox.activate(account: nil)
+        inbox.activate(account: 7)
+        for id: Snowflake in 1...201 { inbox.record(mention(message: id)) }
+        #expect(inbox.entries.isEmpty)
+    }
+
+    @Test func editsDeletesAndBoundedReadsSurviveReload() throws {
+        let defaults = suiteDefaults()
+        let inbox = MentionInboxStore(defaults: defaults)
+        inbox.activate(account: 7)
+        for id: Snowflake in 1...3 { inbox.record(mention(message: id)) }
+        inbox.markRead(channel: 10, through: 2)
+        let author = User(id: 99, username: "ada", displayName: "Ada", avatarHue: 0)
+        let edited = Message(id: 2, channelID: 10, author: author, content: "updated ||secret||", timestamp: .now, mentionsMe: true)
+        inbox.apply([.remove(1), .upsert(edited)], channel: 10)
+        inbox.activate(account: nil)
+        inbox.activate(account: 7)
+        #expect(inbox.entries.map(\.message) == [3, 2])
+        #expect(inbox.entries.map(\.isUnread) == [true, false])
+        #expect(inbox.entries.last?.preview == "updated [Spoiler]")
+    }
+
     @Test func compactingDismissalsDoesNotHideAnotherChannel() {
         let defaults = suiteDefaults()
         let inbox = MentionInboxStore(defaults: defaults)

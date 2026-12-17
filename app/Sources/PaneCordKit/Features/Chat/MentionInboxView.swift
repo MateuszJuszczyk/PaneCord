@@ -75,10 +75,12 @@ struct MentionInboxView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                    Text(entry.preview.isEmpty ? LocalizedString.string("notification.attachmentSent") : entry.preview)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
+                    if model.canPreviewMention(entry) {
+                        Text(entry.preview.isEmpty ? LocalizedString.string("notification.attachmentSent") : entry.preview)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
                 }
                 if entry.isUnread {
                     Circle()

@@ -242,6 +242,9 @@ final class ClientSequence: @unchecked Sendable {
     let (session, slot) = makeSession(plan: [("1", false), ("1", false)], token: "token-one", accounts: accounts, toasts: ToastCenter())
     session.restore()
     try await waitUntil { session.model != nil }
+    session.storeRotatedToken("token-rotated-before-adding")
+    // Simulate the roster slot still holding the retired credential.
+    try accounts.rememberToken("token-one", for: 1)
     session.beginAddingAccount()
     #expect(session.isAddingAccount)
     #expect(session.model == nil)
@@ -249,7 +252,7 @@ final class ClientSequence: @unchecked Sendable {
     #expect(!session.isAddingAccount)
     try await waitUntil { session.model != nil }
     #expect(session.activeAccountID == 1)
-    #expect(try slot.load() == "token-one")
+    #expect(try slot.load() == "token-rotated-before-adding")
     session.stop()
 }
 
@@ -590,4 +593,17 @@ private actor RecoverySockets: WsTransport {
     #expect(session.activeAccountID == 2)
     #expect(try accounts.tokens.token(for: 2) == "token-two")
     #expect(try accounts.tokens.token(for: 1) == "token-one")
+}
+
+
+@MainActor @Test func rotationStillUpdatesRosterWhenActiveSlotFails() async throws {
+    let accounts = AccountRoster.inMemory()
+    let (session, slot) = makeSession(plan: [("1", false)], token: "token-one", accounts: accounts, toasts: ToastCenter())
+    session.restore()
+    try await waitUntil { session.model != nil }
+    defer { session.stop() }
+    slot.refuseWrites()
+    session.storeRotatedToken("token-rotated-after-failure")
+    #expect(session.sessionWarning != nil)
+    #expect(try accounts.tokens.token(for: 1) == "token-rotated-after-failure")
 }

@@ -643,6 +643,8 @@ public final class AppSession {
         rotatedToken = token
         do {
             try credentials.save(token)
+        } catch { sessionWarning = Self.persistenceWarning }
+        do {
             if let id = activeAccountID { try accounts.rememberToken(token, for: id) }
         } catch { sessionWarning = Self.persistenceWarning }
     }
@@ -691,9 +693,10 @@ public final class AppSession {
     }
 
     public func cancelAddingAccount() {
-        guard isAddingAccount, let back = fallbackAccount else { return }
-        isAddingAccount = false
-        switchAccount(to: back.id)
+        guard isAddingAccount, let back = fallbackAccount, let account = accounts.account(back.id),
+              loginAllowed() else { return }
+        fallbackAccount = nil
+        beginLoading(account: account, token: back.token)
     }
 
     /// Forget a saved account on this Mac. The running account signs out; any other is only
@@ -1039,7 +1042,7 @@ public final class AppSession {
                     reading: windowRegistry.readingChannel(for: model))
             case .messages(let channel, let ops):
                 let viewers = windows.filter { $0.selectedChannelID == channel }
-                guard !viewers.isEmpty else { continue }
+                guard !viewers.isEmpty || model.inbox.entries.contains(where: { $0.channel == channel }) else { continue }
                 // The core collapsed a burst it could not hand over op by op: re-read
                 // the newest window instead of applying a partial list.
                 if ops.contains(where: { if case .windowReplaced = $0 { true } else { false } }) {
@@ -1057,6 +1060,7 @@ public final class AppSession {
                     default: return nil
                     }
                 }
+                model.inbox.apply(mutations, channel: channel)
                 for viewer in viewers { viewer.selectedTimeline?.apply(mutations) }
                 // A message visible in two windows must only be spoken once.
                 for message in spoken { viewers.first?.announceSpoken(message) }

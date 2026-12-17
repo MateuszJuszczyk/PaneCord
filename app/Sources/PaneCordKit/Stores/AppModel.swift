@@ -103,7 +103,7 @@ public final class AppModel {
         let generation = selectionGeneration
         channelReadAction = .pending
         do {
-            try await service.acknowledge(channel: id, message: latest)
+            try await acknowledgeAndUpdateInbox(channel: id, message: latest)
             guard selectionGeneration == generation, selectedChannelID == id else { return }
             await refreshReadStates(ids: [id])
             guard selectionGeneration == generation, selectedChannelID == id else { return }
@@ -681,7 +681,7 @@ public final class AppModel {
     @ObservationIgnored private var visibleReadTarget: (channel: Snowflake, message: Snowflake)?
     @ObservationIgnored private lazy var autoRead = AutoReadScheduler { [weak self] target in
         guard let self, self.autoReadTarget() == target else { throw CancellationError() }
-        try await self.service.acknowledge(channel: target.channel, message: target.message)
+        try await self.acknowledgeAndUpdateInbox(channel: target.channel, message: target.message)
         guard self.autoReadTarget() == target else { return }
         await self.refreshReadStates(ids: [target.channel])
     }
@@ -855,12 +855,8 @@ public final class AppModel {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, user != 0, user != currentUser?.id else { return false }
         do {
-            let channel = try await service.openDM(user: user)
-            guard channel.recipients.isEmpty || (channel.recipients.count == 1 && channel.recipients[0].id == user) else { return false }
-            if !privateChannels.contains(where: { $0.id == channel.id }) { privateChannels.insert(channel, at: 0) }
-            await open(channel: channel.id)
-            guard selectedChannelID == channel.id else { return false }
-            return await send(text)
+            guard let channel = try await resolveAndOpenDM(user) else { return false }
+            return await send(text, to: channel)
         } catch {
             loadError = ServiceErrorMessage.text(error)
             return false
@@ -994,6 +990,20 @@ public final class AppModel {
     /// for the session; the account flag is what makes it permanent.
     public func acknowledgeAgeRestriction(_ channel: Snowflake) {
         acknowledgedNSFWChannels.insert(channel)
+    }
+
+    // Check access at display time too. Persisted previews can outlive a permission
+    // change, and an age acknowledgement only lasts for this session.
+    func canPreviewMention(_ entry: MentionInboxEntry) -> Bool {
+        guard let guildID = entry.guild, guild(guildID) != nil, !staleGuildProjections.contains(guildID),
+              let channels = channelsByGuild[guildID], visibilityByGuild[guildID]?[entry.channel] != .denied,
+              let channel = channels.first(where: { $0.id == entry.channel }) ?? threads[entry.channel],
+              channel.guildID == guildID, !needsAgeConfirmation(channel) else { return false }
+        if channel.threadKind != nil || threads[entry.channel] != nil {
+            guard let parent = channel.parentID, let source = channels.first(where: { $0.id == parent }),
+                  visibilityByGuild[guildID]?[parent] != .denied, !needsAgeConfirmation(source) else { return false }
+        }
+        return true
     }
 
     private func relationship(of channel: PrivateChannel) -> RelationshipEntry? {
@@ -4131,7 +4141,7 @@ public final class AppModel {
         }
         selectedChannelID = id
         channelHistory.record(id)
-        inbox.markRead(channel: id)
+        if !service.supportsReadStates { inbox.markRead(channel: id) }
         pulse.recordOpen(channel: id)
         await service.activate(channel: id)
         guard selectionGeneration == generation else { return }
@@ -4466,9 +4476,15 @@ public final class AppModel {
 
     @discardableResult
     public func send(_ text: String) async -> Bool {
-        guard let timeline = selectedTimeline, let me = currentUser,
-              let channel = selectedChannelID, slowmodeRemaining(for: channel) == 0,
-              await timeline.send(text, author: me) else { return false }
+        guard let channel = selectedChannelID else { return false }
+        return await send(text, to: channel)
+    }
+
+    private func send(_ text: String, to channel: Snowflake) async -> Bool {
+        guard !isRetired, selectedChannelID == channel, let me = currentUser,
+              slowmodeRemaining(for: channel) == 0,
+              await timeline(for: channel).send(text, author: me, ttsAllowed: userSettings?.enableTtsCommand ?? true) else { return false }
+        noteSent(to: channel)
         recordPulseOutgoing(channel: channel)
         return true
     }
@@ -4486,7 +4502,7 @@ public final class AppModel {
 
     /// Slowmode configured on a channel, or zero when it is off or unknown.
     public func slowmodeSeconds(for channel: Snowflake) -> Int {
-        guard case .guild(let gid) = scope else { return 0 }
+        guard let gid = guild(owningChannel: channel) else { return 0 }
         return channelsByGuild[gid]?.first { $0.id == channel }?.slowmode ?? threads[channel]?.slowmode ?? 0
     }
 
@@ -5433,10 +5449,15 @@ public final class AppModel {
     @discardableResult
     public func createGroupDM(recipients: [Snowflake]) async -> PrivateChannel? {
         do {
+            let intent = beginNavigationIntent(), selection = selectionGeneration, epoch = resetGeneration
             let channel = try await service.createGroupDM(recipients: recipients)
+            guard !isRetired, resetGeneration == epoch else { return nil }
             await refreshAccount()
-            await select(scope: .home)
-            await open(channel: channel.id)
+            guard !isRetired, resetGeneration == epoch else { return nil }
+            if !privateChannels.contains(where: { $0.id == channel.id }) { privateChannels.insert(channel, at: 0) }
+            if navigationIntent == intent, selectionGeneration == selection, !Task.isCancelled {
+                await open(channel: channel.id)
+            }
             return channel
         } catch {
             loadError = ServiceErrorMessage.text(error)
@@ -6116,7 +6137,7 @@ public final class AppModel {
             }
             // A failed send marks the message and sets the timeline's own banner, which is
             // visible because the channel is now selected.
-            await send(text)
+            _ = await send(text, to: channel)
         case .markRead(let channel, let message, let guild):
             // Acknowledging a banner must not navigate away from the current channel.
             if let guild, !notificationChannelIsVisible(channel), self.guild(guild) != nil {
@@ -6158,14 +6179,22 @@ public final class AppModel {
         return true
     }
 
+    private func acknowledgeAndUpdateInbox(channel: Snowflake, message: Snowflake) async throws {
+        let epoch = resetGeneration
+        try await service.acknowledge(channel: channel, message: message)
+        guard !isRetired, epoch == resetGeneration else { throw CancellationError() }
+        inbox.markRead(channel: channel, through: message)
+    }
+
     /// Acknowledges one channel up to the notified message through the read path.
     private func acknowledgeNotification(channel: Snowflake, message: Snowflake) async {
         guard service.supportsReadStates else {
             markRead(channel)
+            inbox.markRead(channel: channel, through: message)
             return
         }
         do {
-            try await service.acknowledge(channel: channel, message: message)
+            try await acknowledgeAndUpdateInbox(channel: channel, message: message)
             await refreshReadStates(ids: [channel])
         } catch {
             deepLinkError = ServiceErrorMessage.text(error)
@@ -6195,6 +6224,12 @@ public final class AppModel {
         await readStates.refresh(ids: requested, service: service)
         for id in requested {
             if let marker = readStates.states[id]?.acknowledgedID { autoRead.observeAcknowledged(channel: id, message: marker) }
+        }
+        if !isRetired {
+            // Bulk acknowledgements and reads from other devices arrive via the projection.
+            inbox.markRead(through: requested.reduce(into: [:]) { markers, id in
+                markers[id] = lastReadID(for: id)
+            })
         }
         applyReadStates()
         reevaluateAutoRead()
