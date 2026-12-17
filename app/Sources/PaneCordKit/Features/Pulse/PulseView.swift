@@ -4,7 +4,7 @@ import SwiftUI
 /// on it comes from live state or local history; nothing is fetched in bulk.
 struct PulseView: View {
     @Environment(AppModel.self) private var model
-    @State private var width: CGFloat = 900
+    @State private var isTwoColumn = true
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { context in
@@ -28,7 +28,9 @@ struct PulseView: View {
             .scrollContentBackground(.hidden)
             .paneMotion(value: snapshot.isCalm, duration: 0.24)
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onGeometryChange(for: Bool.self) { $0.size.width >= PulseMetrics.twoColumnWidth } action: { twoColumn in
+            if isTwoColumn != twoColumn { isTwoColumn = twoColumn }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(LocalizedString.string("pulse.title"))
     }
@@ -38,7 +40,7 @@ struct PulseView: View {
         let left = !snapshot.waiting.isEmpty || !snapshot.aboutYou.isEmpty
         let right = !snapshot.voice.isEmpty
         if left || right {
-            let layout = width >= PulseMetrics.twoColumnWidth && left && right
+            let layout = isTwoColumn && left && right
                 ? AnyLayout(HStackLayout(alignment: .top, spacing: PulseMetrics.gutter))
                 : AnyLayout(VStackLayout(alignment: .leading, spacing: PulseMetrics.gutter))
             layout {
@@ -52,7 +54,7 @@ struct PulseView: View {
                 }
                 if right {
                     PulseVoiceSection(rooms: snapshot.voice)
-                        .frame(maxWidth: left && width >= PulseMetrics.twoColumnWidth ? 340 : .infinity, alignment: .top)
+                        .frame(maxWidth: left && isTwoColumn ? 340 : .infinity, alignment: .top)
                 }
             }
         }

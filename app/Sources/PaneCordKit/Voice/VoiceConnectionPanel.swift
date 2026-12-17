@@ -112,8 +112,8 @@ struct VoiceConnectionPanel: View {
                 // roster. Keep the header and media controls outside the scroll.
                 ScrollView {
                     panelContent(voice)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                            panelContentHeight = min(280, height.rounded(.up))
+                        .onGeometryChange(for: CGFloat.self) { min(280, $0.size.height.rounded(.up)) } action: { next in
+                            if panelContentHeight != next { panelContentHeight = next }
                         }
                 }
                 .scrollBounceBehavior(.basedOnSize)

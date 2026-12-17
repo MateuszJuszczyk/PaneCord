@@ -249,4 +249,65 @@ private actor IncomingVoiceService: VoiceClientService {
         #expect(primary.voice.channel == dm.id)
         #expect(primary.voice.pendingSwitch == nil)
     }
+
+    @Test func parallelDiscordSoundLoadsFetchOffMainAndDecodeOnMainActor() async throws {
+        // Minimal 1-channel, 8 kHz, 16-bit PCM silent WAV (44-byte header + 16 zero bytes).
+        var wav = Data("RIFF".utf8)
+        let dataSize: UInt32 = 16
+        let chunkSize: UInt32 = 36 + dataSize
+        withUnsafeBytes(of: chunkSize.littleEndian) { wav.append(contentsOf: $0) }
+        wav.append(contentsOf: "WAVEfmt ".utf8)
+        withUnsafeBytes(of: UInt32(16).littleEndian) { wav.append(contentsOf: $0) }
+        withUnsafeBytes(of: UInt16(1).littleEndian) { wav.append(contentsOf: $0) }
+        withUnsafeBytes(of: UInt16(1).littleEndian) { wav.append(contentsOf: $0) }
+        withUnsafeBytes(of: UInt32(8_000).littleEndian) { wav.append(contentsOf: $0) }
+        withUnsafeBytes(of: UInt32(16_000).littleEndian) { wav.append(contentsOf: $0) }
+        withUnsafeBytes(of: UInt16(2).littleEndian) { wav.append(contentsOf: $0) }
+        withUnsafeBytes(of: UInt16(16).littleEndian) { wav.append(contentsOf: $0) }
+        wav.append(contentsOf: "data".utf8)
+        withUnsafeBytes(of: dataSize.littleEndian) { wav.append(contentsOf: $0) }
+        wav.append(Data(count: Int(dataSize)))
+        let payload = wav
+
+        actor FetchRecorder {
+            var counts: [String: Int] = [:]
+            var ranOnMainThread = false
+            func record(_ asset: String, onMain: Bool) {
+                counts[asset, default: 0] += 1
+                if onMain { ranOnMainThread = true }
+            }
+        }
+
+        DiscordSound.clearLoadedCacheForTesting()
+        defer { DiscordSound.clearLoadedCacheForTesting() }
+
+        let recorder = FetchRecorder()
+        let onMainThread: @Sendable () -> Bool = { Thread.isMainThread }
+        let fetch: @Sendable (String) async -> Data? = { asset in
+            await recorder.record(asset, onMain: onMainThread())
+            return payload
+        }
+        @MainActor func loadSucceeded(_ sound: DiscordSound) async -> Bool {
+            await sound.load(fetch: fetch) != nil
+        }
+        let decodedCount = await withTaskGroup(of: Bool.self) { group in
+            // Load every sound twice in parallel (simulating prefetch + play overlap).
+            for _ in 0..<2 {
+                for sound in DiscordSound.allCases {
+                    group.addTask { await loadSucceeded(sound) }
+                }
+            }
+            var ok = 0
+            for await success in group where success { ok += 1 }
+            return ok
+        }
+
+        #expect(decodedCount == DiscordSound.allCases.count * 2)
+        #expect(await !recorder.ranOnMainThread)
+        let counts = await recorder.counts
+        #expect(counts.count == DiscordSound.allCases.count)
+        for sound in DiscordSound.allCases {
+            #expect(counts[sound.asset] == 1)
+        }
+    }
 }

@@ -41,12 +41,13 @@ enum DiscordSound: CaseIterable {
 
     private static var loaded: [DiscordSound: NSSound] = [:]
     /// One load per sound at a time, shared by prefetch and play.
-    private static var loading: [DiscordSound: Task<SoundBox?, Never>] = [:]
+    private static var loading: [DiscordSound: Task<Data?, Never>] = [:]
 
     /// Nothing plays outside the bundled app, which keeps test runs silent and offline.
     private static var isAudible: Bool { Bundle.main.bundleIdentifier?.hasPrefix("app.panecord.") == true }
 
-    /// Loads every sound in parallel off the main actor; playing never waits for it.
+    /// Fetches sound bytes in parallel off the main actor and decodes each `NSSound` serially
+    /// on `@MainActor`; playing never waits for prefetch.
     static func prefetch() async {
         guard isAudible else { return }
         await withTaskGroup(of: Void.self) { group in
@@ -86,26 +87,24 @@ enum DiscordSound: CaseIterable {
         }
     }
 
-    private func load() async -> NSSound? {
+    /// Fetches raw bytes off the main actor, then constructs `NSSound` on `@MainActor`.
+    /// Concurrent `NSSound` initialization off the main thread races inside AVFAudio's
+    /// unsynchronized `FileTypeConstant` dictionary cache and aborts the process.
+    func load(fetch: @escaping @Sendable (String) async -> Data? = DiscordSound.fetch) async -> NSSound? {
         if let sound = Self.loaded[self] { return sound }
         let task = Self.loading[self] ?? {
             let asset = asset
-            let task = Task.detached(priority: .utility) { await Self.fetch(asset) }
+            let task = Task.detached(priority: .utility) { await fetch(asset) }
             Self.loading[self] = task
             return task
         }()
-        let box = await task.value
+        let data = await task.value
         guard !task.isCancelled else { return nil }
         if Self.loading[self] == task { Self.loading[self] = nil }
         if let sound = Self.loaded[self] { return sound }
-        Self.loaded[self] = box?.sound
-        return box?.sound
-    }
-
-    /// An NSSound made off the main actor and handed over once; nothing else touches it meanwhile.
-    final class SoundBox: @unchecked Sendable {
-        let sound: NSSound
-        init(_ sound: NSSound) { self.sound = sound }
+        guard let data, !data.isEmpty, let sound = NSSound(data: data) else { return nil }
+        Self.loaded[self] = sound
+        return sound
     }
 
     private nonisolated static let downloads = BoundedMediaDownload()
@@ -116,23 +115,31 @@ enum DiscordSound: CaseIterable {
         downloads.invalidate()
     }
 
-    /// File checks, download, disk write and decoding, all off the main actor.
-    private nonisolated static func fetch(_ asset: String) async -> SoundBox? {
+    static func clearLoadedCacheForTesting() {
+        for task in loading.values { task.cancel() }
+        loading.removeAll()
+        loaded.removeAll()
+    }
+
+    /// File checks, download, disk write and reading bytes, all off the main actor.
+    private nonisolated static func fetch(_ asset: String) async -> Data? {
         guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first,
               let source = URL(string: "https://discord.com/assets/\(asset).mp3") else { return nil }
         let folder = caches.appending(path: "PaneCord/Sounds")
         let file = folder.appending(path: "\(asset).mp3")
-        if !FileManager.default.fileExists(atPath: file.path) {
-            let configuration = URLSessionConfiguration.ephemeral
-            configuration.urlCredentialStorage = nil
-            configuration.httpShouldSetCookies = false
-            let result = await downloads.fetch(source, limit: 999_999, configuration: configuration,
-                                               allowsURL: { $0 == source })
-            guard case .data(let data) = result, !data.isEmpty, !Task.isCancelled else { return nil }
-            try? PrivateCacheFile.ensureDirectory(folder)
-            try? PrivateCacheFile.write(data, to: file)
+        if FileManager.default.fileExists(atPath: file.path) {
+            PrivateCacheFile.tighten(file)
+            return try? Data(contentsOf: file)
         }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCredentialStorage = nil
+        configuration.httpShouldSetCookies = false
+        let result = await downloads.fetch(source, limit: 999_999, configuration: configuration,
+                                           allowsURL: { $0 == source })
+        guard case .data(let data) = result, !data.isEmpty, !Task.isCancelled else { return nil }
+        try? PrivateCacheFile.ensureDirectory(folder)
+        try? PrivateCacheFile.write(data, to: file)
         PrivateCacheFile.tighten(file)
-        return NSSound(contentsOf: file, byReference: false).map(SoundBox.init)
+        return data
     }
 }
