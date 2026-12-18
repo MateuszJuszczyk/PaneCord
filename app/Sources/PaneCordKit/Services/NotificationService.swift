@@ -188,6 +188,30 @@ public final class NotificationService: NSObject, UNUserNotificationCenterDelega
         enqueue(event)
     }
 
+    /// Posts a desktop banner for an incoming DM call when the app is in the background
+    /// or running windowless behind the Menu Bar extra. Clicking it opens the DM.
+    public func postIncomingCall(channel: Snowflake, name: String, account: Snowflake?) {
+        guard hasBundle else { return }
+        guard Self.accountAllowsPost(eventAccount: account, currentAccount: currentAccount) else { return }
+        let enabled = UserDefaults.standard.object(forKey: "PaneCordDesktopNotifications") as? Bool ?? true
+        guard enabled else { return }
+        let hasVisibleWindow = NSApp?.windows.contains { $0.isVisible && !$0.isMiniaturized } == true
+        guard NSApp?.isActive != true || !hasVisibleWindow else { return }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = trimmed.isEmpty ? LocalizedString.string("sidebar.dm.callIncoming") : trimmed
+        let body = trimmed.isEmpty
+            ? LocalizedString.string("sidebar.dm.callIncoming")
+            : LocalizedString.string("call.incomingFrom", trimmed)
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.threadIdentifier = account.map { "\($0)-\(channel)" } ?? String(channel)
+        content.userInfo = NotificationAction.userInfo(guild: nil, channel: channel, message: channel, account: account)
+        let id = "\(account ?? 0)-call-\(channel)"
+        let request = UNNotificationRequest(identifier: id, content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(request) { _ in }
+    }
+
     func enqueue(_ event: IncomingNotification) {
         guard hasBundle, Self.accountAllowsPost(eventAccount: event.account, currentAccount: currentAccount) else { return }
         let request = Self.request(for: event)

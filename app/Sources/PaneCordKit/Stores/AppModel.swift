@@ -1150,11 +1150,25 @@ public final class AppModel {
                 MainActor.assumeIsolated { self?.trimForBackground() }
             })
         }
+        if ownsSessionServices {
+            voice.onStopChannel = { [weak self] channel in
+                guard let self, !self.isRetired else { return }
+                if self.isRinging(channel) { self.enqueueRing(.stop, channel: channel) }
+            }
+            voice.resolveChannelName = { [weak self] _, id in
+                self?.channelName(id)
+            }
+            voice.onActiveChannelChange = { [weak self] _ in
+                self?.syncIncomingCallAlert()
+            }
+        }
     }
 
     /// Notification tokens removed in `deinit`, so a discarded model (account switch,
     /// logout) leaves no observer behind.
     @ObservationIgnored nonisolated(unsafe) private var observers: [any NSObjectProtocol] = []
+    @ObservationIgnored private let incomingRingOwner = UUID()
+    @ObservationIgnored private var notifiedIncomingCallIDs: Set<Snowflake> = []
 
     deinit {
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
@@ -1162,10 +1176,15 @@ public final class AppModel {
 
     /// A closed secondary or a departing primary may still be retained by
     /// SwiftUI or an in-flight read. Neither may publish back into the session.
-    func retireWindow() {
+    func retireWindow(sendVoiceLeave: Bool = true) {
         guard !isRetired else { return }
         isRetired = true
-        if ownsSessionServices { voice.stop(); pulse.flush() }
+        if ownsSessionServices {
+            DiscordSound.setRinging(false, for: incomingRingOwner)
+            notifiedIncomingCallIDs.removeAll()
+            voice.stop(sendLeave: sendVoiceLeave)
+            pulse.flush()
+        }
         accountRefreshGeneration &+= 1
         cancelBulkSeries()
         selectionDidChange = nil
@@ -1507,6 +1526,25 @@ public final class AppModel {
             if let write = ringWrites[id], case .ring = write.action { write.task.cancel() }
         }
         if calls != dmCalls { dmCalls = calls }
+        syncIncomingCallAlert()
+    }
+
+    /// Keeps incoming call ringtone and background desktop notifications in sync at the
+    /// session level so Menu Bar mode with all windows closed still rings and alerts.
+    func syncIncomingCallAlert() {
+        guard ownsSessionServices, !isRetired else { return }
+        let activeIncoming = incomingCallChannel
+        let shouldRing = activeIncoming.map { ringsAloud($0.id) } ?? false
+        DiscordSound.setRinging(shouldRing, for: incomingRingOwner)
+        let activeIDs = Set(dmCalls.filter { isIncomingCall($0) }.map(\.channelID))
+        notifiedIncomingCallIDs.formIntersection(activeIDs)
+        if let channel = activeIncoming, shouldRing, notifiedIncomingCallIDs.insert(channel.id).inserted {
+            NotificationService.shared.postIncomingCall(
+                channel: channel.id,
+                name: channel.displayName,
+                account: currentUser?.id
+            )
+        }
     }
 
     /// The newest projected presence for a message author. Rows keep the author they were
@@ -3762,7 +3800,11 @@ public final class AppModel {
         guildStandings = [:]
         menuRequest = nil
         projectedRail = nil
-        if ownsSessionServices { voice.stop() }
+        if ownsSessionServices {
+            DiscordSound.setRinging(false, for: incomingRingOwner)
+            notifiedIncomingCallIDs.removeAll()
+            voice.stop(sendLeave: false)
+        }
         resetFriends()
         memberSyncRequests.removeAll()
         screeningUnavailable.removeAll()
@@ -5664,7 +5706,7 @@ public final class AppModel {
         }
     }
 
-    private enum RingAction {
+    enum RingAction {
         case ring(Snowflake?)
         case stop
     }
@@ -5675,7 +5717,7 @@ public final class AppModel {
     @ObservationIgnored private var ringRevision: UInt64 = 0
 
     @discardableResult
-    private func enqueueRing(_ action: RingAction, channel: Snowflake, forVoice: Bool = false) -> Task<Void, Never>? {
+    func enqueueRing(_ action: RingAction, channel: Snowflake, forVoice: Bool = false) -> Task<Void, Never>? {
         guard !isRetired, channel != 0, let me = currentUser?.id else { return nil }
         if case .stop = action { ringingChannels.remove(channel) }
         ringRevision &+= 1
@@ -5761,6 +5803,7 @@ public final class AppModel {
               dmCalls[index].isRinging(me), !dmCalls[index].unavailable else { return nil }
         voice.dismissedIncomingRings.insert(channel)
         dmCalls[index].ringing.removeAll { $0 == me }
+        syncIncomingCallAlert()
         return enqueueRing(.stop, channel: channel)
     }
 

@@ -359,7 +359,7 @@ struct VoiceConnectionPanel: View {
                     label: LocalizedString.string("voice.panel.disconnect"),
                     fill: .red
                 ) {
-                    voice.stop()
+                    model.disconnectVoice()
                 }
             }
         }
@@ -970,7 +970,7 @@ struct CallWorkspace: View {
                     tint: .red,
                     isSelected: false
                 ) {
-                    voice.stop()
+                    model.disconnectVoice()
                     dismiss()
                 }
             }

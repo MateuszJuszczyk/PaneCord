@@ -19,7 +19,9 @@ extension AppModel {
     }
 
     public func disconnectVoice() {
+        let active = voice.channel
         voice.stop()
+        if let active, isRinging(active) { enqueueRing(.stop, channel: active) }
     }
 
     /// Whether the open channel has pins, and threads of its own, to show.

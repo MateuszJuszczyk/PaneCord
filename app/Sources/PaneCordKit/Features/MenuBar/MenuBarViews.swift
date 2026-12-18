@@ -38,7 +38,7 @@ public enum MenuBarItem {
     }
 }
 
-/// The icon in the menu bar, with the unread ping count beside it.
+/// The icon in the menu bar, with the unread ping count and live voice state beside it.
 public struct MenuBarLabel: View {
     let model: AppModel?
 
@@ -46,16 +46,38 @@ public struct MenuBarLabel: View {
 
     public var body: some View {
         let count = model?.notificationBadge.count ?? 0
+        let inVoice = model?.isInVoice == true
+        let voiceSymbol = model?.voice.deafened == true
+            ? "speaker.slash.fill"
+            : model?.voice.muted == true ? "mic.slash.fill" : "mic.fill"
         HStack(spacing: 3) {
-            Image(systemName: count > 0 ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right")
+            if inVoice {
+                Image(systemName: voiceSymbol)
+            } else {
+                Image(systemName: count > 0 ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right")
+            }
             if let label = NotificationBadge(count: count).label { Text(label) }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(count > 0 ? LocalizedString.string("menubar.mentions", count) : "PaneCord")
+        .accessibilityLabel(accessibilityLabel(inVoice: inVoice, count: count))
+    }
+
+    private func accessibilityLabel(inVoice: Bool, count: Int) -> String {
+        var parts: [String] = []
+        if inVoice {
+            let channel = model?.voice.channelName ?? ""
+            parts.append(channel.isEmpty
+                ? LocalizedString.string("sidebar.dm.callActive")
+                : "\(LocalizedString.string("sidebar.dm.callActive")): \(channel)")
+        }
+        if count > 0 {
+            parts.append(LocalizedString.string("menubar.mentions", count))
+        }
+        return parts.isEmpty ? "PaneCord" : parts.joined(separator: ", ")
     }
 }
 
-/// The menu itself: unread count, status, ways back into the app, and Quit.
+/// The menu itself: live call controls, unread count, status, ways back into the app, and Quit.
 public struct MenuBarMenu: View {
     let model: AppModel?
     @Environment(\.openWindow) private var openWindow
@@ -64,6 +86,23 @@ public struct MenuBarMenu: View {
 
     public var body: some View {
         if let model {
+            if model.isInVoice {
+                let channel = model.voice.channelName
+                Text(channel.isEmpty
+                    ? LocalizedString.string("sidebar.dm.callActive")
+                    : "\(LocalizedString.string("sidebar.dm.callActive")): \(channel)")
+                Button(LocalizedString.string(model.voice.muted ? "sidebar.panel.unmute" : "sidebar.panel.mute")) {
+                    model.toggleMute()
+                }
+                .disabled(!model.canToggleVoiceMute)
+                Button(LocalizedString.string(model.voice.deafened ? "sidebar.panel.undeafen" : "sidebar.panel.deafen")) {
+                    model.toggleDeafen()
+                }
+                Button(LocalizedString.string("voice.panel.disconnect")) {
+                    model.disconnectVoice()
+                }
+                Divider()
+            }
             let count = model.notificationBadge.count
             Text(count > 0 ? LocalizedString.string("menubar.mentions", count) : LocalizedString.string("menubar.noMentions"))
             Divider()

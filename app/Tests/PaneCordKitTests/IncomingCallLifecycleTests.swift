@@ -250,6 +250,21 @@ private actor IncomingVoiceService: VoiceClientService {
         #expect(primary.voice.pendingSwitch == nil)
     }
 
+    @Test func disconnectingViaSidebarOrShortcutStopsActiveOutgoingRing() async throws {
+        let (model, service, _, dm, _) = try await fixture()
+        defer { model.voice.stop() }
+        model.startPrivateCall(dm)
+        for _ in 0..<200 where !model.isRinging(dm.id) { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(model.isRinging(dm.id))
+        model.disconnectVoice()
+        #expect(!model.isRinging(dm.id))
+        for _ in 0..<200 {
+            if await service.rings.isEmpty { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(await service.rings.isEmpty)
+    }
+
     @Test func parallelDiscordSoundLoadsFetchOffMainAndDecodeOnMainActor() async throws {
         // Minimal 1-channel, 8 kHz, 16-bit PCM silent WAV (44-byte header + 16 zero bytes).
         var wav = Data("RIFF".utf8)
