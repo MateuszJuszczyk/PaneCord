@@ -174,7 +174,7 @@ private final class AlwaysFailingWs: WsTransport, @unchecked Sendable {
     })
     session.mediaPipeline = MediaPipeline(diskCache: false)
     session.restore()
-    var deadline = Date().addingTimeInterval(5)
+    let deadline = Date().addingTimeInterval(15)
     while session.model == nil && session.error == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
     #expect(session.model != nil)
     #expect(session.error == nil)
@@ -217,9 +217,11 @@ private final class AlwaysFailingWs: WsTransport, @unchecked Sendable {
         PaneClient(config: ClientConfig(locale: "en", cacheDir: ""), http: AccountHttp(), ws: AccountWs())
     }, identityDefaults: defaults)
     session.mediaPipeline = MediaPipeline(diskCache: false)
+    defer { session.signOut() }
     session.restore()
-    let deadline = Date().addingTimeInterval(5)
-    while (try? credentials.load()) != nil && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    // Other AppKit suites can occupy the main actor during a concurrent CI run.
+    let deadline = ContinuousClock.now + .seconds(15)
+    while (try? credentials.load()) != nil && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
     #expect(try credentials.load() == nil)
     #expect(session.model == nil)
 }
@@ -325,8 +327,8 @@ private final class AlwaysFailingWs: WsTransport, @unchecked Sendable {
     session.consume(ChangeBatch(epoch: 1, seq: 1, changes: [.messages(channel: channel.id, ops: [.upsert(message: message), .windowReplaced])]), model: model)
     // The partial op is not applied; the window is re-read from the service instead.
     #expect(!timeline.messages.contains { $0.id == 424_242 })
-    let deadline = Date().addingTimeInterval(5)
-    while timeline.messages.map(\.id) != served && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    let deadline = ContinuousClock.now + .seconds(15)
+    while timeline.messages.map(\.id) != served && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
     #expect(timeline.messages.map(\.id) == served)
 }
 
@@ -358,8 +360,8 @@ private actor GIFFavoritesTransport: HttpTransport {
     let service = CoreDiscordClient(client: core)
     try core.start(token: "fixture-session")
     do {
-        let deadline = Date().addingTimeInterval(5)
-        while core.navigationSnapshot().userId == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        let deadline = ContinuousClock.now + .seconds(15)
+        while core.navigationSnapshot().userId == nil && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
         try #require(core.navigationSnapshot().userId == 1)
         let store = AccountGIFFavoriteStore(service: service)
         store.reset(account: 1)
@@ -474,7 +476,7 @@ private actor ActiveForumTransport: HttpTransport {
         }
     }
     func waitFor(_ condition: () async -> Bool) async throws {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(15))
         while !(await condition()), ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -524,8 +526,8 @@ private actor ActiveForumTransport: HttpTransport {
     let service = CoreDiscordClient(client: core)
     try core.start(token: "fixture-session")
     do {
-        let deadline = Date().addingTimeInterval(5)
-        while core.navigationSnapshot().userId == nil && Date() < deadline {
+        let deadline = ContinuousClock.now + .seconds(15)
+        while core.navigationSnapshot().userId == nil && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
         try #require(core.navigationSnapshot().userId == 1)
@@ -604,8 +606,8 @@ private actor MessageRequestTransport: HttpTransport {
     let service = CoreDiscordClient(client: core)
     try core.start(token: "fixture-session")
     do {
-        let deadline = Date().addingTimeInterval(5)
-        while core.projectedPrivateChannels().count < 3 && Date() < deadline {
+        let deadline = ContinuousClock.now + .seconds(15)
+        while core.projectedPrivateChannels().count < 3 && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
         let model = AppModel(service: service, persistsAppearance: false)

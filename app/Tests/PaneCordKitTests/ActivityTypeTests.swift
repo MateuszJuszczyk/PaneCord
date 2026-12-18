@@ -61,30 +61,30 @@ import Testing
         #expect(RichActivity(kind: RichActivity.customStatusKind, name: "Custom Status").summary == nil)
     }
 
-    @Test func theProjectionKeepsTheSmallImageAndItsText() {
+    @Test func theProjectionKeepsTheSmallImageAndItsText() throws {
         let view = ActivityView(
             text: "Streaming Ranked", kind: 1, name: "Ranked", state: nil, details: nil,
             url: "https://twitch.tv/example", emoji: nil,
             assets: ActivityAssetsView(largeImage: "https://cdn.example/big.png", largeText: "Big",
                                        smallImage: "https://cdn.example/small.png", smallText: "Small"),
             timestamps: nil, party: nil, buttons: [])
-        let activity = try? #require(CoreDiscordClient.richActivities([view]).first)
-        #expect(activity?.smallImage?.absoluteString == "https://cdn.example/small.png")
-        #expect(activity?.smallText == "Small")
-        #expect(activity?.type == .streaming)
-        #expect(activity?.summary == "Streaming Ranked")
+        let activity = try #require(CoreDiscordClient.richActivities([view]).first)
+        #expect(activity.smallImage?.absoluteString == "https://cdn.example/small.png")
+        #expect(activity.smallText == "Small")
+        #expect(activity.type == .streaming)
+        #expect(activity.summary == "Streaming Ranked")
     }
 
-    @Test func anUnresolvableSmallImageIsDroppedRatherThanDrawn() {
+    @Test func anUnresolvableSmallImageIsDroppedRatherThanDrawn() throws {
         let view = ActivityView(
             text: "Playing Game", kind: 0, name: "Game", state: nil, details: nil,
             url: nil, emoji: nil,
             assets: ActivityAssetsView(largeImage: "big", largeText: nil, smallImage: "small", smallText: "Small"),
             timestamps: nil, party: nil, buttons: [])
-        let activity = try? #require(CoreDiscordClient.richActivities([view]).first)
-        #expect(activity?.largeImage == nil)
-        #expect(activity?.smallImage == nil)
-        #expect(activity?.smallText == "Small")
+        let activity = try #require(CoreDiscordClient.richActivities([view]).first)
+        #expect(activity.largeImage == nil)
+        #expect(activity.smallImage == nil)
+        #expect(activity.smallText == "Small")
     }
 
     @Test func aCustomStatusNeverReachesTheRichList() {

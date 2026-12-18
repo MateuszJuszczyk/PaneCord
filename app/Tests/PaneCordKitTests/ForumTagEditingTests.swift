@@ -62,7 +62,7 @@ struct ForumTagEditingTests {
     @Test func aServiceFailureLeavesTheRowUntouched() async throws {
         let service = MockDiscordClient()
         let model = try await forum(service)
-        let post = try #require(model.list.threads.first)
+        try #require(model.list.threads.first != nil)
         let failing = FailingForumService(base: service)
         let broken = ForumModel(parent: model.parent, service: failing)
         await broken.load(.active)

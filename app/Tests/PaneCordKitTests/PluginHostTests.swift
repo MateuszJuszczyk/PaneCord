@@ -94,22 +94,25 @@ func makeTemporaryDirectory() -> URL {
         let defaults = makeDefaults()
         let warning = PluginConfirmation(title: "Risky", message: "ToS", confirmTitle: "Continue")
         let host = PluginHost(defaults: defaults, directory: nil, builtIns: { [RecordingPlugin(warning: warning)] })
-        var asked = 0
-        var answer = false
+        final class PromptState: @unchecked Sendable {
+            var asked = 0
+            var answer = false
+        }
+        let state = PromptState()
         host.confirm = { confirmation in
             #expect(confirmation == warning)
-            asked += 1
-            return (answer, false)
+            state.asked += 1
+            return (state.answer, false)
         }
         #expect(await host.requestEnable("recorder") == false)
         #expect(!host.isEnabled("recorder"))
-        answer = true
+        state.answer = true
         #expect(await host.requestEnable("recorder"))
         #expect(host.isEnabled("recorder"))
         host.setEnabled("recorder", false)
-        answer = false
+        state.answer = false
         #expect(await host.requestEnable("recorder"))
-        #expect(asked == 2)
+        #expect(state.asked == 2)
     }
 
     @Test func sendPipelineRewritesCancelsAndConfirms() async {

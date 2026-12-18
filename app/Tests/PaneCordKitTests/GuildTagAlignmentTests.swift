@@ -8,7 +8,7 @@ import Testing
 /// Discord, and the timestamp on the name's baseline: with or without the tag's badge, and
 /// whatever font the name's style picks.
 @MainActor @Suite struct GuildTagAlignmentTests {
-    private final class Geometry {
+    private final class Geometry: @unchecked Sendable {
         var name: CGRect = .zero
         var chip: CGRect = .zero
         var timestamp: CGRect = .zero

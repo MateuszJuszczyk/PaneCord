@@ -29,15 +29,17 @@ private actor Wave3Fixture: DiscordClientService {
     }
 }
 
+@MainActor private final class SamplingFlag { var active = true }
+
 /// Samples a value at every main-actor suspension while `work` runs.
 @MainActor private func sampling<T>(_ read: @escaping @MainActor () -> T, during work: @escaping @MainActor () async -> Void) async -> [T] {
     var samples: [T] = [read()]
-    var running = true
+    let flag = SamplingFlag()
     let sampler = Task { @MainActor in
-        while running { samples.append(read()); await Task.yield() }
+        while flag.active { samples.append(read()); await Task.yield() }
     }
     await work()
-    running = false
+    flag.active = false
     await sampler.value
     samples.append(read())
     return samples

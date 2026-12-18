@@ -287,3 +287,41 @@ struct PolishLocalizationTests {
         try Self.catalog.expectBundledAndSelected()
     }
 }
+
+/// Every shipped translated `.lproj` catalog must match English key for key, have no empty
+/// values, and preserve every `String(format:)` specifier so no language can crash at runtime.
+@Suite struct AllLocalizationsTests {
+    static let bundledLanguages: [String] = {
+        guard let root = LocalizedString.bundle.resourceURL,
+              let entries = try? FileManager.default.contentsOfDirectory(atPath: root.path) else {
+            return []
+        }
+        return entries
+            .filter { $0.hasSuffix(".lproj") }
+            .map { String($0.dropLast(".lproj".count)) }
+            .filter { $0 != "en" && $0 != "Base" }
+            .sorted()
+    }()
+
+    @Test func everyShippedCatalogIsDiscovered() {
+        #expect(Self.bundledLanguages.count >= 14)
+    }
+
+    @Test(arguments: AllLocalizationsTests.bundledLanguages)
+    func translatedCatalogMatchesEnglishKeysAndFormatSpecifiers(language: String) throws {
+        let catalog = LocalizationCatalog(
+            language: language,
+            localeIdentifier: language,
+            untranslatedKeys: [],
+            sampleKey: "settings.common.save",
+            sampleValue: ""
+        )
+        try catalog.expectSameKeysAsEnglish()
+        try catalog.expectFormatSpecifiersPreserved()
+        let entries = try catalog.catalog()
+        for (key, value) in entries {
+            #expect(!value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                    "empty \(language) value for \(key)")
+        }
+    }
+}

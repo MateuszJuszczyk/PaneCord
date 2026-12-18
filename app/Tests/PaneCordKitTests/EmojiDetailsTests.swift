@@ -14,7 +14,7 @@ struct EmojiDetailsTests {
         #expect(MessageEmojiList.emoji(in: message).isEmpty)
     }
 
-    @Test func emojiTokenAndStickerFormatNamesResolve() {
+    @MainActor @Test func emojiTokenAndStickerFormatNamesResolve() {
         #expect(CustomEmoji(id: 5, name: "x", animated: true, url: nil).token == "<a:x:5>")
         for format in [Sticker.Format.png, .apng, .lottie, .gif, .unknown] {
             let name = StickerDetailsCard.formatName(format)

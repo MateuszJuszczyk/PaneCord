@@ -33,7 +33,7 @@ import Testing
 
 @Test func mockGroupDMLifecycleIsExplicit() async throws {
     let client = MockDiscordClient(now: Date(timeIntervalSince1970: 1_700_000_000), messagesPerChannel: 2)
-    let relationships = try await client.relationships()
+    let relationships = await client.relationships()
     let friends = relationships.compactMap(\.user)
     let recipients = Array(friends.prefix(2).map(\.id))
     let group = try await client.createGroupDM(recipients: recipients)

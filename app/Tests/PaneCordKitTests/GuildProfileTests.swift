@@ -36,7 +36,7 @@ import Testing
         let model = await self.model()
         let guild = try #require(model.guildNodes.first?.id)
         #expect(model.guildProfile(guild) == nil)
-        await model.loadGuildProfile(guild)
+        #expect(await model.loadGuildProfile(guild) != nil)
         #expect(model.guildProfile(guild) != nil)
         let other = try #require(model.guildNodes.flatMap(\.allGuilds).dropFirst().first)
         #expect(model.guildProfile(other.id) == nil, "another guild has its own entry")

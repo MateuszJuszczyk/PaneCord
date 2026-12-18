@@ -177,7 +177,7 @@ private struct FixedCommandService: DiscordClientService {
         let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
         await model.loadApplicationCommands(guild: nil)
         let command = ApplicationCommand(id: 1, applicationID: 100, name: "poll", description: "Ask")
-        await model.invokeApplicationCommand(command, guild: nil, channel: 10, options: [])
+        _ = await model.invokeApplicationCommand(command, guild: nil, channel: 10, options: [])
         #expect(model.commandError != nil)
         #expect(model.interactionNotice == nil)
     }

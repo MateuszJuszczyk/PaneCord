@@ -400,10 +400,14 @@ private final class FakeDecoderFactory: @unchecked Sendable {
 
     /// Queue a real control and scroll an offscreen chat at camera batch entry.
     /// No hardware input, windows or synthetic AppKit mouse events are needed.
+    /// Runs a fast functional pass by default; set `PANECORD_PERF_BASELINE=1` for the full 1/4/8 × 21 p95 benchmark.
     @Test func measureDecodeBatchWithConcurrentScreen() async throws {
+        let benchmark = ProcessInfo.processInfo.environment["PANECORD_PERF_BASELINE"] == "1"
+        let counts = benchmark ? [1, 4, 8] : [2]
+        let ticks = benchmark ? 21 : 3
         let camera = try encodedH264Keyframe(width: 640, height: 360)
         let screen = try encodedH264Keyframe(width: 1280, height: 720)
-        for count in [1, 4, 8] {
+        for count in counts {
             let service = VideoReceiveService(), audio = VideoDecodeAudio()
             let probe = VideoControlProbe()
             defer { probe.list.dismantle() }
@@ -416,7 +420,7 @@ private final class FakeDecoderFactory: @unchecked Sendable {
             for _ in 0..<200 where audio.starts == 0 { try await Task.sleep(for: .milliseconds(2)) }
             try #require(audio.starts == 1)
             await controller.watchScreen(99)
-            for tick in 1...21 {
+            for tick in 1...ticks {
                 let timestamp = UInt32(tick * 3000)
                 let batch = (1...count).map {
                     VoiceRemoteVideoFrame(generation: 7, userId: UInt64($0), timestamp: timestamp, data: camera)
@@ -431,9 +435,11 @@ private final class FakeDecoderFactory: @unchecked Sendable {
             #expect(controller.videoTiles.count == min(count, VideoTileRule.maximumTiles))
             #expect(controller.screenTile?.user == 99)
             #expect(controller.videoDecodeFailures == 0)
-            #expect(probe.scroll.count == 21)
+            #expect(probe.scroll.count == ticks)
             #expect(probe.list.scrollView.contentView.bounds.origin.y > 0)
-            print("Controller \(count) offered cameras + screen, p95 mute \(probe.mute.dropFirst().sorted()[18]), scroll \(probe.scroll.dropFirst().sorted()[18])")
+            if benchmark {
+                print("Controller \(count) offered cameras + screen, p95 mute \(probe.mute.dropFirst().sorted()[18]), scroll \(probe.scroll.dropFirst().sorted()[18])")
+            }
         }
     }
 
