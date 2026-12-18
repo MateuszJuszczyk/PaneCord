@@ -100,6 +100,24 @@ private actor Calls {
     #expect(await center.solve(CaptchaChallenge(sitekey: "")) == nil, "a malformed challenge is never shown")
 }
 
+@MainActor @Test func anAlreadyCancelledSolveDoesNotCancelThePendingCaptcha() async throws {
+    let center = CaptchaCenter()
+    let first = Task { await center.solve(CaptchaChallenge(sitekey: "live")) }
+    while center.pending == nil { try await Task.sleep(for: .milliseconds(5)) }
+    let pendingID = try #require(center.pending?.id)
+
+    let cancelled = Task { @MainActor in
+        while !Task.isCancelled { await Task.yield() }
+        return await center.solve(CaptchaChallenge(sitekey: "stale"))
+    }
+    cancelled.cancel()
+    #expect(await cancelled.value == nil)
+    #expect(center.pending?.id == pendingID)
+
+    center.complete(pendingID, token: "P1_ok")
+    #expect(await first.value?.key == "P1_ok")
+}
+
 @Test func theCaptchaPageOnlyTalksToHCaptcha() {
     #expect(CaptchaPage.allowsSubframe(URL(string: "https://newassets.hcaptcha.com/captcha/v1/x/static/hcaptcha.html")))
     #expect(CaptchaPage.allowsSubframe(URL(string: "https://hcaptcha.com/")))

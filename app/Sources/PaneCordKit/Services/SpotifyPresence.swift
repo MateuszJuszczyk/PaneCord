@@ -182,31 +182,56 @@ struct SpotifyPlayerClient: Sendable {
         return URLSession(configuration: configuration)
     }
 
+    /// Longest `Retry-After` the player will honour. Matches the `.forbidden` backoff.
+    static let maxRetryAfter: TimeInterval = 300
+    static let defaultRetryAfter: TimeInterval = 15
+    static let maxBodyBytes = 64 * 1024
+
+    /// Rejects a non-finite or negative server wait and caps the rest so a huge
+    /// `Retry-After` cannot stall polling or trap the later `Int64` conversion.
+    static func clampedRetryAfter(_ seconds: TimeInterval) -> TimeInterval {
+        guard seconds.isFinite, seconds >= 0 else { return defaultRetryAfter }
+        return min(maxRetryAfter, max(defaultRetryAfter, seconds))
+    }
+
     func fetch(accessToken: String, now: Date) async -> SpotifyPlayerOutcome {
         guard let url = URL(string: "https://api.spotify.com/v1/me/player") else { return .failed }
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         request.timeoutInterval = 10
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
-        let data: Data
+        let session = makeSession()
+        defer { session.invalidateAndCancel() }
+        let bytes: URLSession.AsyncBytes
         let response: URLResponse
         do {
-            (data, response) = try await makeSession().data(for: request)
+            (bytes, response) = try await session.bytes(for: request)
         } catch {
             return .failed
         }
-        guard let http = response as? HTTPURLResponse else { return .failed }
+        guard let http = response as? HTTPURLResponse else {
+            return .failed
+        }
         switch http.statusCode {
         case 200:
-            guard data.count <= 64 * 1024 else { return .failed }
+            guard http.expectedContentLength <= Int64(Self.maxBodyBytes) else { return .failed }
+            var data = Data()
+            do {
+                for try await byte in bytes {
+                    guard data.count < Self.maxBodyBytes else { return .failed }
+                    data.append(byte)
+                }
+            } catch {
+                return .failed
+            }
             return .playing(SpotifyPlaybackParser.parse(data, now: now))
         case 204: return .noContent
         case 401: return .unauthorized
         case 403: return .forbidden
         case 429:
-            let retryAfter = http.value(forHTTPHeaderField: "Retry-After")
-                .flatMap { TimeInterval($0.trimmingCharacters(in: .whitespaces)) } ?? 15
-            return .rateLimited(max(15, retryAfter))
+            let parsed = http.value(forHTTPHeaderField: "Retry-After")
+                .flatMap { TimeInterval($0.trimmingCharacters(in: .whitespaces)) }
+            return .rateLimited(Self.clampedRetryAfter(parsed ?? Self.defaultRetryAfter))
         default: return .failed
         }
     }
@@ -473,14 +498,20 @@ public final class SpotifyPresence {
         retryUntil = nil
         linkedTrack = nil
         latestLocal = nil
-        if hasPublished, let clearAccount, lastPublished != nil {
-            do { try await publish(clearAccount, nil); error = nil }
-            catch { self.error = ServiceErrorMessage.text(error) }
-        }
+        let clearGeneration = generation
+        let shouldClear = hasPublished && lastPublished != nil
         lastPublished = nil
         hasPublished = false
         currentTrack = nil
         nextPublishAt = .distantPast
+        error = nil
+        if shouldClear, let clearAccount {
+            do { try await publish(clearAccount, nil) }
+            catch {
+                guard clearGeneration == self.generation else { return }
+                self.error = ServiceErrorMessage.text(error)
+            }
+        }
     }
 
     /// A local playback change: keep the linked track when there is one, otherwise offer
@@ -543,7 +574,9 @@ public final class SpotifyPresence {
     }
 
     private static func clamp(_ seconds: TimeInterval) -> Duration {
-        .milliseconds(max(1_000, min(30_000, Int64((seconds * 1000).rounded()))))
+        guard seconds.isFinite else { return .seconds(15) }
+        let bounded = min(30.0, max(1.0, seconds))
+        return .milliseconds(Int64((bounded * 1000).rounded()))
     }
 
     private static func playbackDelay(_ track: SpotifyTrack, at current: Date) -> Duration {
@@ -594,7 +627,7 @@ public final class SpotifyPresence {
             retryUntil = current.addingTimeInterval(300)
             return .cleared
         case .rateLimited(let seconds):
-            retryUntil = current.addingTimeInterval(max(15, seconds))
+            retryUntil = current.addingTimeInterval(SpotifyPlayerClient.clampedRetryAfter(seconds))
             return .keepLast
         case .failed:
             return .cleared
@@ -689,6 +722,7 @@ public final class SpotifyPresence {
             error = nil
             nextPublishAt = now().addingTimeInterval(minimumPublishInterval)
         } catch {
+            guard generation == self.generation else { return }
             self.error = ServiceErrorMessage.text(error)
         }
     }

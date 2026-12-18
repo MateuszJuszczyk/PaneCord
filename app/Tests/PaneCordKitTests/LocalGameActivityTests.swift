@@ -76,4 +76,32 @@ struct LocalGameActivityTests {
         #expect(starts == 3 && stops == 3)
         #expect(published == ["1 Chess", "1 clear", "1 Chess", "1 clear", "1 Chess", "1 clear"])
     }
+
+    @Test func aStaleCoalescedUpdateDoesNotPublishUnderASwitchedAccount() async throws {
+        let suite = "LocalGameTests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: "localGameDetection.1")
+        defaults.set(true, forKey: "localGameDetection.2")
+        var observed: ((String?) -> Void)?
+        var published: [String] = []
+        let games = LocalGameActivity(defaults: defaults, observe: { changed in
+            observed = changed
+            return { }
+        }, publish: { account, name in published.append("\(account) \(name ?? "clear")") })
+
+        games.configure(account: 1, allowed: true)
+        observed?("Chess")
+        #expect(published == ["1 Chess"])
+        observed?("Go")
+
+        games.configure(account: 2, allowed: true)
+        observed?("Chess")
+        observed?("Go")
+        try await Task.sleep(for: .seconds(5.2))
+
+        #expect(!published.contains("1 Go"))
+        #expect(published.contains("2 Chess"))
+        #expect(published.contains("2 Go"))
+    }
 }
