@@ -255,6 +255,29 @@ impl VoicePacer {
         *self = Self::default();
     }
 
+    /// Forgets the cached voice state if the server ended the direct-message call
+    /// we last joined, so calling that channel again is not filtered as a repeat.
+    fn call_deleted(&mut self, channel_id: u64) {
+        if let Some(last) = self.last_voice_state
+            && last.guild_id.is_none()
+            && last.channel_id.map(NonZeroU64::get) == Some(channel_id)
+        {
+            self.reset();
+        }
+    }
+
+    /// Forgets the cached voice state when our own `VOICE_STATE_UPDATE` shows the
+    /// server disconnected us, moved us to another channel, or another device's
+    /// session took over the call.
+    fn own_voice_state_changed(&mut self, channel_id: Option<u64>, session_changed: bool) {
+        let different_channel = self
+            .last_voice_state
+            .is_some_and(|last| last.channel_id.map(NonZeroU64::get) != channel_id);
+        if channel_id.is_none() || session_changed || different_channel {
+            self.reset();
+        }
+    }
+
     /// Forgets one stream the server ended (`STREAM_DELETE` naming its key),
     /// so a later start of the same key is a fresh stream, not a repeat of
     /// the dead one. Only that key's entries go: other streams, watches and
@@ -627,6 +650,7 @@ async fn run_with_command_input(
     thread: watch::Receiver<Option<u64>>,
 ) -> Result<(), Error> {
     let mut resume = Resume::default();
+    let mut own_user_id: Option<u64> = None;
     let mut failures = 0u32;
     let mut invalid_sessions = 0u32;
     let mut protocol_failures = 0u32;
@@ -655,6 +679,7 @@ async fn run_with_command_input(
                 &token,
                 &properties,
                 &mut resume,
+                &mut own_user_id,
                 &output,
                 &mut connection_stop,
                 &mut subscription,
@@ -769,6 +794,7 @@ async fn connection(
     token: &str,
     properties: &Value,
     resume: &mut Resume,
+    own_user_id: &mut Option<u64>,
     output: &mpsc::Sender<Event>,
     stop: &mut watch::Receiver<bool>,
     subscription: &mut Subscription,
@@ -845,7 +871,6 @@ async fn connection(
     let mut probe_deadline = None;
     let mut ready = false;
     let mut voice_pacer = VoicePacer::default();
-    let mut own_user_id: Option<u64> = None;
     let mut projection: Option<tokio::sync::oneshot::Receiver<Result<(), ()>>> = None;
     let mut commands_open = true;
     loop {
@@ -990,17 +1015,34 @@ async fn connection(
                             .and_then(Value::as_str)
                             .is_some_and(|id| id.parse::<u64>() == Ok(own))
                     })
-                    && payload
+                {
+                    let channel_id = payload
                         .d
                         .get("channel_id")
-                        .is_none_or(|channel| channel.is_null())
+                        .and_then(Value::as_str)
+                        .and_then(|id| id.parse::<u64>().ok());
+                    let session_changed = payload
+                        .d
+                        .get("session_id")
+                        .and_then(Value::as_str)
+                        .filter(|value| !value.is_empty())
+                        .zip(resume.id.as_deref())
+                        .is_some_and(|(event_session, own_session)| event_session != own_session);
+                    // The server disconnected us, moved us, or another device took
+                    // over the call: the next join is fresh, not a repeat.
+                    voice_pacer.own_voice_state_changed(channel_id, session_changed);
+                }
+                if payload.t.as_deref() == Some("CALL_DELETE")
+                    && let Some(channel_id) = payload
+                        .d
+                        .get("channel_id")
+                        .and_then(Value::as_str)
+                        .and_then(|id| id.parse::<u64>().ok())
                 {
-                    // The server discarded our voice state (e.g. a moderator
-                    // disconnect): the next join is fresh, not a repeat.
-                    voice_pacer.reset();
+                    voice_pacer.call_deleted(channel_id);
                 }
                 if payload.t.as_deref() == Some("READY") {
-                    own_user_id = payload
+                    *own_user_id = payload
                         .d
                         .get("user")
                         .and_then(|user| user.get("id"))
@@ -3170,6 +3212,113 @@ mod tests {
         }
         assert!(saw_leave, "queued voice leave must be written before close");
         assert!(!conn.closes.lock_recover().is_empty());
+    }
+
+    #[test]
+    fn voice_pacer_resets_on_call_delete_foreign_session_and_channel_move() {
+        let at = tokio::time::Instant::now();
+        let mut pacer = VoicePacer::default();
+        let dm_join = direct(42, false, false);
+        assert!(pacer.allows(&dm_join, at));
+        assert!(!pacer.allows(&dm_join, at));
+        // Foreign DM call delete does not reset our call.
+        pacer.call_deleted(99);
+        assert!(!pacer.allows(&dm_join, at));
+        // Our DM call delete resets the pacer so redialling passes immediately.
+        pacer.call_deleted(42);
+        assert!(pacer.allows(&dm_join, at));
+
+        // Another device taking over the call (session_changed = true) resets the pacer.
+        pacer.own_voice_state_changed(Some(42), true);
+        assert!(pacer.allows(&dm_join, at));
+
+        // A moderator moving us to another channel resets the pacer.
+        let guild_join = voice(1, Some(10), false, false);
+        assert!(pacer.allows(&guild_join, at));
+        pacer.own_voice_state_changed(Some(20), false);
+        assert!(pacer.allows(&guild_join, at));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn own_user_id_survives_gateway_resume_so_server_kick_resets_pacer() {
+        let (conn, tx, mut sent) = fake();
+        let (events, mut received) = mpsc::channel(32);
+        let (stop, stop_rx) = watch::channel(false);
+        let (_select, selection) = watch::channel(None);
+        let (_wake, wake) = watch::channel(0);
+        let (commands, command_rx) = mpsc::channel(16);
+        let task = tokio::spawn(run_with_voice_queue(
+            Arc::new(Connector(conn)),
+            "fixture".into(),
+            json!({}),
+            events,
+            stop_rx,
+            selection,
+            wake,
+            command_rx,
+        ));
+        input(&tx, json!({"op":10,"d":{"heartbeat_interval":300000}})).await;
+        while sent.recv().await.unwrap()["op"] != 2 {}
+        input(
+            &tx,
+            json!({"op":0,"t":"READY","s":1,"d":{"session_id":"s1","user":{"id":"777"}}}),
+        )
+        .await;
+        loop {
+            if let Event::ProjectionReady(ack) = received.recv().await.unwrap() {
+                ack.send(Ok(())).unwrap();
+                break;
+            }
+        }
+        while sent.recv().await.unwrap()["op"] != 40 {}
+
+        // Trigger a transient reconnect + RESUMED (no second READY!).
+        input(&tx, json!({"op":7})).await;
+        while !matches!(received.recv().await, Some(Event::Disconnected)) {}
+        while !matches!(
+            received.recv().await,
+            Some(Event::Connecting { resuming: true })
+        ) {}
+        input(&tx, json!({"op":10,"d":{"heartbeat_interval":300000}})).await;
+        while sent.recv().await.unwrap()["op"] != 6 {}
+        input(&tx, json!({"op":0,"t":"RESUMED","s":2,"d":{}})).await;
+        loop {
+            if let Event::ProjectionReady(ack) = received.recv().await.unwrap() {
+                ack.send(Ok(())).unwrap();
+                break;
+            }
+        }
+        while sent.recv().await.unwrap()["op"] != 40 {}
+
+        // Join channel 2 after RESUMED, get kicked by server, then rejoin channel 2.
+        commands
+            .try_send(vec![voice(1, Some(2), false, false)])
+            .unwrap();
+        assert_eq!(sent.recv().await.unwrap()["d"]["channel_id"], "2");
+
+        input(
+            &tx,
+            json!({"op":0,"t":"VOICE_STATE_UPDATE","s":3,"d":{"guild_id":"1","channel_id":null,"user_id":"777","session_id":"s1"}}),
+        )
+        .await;
+        // Wait until the gateway consumes the dispatch.
+        while !matches!(
+            received.recv().await,
+            Some(Event::Dispatch(p)) if p.t.as_deref() == Some("VOICE_STATE_UPDATE")
+        ) {}
+
+        commands
+            .try_send(vec![voice(1, Some(2), false, false)])
+            .unwrap();
+        let rejoined = tokio::time::timeout(Duration::from_secs(2), sent.recv())
+            .await
+            .expect("rejoin after post-RESUMED kick must not be dropped by VoicePacer")
+            .unwrap();
+        assert_eq!(rejoined["op"], 4);
+        assert_eq!(rejoined["d"]["channel_id"], "2");
+
+        stop.send(true).unwrap();
+        task.await.unwrap().unwrap();
     }
 
     #[test]

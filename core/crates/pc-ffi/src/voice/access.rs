@@ -223,6 +223,46 @@ impl VoiceCoordinator {
             self.schedule_controls_sync(&mut s, commands.clone());
         }
     }
+
+    /// Re-evaluates audio/video restrictions after a moderator moves the active call
+    /// to another guild channel. Never disconnects on missing `CONNECT` because the
+    /// server itself placed the user in the destination channel.
+    pub(crate) fn recheck_moved_channel(
+        self: &Arc<Self>,
+        account: &AccountState,
+        commands: &Sender<Vec<pc_gateway::VoiceCommand>>,
+    ) {
+        let mut s = self.state.lock_recover();
+        let Some((Some(guild), channel, user)) = s.target else {
+            return;
+        };
+        let permissions = VoicePermissions::resolve(account, Some(guild), channel, user);
+        if !permissions.audio.can_join() {
+            return;
+        }
+        let access = s.access.restricted_by(permissions.audio);
+        let audio_changed = s.access != access;
+        s.access = access;
+        let had_video = s.video_grant().is_some();
+        s.video_permitted = s.video_permitted && permissions.video;
+        if permissions.stage {
+            s.server_audio.suppressed = true;
+        }
+        let lost_video = had_video && s.video_grant().is_none();
+        if audio_changed || permissions.stage {
+            let deafened = s.output_blocked();
+            Self::apply_audio_gates_locked(&mut s, deafened);
+            if access == VoiceAccess::ListenOnly {
+                s.controls_pending = true;
+            }
+        }
+        if lost_video {
+            self.revoke_video_locked(&mut s);
+        }
+        if audio_changed && !Self::try_flush_controls_locked(&mut s, commands) {
+            self.schedule_controls_sync(&mut s, commands.clone());
+        }
+    }
 }
 #[cfg(test)]
 pub(super) mod tests {

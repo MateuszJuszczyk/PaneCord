@@ -1773,7 +1773,10 @@ impl PaneClient {
                     }
                     Event::Disconnected => {
                         gateway_ready.store(false, std::sync::atomic::Ordering::Release);
-                        voice.reset();
+                        // Keep an established RTC voice session alive across transient
+                        // gateway disconnects/resumes, while clearing any unconnected
+                        // handshake that depended on the dropped gateway connection.
+                        voice.reset_unconnected();
                         hub.push(pc_store::Change::Connection { state: pc_store::ConnectionState::Reconnecting });
                     }
                     Event::SessionInvalid => { gateway_ready.store(false, std::sync::atomic::Ordering::Release); voice.reset(); }
@@ -1792,6 +1795,7 @@ impl PaneClient {
                             if confirmed { "projection_ok" } else { "projection_failed" },
                         );
                         if ack.send(if confirmed { Ok(()) } else { Err(()) }).is_ok() && confirmed {
+                            voice.flush_after_resume(&voice_access_commands);
                             hub.push(pc_store::Change::Connection { state: pc_store::ConnectionState::Connected });
                         } else {
                             gateway_ready.store(false, std::sync::atomic::Ordering::Release);
@@ -1872,7 +1876,7 @@ impl PaneClient {
                     Event::Dispatch(_) if !projection_valid => continue,
                     Event::Dispatch(payload) => {
                         if let Some(kind) = payload.t.as_deref() {
-                            voice.dispatch(kind, &payload.d);
+                            let voice_moved = voice.dispatch(kind, &payload.d);
                             let is_dm = payload
                                 .d
                                 .get("channel_id")
@@ -1899,6 +1903,9 @@ impl PaneClient {
                             };
                             let applied = account.apply_dispatch_ref(kind, &payload.d).is_ok();
                             if applied {
+                                if voice_moved {
+                                    voice.recheck_moved_channel(&account, &voice_access_commands);
+                                }
                                 voice.permissions_changed(&account, &voice_access_commands, kind);
                             }
                             if applied && matches!(kind, "USER_SETTINGS_UPDATE" | "USER_SETTINGS_PROTO_UPDATE") {

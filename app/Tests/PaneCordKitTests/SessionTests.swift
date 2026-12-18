@@ -644,7 +644,7 @@ private actor MessageRequestTransport: HttpTransport {
     })
     session.mediaPipeline = MediaPipeline(diskCache: false)
     session.restore()
-    let deadline = Date().addingTimeInterval(5)
+    let deadline = Date().addingTimeInterval(15)
     while session.model == nil && session.error == nil && Date() < deadline {
         try await Task.sleep(for: .milliseconds(10))
     }

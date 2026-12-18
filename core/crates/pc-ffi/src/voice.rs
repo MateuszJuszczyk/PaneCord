@@ -163,6 +163,9 @@ struct State {
     hevc_receive: bool,
     camera_announced: Option<bool>,
     screen: screen::ScreenSessions,
+    /// Leave/stop batch deferred while the main gateway is transiently disconnected
+    /// so it can be flushed immediately once the gateway resumes.
+    pending_leave: Option<Vec<pc_gateway::VoiceCommand>>,
     error: Option<String>,
     task: Option<tokio::task::JoinHandle<()>>,
 }
@@ -360,18 +363,65 @@ impl VoiceCoordinator {
         s.error = None;
     }
     pub(crate) fn reset(&self) {
-        Self::clear(&mut self.state.lock_recover());
+        let mut state = self.state.lock_recover();
+        state.pending_leave = None;
+        Self::clear(&mut state);
+    }
+    /// On a transient gateway disconnect, keep an already-established RTC media
+    /// session alive across RESUME, but clear a half-finished join handshake that
+    /// never established a media runtime.
+    pub(crate) fn reset_unconnected(&self) {
+        let mut state = self.state.lock_recover();
+        if state.runtime.is_none() {
+            Self::clear(&mut state);
+        }
     }
     /// Clears local voice state and returns any gateway leave/stop commands needed
     /// to end an active call before the session shuts down.
     pub(crate) fn take_leave_and_reset(&self) -> Vec<pc_gateway::VoiceCommand> {
         let mut state = self.state.lock_recover();
-        let mut batch: Vec<_> = state.screen.stops().collect();
+        let mut batch = state.pending_leave.take().unwrap_or_default();
+        batch.extend(state.screen.stops());
         if let Some((guild, _, _)) = state.target {
             batch.push(command(guild, None, state.muted, state.deafened, false));
         }
         Self::clear(&mut state);
         batch
+    }
+    /// Flushes any leave or control update that happened while the main gateway
+    /// was transiently disconnected and has now resumed.
+    pub(crate) fn flush_after_resume(
+        self: &Arc<Self>,
+        commands: &tokio::sync::mpsc::Sender<Vec<pc_gateway::VoiceCommand>>,
+    ) {
+        let mut state = self.state.lock_recover();
+        if let Some(leave) = state.pending_leave.take() {
+            match commands.try_send(leave) {
+                Ok(()) => {}
+                Err(tokio::sync::mpsc::error::TrySendError::Full(leave)) => {
+                    let owner = Arc::downgrade(self);
+                    let commands = commands.clone();
+                    let generation = state.generation;
+                    state.task = Some(rt().spawn(async move {
+                        if let Ok(Ok(permit)) = tokio::time::timeout(
+                            std::time::Duration::from_secs(5),
+                            commands.reserve(),
+                        )
+                        .await
+                            && let Some(owner) = owner.upgrade()
+                            && owner.state.lock_recover().generation == generation
+                        {
+                            permit.send(leave);
+                        }
+                    }));
+                }
+                Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {}
+            }
+            return;
+        }
+        if state.controls_pending && !Self::try_flush_controls_locked(&mut state, commands) {
+            self.schedule_controls_sync(&mut state, commands.clone());
+        }
     }
     #[cfg(test)]
     fn reset_if_generation(&self, generation: u64) {
@@ -386,10 +436,10 @@ impl VoiceCoordinator {
         self.join_locked(&mut state, guild, channel, user);
         state.video_permitted = true;
     }
-    fn join_locked(self: &Arc<Self>, s: &mut State, guild: Option<u64>, channel: u64, user: u64) {
-        Self::clear(s);
-        pc_identity::set_rtc_connected(true);
-        s.target = Some((guild, channel, user));
+    fn arm_handshake_timeout(self: &Arc<Self>, s: &mut State) {
+        if let Some(task) = s.task.take() {
+            task.abort();
+        }
         let generation = s.generation;
         let owner = Arc::downgrade(self);
         s.task = Some(rt().spawn(async move {
@@ -407,6 +457,13 @@ impl VoiceCoordinator {
                 }
             }
         }));
+    }
+    fn join_locked(self: &Arc<Self>, s: &mut State, guild: Option<u64>, channel: u64, user: u64) {
+        s.pending_leave = None;
+        Self::clear(s);
+        pc_identity::set_rtc_connected(true);
+        s.target = Some((guild, channel, user));
+        self.arm_handshake_timeout(s);
     }
     /// The one voice-state update carrying the current local control flags.
     fn controls_command(s: &State, guild: Option<u64>, channel: u64) -> pc_gateway::VoiceCommand {
@@ -506,14 +563,17 @@ impl VoiceCoordinator {
             }
         });
     }
-    pub(crate) fn dispatch(self: &Arc<Self>, kind: &str, d: &serde_json::Value) {
-        self.dispatch_inner(kind, d, true);
+    pub(crate) fn dispatch(self: &Arc<Self>, kind: &str, d: &serde_json::Value) -> bool {
+        self.dispatch_inner(kind, d, true)
     }
-    fn dispatch_inner(self: &Arc<Self>, kind: &str, d: &serde_json::Value, connect: bool) {
+    /// Processes one gateway dispatch for the active call. Returns `true` when a
+    /// moderator moved our active session to another voice channel in the same guild.
+    fn dispatch_inner(self: &Arc<Self>, kind: &str, d: &serde_json::Value, connect: bool) -> bool {
         let mut s = self.state.lock_recover();
-        let Some((guild, channel, user)) = s.target else {
-            return;
+        let Some((guild, mut channel, user)) = s.target else {
+            return false;
         };
+        let mut moved_channel = false;
         match kind {
             "VOICE_STATE_UPDATE" if id(d, "user_id") == Some(user) => self.note(format!(
                 "own VOICE_STATE_UPDATE: guild {}, channel {}, session {}",
@@ -557,7 +617,7 @@ impl VoiceCoordinator {
             "STREAM_CREATE" | "STREAM_SERVER_UPDATE" | "STREAM_DELETE"
         ) {
             self.screen_event(&mut s, kind, d, connect);
-            return;
+            return false;
         }
         let has_session = s.session.is_some() || s.connecting || s.runtime.is_some();
         if kind == "CALL_DELETE" && guild.is_none() && id(d, "channel_id") == Some(channel) {
@@ -573,7 +633,7 @@ impl VoiceCoordinator {
                 self.note(format!("join failed: {message}"));
                 s.error = Some(message.into());
             }
-            return;
+            return false;
         }
         if kind == "VOICE_STATE_UPDATE"
             && id(d, "guild_id") == guild
@@ -585,11 +645,32 @@ impl VoiceCoordinator {
                     .as_ref()
                     .zip(new_session)
                     .is_some_and(|(active, new)| active.expose() != new);
-            if id(d, "channel_id") != Some(channel) || replaced_session {
+            let event_channel = id(d, "channel_id");
+            if replaced_session || event_channel.is_none() {
                 if has_session {
                     Self::clear(&mut s);
                 }
-                return;
+                return false;
+            }
+            if let Some(next_channel) = event_channel
+                && next_channel != channel
+            {
+                if has_session && guild.is_some() {
+                    // A moderator moved this same voice session to another channel in the
+                    // guild. Follow the move instead of dropping locally and ghosting there.
+                    channel = next_channel;
+                    s.target = Some((guild, channel, user));
+                    s.users.clear();
+                    self.stop_screen_locked(&mut s, true, None);
+                    self.stop_screen_locked(&mut s, false, None);
+                    self.note("voice moved to another guild channel".into());
+                    moved_channel = true;
+                } else {
+                    if has_session {
+                        Self::clear(&mut s);
+                    }
+                    return false;
+                }
             }
             // The first voice state can already name an audience member.
             // Subsequent updates still matter after the handshake has finished.
@@ -606,7 +687,7 @@ impl VoiceCoordinator {
         }
         if kind == "SPEAKING" {
             learn_ssrc(&mut s, guild, channel, d);
-            return;
+            return false;
         }
         if kind == "VOICE_STATE_UPDATE"
             && id(d, "guild_id") == guild
@@ -618,47 +699,107 @@ impl VoiceCoordinator {
                 self.stop_screen_locked(&mut s, false, None);
             }
         }
-        if s.connecting || s.runtime.is_some() || s.error.is_some() {
-            return;
+        if s.error.is_some() {
+            return moved_channel;
         }
-        match kind {
-            "VOICE_STATE_UPDATE"
-                if id(d, "guild_id") == guild
-                    && id(d, "user_id") == Some(user)
-                    && id(d, "channel_id") == Some(channel) =>
-            {
-                if let Some(session) = d
-                    .get("session_id")
-                    .and_then(|v| v.as_str())
-                    .filter(|v| !v.is_empty())
-                {
-                    s.session = Some(pc_voice::Secret::new(session));
+        if kind == "VOICE_SERVER_UPDATE"
+            && (s.connecting || s.runtime.is_some())
+            && id(d, "guild_id") == guild
+            && (guild.is_some() || id(d, "channel_id") == Some(channel))
+        {
+            let endpoint = d
+                .get("endpoint")
+                .and_then(|v| v.as_str())
+                .filter(|v| !v.is_empty());
+            let token = d
+                .get("token")
+                .and_then(|v| v.as_str())
+                .filter(|v| !v.is_empty());
+            match (endpoint, token) {
+                (None, _) if d.get("endpoint").is_some_and(serde_json::Value::is_null) => {
+                    // Discord clears the endpoint briefly during server migration/region change.
+                    if let Some(task) = s.task.take() {
+                        task.abort();
+                    }
+                    if let Some(mut runtime) = s.runtime.take() {
+                        runtime.shutdown();
+                    }
+                    s.connecting = false;
+                    s.server = None;
+                    s.region = None;
+                    s.users.clear();
+                    self.stop_screen_locked(&mut s, true, None);
+                    self.stop_screen_locked(&mut s, false, None);
+                    s.generation = s.generation.wrapping_add(1);
+                    self.note("voice server paused for migration".into());
+                    self.arm_handshake_timeout(&mut s);
+                    return moved_channel;
                 }
-            }
-            "VOICE_SERVER_UPDATE"
-                if id(d, "guild_id") == guild
-                    && (guild.is_some() || id(d, "channel_id") == Some(channel)) =>
-            {
-                if let (Some(endpoint), Some(token)) = (
-                    d.get("endpoint")
-                        .and_then(|v| v.as_str())
-                        .filter(|v| !v.is_empty()),
-                    d.get("token")
-                        .and_then(|v| v.as_str())
-                        .filter(|v| !v.is_empty()),
-                ) {
+                (Some(endpoint), Some(token)) => {
+                    if s.server.as_ref().is_some_and(|(old_ep, old_tok)| {
+                        old_ep == endpoint && old_tok.expose() == token
+                    }) {
+                        return moved_channel;
+                    }
+                    if let Some(task) = s.task.take() {
+                        task.abort();
+                    }
+                    if let Some(mut runtime) = s.runtime.take() {
+                        runtime.shutdown();
+                    }
+                    s.connecting = false;
+                    s.users.clear();
+                    self.stop_screen_locked(&mut s, true, None);
+                    self.stop_screen_locked(&mut s, false, None);
+                    s.generation = s.generation.wrapping_add(1);
                     s.region = pc_voice::voice_region(endpoint);
                     s.server = Some((endpoint.to_owned(), pc_voice::Secret::new(token)));
+                    self.note("voice server migrated".into());
                 }
+                _ => return moved_channel,
             }
-            _ => return,
+        } else if s.connecting || s.runtime.is_some() {
+            return moved_channel;
+        } else {
+            match kind {
+                "VOICE_STATE_UPDATE"
+                    if id(d, "guild_id") == guild
+                        && id(d, "user_id") == Some(user)
+                        && id(d, "channel_id") == Some(channel) =>
+                {
+                    if let Some(session) = d
+                        .get("session_id")
+                        .and_then(|v| v.as_str())
+                        .filter(|v| !v.is_empty())
+                    {
+                        s.session = Some(pc_voice::Secret::new(session));
+                    }
+                }
+                "VOICE_SERVER_UPDATE"
+                    if id(d, "guild_id") == guild
+                        && (guild.is_some() || id(d, "channel_id") == Some(channel)) =>
+                {
+                    if let (Some(endpoint), Some(token)) = (
+                        d.get("endpoint")
+                            .and_then(|v| v.as_str())
+                            .filter(|v| !v.is_empty()),
+                        d.get("token")
+                            .and_then(|v| v.as_str())
+                            .filter(|v| !v.is_empty()),
+                    ) {
+                        s.region = pc_voice::voice_region(endpoint);
+                        s.server = Some((endpoint.to_owned(), pc_voice::Secret::new(token)));
+                    }
+                }
+                _ => return moved_channel,
+            }
         }
         let (Some(session), Some((endpoint, token))) = (s.session.clone(), s.server.clone()) else {
-            return;
+            return moved_channel;
         };
         s.connecting = true;
         if !connect {
-            return;
+            return moved_channel;
         }
         if let Some(task) = s.task.take() {
             task.abort();
@@ -728,6 +869,7 @@ impl VoiceCoordinator {
                 owner.stop_screen_locked(&mut s, false, None);
             }
         }));
+        moved_channel
     }
     pub(super) fn microphone_states(&self, guild: u64, channel: u64) -> HashMap<u64, bool> {
         let state = self.state.lock_recover();
@@ -977,16 +1119,42 @@ impl PaneClient {
             if let Some((guild, _, _)) = state.target {
                 batch.push(command(guild, None, state.muted, state.deafened, false));
             }
-            // Never keep capture alive while waiting for queue capacity, even if
-            // the caller cancels this future during the wait.
-            VoiceCoordinator::clear(&mut state);
             let Some(session) = &lifecycle.session else {
+                VoiceCoordinator::clear(&mut state);
                 return Ok(());
             };
             if batch.is_empty() {
+                VoiceCoordinator::clear(&mut state);
                 return Ok(());
             }
-            (session.voice_commands.clone(), state.generation, batch)
+            // If the main gateway is transiently disconnected (e.g. OP 7 reconnect / resume),
+            // defer the leave so ProjectionReady flushes it immediately after RESUMED.
+            if !self
+                .gateway_ready
+                .load(std::sync::atomic::Ordering::Acquire)
+            {
+                VoiceCoordinator::clear(&mut state);
+                state.pending_leave = Some(batch);
+                return Ok(());
+            }
+            // Fast path: enqueue synchronously under the lock so concurrent `shutdown()`
+            // cannot observe an already-cleared target while this task is suspended.
+            match session.voice_commands.try_send(batch) {
+                Ok(()) => {
+                    VoiceCoordinator::clear(&mut state);
+                    return Ok(());
+                }
+                Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
+                    VoiceCoordinator::clear(&mut state);
+                    return Err(invalid("Voice command queue unavailable"));
+                }
+                Err(tokio::sync::mpsc::error::TrySendError::Full(batch)) => {
+                    // Never keep capture alive while waiting for queue capacity, even if
+                    // the caller cancels this future during the wait.
+                    VoiceCoordinator::clear(&mut state);
+                    (session.voice_commands.clone(), state.generation, batch)
+                }
+            }
         };
         let permit = tokio::time::timeout(std::time::Duration::from_secs(5), sender.reserve())
             .await
@@ -995,10 +1163,11 @@ impl PaneClient {
         let lifecycle = self.lifecycle.lock_recover();
         let state = self.voice.state.lock_recover();
         if state.generation == generation
-            && lifecycle
-                .session
-                .as_ref()
-                .is_some_and(|session| session.voice_commands.same_channel(&sender))
+            && (lifecycle.closed
+                || lifecycle
+                    .session
+                    .as_ref()
+                    .is_some_and(|session| session.voice_commands.same_channel(&sender)))
         {
             permit.send(batch);
         }
@@ -2698,6 +2867,153 @@ mod tests {
             assert!(!joined.contains("super-secret-tok"));
             assert!(!joined.contains("secret-host.discord.media"));
             client.voice.reset();
+        });
+    }
+    #[test]
+    fn voice_server_migration_pauses_on_null_and_bumps_generation_on_new_endpoint() {
+        let c = Arc::new(VoiceCoordinator::default());
+        c.join(Some(1), 2, 3);
+        c.dispatch_inner(
+            "VOICE_STATE_UPDATE",
+            &json!({"guild_id":"1","channel_id":"2","user_id":"3","session_id":"s1"}),
+            false,
+        );
+        c.dispatch_inner(
+            "VOICE_SERVER_UPDATE",
+            &json!({"guild_id":"1","endpoint":"warsaw1.discord.media:443","token":"tok1"}),
+            false,
+        );
+        let initial = c.snapshot();
+        assert_eq!(initial.phase, "connecting");
+        assert_eq!(initial.region.as_deref(), Some("warsaw"));
+
+        // Discord temporarily clears endpoint during migration: call stays active in joining phase.
+        c.dispatch_inner(
+            "VOICE_SERVER_UPDATE",
+            &json!({"guild_id":"1","endpoint":null,"token":"tok1"}),
+            false,
+        );
+        let paused = c.snapshot();
+        assert_eq!(paused.channel, Some(2));
+        assert_eq!(paused.phase, "joining");
+        assert_ne!(paused.generation, initial.generation);
+        assert!(paused.error.is_none());
+
+        // Replacement endpoint arrives: reconnects immediately with bumped generation and new region.
+        c.dispatch_inner(
+            "VOICE_SERVER_UPDATE",
+            &json!({"guild_id":"1","endpoint":"frankfurt2.discord.media:443","token":"tok2"}),
+            false,
+        );
+        let migrated = c.snapshot();
+        assert_eq!(migrated.channel, Some(2));
+        assert_eq!(migrated.phase, "connecting");
+        assert_eq!(migrated.region.as_deref(), Some("frankfurt"));
+
+        // Direct migration (without intermediate null) also bumps generation and updates server.
+        c.dispatch_inner(
+            "VOICE_SERVER_UPDATE",
+            &json!({"guild_id":"1","endpoint":"rotterdam3.discord.media:443","token":"tok3"}),
+            false,
+        );
+        let migrated_direct = c.snapshot();
+        assert_eq!(migrated_direct.channel, Some(2));
+        assert_eq!(migrated_direct.phase, "connecting");
+        assert_eq!(migrated_direct.region.as_deref(), Some("rotterdam"));
+        assert_ne!(migrated_direct.generation, migrated.generation);
+        c.reset();
+    }
+    #[test]
+    fn moderator_move_updates_target_channel_without_dropping_call() {
+        let c = Arc::new(VoiceCoordinator::default());
+        c.join(Some(1), 2, 3);
+        c.dispatch_inner(
+            "VOICE_STATE_UPDATE",
+            &json!({"guild_id":"1","channel_id":"2","user_id":"3","session_id":"s1"}),
+            false,
+        );
+        c.dispatch_inner(
+            "VOICE_SERVER_UPDATE",
+            &json!({"guild_id":"1","endpoint":"warsaw1.discord.media:443","token":"tok1"}),
+            false,
+        );
+        let moved = c.dispatch_inner(
+            "VOICE_STATE_UPDATE",
+            &json!({"guild_id":"1","channel_id":"99","user_id":"3","session_id":"s1"}),
+            false,
+        );
+        assert!(moved);
+        let snap = c.snapshot();
+        assert_eq!(snap.channel, Some(99));
+        assert_eq!(snap.phase, "connecting");
+
+        // Another device taking over (different session_id) still clears the local call.
+        let replaced = c.dispatch_inner(
+            "VOICE_STATE_UPDATE",
+            &json!({"guild_id":"1","channel_id":"99","user_id":"3","session_id":"other-device"}),
+            false,
+        );
+        assert!(!replaced);
+        assert_eq!(c.snapshot().phase, "idle");
+        assert_eq!(c.snapshot().channel, None);
+    }
+    #[test]
+    fn leave_while_gateway_disconnected_flushes_after_resume() {
+        rt().block_on(async {
+            let (client, mut commands) = client_with_session();
+            client.join_voice(0, 7).unwrap();
+            let _ = commands.try_recv().unwrap();
+            // Simulate transient gateway disconnect.
+            client
+                .gateway_ready
+                .store(false, std::sync::atomic::Ordering::Release);
+            client.leave_voice().await.unwrap();
+            assert_eq!(client.voice_snapshot().phase, "idle");
+            assert!(
+                commands.try_recv().is_err(),
+                "leave while disconnected is deferred until resume"
+            );
+            // Simulate ProjectionReady after RESUMED.
+            let sender = client
+                .lifecycle
+                .lock_recover()
+                .session
+                .as_ref()
+                .unwrap()
+                .voice_commands
+                .clone();
+            client.voice.flush_after_resume(&sender);
+            let flushed = commands
+                .try_recv()
+                .expect("deferred leave must flush on gateway resume");
+            assert_eq!(flushed.len(), 1);
+            assert_eq!(flushed[0].guild_id, None);
+            assert_eq!(flushed[0].channel_id, None);
+        });
+    }
+    #[test]
+    fn concurrent_leave_and_shutdown_always_emits_leave_command() {
+        rt().block_on(async {
+            let (client, mut commands) = client_with_session();
+            client.join_voice(0, 7).unwrap();
+            let _ = commands.try_recv().unwrap();
+            let c1 = client.clone();
+            let c2 = client.clone();
+            let (leave_res, ()) = tokio::join!(c1.leave_voice(), c2.shutdown(false));
+            let _ = leave_res;
+            let mut leaves = 0;
+            while let Ok(batch) = commands.try_recv() {
+                if batch
+                    .iter()
+                    .any(|cmd| cmd.channel_id.is_none() && cmd.stream.is_none())
+                {
+                    leaves += 1;
+                }
+            }
+            assert_eq!(
+                leaves, 1,
+                "concurrent leave_voice and shutdown must emit exactly one leave command"
+            );
         });
     }
     struct Http;

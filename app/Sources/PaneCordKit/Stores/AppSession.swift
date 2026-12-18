@@ -765,7 +765,9 @@ public final class AppSession {
         // Retire every projection before a new account can install. SwiftUI can
         // coalesce the nil transition, particularly when restoring from cache.
         if let model {
-            model.retireWindow()
+            // When shutting down a live client, let `client.shutdown` own the single
+            // gateway voice leave instead of racing an unstructured `leaveVoice()` task.
+            model.retireWindow(sendVoiceLeave: client == nil)
             windowRegistry.releaseAll(ownedBy: model)
         }
         rotatedToken = nil
