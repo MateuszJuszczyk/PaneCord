@@ -1172,6 +1172,10 @@ public final class AppModel {
 
     deinit {
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        if ownsSessionServices {
+            let owner = incomingRingOwner
+            Task { @MainActor in DiscordSound.setRinging(false, for: owner) }
+        }
     }
 
     /// A closed secondary or a departing primary may still be retained by

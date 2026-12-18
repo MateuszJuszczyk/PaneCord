@@ -393,6 +393,10 @@ mod protocol_tests {
             login::retry_seconds(&headers, br#"{"retry_after":90123.1}"#),
             90124
         );
+        assert_eq!(
+            login::retry_seconds(&headers, br#"{"retry_after":1e12}"#),
+            login::MAX_RETRY_SECONDS as u32
+        );
         assert_eq!(login::retry_seconds(&[], b""), 1);
     }
     #[tokio::test]

@@ -415,7 +415,7 @@ final class MediaPipeline: @unchecked Sendable {
         return !middle.isEmpty && middle.allSatisfy(\.isNumber)
     }
     static func isAttachment(_ url: URL) -> Bool {
-        guard allowed(url), url.scheme == "https", ["cdn.discordapp.com", "media.discordapp.net"].contains(url.host?.lowercased() ?? "") else { return false }
+        guard allowed(url), url.scheme?.lowercased() == "https", ["cdn.discordapp.com", "media.discordapp.net"].contains(url.host?.lowercased() ?? "") else { return false }
         return url.path.hasPrefix("/attachments/") || url.path.hasPrefix("/ephemeral-attachments/")
     }
     /// Attachment signature expiry (`ex`, hex seconds).

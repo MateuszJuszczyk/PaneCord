@@ -228,6 +228,9 @@ pub enum LoginError {
     Protocol,
 }
 
+/// Upper bound on server-supplied sign-in wait intervals (7 days).
+pub(crate) const MAX_RETRY_SECONDS: f64 = 7.0 * 24.0 * 60.0 * 60.0;
+
 /// The longest positive server wait wins, including on a non-JSON rejection.
 pub(crate) fn retry_seconds(headers: &[HttpHeader], bytes: &[u8]) -> u32 {
     let json = if bytes.len() <= MAX_LOGIN_BYTES {
@@ -249,6 +252,7 @@ pub(crate) fn retry_seconds(headers: &[HttpHeader], bytes: &[u8]) -> u32 {
         )
         .filter(|s| s.is_finite())
         .fold(1.0_f64, f64::max)
+        .min(MAX_RETRY_SECONDS)
         .ceil() as u32
 }
 

@@ -762,6 +762,34 @@ async fn run_with_command_input(
     }
 }
 
+const MAX_ASKED_CHANNELS: usize = 1024;
+
+#[derive(Default)]
+struct AskedChannels {
+    set: std::collections::HashSet<(u64, u64)>,
+    order: std::collections::VecDeque<(u64, u64)>,
+}
+
+impl AskedChannels {
+    fn insert(&mut self, key: (u64, u64)) -> bool {
+        if !self.set.insert(key) {
+            return false;
+        }
+        while self.order.len() >= MAX_ASKED_CHANNELS {
+            if let Some(oldest) = self.order.pop_front() {
+                self.set.remove(&oldest);
+            }
+        }
+        self.order.push_back(key);
+        true
+    }
+
+    fn clear(&mut self) {
+        self.set.clear();
+        self.order.clear();
+    }
+}
+
 struct Subscription {
     selection: watch::Receiver<Option<(u64, u64)>>,
     sent: Option<(u64, u64)>,
@@ -769,8 +797,8 @@ struct Subscription {
     thread: watch::Receiver<Option<u64>>,
     sent_thread: Option<u64>,
     /// Channels whose member rows this client has asked for. Discord remembers them, even
-    /// after the account moves to another server.
-    asked: std::collections::BTreeSet<(u64, u64)>,
+    /// after the account moves to another server; cleared on fresh `READY` and bounded.
+    asked: AskedChannels,
     wake: watch::Receiver<u64>,
     probe: watch::Sender<Option<tokio::time::Instant>>,
 }
@@ -1042,6 +1070,9 @@ async fn connection(
                     voice_pacer.call_deleted(channel_id);
                 }
                 if payload.t.as_deref() == Some("READY") {
+                    subscription.asked.clear();
+                    subscription.sent = None;
+                    subscription.sent_thread = None;
                     *own_user_id = payload
                         .d
                         .get("user")
@@ -1119,7 +1150,7 @@ async fn update_selection(
     sender: &GatewaySender,
     sent: &mut Option<(u64, u64)>,
     sent_thread: &mut Option<u64>,
-    asked: &mut std::collections::BTreeSet<(u64, u64)>,
+    asked: &mut AskedChannels,
     desired: Option<(u64, u64)>,
     thread: Option<u64>,
     replay: bool,
@@ -1677,6 +1708,111 @@ mod tests {
         assert_eq!(second["d"]["query"], "ana");
         assert_eq!(second["d"]["limit"], 100);
         assert_eq!(second["d"]["nonce"], "5-2");
+        stop.send(true).unwrap();
+        task.await.unwrap().unwrap();
+    }
+
+    #[test]
+    fn asked_channels_is_bounded_and_evicts_oldest() {
+        let mut asked = AskedChannels::default();
+        for i in 1..=(MAX_ASKED_CHANNELS as u64 + 5) {
+            assert!(asked.insert((1, i)));
+        }
+        assert_eq!(asked.set.len(), MAX_ASKED_CHANNELS);
+        assert_eq!(asked.order.len(), MAX_ASKED_CHANNELS);
+        // Oldest entry (1, 1) was evicted so re-inserting succeeds.
+        assert!(asked.insert((1, 1)));
+        // Most recent entry is still present.
+        assert!(!asked.insert((1, MAX_ASKED_CHANNELS as u64 + 5)));
+        asked.clear();
+        assert!(asked.set.is_empty());
+        assert!(asked.order.is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fresh_ready_clears_subscription_state_without_preflight_or_stale_unsubscribe() {
+        let (conn, tx, mut sent) = fake();
+        let (events, mut received) = mpsc::channel(32);
+        let (stop, stop_rx) = watch::channel(false);
+        let (select, selection) = watch::channel(Some((1, 2)));
+        let (_wake, wake) = watch::channel(0);
+        let (_commands, command_rx) = mpsc::channel(16);
+        let task = tokio::spawn(run_with_voice_queue(
+            Arc::new(Connector(conn)),
+            "fixture".into(),
+            json!({}),
+            events,
+            stop_rx,
+            selection,
+            wake,
+            command_rx,
+        ));
+        input(&tx, json!({"op":10,"d":{"heartbeat_interval":300000}})).await;
+        while sent.recv().await.unwrap()["op"] != 2 {}
+        input(
+            &tx,
+            json!({"op":0,"t":"READY","s":1,"d":{"session_id":"s1","user":{"id":"777"}}}),
+        )
+        .await;
+        loop {
+            if let Event::ProjectionReady(ack) = received.recv().await.unwrap() {
+                ack.send(Ok(())).unwrap();
+                break;
+            }
+        }
+        // First session subscribes to (1, 2) then switches to (3, 4).
+        let first = loop {
+            let frame = sent.recv().await.unwrap();
+            if frame["op"] == 37 {
+                break frame;
+            }
+        };
+        assert!(first["d"]["subscriptions"]["1"]["channels"]["2"].is_array());
+        select.send(Some((3, 4))).unwrap();
+        let second = loop {
+            let frame = sent.recv().await.unwrap();
+            if frame["op"] == 37 {
+                break frame;
+            }
+        };
+        assert!(second["d"]["subscriptions"]["3"]["channels"]["4"].is_array());
+
+        // Move back to (1, 2) right as session is invalidated (op 9, d: false).
+        input(&tx, json!({"op":9,"d":false})).await;
+        while !matches!(received.recv().await, Some(Event::Disconnected)) {}
+        select.send(Some((1, 2))).unwrap();
+        while !matches!(
+            received.recv().await,
+            Some(Event::Connecting { resuming: false })
+        ) {}
+        input(&tx, json!({"op":10,"d":{"heartbeat_interval":300000}})).await;
+        while sent.recv().await.unwrap()["op"] != 2 {}
+        input(
+            &tx,
+            json!({"op":0,"t":"READY","s":1,"d":{"session_id":"s2","user":{"id":"777"}}}),
+        )
+        .await;
+        loop {
+            if let Event::ProjectionReady(ack) = received.recv().await.unwrap() {
+                ack.send(Ok(())).unwrap();
+                break;
+            }
+        }
+        // On fresh READY, the first op 37 must subscribe directly to (1,2) [[0,99]]
+        // with NO preflight [[100,199]] and NO stale unsubscribe for guild 3.
+        let fresh_sub = loop {
+            let frame = sent.recv().await.unwrap();
+            if frame["op"] == 37 {
+                break frame;
+            }
+        };
+        let subs = fresh_sub["d"]["subscriptions"].as_object().unwrap();
+        assert!(
+            !subs.contains_key("3"),
+            "stale guild 3 unsubscribe sent: {subs:?}"
+        );
+        assert_eq!(subs["1"]["channels"]["2"], json!([[0, 99]]));
+
         stop.send(true).unwrap();
         task.await.unwrap().unwrap();
     }

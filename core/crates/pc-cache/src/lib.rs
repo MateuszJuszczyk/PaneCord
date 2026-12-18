@@ -90,6 +90,9 @@ impl CacheStore {
     /// database owner, but this handle cannot follow it to the new account.
     pub fn bind_session(&self, hash: &str) -> Result<bool, Error> {
         let mut conn = self.conn.lock_recover();
+        if self.session_owner.get().is_some() {
+            return Err(Error::OwnerChanged);
+        }
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let same_owner = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM meta WHERE key = ?1 AND value = ?2)",
@@ -105,10 +108,10 @@ impl CacheStore {
             "INSERT OR REPLACE INTO meta(key,value) VALUES('session_lease', hex(randomblob(16))) RETURNING value",
             [], |row| row.get::<_, String>(0),
         )?;
+        tx.commit()?;
         self.session_owner
             .set((hash.to_owned(), lease))
             .map_err(|_| Error::OwnerChanged)?;
-        tx.commit()?;
         Ok(same_owner)
     }
 
@@ -905,6 +908,38 @@ mod tests {
                 assert_eq!(mode_of(sidecar), 0o600, "{suffix}");
             }
         }
+        drop(cache);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn second_bind_session_fails_without_changing_database_lease() {
+        let dir = temp_dir();
+        let cache = CacheStore::open(dir.to_str().unwrap()).unwrap();
+        cache.bind_session("hash-a").unwrap();
+        let lease_before: String = cache
+            .conn
+            .lock_recover()
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'session_lease'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(matches!(
+            cache.bind_session("hash-b"),
+            Err(Error::OwnerChanged)
+        ));
+        let lease_after: String = cache
+            .conn
+            .lock_recover()
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'session_lease'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(lease_before, lease_after);
         drop(cache);
         let _ = std::fs::remove_dir_all(dir);
     }

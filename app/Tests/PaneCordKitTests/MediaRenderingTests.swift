@@ -32,6 +32,8 @@ import Testing
         let b = URL(string: "https://media.discordapp.net/attachments/1/2/a.png?width=10&ex=9&is=8&hm=7")!
         #expect(MediaPipeline.cacheIdentity(a) == MediaPipeline.cacheIdentity(b))
         #expect(MediaPipeline.isAttachment(a))
+        let upper = URL(string: "HTTPS://cdn.discordapp.com/attachments/1/2/a.png")!
+        #expect(MediaPipeline.isAttachment(upper))
         let expiring = URL(string: "https://cdn.discordapp.com/attachments/1/2/a.png?ex=6930a1b2")!
         #expect(MediaPipeline.expiry(expiring) == Date(timeIntervalSince1970: TimeInterval(0x6930a1b2)))
     }

@@ -304,8 +304,14 @@ public final class AppSession {
             await self?.drainRetiringClient()
             let login: QrLogin
             do {
-                guard let self, self.attempt == generation, !Task.isCancelled else { return }
-                guard await self.prepareProxy(for: generation) else { return }
+                guard let self, self.attempt == generation, !Task.isCancelled else {
+                    await existingClient?.shutdown(logout: false)
+                    return
+                }
+                guard await self.prepareProxy(for: generation) else {
+                    await existingClient?.shutdown(logout: false)
+                    return
+                }
                 let core = existingClient ?? self.clientFactory?() ?? Self.makeClient()
                 self.client = core
                 login = core.beginQrLogin()
@@ -842,7 +848,10 @@ public final class AppSession {
             if let prewarmed { let core = await prewarmed.value; await core.shutdown(logout: false) }
             return
         }
-        guard await prepareProxy(for: generation) else { return }
+        guard await prepareProxy(for: generation) else {
+            if let prewarmed { let core = await prewarmed.value; await core.shutdown(logout: false) }
+            return
+        }
         status = LocalizedString.string("session.status.loadingAccount")
         // Opening the SQLite cache and restoring the cached projection is synchronous Rust
         // work proportional to the account size, so it runs off the main thread.
