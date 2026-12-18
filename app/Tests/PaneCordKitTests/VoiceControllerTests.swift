@@ -293,6 +293,36 @@ private actor VoicePermissionGate {
         #expect(controller.error == nil)
     }
 
+    @Test func configurationChangeIsClearedOnStopAndIgnoresStaleCallbacks() async throws {
+        let service = FakeVoiceService(), first = FakeVoiceAudio(), replacement = FakeVoiceAudio()
+        var callCount = 0
+        let controller = VoiceController(service: service, permission: { true }, makeAudio: { _ in
+            callCount += 1
+            return callCount == 1 ? first : replacement
+        })
+        defer { controller.stop() }
+        controller.join(guild: 1, channel: 2, name: "General")
+        for _ in 0..<200 where first.starts == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        let staleCallback = try #require(first.onConfigurationChange)
+        controller.stop()
+        #expect(first.onConfigurationChange == nil)
+
+        controller.join(guild: 1, channel: 3, name: "Lounge")
+        for _ in 0..<200 where replacement.starts == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        let baselineApplies = replacement.applyCalls
+        staleCallback()
+        try await Task.sleep(for: .milliseconds(250))
+        #expect(replacement.applyCalls == baselineApplies)
+
+        // Positive control: the active engine's callback triggers reapply.
+        let activeCallback = try #require(replacement.onConfigurationChange)
+        activeCallback()
+        for _ in 0..<200 where replacement.applyCalls <= baselineApplies {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(replacement.applyCalls > baselineApplies)
+    }
+
     @Test func joinWaitsBrieflyWhenGatewayIsNotYetReady() async throws {
         let service = FakeVoiceService(), audio = FakeVoiceAudio()
         await service.failJoinsUntilGatewayReady(2)

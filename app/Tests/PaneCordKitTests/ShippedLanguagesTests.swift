@@ -23,22 +23,8 @@ struct ShippedLanguagesTests {
         for (key, value) in translated {
             guard let source = english[key] else { continue }
             #expect(!value.isEmpty || source.isEmpty, "\(code) \(key) is empty")
-            #expect(try Self.arguments(value) == Self.arguments(source), "\(code) \(key): \(value)")
+            #expect(try LocalizationCatalog.formatArguments(in: value) == LocalizationCatalog.formatArguments(in: source), "\(code) \(key): \(value)")
         }
-    }
-
-    /// The specifier each argument position takes, so a translation may reorder with `%2$@`.
-    private static func arguments(_ value: String) throws -> [String] {
-        let specifiers = try LocalizationCatalog.specifiers(in: value).filter { $0 != "%%" }
-        var positions: [Int: String] = [:]
-        for (index, specifier) in specifiers.enumerated() {
-            if let dollar = specifier.firstIndex(of: "$"), let position = Int(specifier[specifier.index(after: specifier.startIndex)..<dollar]) {
-                positions[position] = "%" + specifier[specifier.index(after: dollar)...]
-            } else {
-                positions[index + 1] = specifier
-            }
-        }
-        return positions.keys.sorted().compactMap { positions[$0] }
     }
 
     @Test func chineseAndPortugueseResolveByScriptAndRegion() {

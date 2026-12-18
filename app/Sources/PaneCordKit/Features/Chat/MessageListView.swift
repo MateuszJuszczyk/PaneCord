@@ -278,6 +278,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         tableView.onLeave = nil
         onNearTop = {}
         onVisibleNewest = { _, _ in }
+        actions = RowActions()
         if hoveredID != nil { hideHoverBar() }
     }
 
@@ -373,7 +374,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             } else if contextChanged {
                 // Accent, colours, developer mode or the account changed: nothing that sets a
                 // row's height, so every cached height stays and only the drawn rows redraw.
-                if dividerChanged { setDivider(divider) }
+                if dividerChanged { setDivider(divider, reloadCells: false) }
                 reloadLoadedCells()
                 refreshFocusRing()
             } else if dividerChanged || !people.isEmpty || !landings.isEmpty {
@@ -443,8 +444,11 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
                 }
             }
         }
-        // Publish the final data source before AppKit's atomic structural transaction.
+        // Capture the item that previously held the divider before replacing `items`.
+        let oldDividerID = dividerIndex.flatMap { items.indices.contains($0) ? items[$0].id : nil }
+        // Publish the final data source and divider before AppKit's atomic structural transaction.
         items = newItems
+        dividerIndex = divider
         if let plan {
             let trace = PerformanceTrace.begin(.tableDiff)
             if !plan.removals.isEmpty || !plan.insertions.isEmpty {
@@ -461,7 +465,18 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
                 }
                 tableView.endUpdates()
             }
-            let reloads = layoutChanged ? IndexSet(items.indices) : plan.reloads
+            var reloads = layoutChanged ? IndexSet(items.indices) : plan.reloads
+            let newDividerID = divider.flatMap { items.indices.contains($0) ? items[$0].id : nil }
+            if !layoutChanged, oldDividerID != newDividerID {
+                if let oldID = oldDividerID, let oldRow = items.firstIndex(where: { $0.id == oldID }) {
+                    heights.removeValue(forKey: oldID)
+                    reloads.insert(oldRow)
+                }
+                if let newID = newDividerID, let newRow = divider {
+                    heights.removeValue(forKey: newID)
+                    reloads.insert(newRow)
+                }
+            }
             if contextChanged && !layoutChanged { reloadLoadedCells() }
             if !reloads.isEmpty {
                 let operation = PerformanceTrace.begin(.rowReload)
@@ -471,9 +486,13 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             }
             PerformanceTrace.end(.tableDiff, trace)
         } else {
+            let newDividerID = divider.flatMap { items.indices.contains($0) ? items[$0].id : nil }
+            if oldDividerID != newDividerID {
+                if let oldID = oldDividerID { heights.removeValue(forKey: oldID) }
+                if let newID = newDividerID { heights.removeValue(forKey: newID) }
+            }
             reloadTable()
         }
-        if dividerChanged { setDivider(divider) }
         if !contextChanged {
             reloadRows(for: people)
             reloadRows(forMessageIDs: landings)
@@ -588,11 +607,14 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
 
     /// The divider is drawn inside the first unread row, so only the rows that gained or lost
     /// it need a fresh height; every other row keeps its cached measurement.
-    private func setDivider(_ index: Int?) {
-        let rows = IndexSet([dividerIndex, index].compactMap { $0 }.filter { $0 < items.count })
+    private func setDivider(_ index: Int?, reloadCells: Bool = true) {
+        let rows = IndexSet([dividerIndex, index].compactMap { $0 }.filter { items.indices.contains($0) })
         dividerIndex = index
         guard !rows.isEmpty else { return }
         for row in rows { heights.removeValue(forKey: items[row].id) }
+        if reloadCells {
+            tableView.reloadData(forRowIndexes: rows, columnIndexes: IndexSet(integer: 0))
+        }
         tableView.noteHeightOfRows(withIndexesChanged: rows)
     }
 

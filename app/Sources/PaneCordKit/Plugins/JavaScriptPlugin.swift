@@ -185,10 +185,11 @@ final class JavaScriptPlugin: PaneCordPlugin {
         engineID = instance
         let id = manifest.id
         let url = sourceURL
+        let schema = Dictionary(uniqueKeysWithValues: manifest.settings.map { ($0.key, $0) })
         startup = Task { [weak self] in
             guard !Task.isCancelled else { return }
             do {
-                let built = try await starts.make(url: url, onSet: { [weak self] key, value in
+                let built = try await starts.make(url: url, schema: schema, onSet: { [weak self] key, value in
                     Task { @MainActor [weak self] in
                         guard let self, await ready(instance) else { return }
                         host?.setSetting(pluginID: id, key: key, value: value)
@@ -415,11 +416,21 @@ enum ProcessFootprint {
         return unsafeBitCast(symbol, to: MemoryStatistics.self)
     }()
 
+    /// Converts a raw JS `heapSize` reading to bytes, returning nil for non-finite or
+    /// negative values and saturating at `UInt64.max` instead of trapping on `>= 2^64`.
+    static func heapBytes(from size: Double) -> UInt64? {
+        guard size.isFinite, size >= 0 else { return nil }
+        return size >= 0x1p64 ? UInt64.max : UInt64(size)
+    }
+
     /// The heap size of the context's virtual machine, or nil when it can't be read.
     static func scriptHeapBytes(_ context: JSContext) -> UInt64? {
-        guard let memoryStatistics, let object = memoryStatistics(context.jsGlobalContextRef) else { return nil }
-        let size = JSValue(jsValueRef: object, in: context).forProperty("heapSize").toDouble()
-        return size.isFinite && size >= 0 ? UInt64(size) : nil
+        guard let memoryStatistics,
+              let reference = context.jsGlobalContextRef,
+              let object = memoryStatistics(reference),
+              let property = JSValue(jsValueRef: object, in: context)?.forProperty("heapSize"),
+              property.isNumber else { return nil }
+        return heapBytes(from: property.toDouble())
     }
 
     /// Process growth allowed during one call when only the fallback is available.
@@ -460,7 +471,8 @@ final class EngineStarts: Sendable {
         let stopped = Atomic(false)
     }
 
-    func make(url: URL, onSet: @escaping @Sendable (String, PluginValue) -> Void,
+    func make(url: URL, schema: [String: PluginSetting] = [:],
+              onSet: @escaping @Sendable (String, PluginValue) -> Void,
               onLog: @escaping @Sendable (String) -> Void) async throws -> JavaScriptEngine {
         let cancelled = Cancellation()
         return try await withTaskCancellationHandler {
@@ -471,7 +483,7 @@ final class EngineStarts: Sendable {
                         guard let slot = Slot(self.slots) else { throw JavaScriptPluginError.timedOut }
                         guard let source = JavaScriptPlugin.readScript(url) else { throw JavaScriptPluginError.missingScript }
                         return try JavaScriptEngine(source: source, sourceURL: url, timeLimit: JavaScriptPlugin.hookTimeLimit,
-                                                   memoryBudget: JavaScriptPlugin.memoryBudget, slot: slot, onSet: onSet, onLog: onLog)
+                                                   memoryBudget: JavaScriptPlugin.memoryBudget, slot: slot, schema: schema, onSet: onSet, onLog: onLog)
                     })
                 }
             }
@@ -514,7 +526,8 @@ final class JavaScriptEngine: @unchecked Sendable {
     }
 
     init(source: String, sourceURL: URL, timeLimit: TimeInterval, memoryBudget: UInt64 = 128 * 1024 * 1024,
-         slot: EngineStarts.Slot? = nil, onSet: @escaping @Sendable (String, PluginValue) -> Void,
+         slot: EngineStarts.Slot? = nil, schema: [String: PluginSetting] = [:],
+         onSet: @escaping @Sendable (String, PluginValue) -> Void,
          onLog: @escaping @Sendable (String) -> Void) throws {
         self.slot = slot
         self.timeLimit = timeLimit
@@ -526,7 +539,7 @@ final class JavaScriptEngine: @unchecked Sendable {
         let box = ResultBox()
         let done = DispatchSemaphore(value: 0)
         queue.async {
-            let failure = self.setUp(source: source, sourceURL: sourceURL, onSet: onSet, onLog: onLog)
+            let failure = self.setUp(source: source, sourceURL: sourceURL, schema: schema, onSet: onSet, onLog: onLog)
             box.set(failure.map { .failure($0) } ?? .success(nil))
             done.signal()
         }
@@ -535,6 +548,7 @@ final class JavaScriptEngine: @unchecked Sendable {
     }
 
     private func setUp(source: String, sourceURL: URL,
+                       schema: [String: PluginSetting],
                        onSet: @escaping @Sendable (String, PluginValue) -> Void,
                        onLog: @escaping @Sendable (String) -> Void) -> JavaScriptPluginError? {
         guard let context = JSContext(virtualMachine: virtualMachine) else { return .scriptFailed("context") }
@@ -557,13 +571,15 @@ final class JavaScriptEngine: @unchecked Sendable {
             }
         }
         let set: @convention(block) (String, JSValue) -> Void = { [weak self] key, value in
+            guard let setting = schema[key] else { return }
             let converted: PluginValue
             if value.isBoolean { converted = .bool(value.toBool()) }
             else if value.isNumber { converted = .int(Int(value.toInt32())) }
             else if value.isString, let text = value.toString() { converted = .string(text) }
             else { return }
-            self?.lock.withLock { self?.settingsStorage[key] = converted }
-            onSet(key, converted)
+            guard let valid = setting.validated(converted) else { return }
+            self?.lock.withLock { self?.settingsStorage[key] = valid }
+            onSet(key, valid)
         }
         let api = JSValue(newObjectIn: context)
         let settings = JSValue(newObjectIn: context)

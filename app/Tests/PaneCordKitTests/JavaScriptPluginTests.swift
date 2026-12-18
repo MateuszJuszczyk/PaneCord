@@ -331,4 +331,21 @@ import Testing
         #expect(await host.prepareSend(OutgoingMessage(content: "/echo hi  there "), context: context)?.content == "echo:hi  there")
         #expect(await host.prepareSend(OutgoingMessage(content: "/other x"), context: context)?.content == "/other x")
     }
+
+    @Test func settingsSetRejectsUndeclaredKeysAndClampsValuesBeforeStorage() async {
+        let host = install("""
+        module.exports.onSend = function () {
+            PaneCord.settings.set("undeclared", "x".repeat(10000));
+            PaneCord.settings.set("count", 9999);
+            return JSON.stringify({
+                undeclared: PaneCord.settings.get("undeclared") ?? null,
+                count: PaneCord.settings.get("count") ?? null
+            });
+        };
+        """, settings: #"[{"key":"count","type":"int","title":"Count","default":1,"min":0,"max":100}]"#)
+        let reply = await host.prepareSend(OutgoingMessage(content: "go"), context: context)?.content
+        #expect(reply == #"{"undeclared":null,"count":100}"#)
+        #expect(host.settingValues(pluginID: "sample")["undeclared"] == nil)
+        #expect(host.settingValues(pluginID: "sample")["count"] == .int(100))
+    }
 }

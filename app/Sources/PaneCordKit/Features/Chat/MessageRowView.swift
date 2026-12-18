@@ -150,7 +150,7 @@ final class RowActions {
     /// Frames, boards and server-profile editing for one author's card.
     var profileExtras: ((Snowflake) -> ProfileCardLoaders)?
     /// The model a server tag popout reads its server from; hosted rows have no environment.
-    var tagSource: AppModel?
+    weak var tagSource: AppModel?
     /// Posts one component interaction. Nil leaves the controls visible but inert.
     var componentInteraction: (@MainActor (ComponentInteraction) async -> Void)?
 }

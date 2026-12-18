@@ -732,6 +732,7 @@ extension VideoDecoder: VideoFrameDecoding {}
                             stopWatchingScreen()
                             stopVideoReception()
                             keyMonitor.forceRelease()
+                            audio?.onConfigurationChange = nil
                             audio?.stop(); playbackTask?.cancel()
                             captureContinuation?.finish(); captureTask?.cancel()
                             let generation = state.generation
@@ -759,9 +760,12 @@ extension VideoDecoder: VideoFrameDecoding {}
                             // The input tap can deliver its first buffer as soon as the engine starts.
                             let currentSettings = VoiceDeviceSettings.load(from: defaults)
                             device.setCaptureAllowed(Self.allowsCapture(channelAccess, currentSettings))
+                            let deviceID = ObjectIdentifier(device)
                             device.onConfigurationChange = { [weak self] in
                                 Task { @MainActor in
-                                    self?.scheduleHotPlugReapply()
+                                    guard let self, self.ticket == id,
+                                          self.audio.map(ObjectIdentifier.init) == deviceID else { return }
+                                    self.scheduleHotPlugReapply()
                                 }
                             }
                             applyInputMode(to: device, settings: currentSettings)
@@ -792,6 +796,7 @@ extension VideoDecoder: VideoFrameDecoding {}
                         stopWatchingScreen()
                         stopVideoReception()
                         voiceGeneration = nil
+                        audio?.onConfigurationChange = nil
                         audio?.stop(); audio = nil; audioGeneration = nil
                         captureContinuation?.finish(); captureContinuation = nil
                         captureTask?.cancel(); captureTask = nil

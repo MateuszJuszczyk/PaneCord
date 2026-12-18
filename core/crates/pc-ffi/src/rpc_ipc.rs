@@ -17,13 +17,13 @@
 //! and the desktop client's own behaviour as documented by Discord Userdoccers.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use pc_model::locks::LockRecover;
@@ -44,10 +44,20 @@ const OPCODE_PONG: u32 = 4;
 /// The largest packet accepted from a local client. Real SET_ACTIVITY frames are a few
 /// hundred bytes; anything far beyond that is a misbehaving or hostile local process.
 const MAX_PACKET: usize = 64 * 1024;
+/// Maximum simultaneous local RPC socket connections served by one client.
+const MAX_CONNECTIONS: usize = 32;
 /// How long a client has to finish its handshake after connecting.
 const HANDSHAKE_WAIT: Duration = Duration::from_secs(10);
 /// How long asset and application lookups may take before the activity is refused.
 const RESOLVE_WAIT: Duration = Duration::from_secs(15);
+/// How long writing a single frame to a local client may block before dropping it.
+const WRITE_WAIT: Duration = Duration::from_secs(5);
+/// How long probing an existing `discord-ipc-N` socket for a live listener may wait.
+const PROBE_WAIT: Duration = Duration::from_millis(500);
+/// Maximum distinct application asset tables retained in memory.
+const MAX_ASSET_APPS: usize = 64;
+/// Cooldown before retrying a failed `/oauth2/applications/{id}/assets` lookup.
+const ASSET_FAILURE_TTL: Duration = Duration::from_secs(60);
 
 /// The signed-in user as the READY dispatch reports it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -116,18 +126,68 @@ pub struct RpcContext {
     owner: Option<Arc<PaneClient>>,
 }
 
+enum AssetCacheEntry {
+    Found(Arc<HashMap<String, String>>),
+    Failed(Instant),
+}
+
+enum AssetLookup {
+    Found(Arc<HashMap<String, String>>),
+    Failed,
+}
+
 /// The activities of the connected games, in the order they last set one. The newest
 /// setter is the one shown, mirroring the desktop client when several games connect.
 #[derive(Default)]
 struct RpcState {
     active: Mutex<Vec<(u64, Value)>>,
-    /// Uploaded asset lookup per application, fetched once per application id.
-    assets: Mutex<HashMap<u64, Arc<HashMap<String, String>>>>,
+    /// Uploaded asset lookup per application, bounded with negative caching for failures.
+    assets: Mutex<AssetCache>,
+}
+
+#[derive(Default)]
+struct AssetCache {
+    entries: HashMap<u64, AssetCacheEntry>,
+    order: VecDeque<u64>,
+}
+
+impl AssetCache {
+    fn get(&mut self, application: u64, now: Instant) -> Option<AssetLookup> {
+        match self.entries.get(&application)? {
+            AssetCacheEntry::Found(map) => Some(AssetLookup::Found(map.clone())),
+            AssetCacheEntry::Failed(until) => {
+                if now < *until {
+                    Some(AssetLookup::Failed)
+                } else {
+                    self.entries.remove(&application);
+                    self.order.retain(|id| *id != application);
+                    None
+                }
+            }
+        }
+    }
+
+    fn insert(&mut self, application: u64, entry: AssetCacheEntry) {
+        if self.entries.contains_key(&application) {
+            self.order.retain(|id| *id != application);
+        } else {
+            while self.entries.len() >= MAX_ASSET_APPS {
+                if let Some(oldest) = self.order.pop_front() {
+                    self.entries.remove(&oldest);
+                } else {
+                    self.entries.clear();
+                    break;
+                }
+            }
+        }
+        self.entries.insert(application, entry);
+        self.order.push_back(application);
+    }
 }
 
 impl RpcState {
     fn set(&self, connection: u64, activity: Option<Value>) {
-        let mut active = self.active.lock().unwrap();
+        let mut active = self.active.lock_recover();
         active.retain(|(id, _)| *id != connection);
         if let Some(activity) = activity {
             active.push((connection, activity));
@@ -136,17 +196,32 @@ impl RpcState {
 
     fn shown(&self) -> Option<Value> {
         self.active
-            .lock()
-            .unwrap()
+            .lock_recover()
             .last()
             .map(|(_, value)| value.clone())
     }
 
     fn remove(&self, connection: u64) {
         self.active
-            .lock()
-            .unwrap()
+            .lock_recover()
             .retain(|(id, _)| *id != connection);
+    }
+
+    fn cached_assets(&self, application: u64) -> Option<AssetLookup> {
+        self.assets.lock_recover().get(application, Instant::now())
+    }
+
+    fn cache_assets(&self, application: u64, map: Arc<HashMap<String, String>>) {
+        self.assets
+            .lock_recover()
+            .insert(application, AssetCacheEntry::Found(map));
+    }
+
+    fn cache_assets_failure(&self, application: u64) {
+        self.assets.lock_recover().insert(
+            application,
+            AssetCacheEntry::Failed(Instant::now() + ASSET_FAILURE_TTL),
+        );
     }
 }
 
@@ -203,7 +278,12 @@ impl Packets {
     }
 }
 
-async fn write_frame<S>(stream: &mut S, opcode: u32, payload: &[u8]) -> Result<(), String>
+async fn write_frame_with_timeout<S>(
+    stream: &mut S,
+    opcode: u32,
+    payload: &[u8],
+    wait: Duration,
+) -> Result<(), String>
 where
     S: AsyncWrite + Unpin,
 {
@@ -211,10 +291,17 @@ where
     frame.extend_from_slice(&opcode.to_le_bytes());
     frame.extend_from_slice(&(payload.len() as u32).to_le_bytes());
     frame.extend_from_slice(payload);
-    stream
-        .write_all(&frame)
+    tokio::time::timeout(wait, stream.write_all(&frame))
         .await
+        .map_err(|_| "RPC write timed out".to_string())?
         .map_err(|error| error.to_string())
+}
+
+async fn write_frame<S>(stream: &mut S, opcode: u32, payload: &[u8]) -> Result<(), String>
+where
+    S: AsyncWrite + Unpin,
+{
+    write_frame_with_timeout(stream, opcode, payload, WRITE_WAIT).await
 }
 
 async fn send_json<S>(stream: &mut S, opcode: u32, value: &Value) -> Result<(), String>
@@ -597,21 +684,27 @@ async fn resolve_activity(
             })
         });
     let assets = if needs_assets {
-        if let Some(cached) = state.assets.lock().unwrap().get(&application).cloned() {
-            Some(cached)
-        } else {
-            let fetched =
-                tokio::time::timeout(RESOLVE_WAIT, ctx.rest.application_assets(application))
-                    .await
-                    .map_err(|_| "application assets timed out".to_string())?
-                    .map_err(|error| error.to_string())?;
-            let map: Arc<HashMap<String, String>> = Arc::new(fetched.into_iter().collect());
-            state
-                .assets
-                .lock()
-                .unwrap()
-                .insert(application, map.clone());
-            Some(map)
+        match state.cached_assets(application) {
+            Some(AssetLookup::Found(cached)) => Some(cached),
+            Some(AssetLookup::Failed) => {
+                return Err("application assets temporarily unavailable".to_string());
+            }
+            None => {
+                let fetched =
+                    tokio::time::timeout(RESOLVE_WAIT, ctx.rest.application_assets(application))
+                        .await
+                        .map_err(|_| {
+                            state.cache_assets_failure(application);
+                            "application assets timed out".to_string()
+                        })?
+                        .map_err(|error| {
+                            state.cache_assets_failure(application);
+                            error.to_string()
+                        })?;
+                let map: Arc<HashMap<String, String>> = Arc::new(fetched.into_iter().collect());
+                state.cache_assets(application, map.clone());
+                Some(map)
+            }
         }
     } else {
         None
@@ -757,24 +850,32 @@ async fn handle_connection<S>(
         let packet: Value = match serde_json::from_slice(&payload) {
             Ok(value) => value,
             Err(_) => {
-                let _ = send_json(
+                if send_json(
                     &mut output,
                     OPCODE_FRAME,
                     &error_frame(&Value::Null, &Value::Null, 4000, "invalid RPC payload"),
                 )
-                .await;
+                .await
+                .is_err()
+                {
+                    break;
+                }
                 continue;
             }
         };
         let cmd = packet.get("cmd").cloned().unwrap_or(Value::Null);
         let nonce = packet.get("nonce").cloned().unwrap_or(Value::Null);
         if cmd.as_str() != Some("SET_ACTIVITY") {
-            let _ = send_json(
+            if send_json(
                 &mut output,
                 OPCODE_FRAME,
                 &error_frame(&cmd, &nonce, 4002, "Only SET_ACTIVITY is supported"),
             )
-            .await;
+            .await
+            .is_err()
+            {
+                break;
+            }
             continue;
         }
         let args = packet.get("args");
@@ -784,7 +885,7 @@ async fn handle_connection<S>(
             .is_some_and(|pid| pid > 0);
         let activity = args.and_then(|args| args.get("activity"));
         if !pid_ok || activity.is_none() {
-            let _ = send_json(
+            if send_json(
                 &mut output,
                 OPCODE_FRAME,
                 &error_frame(
@@ -798,7 +899,11 @@ async fn handle_connection<S>(
                     },
                 ),
             )
-            .await;
+            .await
+            .is_err()
+            {
+                break;
+            }
             continue;
         }
         let activity = activity.unwrap();
@@ -826,12 +931,16 @@ async fn handle_connection<S>(
                 }
             }
             Err(message) => {
-                let _ = send_json(
+                if send_json(
                     &mut output,
                     OPCODE_FRAME,
                     &error_frame(&cmd, &nonce, 4000, &message),
                 )
-                .await;
+                .await
+                .is_err()
+                {
+                    break;
+                }
             }
         }
     }
@@ -853,40 +962,92 @@ fn ipc_directory() -> PathBuf {
     PathBuf::from("/tmp")
 }
 
+/// Binds a socket with mode `0o600` before exposing it at `path` when possible.
+/// On Unix, staging inside a `0o700` sibling directory and linking into place avoids
+/// exposing a socket with a looser process umask and refuses to replace existing paths.
+fn bind_socket_restricted(path: &Path) -> std::io::Result<tokio::net::UnixListener> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        if let Some(parent) = path.parent() {
+            static STAGE_SEQ: AtomicU64 = AtomicU64::new(0);
+            let seq = STAGE_SEQ.fetch_add(1, Ordering::Relaxed);
+            let stage_dir = parent.join(format!(".pc-rpc-{}-{seq}", std::process::id()));
+            let staged = stage_dir.join("s");
+            // macOS `sun_path` holds 104 bytes including NUL; leave headroom.
+            if staged.as_os_str().len() < 100
+                && std::fs::DirBuilder::new()
+                    .mode(0o700)
+                    .create(&stage_dir)
+                    .is_ok()
+            {
+                let result = (|| -> std::io::Result<tokio::net::UnixListener> {
+                    let listener = tokio::net::UnixListener::bind(&staged)?;
+                    std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o600))?;
+                    std::fs::hard_link(&staged, path)?;
+                    Ok(listener)
+                })();
+                let _ = std::fs::remove_file(&staged);
+                let _ = std::fs::remove_dir(&stage_dir);
+                match result {
+                    Ok(listener) => return Ok(listener),
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::AlreadyExists
+                            || error.kind() == std::io::ErrorKind::AddrInUse =>
+                    {
+                        return Err(std::io::Error::new(std::io::ErrorKind::AddrInUse, error));
+                    }
+                    Err(_) => {
+                        // Filesystems without hard links for sockets fall back to direct bind below.
+                    }
+                }
+            }
+        }
+        let listener = tokio::net::UnixListener::bind(path)?;
+        if let Err(error) = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)) {
+            drop(listener);
+            let _ = std::fs::remove_file(path);
+            return Err(error);
+        }
+        Ok(listener)
+    }
+    #[cfg(not(unix))]
+    {
+        tokio::net::UnixListener::bind(path)
+    }
+}
+
 /// Binds the first free `discord-ipc-N` socket in the directory. A socket file nobody is
 /// listening on any more is stale (its owner died without cleaning up) and is reclaimed;
-/// one that accepts a connection belongs to a live client and is left alone.
+/// live sockets, symlinks and non-socket files are left alone.
 async fn bind_first_free(
     directory: &Path,
 ) -> Result<(tokio::net::UnixListener, PathBuf), CoreError> {
     for index in 0..10 {
         let path = directory.join(format!("discord-ipc-{index}"));
-        match tokio::net::UnixListener::bind(&path) {
-            Ok(listener) => {
+        match bind_socket_restricted(&path) {
+            Ok(listener) => return Ok((listener, path)),
+            Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
                 #[cfg(unix)]
                 {
-                    use std::os::unix::fs::PermissionsExt;
-                    let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+                    use std::os::unix::fs::FileTypeExt;
+                    let Ok(metadata) = std::fs::symlink_metadata(&path) else {
+                        continue;
+                    };
+                    if metadata.file_type().is_symlink() || !metadata.file_type().is_socket() {
+                        continue;
+                    }
                 }
-                return Ok((listener, path));
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
-                if tokio::net::UnixStream::connect(&path).await.is_ok() {
-                    continue;
+                match tokio::time::timeout(PROBE_WAIT, tokio::net::UnixStream::connect(&path)).await
+                {
+                    Ok(Err(ref error))
+                        if error.kind() == std::io::ErrorKind::ConnectionRefused
+                            || error.kind() == std::io::ErrorKind::NotFound => {}
+                    _ => continue,
                 }
                 let _ = std::fs::remove_file(&path);
-                match tokio::net::UnixListener::bind(&path) {
-                    Ok(listener) => {
-                        #[cfg(unix)]
-                        {
-                            use std::os::unix::fs::PermissionsExt;
-                            let _ = std::fs::set_permissions(
-                                &path,
-                                std::fs::Permissions::from_mode(0o600),
-                            );
-                        }
-                        return Ok((listener, path));
-                    }
+                match bind_socket_restricted(&path) {
+                    Ok(listener) => return Ok((listener, path)),
                     Err(_) => continue,
                 }
             }
@@ -929,6 +1090,10 @@ impl RpcIpcServer {
                             tokio::time::sleep(Duration::from_millis(200)).await;
                             continue;
                         };
+                        if connections.len() >= MAX_CONNECTIONS {
+                            drop(stream);
+                            continue;
+                        }
                         let id = next_connection.fetch_add(1, Ordering::Relaxed);
                         let ctx = task_ctx.clone();
                         let state = state.clone();
@@ -1005,7 +1170,7 @@ impl PaneClient {
             return Ok(server.path().to_string_lossy().into_owned());
         }
         let presence = {
-            let lifecycle = self.lifecycle.lock().unwrap();
+            let lifecycle = self.lifecycle.lock_recover();
             let session = lifecycle.session.as_ref().ok_or(CoreError::InvalidState {
                 message: "Not connected".into(),
             })?;
@@ -1579,9 +1744,10 @@ mod tests {
         ));
         std::fs::create_dir_all(&directory).unwrap();
         let published = Arc::new(StdMutex::new(Vec::new()));
-        // Socket 0 is live (bound by this test process), socket 1 is a stale file.
+        // Socket 0 is live (bound by this test process), socket 1 is a stale socket.
         let live = tokio::net::UnixListener::bind(directory.join("discord-ipc-0")).unwrap();
-        std::fs::write(directory.join("discord-ipc-1"), b"stale").unwrap();
+        let stale = tokio::net::UnixListener::bind(directory.join("discord-ipc-1")).unwrap();
+        drop(stale);
 
         let (ctx, _http) = fixture_context(published);
         let server = RpcIpcServer::start(ctx, &directory).await.unwrap();
@@ -1615,5 +1781,272 @@ mod tests {
         server.shutdown().await.unwrap();
         assert!(!path.exists(), "shutdown removes its socket file");
         std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn binding_skips_symlinks_and_regular_files_without_removing_them() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = PathBuf::from("/tmp").join(format!(
+            "pcrpcsym-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos() % 1_000_000)
+                .unwrap_or_default()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let target = directory.join("target");
+        std::fs::write(&target, b"keep").unwrap();
+        let link = directory.join("discord-ipc-0");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let regular = directory.join("discord-ipc-1");
+        std::fs::write(&regular, b"not-a-socket").unwrap();
+
+        let published = Arc::new(StdMutex::new(Vec::new()));
+        let (ctx, _http) = fixture_context(published);
+        let server = RpcIpcServer::start(ctx, &directory).await.unwrap();
+        assert!(server.path().ends_with("discord-ipc-2"));
+        let mode = std::fs::metadata(server.path())
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(std::fs::read(&regular).unwrap(), b"not-a-socket");
+
+        server.shutdown().await.unwrap();
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn binding_skips_permission_denied_socket_without_removing_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = PathBuf::from("/tmp").join(format!(
+            "pcrpcperm-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos() % 1_000_000)
+                .unwrap_or_default()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let locked = directory.join("discord-ipc-0");
+        let _live = tokio::net::UnixListener::bind(&locked).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+        // Non-root receives PermissionDenied and must leave the socket untouched.
+        if let Err(error) = tokio::net::UnixStream::connect(&locked).await
+            && error.kind() == std::io::ErrorKind::PermissionDenied
+        {
+            let published = Arc::new(StdMutex::new(Vec::new()));
+            let (ctx, _http) = fixture_context(published);
+            let server = RpcIpcServer::start(ctx, &directory).await.unwrap();
+            assert!(server.path().ends_with("discord-ipc-1"));
+            assert!(std::fs::symlink_metadata(&locked).is_ok());
+            server.shutdown().await.unwrap();
+        }
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn connection_cap_rejects_excess_clients_and_recovers_slot() {
+        let directory = PathBuf::from("/tmp").join(format!(
+            "pcrpccap-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos() % 1_000_000)
+                .unwrap_or_default()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let published = Arc::new(StdMutex::new(Vec::new()));
+        let (ctx, _http) = fixture_context(published);
+        let server = RpcIpcServer::start(ctx, &directory).await.unwrap();
+        let path = server.path().to_path_buf();
+
+        let mut clients = Vec::with_capacity(MAX_CONNECTIONS);
+        for _ in 0..MAX_CONNECTIONS {
+            let mut client = tokio::net::UnixStream::connect(&path).await.unwrap();
+            write_frame(
+                &mut client,
+                OPCODE_HANDSHAKE,
+                &json!({"v": 1, "client_id": "42"}),
+            )
+            .await;
+            let (_op, ready) =
+                tokio::time::timeout(Duration::from_secs(5), read_frame(&mut client))
+                    .await
+                    .unwrap();
+            assert_eq!(ready["evt"], "READY");
+            clients.push(client);
+        }
+
+        // One over the cap gets closed immediately without a READY frame.
+        let mut extra = tokio::net::UnixStream::connect(&path).await.unwrap();
+        let mut buf = [0_u8; 8];
+        let n = tokio::time::timeout(Duration::from_secs(2), extra.read(&mut buf))
+            .await
+            .expect("excess connection must be closed promptly")
+            .unwrap();
+        assert_eq!(n, 0);
+
+        // Releasing one slot allows a new client to complete handshake.
+        drop(clients.pop());
+        let mut accepted = false;
+        for _ in 0..20 {
+            let mut replacement = tokio::net::UnixStream::connect(&path).await.unwrap();
+            write_frame(
+                &mut replacement,
+                OPCODE_HANDSHAKE,
+                &json!({"v": 1, "client_id": "42"}),
+            )
+            .await;
+            let mut header = [0_u8; 8];
+            if let Ok(Ok(8)) =
+                tokio::time::timeout(Duration::from_secs(2), replacement.read_exact(&mut header))
+                    .await
+            {
+                accepted = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(accepted, "slot release must let a new client connect");
+
+        drop(clients);
+        server.shutdown().await.unwrap();
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[tokio::test]
+    async fn write_frame_timeout_fires_on_stalled_stream() {
+        struct PendingWrite;
+        impl AsyncWrite for PendingWrite {
+            fn poll_write(
+                self: std::pin::Pin<&mut Self>,
+                _cx: &mut std::task::Context<'_>,
+                _buf: &[u8],
+            ) -> std::task::Poll<std::io::Result<usize>> {
+                std::task::Poll::Pending
+            }
+            fn poll_flush(
+                self: std::pin::Pin<&mut Self>,
+                _cx: &mut std::task::Context<'_>,
+            ) -> std::task::Poll<std::io::Result<()>> {
+                std::task::Poll::Pending
+            }
+            fn poll_shutdown(
+                self: std::pin::Pin<&mut Self>,
+                _cx: &mut std::task::Context<'_>,
+            ) -> std::task::Poll<std::io::Result<()>> {
+                std::task::Poll::Pending
+            }
+        }
+        let mut stream = PendingWrite;
+        let err =
+            write_frame_with_timeout(&mut stream, OPCODE_PING, b"hi", Duration::from_millis(20))
+                .await
+                .unwrap_err();
+        assert_eq!(err, "RPC write timed out");
+    }
+
+    #[tokio::test]
+    async fn assets_cache_is_bounded_and_negative_caches_failures() {
+        struct FailingAssetsHttp {
+            asset_calls: StdMutex<u32>,
+        }
+        #[async_trait::async_trait]
+        impl HttpTransport for FailingAssetsHttp {
+            async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+                if request.url.ends_with("/assets") {
+                    *self.asset_calls.lock().unwrap() += 1;
+                    return Ok(HttpResponse {
+                        status: 500,
+                        headers: vec![],
+                        body: b"{}".to_vec(),
+                    });
+                }
+                Ok(HttpResponse {
+                    status: 200,
+                    headers: vec![],
+                    body: serde_json::to_vec(&json!({"name": "Fixture Game"})).unwrap(),
+                })
+            }
+        }
+
+        let state = RpcState::default();
+        for app in 1..=(MAX_ASSET_APPS as u64 + 10) {
+            state.cache_assets(app, Arc::new(HashMap::new()));
+        }
+        assert!(state.assets.lock_recover().entries.len() <= MAX_ASSET_APPS);
+        assert!(state.cached_assets(1).is_none(), "oldest entry evicted");
+        assert!(state.cached_assets(MAX_ASSET_APPS as u64 + 10).is_some());
+        // Expired negative-cache entry returns None and is purged.
+        state.assets.lock_recover().insert(
+            777,
+            AssetCacheEntry::Failed(Instant::now() + Duration::from_millis(50)),
+        );
+        let now = Instant::now();
+        assert!(matches!(
+            state.assets.lock_recover().get(777, now),
+            Some(AssetLookup::Failed)
+        ));
+        assert!(
+            state
+                .assets
+                .lock_recover()
+                .get(777, now + Duration::from_secs(1))
+                .is_none()
+        );
+
+        let http = Arc::new(FailingAssetsHttp {
+            asset_calls: StdMutex::new(0),
+        });
+        let pane = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *pane.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
+            pane.http.clone(),
+            "fixture-token".into(),
+        )));
+        let rest = pane.rest_client().unwrap();
+        let ctx = Arc::new(RpcContext {
+            rest,
+            hub: Arc::new(pc_store::ChangeHub::default()),
+            user: Arc::new(|| None),
+            publish: Arc::new(|_| {}),
+            alive: Arc::new(Mutex::new(true)),
+            owner: Some(pane),
+        });
+        let activity = json!({"assets": {"large_image": "logo"}});
+        assert!(
+            resolve_activity(&ctx, &state, 999, "Game", &activity)
+                .await
+                .is_err()
+        );
+        assert!(
+            resolve_activity(&ctx, &state, 999, "Game", &activity)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            *http.asset_calls.lock().unwrap(),
+            1,
+            "failure must be negative-cached"
+        );
     }
 }
