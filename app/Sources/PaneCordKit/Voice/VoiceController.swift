@@ -26,11 +26,17 @@ private let voiceControllerLog = Logger(subsystem: "app.panecord", category: "vo
     /// The last device switch failure, cleared by a successful apply.
     var deviceError: String? { get }
     var captureReady: Bool { get }
+    /// Called when macOS signals an audio engine configuration change (BT profile switch, sample-rate change, HAL reset).
+    var onConfigurationChange: (@Sendable () -> Void)? { get set }
 }
 extension VoiceAudioEngine: VoiceAudioDevice {}
 extension VoiceAudioDevice {
     func setCaptureAllowed(_ allowed: Bool) {}
     var captureReady: Bool { true }
+    var onConfigurationChange: (@Sendable () -> Void)? {
+        get { nil }
+        set {}
+    }
     func clearScreenPlayback() {}
     func enqueueScreenPlayback(_ samples: [Int16]) {}
 }
@@ -325,10 +331,14 @@ extension VideoDecoder: VideoFrameDecoding {}
     private(set) var muted = false
     private(set) var deafened = false
     private(set) var channelAccess: VoiceAccess = .allowed
+    private(set) var microphonePermissionDenied = false
     var canToggleMute: Bool { isActive && channelAccess != .listenOnly }
     var accessNotice: String? {
         let audio: String? = switch channelAccess {
-        case .listenOnly: LocalizedString.string("voice.access.listenOnly")
+        case .listenOnly:
+            microphonePermissionDenied
+                ? LocalizedString.string("voice.error.microphoneRequired")
+                : LocalizedString.string("voice.access.listenOnly")
         case .pushToTalk: LocalizedString.string("voice.access.ptt")
         default: nil
         }
@@ -429,6 +439,16 @@ extension VideoDecoder: VideoFrameDecoding {}
     /// The generation of the live voice leg, so the video path can address it.
     private var voiceGeneration: UInt64?
     @ObservationIgnored private var deviceHotPlug: (any VoiceDeviceObserving)?
+    @ObservationIgnored private var hotPlugTask: Task<Void, Never>?
+    @ObservationIgnored nonisolated(unsafe) private var wakeObserver: NSObjectProtocol?
+    @ObservationIgnored nonisolated(unsafe) private var callActivityToken: (any NSObjectProtocol)?
+    @ObservationIgnored private var callActivityPreventsDisplaySleep = false
+    /// Invoked whenever a call ends locally (any disconnect button, shortcut, switch, or teardown).
+    @ObservationIgnored var onStopChannel: (@MainActor (Snowflake) -> Void)?
+    /// Invoked when the server moves this active call to another voice channel in the same guild.
+    @ObservationIgnored var resolveChannelName: (@MainActor (UInt64, UInt64) -> String?)?
+    /// Invoked when the active voice channel changes (join, move, stop), so session-level alerts can sync.
+    @ObservationIgnored var onActiveChannelChange: (@MainActor (Snowflake?) -> Void)?
     @ObservationIgnored private var inputMode: VoiceInputMode = .voiceActivity
     @ObservationIgnored private var monitoredShortcut: PushToTalkShortcut??
     @ObservationIgnored private var pushToTalkHeld = false
@@ -522,6 +542,8 @@ extension VideoDecoder: VideoFrameDecoding {}
     deinit {
         if let deviceObserver { NotificationCenter.default.removeObserver(deviceObserver) }
         if let userAudioObserver { NotificationCenter.default.removeObserver(userAudioObserver) }
+        if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
+        if let callActivityToken { ProcessInfo.processInfo.endActivity(callActivityToken) }
     }
 
     /// A join that waits for the user to confirm leaving the current call.
@@ -569,10 +591,13 @@ extension VideoDecoder: VideoFrameDecoding {}
         stop(sendLeave: isActive)
         let id = UUID(); ticket = id
         self.channel = channel; channelName = name; phase = "permission"; error = nil
+        microphonePermissionDenied = false
         // A channel that already has people carries its own start time; joining an empty one
         // makes this instant the start, because we are the first person in it.
         channelStartTime = startTime ?? Date()
         self.guild = guild
+        updateSystemActivityAssertion()
+        onActiveChannelChange?(channel)
         let pendingLeave = leaveTask
         task = Task { [weak self] in
             guard let self else { return }
@@ -593,11 +618,16 @@ extension VideoDecoder: VideoFrameDecoding {}
             }
             // Never ask macOS for an input that cannot be used in this call.
             let settings = VoiceDeviceSettings.load(from: defaults)
-            let limit: VoiceAccess = Self.allowsCapture(access, settings) ? access : .listenOnly
+            var limit: VoiceAccess = Self.allowsCapture(access, settings) ? access : .listenOnly
             if limit != .listenOnly {
-                guard await permission(), ticket == id, !Task.isCancelled else {
-                    if ticket == id { self.fail(LocalizedString.string("voice.error.microphoneRequired")) }
-                    return
+                let granted = await permission()
+                guard ticket == id, !Task.isCancelled else { return }
+                if !granted {
+                    // Fall back to listen-only playback instead of blocking the user from hearing
+                    // or watching a screen share when microphone access is denied.
+                    microphonePermissionDenied = true
+                    channelAccess = .listenOnly
+                    limit = .listenOnly
                 }
             }
             do {
@@ -608,11 +638,29 @@ extension VideoDecoder: VideoFrameDecoding {}
                     try await service.setVoiceControls(muted: muted, deafened: deafened)
                     guard ticket == id, !Task.isCancelled else { return }
                 }
-                try await service.joinVoice(guild: guild, channel: channel, limit: limit)
+                // During cached startup or a brief gateway reconnect, wait briefly for READY
+                // instead of failing immediately with a generic error.
+                var gatewayWaitAttempts = 0
+                while true {
+                    do {
+                        try await service.joinVoice(guild: guild, channel: channel, limit: limit)
+                        break
+                    } catch {
+                        let waitingForGateway = String(describing: error).contains("Gateway is not ready")
+                        guard waitingForGateway, gatewayWaitAttempts < 12, ticket == id, !Task.isCancelled else {
+                            throw error
+                        }
+                        gatewayWaitAttempts += 1
+                        phase = "connecting"
+                        try await Task.sleep(for: .milliseconds(250))
+                        guard ticket == id, !Task.isCancelled else { return }
+                    }
+                }
                 guard ticket == id, !Task.isCancelled else { return }
                 phase = "connecting"
                 refreshParticipants()
                 startParticipantsTimer()
+                var activeChannel = channel
                 var audioGeneration: UInt64?
                 var didConnect = false
                 while !Task.isCancelled, ticket == id {
@@ -623,16 +671,30 @@ extension VideoDecoder: VideoFrameDecoding {}
                     guard ticket == id, !Task.isCancelled else { return }
                     phase = state.phase
                     if state.access == .denied || state.access == .unknown {
-                        endForLostAccess(channel)
+                        endForLostAccess(activeChannel)
                         return
                     }
-                    if state.channel == channel { applyServerRestrictions(state) }
+                    if let reportedChannel = state.channel, reportedChannel != activeChannel {
+                        // Moderator moved this active call to another voice channel in the guild.
+                        activeChannel = reportedChannel
+                        self.channel = reportedChannel
+                        if let movedName = resolveChannelName?(guild, reportedChannel), !movedName.isEmpty {
+                            channelName = movedName
+                        }
+                        stopPreviews()
+                        cameraPath.stop()
+                        stopScreenShare()
+                        stopWatchingScreen()
+                        refreshParticipants()
+                        onActiveChannelChange?(reportedChannel)
+                    }
+                    if state.channel == activeChannel { applyServerRestrictions(state) }
                     if queriedControls == controlsRevision, !controlsInFlight {
                         if controlsRevision == 0 {
                             muted = state.muted
                             applyDeafened(state.deafened)
                             refreshCaptureGate()
-                        } else if state.channel == channel {
+                        } else if state.channel == activeChannel {
                             // A late service response may describe an older request.
                             // Only the user can reopen a gate they explicitly closed.
                             let synced = !state.controlsPending && muted == state.muted && deafened == state.deafened
@@ -697,6 +759,11 @@ extension VideoDecoder: VideoFrameDecoding {}
                             // The input tap can deliver its first buffer as soon as the engine starts.
                             let currentSettings = VoiceDeviceSettings.load(from: defaults)
                             device.setCaptureAllowed(Self.allowsCapture(channelAccess, currentSettings))
+                            device.onConfigurationChange = { [weak self] in
+                                Task { @MainActor in
+                                    self?.scheduleHotPlugReapply()
+                                }
+                            }
                             applyInputMode(to: device, settings: currentSettings)
                             let previousDeviceError = audio?.deviceError
                             try device.start(); audio = device; audioGeneration = generation
@@ -736,7 +803,10 @@ extension VideoDecoder: VideoFrameDecoding {}
             } catch is CancellationError { } catch {
                 voiceControllerLog.error("voice join/audio error: \(String(describing: type(of: error)), privacy: .public)")
                 guard ticket == id else { return }
-                fail("Voice connection failed. Disconnect and try again.")
+                let message = String(describing: error).contains("Gateway is not ready")
+                    ? LocalizedString.string("session.connection.reconnecting")
+                    : "Voice connection failed. Try joining again."
+                fail(message)
             }
         }
     }
@@ -840,6 +910,7 @@ extension VideoDecoder: VideoFrameDecoding {}
     }
 
     func stop(sendLeave: Bool = true) {
+        let departedChannel = self.channel
         cancelSwitch()
         if sendLeave, connectedAt != nil { DiscordSound.disconnect.play() }
         connectedAt = nil
@@ -855,6 +926,7 @@ extension VideoDecoder: VideoFrameDecoding {}
         captureTask?.cancel(); captureTask = nil
         stopInputMonitoring()
         channelAccess = .allowed
+        microphonePermissionDenied = false
         keyMonitor.requiresFocus = false
         serverInputBlocked = false
         serverOutputBlocked = false
@@ -868,10 +940,16 @@ extension VideoDecoder: VideoFrameDecoding {}
         screenError = nil
         stopVideoReception()
         voiceGeneration = nil
+        audio?.onConfigurationChange = nil
         audio?.stop(); audio = nil; channel = nil; guild = nil; phase = "idle"; region = nil
         connection = VoiceConnectionDetails()
         channelStartTime = nil
+        updateSystemActivityAssertion()
         refreshParticipants()
+        if let departedChannel {
+            onStopChannel?(departedChannel)
+            onActiveChannelChange?(nil)
+        }
         if sendLeave, let service {
             let previous = leaveTask
             leaveTask = Task {
@@ -1010,18 +1088,79 @@ extension VideoDecoder: VideoFrameDecoding {}
         captureOpen = false
         submissionGate.set(.closed)
         audio?.setCaptureGate(.closed)
+        hotPlugTask?.cancel(); hotPlugTask = nil
         deviceHotPlug?.stop(); deviceHotPlug = nil
+        if let wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+            self.wakeObserver = nil
+        }
     }
-    /// Watches the device list so a reconnected endpoint is picked up mid-call.
+    /// Watches the device list and wake events so a reconnected endpoint or Bluetooth
+    /// profile switch is picked up mid-call.
     private func startDeviceHotPlug() {
-        guard deviceHotPlug == nil else { return }
-        let observer = makeDeviceObserver { [weak self] in
-            Task { @MainActor in
-                self?.reapplyDeviceSettings(hotPlug: true)
+        if deviceHotPlug == nil {
+            let observer = makeDeviceObserver { [weak self] in
+                Task { @MainActor in
+                    self?.scheduleHotPlugReapply()
+                }
+            }
+            observer.start()
+            deviceHotPlug = observer
+        }
+        if wakeObserver == nil {
+            wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didWakeNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in
+                    self?.scheduleHotPlugReapply()
+                }
             }
         }
-        observer.start()
-        deviceHotPlug = observer
+    }
+
+    /// Coalesces bursts of CoreAudio hot-plug / Bluetooth handoff notifications into one
+    /// clean engine restart, with one automatic retry if the device is still settling.
+    func scheduleHotPlugReapply(debounce: Duration = .milliseconds(180), retryDelay: Duration = .milliseconds(500)) {
+        guard audio != nil else { return }
+        let id = ticket
+        hotPlugTask?.cancel()
+        hotPlugTask = Task { [weak self] in
+            if debounce > .zero {
+                do { try await Task.sleep(for: debounce) } catch { return }
+            }
+            guard let self, self.ticket == id, !Task.isCancelled else { return }
+            self.reapplyDeviceSettings(hotPlug: true)
+            let restartError = LocalizedString.string("voice.error.deviceRestart")
+            guard self.audio?.deviceError == restartError, retryDelay > .zero else { return }
+            do { try await Task.sleep(for: retryDelay) } catch { return }
+            guard self.ticket == id, !Task.isCancelled else { return }
+            self.reapplyDeviceSettings(hotPlug: true)
+        }
+    }
+
+    /// Keeps macOS App Nap and idle system sleep from interrupting an active call,
+    /// and prevents display sleep while watching a remote camera or screen share.
+    private func updateSystemActivityAssertion() {
+        guard isActive else {
+            if let token = callActivityToken {
+                ProcessInfo.processInfo.endActivity(token)
+                callActivityToken = nil
+                callActivityPreventsDisplaySleep = false
+            }
+            return
+        }
+        let wantsDisplay = !videoTiles.isEmpty || screenTile != nil
+        if callActivityToken != nil && callActivityPreventsDisplaySleep == wantsDisplay { return }
+        if let old = callActivityToken {
+            ProcessInfo.processInfo.endActivity(old)
+        }
+        let options: ProcessInfo.ActivityOptions = wantsDisplay
+            ? [.userInitiated, .idleSystemSleepDisabled, .idleDisplaySleepDisabled]
+            : [.userInitiated, .idleSystemSleepDisabled]
+        callActivityToken = ProcessInfo.processInfo.beginActivity(options: options, reason: "Active PaneCord voice call")
+        callActivityPreventsDisplaySleep = wantsDisplay
     }
     var canPreview: Bool { phase == "connected" || phase == "ready" }
 
@@ -1334,6 +1473,7 @@ extension VideoDecoder: VideoFrameDecoding {}
         screenTile = nil
         lastScreenFrame = nil
         screenDecoder?.stop(); screenDecoder = nil
+        updateSystemActivityAssertion()
         if wasWatching, let service, let generation = voiceGeneration {
             let previous = watchOperation
             watchOperation = Task {
@@ -1394,6 +1534,7 @@ extension VideoDecoder: VideoFrameDecoding {}
             if let picture = decoder.decode(frame.data, at: time, codec: frame.codec) {
                 lastScreenFrame = .now
                 screenTile = VideoTileFrame(user: user, buffer: picture)
+                updateSystemActivityAssertion()
             }
         }
     }
@@ -1438,6 +1579,7 @@ extension VideoDecoder: VideoFrameDecoding {}
         if let lastScreenFrame, lastScreenFrame.duration(to: now) > .seconds(2) {
             screenTile = nil
             self.lastScreenFrame = nil
+            updateSystemActivityAssertion()
         }
         for (user, arrival) in lastVideoFrame where arrival.duration(to: now) > .seconds(2) {
             _ = videoTileRule.remove(user)
@@ -1512,6 +1654,7 @@ extension VideoDecoder: VideoFrameDecoding {}
         var tiles = videoTiles.filter { $0.user != user }
         tiles.append(VideoTileFrame(user: user, buffer: buffer))
         videoTiles = videoTileRule.users.compactMap { id in tiles.first { $0.user == id } }
+        updateSystemActivityAssertion()
     }
 
     /// Stops a user's decoder and removes their tile.
@@ -1522,6 +1665,7 @@ extension VideoDecoder: VideoFrameDecoding {}
         lastVideoPacket[user] = nil
         videoDecoderOrder.removeAll { $0 == user }
         videoTiles.removeAll { $0.user == user }
+        updateSystemActivityAssertion()
     }
 
     /// Stops every decoder and clears the tiles. Safe to call when nothing is running.

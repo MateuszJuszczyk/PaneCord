@@ -4,9 +4,13 @@ import Testing
 @testable import PaneCordKit
 
 private enum FakeControlsFailure: Error { case rejected }
+private struct FakeGatewayNotReadyError: Error, CustomStringConvertible {
+    var description: String { "Gateway is not ready" }
+}
 
 private actor FakeVoiceService: VoiceClientService {
     var joins = 0
+    var joinedLimits: [VoiceAccess] = []
     var access = VoiceAccess.allowed
     func grant(_ access: VoiceAccess) {
         self.access = access
@@ -15,10 +19,18 @@ private actor FakeVoiceService: VoiceClientService {
     }
     func voiceAccess(guild: UInt64, channel: UInt64) async -> VoiceAccess { access }
     func joinVoice(guild: UInt64, channel: UInt64, limit: VoiceAccess) async throws {
+        if gatewayNotReadyFailuresRemaining > 0 {
+            gatewayNotReadyFailuresRemaining -= 1
+            throw FakeGatewayNotReadyError()
+        }
+        joinedLimits.append(limit)
         state.access = limit
         state.serverInputBlocked = limit == .listenOnly
         try await joinVoice(guild: guild, channel: channel)
     }
+    private var gatewayNotReadyFailuresRemaining = 0
+    func failJoinsUntilGatewayReady(_ count: Int) { gatewayNotReadyFailuresRemaining = count }
+    func moveChannel(to channel: UInt64) { state.channel = channel }
     var leaves = 0
     var submitted = 0
     var state = VoiceSessionState(generation: 1, guild: nil, channel: nil, phase: "idle", muted: false, deafened: false)
@@ -91,6 +103,9 @@ private actor VoicePermissionGate {
     var deviceError: String?
     var captureReady = true
     var nextDeviceError: String?
+    var applyErrors: [String?] = []
+    var applyCalls = 0
+    var onConfigurationChange: (@Sendable () -> Void)?
     private(set) var gates: [PushToTalkGate] = []
     var lastGate: PushToTalkGate? { gates.last }
     func start() throws { starts += 1; allowedAtStart = captureAllowed }
@@ -99,7 +114,12 @@ private actor VoicePermissionGate {
     func clearPlayback() { playbackClears += 1 }
     func enqueuePlayback(_ samples: [Int16]) {}
     func apply(_ settings: VoiceDeviceSettings) -> String? {
-        deviceError = nextDeviceError
+        applyCalls += 1
+        if !applyErrors.isEmpty {
+            deviceError = applyErrors.removeFirst()
+        } else {
+            deviceError = nextDeviceError
+        }
         return deviceError
     }
     func setCaptureGate(_ gate: PushToTalkGate) { gates.append(gate) }
@@ -226,15 +246,63 @@ private actor VoicePermissionGate {
         }
     }
 
-    @Test func deniedPermissionDoesNotJoinOrStartAudio() async throws {
+    @Test func deniedPermissionJoinsListenOnlyWithoutCapture() async throws {
         let service = FakeVoiceService(), audio = FakeVoiceAudio()
         let controller = VoiceController(service: service, permission: { false }, makeAudio: { _ in audio })
+        defer { controller.stop() }
         controller.join(guild: 1, channel: 2, name: "General")
-        for _ in 0..<100 where controller.error == nil { try await Task.sleep(for: .milliseconds(2)) }
-        #expect(controller.error != nil)
-        #expect(!controller.isActive)
-        #expect(await service.joins == 0)
-        #expect(audio.starts == 0)
+        for _ in 0..<200 where audio.starts == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(controller.isActive)
+        #expect(controller.channelAccess == .listenOnly)
+        #expect(controller.microphonePermissionDenied)
+        #expect(controller.accessNotice?.contains(LocalizedString.string("voice.error.microphoneRequired")) == true)
+        #expect(!controller.canToggleMute)
+        #expect(await service.joins == 1)
+        #expect(await service.joinedLimits == [.listenOnly])
+        #expect(audio.starts == 1)
+        #expect(audio.allowedAtStart == false)
+    }
+
+    @Test func moderatorMoveUpdatesChannelAndNameWithoutDisconnecting() async throws {
+        let service = FakeVoiceService(), audio = FakeVoiceAudio()
+        let controller = VoiceController(service: service, permission: { true }, makeAudio: { _ in audio })
+        controller.resolveChannelName = { _, channel in channel == 9 ? "Lounge" : nil }
+        defer { controller.stop() }
+        controller.join(guild: 1, channel: 2, name: "General")
+        for _ in 0..<200 where audio.starts == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(controller.channel == 2 && controller.channelName == "General")
+        await service.moveChannel(to: 9)
+        for _ in 0..<200 where controller.channel != 9 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(controller.isActive)
+        #expect(controller.channel == 9)
+        #expect(controller.channelName == "Lounge")
+    }
+
+    @Test func audioConfigurationChangeRetriesOnceAfterTransientRestartFailure() async throws {
+        let service = FakeVoiceService(), audio = FakeVoiceAudio()
+        let restartErr = LocalizedString.string("voice.error.deviceRestart")
+        audio.applyErrors = [restartErr, nil]
+        let controller = VoiceController(service: service, permission: { true }, makeAudio: { _ in audio })
+        defer { controller.stop() }
+        controller.join(guild: 1, channel: 2, name: "General")
+        for _ in 0..<200 where audio.starts == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(audio.onConfigurationChange != nil)
+        controller.scheduleHotPlugReapply(debounce: .milliseconds(10), retryDelay: .milliseconds(20))
+        for _ in 0..<200 where audio.applyCalls < 2 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(audio.applyCalls == 2)
+        #expect(controller.error == nil)
+    }
+
+    @Test func joinWaitsBrieflyWhenGatewayIsNotYetReady() async throws {
+        let service = FakeVoiceService(), audio = FakeVoiceAudio()
+        await service.failJoinsUntilGatewayReady(2)
+        let controller = VoiceController(service: service, permission: { true }, makeAudio: { _ in audio })
+        defer { controller.stop() }
+        controller.join(guild: 1, channel: 2, name: "General")
+        for _ in 0..<200 where audio.starts == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(controller.isActive)
+        #expect(controller.error == nil)
+        #expect(await service.joins == 1)
     }
 
     @Test func permissionResultAfterDisconnectCannotJoin() async throws {

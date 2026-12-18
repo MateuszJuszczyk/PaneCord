@@ -205,7 +205,15 @@ public final class VoiceAudioEngine: @unchecked Sendable {
     let conditioner = VoiceInputConditioner()
     /// The last device or voice processing failure.
     public private(set) var deviceError: String?
+    /// Invoked when macOS notifies that an underlying AVAudioEngine's hardware
+    /// configuration changed (Bluetooth profile switch, sample-rate change, HAL reset).
+    public var onConfigurationChange: (@Sendable () -> Void)?
+    private var configObservers: [NSObjectProtocol] = []
     private let onCapture: @Sendable ([Int16]) -> Void
+
+    deinit {
+        removeConfigurationObservers()
+    }
 
     public convenience init(onCapture: @escaping @Sendable ([Int16]) -> Void) {
         self.init(captureQueue: DispatchQueue(label: "PaneCord.voice.capture"), onCapture: onCapture)
@@ -229,7 +237,8 @@ public final class VoiceAudioEngine: @unchecked Sendable {
         guard runningCall else { return deviceError }
 
         let (config, missing) = resolve(settings)
-        if config == activeConfig, (config.input == nil || captureReady), playbackEngine?.isRunning != false {
+        let playbackRunning = playbackEngine?.isRunning ?? engine.isRunning
+        if config == activeConfig, (config.input == nil || captureReady), playbackRunning {
             // Gain control can change while the Voice Processing unit runs.
             if hasInputTap, engine.inputNode.isVoiceProcessingEnabled {
                 engine.inputNode.isVoiceProcessingAGCEnabled = settings.processing.automaticGainControl
@@ -373,6 +382,7 @@ public final class VoiceAudioEngine: @unchecked Sendable {
             try installCaptureTap(on: engine, tapFormat: .busNative)
             engine.prepare()
             try engine.start()
+            observeConfigurationChange(on: engine)
         } catch {
             stop()
             throw error
@@ -389,6 +399,7 @@ public final class VoiceAudioEngine: @unchecked Sendable {
         do {
             if let inputID {
                 try startInputOnlyEngine(capture, device: inputID, tapFormat: .explicit)
+                observeConfigurationChange(on: capture)
             }
             if let outputID {
                 try setDevice(outputID, on: play.outputNode.audioUnit)
@@ -396,10 +407,30 @@ public final class VoiceAudioEngine: @unchecked Sendable {
             try attachPlayback(to: play)
             play.prepare()
             try play.start()
+            observeConfigurationChange(on: play)
         } catch {
             stop()
             throw error
         }
+    }
+
+    private func observeConfigurationChange(on target: AVAudioEngine) {
+        let token = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: target,
+            queue: nil
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.onConfigurationChange?()
+        }
+        configObservers.append(token)
+    }
+
+    private func removeConfigurationObservers() {
+        for token in configObservers {
+            NotificationCenter.default.removeObserver(token)
+        }
+        configObservers.removeAll()
     }
 
     private enum TapFormatMode { case explicit, busNative }
@@ -464,6 +495,7 @@ public final class VoiceAudioEngine: @unchecked Sendable {
     }
 
     public func stop() {
+        removeConfigurationObservers()
         stateLock.lock()
         generation += 1
         stateLock.unlock()
