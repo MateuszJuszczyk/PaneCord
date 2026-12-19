@@ -400,6 +400,178 @@ struct SpotifyPresenceTests {
         _ = await presence.pollOnce()
         #expect(box.published.isEmpty)
     }
+
+    @Test func latePublishFailureDoesNotOverwriteTheNextAccount() async {
+        let box = Box(now: epoch)
+        box.connectionRows = [linkedConnection()]
+        box.outcomes = [.playing(track())]
+        let gate = SpotifyGate()
+        var attempts = 0
+        let presence = SpotifyPresence(defaults: nil, minimumPublishInterval: 0,
+            connections: { box.connectionRows },
+            accessToken: { _ in "token" },
+            player: { _ in .playing(track()) },
+            observeLocal: { _ in {} },
+            publish: { _, track in
+                attempts += 1
+                if attempts == 1 {
+                    await gate.wait()
+                    throw URLError(.notConnectedToInternet)
+                }
+                box.published.append(track)
+            },
+            now: { box.now },
+            autostarts: false)
+        await presence.configure(account: 7, visible: true)
+        let publishing = Task { await presence.pollOnce() }
+        await gate.waitForEntry()
+        await presence.configure(account: 8, visible: true)
+        await gate.release()
+        _ = await publishing.value
+        #expect(presence.error == nil, "a departed account's publish failure must not become the next account's error")
+
+        _ = await presence.pollOnce()
+        #expect(box.published == [track()])
+        #expect(presence.error == nil)
+    }
+
+    @Test func tearDownClearsAPriorAccountsError() async {
+        let box = Box(now: epoch)
+        box.connectionRows = [linkedConnection()]
+        let presence = SpotifyPresence(defaults: nil, minimumPublishInterval: 0,
+            connections: { box.connectionRows },
+            accessToken: { _ in "token" },
+            player: { _ in .playing(track()) },
+            observeLocal: { _ in {} },
+            publish: { _, _ in throw URLError(.notConnectedToInternet) },
+            now: { box.now },
+            autostarts: false)
+        await presence.configure(account: 7, visible: true)
+        _ = await presence.pollOnce()
+        #expect(presence.error != nil)
+        await presence.tearDownForSignOut()
+        #expect(presence.error == nil)
+    }
+
+    @Test func nonFiniteAndHugeRateLimitsDoNotTrapOrStall() async {
+        let box = Box(now: epoch)
+        box.connectionRows = [linkedConnection()]
+        box.outcomes = [.playing(track()), .rateLimited(.infinity), .playing(nil)]
+        let presence = makePresence(box)
+        await presence.configure(account: 7, visible: true)
+
+        _ = await presence.pollOnce()
+        _ = await presence.pollOnce()
+        #expect(box.playerTokens.count == 2)
+        box.now = epoch.addingTimeInterval(16)
+        _ = await presence.pollOnce()
+        #expect(box.playerTokens.count == 3)
+        #expect(box.published == [track(), nil])
+
+        box.now = epoch
+        box.outcomes = [.playing(track()), .rateLimited(86_400), .playing(nil)]
+        box.playerTokens = []
+        box.published = []
+        let huge = makePresence(box)
+        await huge.configure(account: 7, visible: true)
+        _ = await huge.pollOnce()
+        _ = await huge.pollOnce()
+        box.now = epoch.addingTimeInterval(301)
+        _ = await huge.pollOnce()
+        #expect(box.playerTokens.count == 3)
+    }
+}
+
+/// Serves `https://api.spotify.com/v1/me/player` without touching the network.
+private final class SpotifyPlayerProtocol: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) static var handler: (@Sendable (SpotifyPlayerProtocol) -> Void)?
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "api.spotify.com" }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() { Self.handler?(self) }
+    override func stopLoading() {}
+    func respond(status: Int, headers: [String: String] = [:], body: Data = Data()) {
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: headers)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        if !body.isEmpty { client?.urlProtocol(self, didLoad: body) }
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+@Suite(.serialized) struct SpotifyPlayerClientTests {
+    private let epoch = Date(timeIntervalSince1970: 1_800_000_000)
+    private let trackID = "0123456789abcdefghijkl"
+
+    private func playbackJSON() -> Data {
+        let json = """
+        {"is_playing":true,"device":{"is_private_session":false},"progress_ms":30000,
+         "currently_playing_type":"track","context":{"uri":"spotify:playlist:37i9dQZF1DXcBWIGoYBM5M"},
+         "item":{"id":"\(trackID)","type":"track","is_local":false,"name":"Song","duration_ms":180000,
+          "artists":[{"id":"\(trackID)","name":"Artist"}],
+          "album":{"id":"\(trackID)","name":"Album","images":[{"url":"https://i.scdn.co/image/ab67616d0000b2730123456789abcdef01234567"}]}}}
+        """
+        return Data(json.utf8)
+    }
+
+    private func client() -> SpotifyPlayerClient {
+        SpotifyPlayerClient(makeSession: {
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.protocolClasses = [SpotifyPlayerProtocol.self]
+            return URLSession(configuration: configuration)
+        })
+    }
+
+    @Test func fetchHandlesSuccessFailureAndRateLimit() async {
+        let body = playbackJSON()
+        SpotifyPlayerProtocol.handler = { $0.respond(status: 200, body: body) }
+        if case .playing(let track) = await client().fetch(accessToken: "token", now: epoch) {
+            #expect(track?.trackID == trackID)
+        } else {
+            Issue.record("expected a parsed track")
+        }
+
+        SpotifyPlayerProtocol.handler = { $0.respond(status: 500) }
+        if case .failed = await client().fetch(accessToken: "token", now: epoch) {} else {
+            Issue.record("expected a failed outcome")
+        }
+
+        SpotifyPlayerProtocol.handler = { $0.respond(status: 429, headers: ["Retry-After": "60"]) }
+        if case .rateLimited(let seconds) = await client().fetch(accessToken: "token", now: epoch) {
+            #expect(seconds == 60)
+        } else {
+            Issue.record("expected a rate-limited outcome")
+        }
+    }
+
+    @Test func oversizedPlayerBodiesAreRejected() async {
+        SpotifyPlayerProtocol.handler = { proto in
+            proto.respond(status: 200, headers: ["Content-Length": "70000"],
+                          body: Data(repeating: 7, count: 70_000))
+        }
+        if case .failed = await client().fetch(accessToken: "token", now: epoch) {} else {
+            Issue.record("oversized Content-Length accepted")
+        }
+
+        SpotifyPlayerProtocol.handler = { proto in
+            proto.respond(status: 200, body: Data(repeating: 7, count: 70_000))
+        }
+        if case .failed = await client().fetch(accessToken: "token", now: epoch) {} else {
+            Issue.record("oversized streamed body accepted")
+        }
+    }
+
+    @Test func retryAfterIsClampedAndNonFiniteValuesFallBack() async {
+        for (header, expected) in [("inf", 15.0), ("1e20", 300.0), ("86400", 300.0), ("60", 60.0)] {
+            SpotifyPlayerProtocol.handler = { $0.respond(status: 429, headers: ["Retry-After": header]) }
+            if case .rateLimited(let seconds) = await client().fetch(accessToken: "token", now: epoch) {
+                #expect(seconds == expected)
+            } else {
+                Issue.record("Retry-After \(header) was not treated as a rate limit")
+            }
+        }
+        #expect(SpotifyPlayerClient.clampedRetryAfter(.infinity) == 15)
+        #expect(SpotifyPlayerClient.clampedRetryAfter(.nan) == 15)
+        #expect(SpotifyPlayerClient.clampedRetryAfter(-4) == 15)
+    }
 }
 
 /// Holds a fetch until the test releases it, so an account switch can land mid-request.

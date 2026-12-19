@@ -207,6 +207,46 @@ struct LocalizationCatalog {
         }
     }
 
+    enum FormatSpecifierError: Error, Equatable {
+        case mixedPositionalAndNonPositional(String)
+        case invalidPosition(String)
+        case conflictingTypes(index: Int, first: String, second: String, value: String)
+    }
+
+    /// Maps each 1-based argument index to its format specifier (ignoring `%%`),
+    /// stripping any positional `N$` prefix. Rejects mixed positional/non-positional
+    /// specifiers, index < 1, and conflicting types for the same argument index.
+    static func formatArguments(in value: String) throws -> [Int: String] {
+        let found = try specifiers(in: value).filter { $0 != "%%" }
+        var hasPositional = false
+        var hasNonPositional = false
+        var arguments: [Int: String] = [:]
+        for (offset, specifier) in found.enumerated() {
+            let index: Int
+            let normalized: String
+            if let dollar = specifier.firstIndex(of: "$") {
+                hasPositional = true
+                let rawIndex = specifier[specifier.index(after: specifier.startIndex)..<dollar]
+                guard let parsed = Int(rawIndex), parsed >= 1 else {
+                    throw FormatSpecifierError.invalidPosition(value)
+                }
+                index = parsed
+                normalized = "%" + specifier[specifier.index(after: dollar)...]
+            } else {
+                hasNonPositional = true
+                index = offset + 1
+                normalized = specifier
+            }
+            if hasPositional && hasNonPositional {
+                throw FormatSpecifierError.mixedPositionalAndNonPositional(value)
+            }
+            if let existing = arguments[index], existing != normalized {
+                throw FormatSpecifierError.conflictingTypes(index: index, first: existing, second: normalized, value: value)
+            }
+            arguments[index] = normalized
+        }
+        return arguments
+    }
     /// A key in one catalog and not the other falls back to English without a warning.
     func expectSameKeysAsEnglish() throws {
         let english = try Self.english()
@@ -242,10 +282,10 @@ struct LocalizationCatalog {
         let translated = try catalog()
         for (key, value) in translated {
             guard let source = english[key] else { continue }
-            let actual = try Self.specifiers(in: value).sorted()
-            let expected = try Self.specifiers(in: source).sorted()
+            let actual = try Self.formatArguments(in: value)
+            let expected = try Self.formatArguments(in: source)
             #expect(actual == expected,
-                    "specifiers differ for \(key): \(actual) against \(expected)")
+                    "format arguments differ for \(key): \(actual) against \(expected)")
         }
     }
 
@@ -322,6 +362,31 @@ struct PolishLocalizationTests {
         for (key, value) in entries {
             #expect(!value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                     "empty \(language) value for \(key)")
+        }
+    }
+
+    @Test func formatArgumentsValidatesOrderConflictsAndMixing() throws {
+        // Legal positional reorder passes.
+        #expect(try LocalizationCatalog.formatArguments(in: "%1$@ %2$lld")
+            == LocalizationCatalog.formatArguments(in: "%2$lld %1$@"))
+        // Non-positional matching positional passes.
+        #expect(try LocalizationCatalog.formatArguments(in: "%@ %lld")
+            == LocalizationCatalog.formatArguments(in: "%2$lld %1$@"))
+        // Swapped non-positional different types must differ.
+        #expect(try LocalizationCatalog.formatArguments(in: "%@ %lld")
+            != LocalizationCatalog.formatArguments(in: "%lld %@"))
+        // Index gaps must not collapse to dense indices.
+        #expect(try LocalizationCatalog.formatArguments(in: "%1$@ %3$@")
+            != LocalizationCatalog.formatArguments(in: "%1$@ %2$@"))
+        // Escaped percent signs are ignored.
+        #expect(try LocalizationCatalog.formatArguments(in: "100%% %@") == [1: "%@"])
+        // Conflicting types for the same positional index throw.
+        #expect(throws: LocalizationCatalog.FormatSpecifierError.self) {
+            _ = try LocalizationCatalog.formatArguments(in: "%1$@ %1$lld")
+        }
+        // Mixing positional and non-positional specifiers throws.
+        #expect(throws: LocalizationCatalog.FormatSpecifierError.self) {
+            _ = try LocalizationCatalog.formatArguments(in: "%1$@ %lld")
         }
     }
 }

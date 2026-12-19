@@ -124,6 +124,8 @@ struct DeviceCookies {
     state: std::sync::Mutex<CookieState>,
     file: Option<std::path::PathBuf>,
     writing: std::sync::Mutex<()>,
+    #[cfg(test)]
+    after_snapshot: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl DeviceCookies {
@@ -148,13 +150,35 @@ impl DeviceCookies {
             }),
             file,
             writing: std::sync::Mutex::new(()),
+            #[cfg(test)]
+            after_snapshot: std::sync::Mutex::new(None),
         })
     }
 
-    fn save(&self, persistent: Vec<SavedCookie>) {
+    fn save(&self) {
         let Some(file) = self.file.clone() else {
             return;
         };
+        let _guard = self.writing.lock().unwrap_or_else(|e| e.into_inner());
+        let persistent = {
+            let Ok(state) = self.state.lock() else {
+                return;
+            };
+            let current: Vec<SavedCookie> = state
+                .cookies
+                .iter()
+                .filter(|cookie| cookie.expires.is_some())
+                .cloned()
+                .collect();
+            if current == state.saved {
+                return;
+            }
+            current
+        };
+        #[cfg(test)]
+        if let Some(hook) = self.after_snapshot.lock().ok().and_then(|mut h| h.take()) {
+            hook();
+        }
         let Ok(bytes) = serde_json::to_vec(&SavedCookies {
             cookies: persistent.clone(),
         }) else {
@@ -163,29 +187,40 @@ impl DeviceCookies {
         if (bytes.len() as u64) > MAX_COOKIE_FILE_BYTES {
             return;
         }
-        let _guard = self.writing.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(parent) = file.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let write = |path: &std::path::Path| -> std::io::Result<()> {
+        let temp_name = {
+            static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let name = file
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("device_cookies.json");
+            let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            format!(".{name}.tmp-{}-{seq}", std::process::id())
+        };
+        let temp = file.with_file_name(temp_name);
+        let write = (|| -> std::io::Result<()> {
+            use std::io::Write as _;
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create_new(true);
             #[cfg(unix)]
             {
-                use std::io::Write as _;
                 use std::os::unix::fs::OpenOptionsExt as _;
-                let mut options = std::fs::OpenOptions::new();
-                options.write(true).create(true).truncate(true).mode(0o600);
-                let mut handle = options.open(path)?;
-                handle.write_all(&bytes)
+                options.mode(0o600);
             }
-            #[cfg(not(unix))]
-            {
-                std::fs::write(path, &bytes)
+            let mut handle = options.open(&temp)?;
+            handle.write_all(&bytes)?;
+            handle.sync_all()?;
+            drop(handle);
+            std::fs::rename(&temp, &file)
+        })();
+        if write.is_ok() {
+            if let Ok(mut state) = self.state.lock() {
+                state.saved = persistent;
             }
-        };
-        if write(&file).is_ok()
-            && let Ok(mut state) = self.state.lock()
-        {
-            state.saved = persistent;
+        } else {
+            let _ = std::fs::remove_file(&temp);
         }
     }
 }
@@ -243,6 +278,14 @@ impl wreq::cookie::CookieStore for DeviceCookies {
         let Ok(mut state) = self.state.lock() else {
             return;
         };
+        let before = self.file.is_some().then(|| {
+            state
+                .cookies
+                .iter()
+                .filter(|cookie| cookie.expires.is_some())
+                .cloned()
+                .collect::<Vec<_>>()
+        });
         let now = unix_now();
         state
             .cookies
@@ -311,16 +354,20 @@ impl wreq::cookie::CookieStore for DeviceCookies {
             }
             state.cookies.push(entry);
         }
-        let persistent: Vec<SavedCookie> = state
-            .cookies
-            .iter()
-            .filter(|cookie| cookie.expires.is_some())
-            .cloned()
-            .collect();
-        let stale = self.file.is_some() && persistent != state.saved;
+        let stale = if let Some(before) = before {
+            let persistent: Vec<SavedCookie> = state
+                .cookies
+                .iter()
+                .filter(|cookie| cookie.expires.is_some())
+                .cloned()
+                .collect();
+            persistent != before || persistent != state.saved
+        } else {
+            false
+        };
         drop(state);
         if stale {
-            self.save(persistent);
+            self.save();
         }
     }
 
@@ -369,12 +416,11 @@ fn client(
     proxy: Option<&str>,
     cookies: Option<Arc<DeviceCookies>>,
 ) -> Result<wreq::Client, TransportError> {
-    let mut builder = wreq::Client::builder();
+    let mut builder = wreq::Client::builder()
+        .redirect(wreq::redirect::Policy::none())
+        .retry(wreq::retry::Policy::never());
     if emulated {
-        builder = builder
-            .emulation(emulation())
-            .redirect(wreq::redirect::Policy::none())
-            .retry(wreq::retry::Policy::never());
+        builder = builder.emulation(emulation());
         if let Some(store) = cookies {
             builder = builder.cookie_provider(store);
         }
@@ -800,5 +846,148 @@ mod tests {
             "deleted cookie is gone"
         );
         let _ = std::fs::remove_file(&file);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn device_cookies_save_atomically_with_private_mode_and_no_stale_overwrite() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!(
+            "panecord-cookies-atomic-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        let file = dir.join("device_cookies.json");
+        let store = DeviceCookies::load(Some(file.clone()));
+        let threads: Vec<_> = (0..8)
+            .map(|i| {
+                let store = store.clone();
+                std::thread::spawn(move || {
+                    for j in 0..10 {
+                        set_cookie(
+                            &store,
+                            "https://discord.com/api/v9/users/@me",
+                            &format!("c{i}=v{j}; Max-Age=31536000; Path=/; Domain=discord.com"),
+                        );
+                    }
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().into_owned()))
+            .collect();
+        assert_eq!(leftovers, vec!["device_cookies.json"]);
+        let disk = std::fs::read_to_string(&file).unwrap();
+        let parsed: SavedCookies = serde_json::from_str(&disk).unwrap();
+        let in_mem: Vec<_> = store
+            .state
+            .lock()
+            .unwrap()
+            .cookies
+            .iter()
+            .filter(|c| c.expires.is_some())
+            .map(|c| (c.name.clone(), c.value.clone()))
+            .collect();
+        let on_disk: Vec<_> = parsed
+            .cookies
+            .iter()
+            .map(|c| (c.name.clone(), c.value.clone()))
+            .collect();
+        assert_eq!(on_disk, in_mem);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn device_cookies_aba_toggle_persists_final_state() {
+        let dir = std::env::temp_dir().join(format!(
+            "panecord-cookies-aba-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        let file = dir.join("device_cookies.json");
+        let store = DeviceCookies::load(Some(file.clone()));
+        let fixed_expires = "Wed, 01 Jan 2031 00:00:00 GMT";
+        set_cookie(
+            &store,
+            "https://discord.com/api/v9/users/@me",
+            &format!("toggle=A; Expires={fixed_expires}; Path=/; Domain=discord.com"),
+        );
+
+        // Deterministically hit the ABA window:
+        // 1. Thread 1 transitions A -> B and enters `save()`, taking snapshot B while
+        //    `state.saved` is still A.
+        // 2. While Thread 1 holds `writing` after dropping `state`, Thread 2 reverts B -> A
+        //    with the exact same `Expires=` timestamp.
+        // 3. Thread 1 finishes writing B and sets `state.saved = B`.
+        // 4. Thread 2 must still enter `save()` and overwrite disk + `state.saved` with A.
+        let (revert_tx, revert_rx) = std::sync::mpsc::channel::<std::thread::JoinHandle<()>>();
+        let hook_store = store.clone();
+        *store.after_snapshot.lock().unwrap() = Some(Box::new(move || {
+            let revert_store = hook_store.clone();
+            let handle = std::thread::spawn(move || {
+                set_cookie(
+                    &revert_store,
+                    "https://discord.com/api/v9/users/@me",
+                    &format!("toggle=A; Expires={fixed_expires}; Path=/; Domain=discord.com"),
+                );
+            });
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            while std::time::Instant::now() < deadline {
+                let current = hook_store
+                    .state
+                    .lock()
+                    .unwrap()
+                    .cookies
+                    .iter()
+                    .find(|c| c.name == "toggle")
+                    .map(|c| c.value.clone());
+                if current.as_deref() == Some("A") {
+                    break;
+                }
+                std::thread::yield_now();
+            }
+            // Give Thread 2 a chance to reach `self.writing.lock()` before Thread 1 releases it.
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            revert_tx.send(handle).unwrap();
+        }));
+
+        set_cookie(
+            &store,
+            "https://discord.com/api/v9/users/@me",
+            &format!("toggle=B; Expires={fixed_expires}; Path=/; Domain=discord.com"),
+        );
+        revert_rx.recv().unwrap().join().unwrap();
+
+        let disk = std::fs::read_to_string(&file).unwrap();
+        let parsed: SavedCookies = serde_json::from_str(&disk).unwrap();
+        let state = store.state.lock().unwrap();
+        let in_mem: Vec<SavedCookie> = state
+            .cookies
+            .iter()
+            .filter(|c| c.expires.is_some())
+            .cloned()
+            .collect();
+        let tuple = |cookies: &[SavedCookie]| {
+            cookies
+                .iter()
+                .map(|c| (c.name.clone(), c.value.clone(), c.path.clone(), c.expires))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(in_mem.len(), 1);
+        assert_eq!(in_mem[0].value, "A");
+        assert_eq!(tuple(&parsed.cookies), tuple(&in_mem));
+        assert_eq!(tuple(&state.saved), tuple(&in_mem));
+        drop(state);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -85,9 +85,14 @@ public final class CaptchaCenter {
     /// when the awaiting task is cancelled. A newer challenge replaces an older one.
     public func solve(_ challenge: CaptchaChallenge) async -> CaptchaSolution? {
         guard challenge.isWellFormed else { return nil }
+        guard !Task.isCancelled else { return nil }
         let request = Request(challenge: challenge)
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
+                if Task.isCancelled {
+                    continuation.resume(returning: nil)
+                    return
+                }
                 finish(nil)
                 self.continuation = continuation
                 pending = request

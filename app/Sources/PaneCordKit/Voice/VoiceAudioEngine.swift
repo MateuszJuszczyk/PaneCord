@@ -207,7 +207,11 @@ public final class VoiceAudioEngine: @unchecked Sendable {
     public private(set) var deviceError: String?
     /// Invoked when macOS notifies that an underlying AVAudioEngine's hardware
     /// configuration changed (Bluetooth profile switch, sample-rate change, HAL reset).
-    public var onConfigurationChange: (@Sendable () -> Void)?
+    private var _onConfigurationChange: (@Sendable () -> Void)?
+    public var onConfigurationChange: (@Sendable () -> Void)? {
+        get { stateLock.withLock { _onConfigurationChange } }
+        set { stateLock.withLock { _onConfigurationChange = newValue } }
+    }
     private var configObservers: [NSObjectProtocol] = []
     private let onCapture: @Sendable ([Int16]) -> Void
 
@@ -414,23 +418,28 @@ public final class VoiceAudioEngine: @unchecked Sendable {
         }
     }
 
-    private func observeConfigurationChange(on target: AVAudioEngine) {
+    func observeConfigurationChange(on target: AVAudioEngine) {
         let token = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange,
             object: target,
             queue: nil
         ) { [weak self] _ in
             guard let self else { return }
-            self.onConfigurationChange?()
+            let handler = self.stateLock.withLock { self._onConfigurationChange }
+            handler?()
         }
-        configObservers.append(token)
+        stateLock.withLock { configObservers.append(token) }
     }
 
     private func removeConfigurationObservers() {
-        for token in configObservers {
+        let tokens = stateLock.withLock { () -> [NSObjectProtocol] in
+            let current = configObservers
+            configObservers.removeAll()
+            return current
+        }
+        for token in tokens {
             NotificationCenter.default.removeObserver(token)
         }
-        configObservers.removeAll()
     }
 
     private enum TapFormatMode { case explicit, busNative }

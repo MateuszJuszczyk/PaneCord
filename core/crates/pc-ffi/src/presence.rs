@@ -176,7 +176,7 @@ impl SessionPresence {
     }
 
     pub(crate) fn ipc_activity(&self, account: u64, activity: Option<Value>) {
-        let mut d = self.desired.lock().unwrap();
+        let mut d = self.desired.lock_recover();
         let id = account.to_string();
         if d.account.as_ref().is_some_and(|connected| connected != &id) {
             return;

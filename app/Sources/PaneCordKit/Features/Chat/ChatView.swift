@@ -239,12 +239,12 @@ struct ChatView: View {
                         guard let timeline, model?.selectedChannelID == channelID else { return }
                         replyState.prepare(message, in: timeline)
                     }
-                    actions.edit = { message in
-                        guard model.selectedChannelID == channelID, message.isEditable(by: model.currentUser?.id) else { return }
+                    actions.edit = { [weak model] message in
+                        guard let model, model.selectedChannelID == channelID, message.isEditable(by: model.currentUser?.id) else { return }
                         editState.select(message, channelID: channelID)
                     }
-                    actions.delete = { [target = $deleting] message in
-                        guard model.selectedChannelID == channelID, message.channelID == channelID,
+                    actions.delete = { [weak model, target = $deleting] message in
+                        guard let model, model.selectedChannelID == channelID, message.channelID == channelID,
                               message.author.id == model.currentUser?.id || model.canModerateMessages(in: channelID) else { return }
                         target.wrappedValue = message
                     }
@@ -252,12 +252,12 @@ struct ChatView: View {
                         message.author.id != model?.currentUser?.id && model?.canModerateMessages(in: channelID) == true
                     }
                     actions.canPin = { [weak model] _ in model?.canModerateMessages(in: channelID) == true }
-                    actions.pin = { message, pinned in
-                        guard model.selectedChannelID == channelID, message.channelID == channelID else { return }
+                    actions.pin = { [weak model] message, pinned in
+                        guard let model, model.selectedChannelID == channelID, message.channelID == channelID else { return }
                         Task { await model.setPinned(message, pinned: pinned) }
                     }
-                    actions.forward = { [target = $forwarding] message in
-                        guard model.selectedChannelID == channelID, message.channelID == channelID, message.delivery == .sent else { return }
+                    actions.forward = { [weak model, target = $forwarding] message in
+                        guard let model, model.selectedChannelID == channelID, message.channelID == channelID, message.delivery == .sent else { return }
                         target.wrappedValue = message
                     }
                     actions.canMarkUnread = { [weak model] message in model?.canMarkUnread(message) == true }
@@ -265,8 +265,8 @@ struct ChatView: View {
                     actions.canPublish = { [weak model] _ in
                         model?.selectedChannel?.kind == .announcement && model?.canModerateMessages(in: channelID) == true
                     }
-                    actions.publish = { message in
-                        guard model.selectedChannelID == channelID, message.channelID == channelID, message.delivery == .sent else { return }
+                    actions.publish = { [weak model] message in
+                        guard let model, model.selectedChannelID == channelID, message.channelID == channelID, message.delivery == .sent else { return }
                         Task { await model.crosspostMessage(message) }
                     }
                     actions.report = { [weak model] message in
@@ -278,7 +278,7 @@ struct ChatView: View {
                                                      preview: preview)
                     }
                     actions.gifFavorites = model.gifFavorites
-                    actions.loadProfile = { id in await model.loadProfile(user: id) }
+                    actions.loadProfile = { [weak model] id in await model?.loadProfile(user: id) }
                     actions.openLink = { [weak model] link in Task { await model?.open(link: link) } }
                     actions.threadCard = { [weak model] message in model?.threadCard(for: message) }
                     actions.openThread = { [weak model] id in Task { await model?.openThreadCard(id) } }
@@ -286,10 +286,13 @@ struct ChatView: View {
                     actions.joinInvite = { [weak model] code in await model?.joinInvite(code) != nil }
                     actions.isGuildMember = { [weak model] guild in model?.guild(guild) != nil }
                     actions.liveAuthor = { [weak model] id in model?.liveAuthor(id) }
-                    actions.loadBadges = { id in await model.loadUserBadges(id) }
+                    actions.loadBadges = { [weak model] id in await model?.loadUserBadges(id) ?? [] }
                     actions.tagSource = model
-                    actions.profileExtras = { id in ProfileCardLoaders(model, user: id) }
-                    actions.loadProfileEffect = { sku in await model.loadProfileEffect(sku) }
+                    actions.profileExtras = { [weak model] id in
+                        guard let model else { return ProfileCardLoaders(frame: { _ in nil }, games: { _ in [:] }) }
+                        return ProfileCardLoaders(model, user: id)
+                    }
+                    actions.loadProfileEffect = { [weak model] sku in await model?.loadProfileEffect(sku) }
                     actions.note = { [weak model] id in model?.note(for: id) }
                     actions.saveNote = { [weak model] id, text in await model?.setUserNote(id, note: text) ?? false }
                     actions.messageUser = { [weak model] id, text in await model?.sendDirectMessage(to: id, text: text) ?? false }
@@ -1095,8 +1098,8 @@ struct Composer: View {
         }
         let typed = draft
         guard let text = outgoingText(for: typed) else { return }
+        guard model.selectedChannelID == channelID, let author = model.currentUser else { return }
         let timeline = model.timeline(for: channelID)
-        guard let author = model.currentUser else { return }
         let files = attachmentDraft.attachments.map { MessageUpload(filename: $0.filename, data: $0.data) }
         let owner = pickerToken
         let fileIDs = attachmentDraft.attachments.map(\.id)
@@ -1109,6 +1112,13 @@ struct Composer: View {
                 if pickerToken == owner { isEnqueuing = false }
                 return
             }
+            guard pickerToken == owner, model.selectedChannelID == channelID,
+                  model.currentUser?.id == author.id,
+                  model.slowmodeRemaining(for: channelID) == 0,
+                  editState.message == nil else {
+                if pickerToken == owner { isEnqueuing = false }
+                return
+            }
             let success = await timeline.send(outgoing.content, author: author, replyTo: replyID, files: outgoing.attachments,
                                               ttsAllowed: model.userSettings?.enableTtsCommand ?? true, onEnqueued: {
                 guard pickerToken == owner, model.selectedChannelID == channelID else { return }
@@ -1116,9 +1126,9 @@ struct Composer: View {
                 guard draft == typed, attachmentDraft.attachments.map(\.id) == fileIDs else { return }
                 input.reset(); clearSpentDraft(typed); attachmentDraft.clear()
             })
-            if success { model.recordPulseOutgoing(channel: channelID) }
             if pickerToken == owner { isEnqueuing = false }
-            if success {
+            if success, model.currentUser?.id == author.id {
+                model.recordPulseOutgoing(channel: channelID)
                 replyState.complete(generation: token, channelID: channelID)
                 model.noteSent(to: channelID)
             }
@@ -1403,15 +1413,21 @@ struct Composer: View {
             guard let outgoing = await model.applyPluginSendHooks(OutgoingMessage(content: "", stickerIDs: [sticker.id]),
                                                                   channel: channelID),
                   pickerToken == owner, model.selectedChannelID == channelID,
+                  model.currentUser?.id == author.id,
+                  editState.message == nil,
                   model.slowmodeRemaining(for: channelID) == 0 else { return }
             if !outgoing.content.isEmpty || !outgoing.attachments.isEmpty {
                 if await timeline.send(outgoing.content, author: author, files: outgoing.attachments,
-                                       ttsAllowed: model.userSettings?.enableTtsCommand ?? true) {
+                                       ttsAllowed: model.userSettings?.enableTtsCommand ?? true),
+                   model.currentUser?.id == author.id {
                     model.noteSent(to: channelID)
                 }
             }
-            if outgoing.stickerIDs.contains(sticker.id), model.slowmodeRemaining(for: channelID) == 0,
-               await timeline.sendSticker(sticker, author: author) {
+            if outgoing.stickerIDs.contains(sticker.id),
+               model.currentUser?.id == author.id,
+               model.slowmodeRemaining(for: channelID) == 0,
+               await timeline.sendSticker(sticker, author: author),
+               model.currentUser?.id == author.id {
                 model.noteSent(to: channelID)
             }
         }

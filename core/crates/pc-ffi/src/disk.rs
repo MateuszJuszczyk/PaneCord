@@ -6,6 +6,8 @@ use std::sync::{
     mpsc,
 };
 
+use pc_model::locks::LockRecover;
+
 use crate::diagnostics::Diagnostics;
 
 /// Queued work beyond this is dropped: the cache is disposable and a busy disk must not
@@ -93,12 +95,12 @@ impl DiskWriter {
     /// Refuses every later write. Queued writes are still drained by the thread; the
     /// clear that follows is ordered behind them.
     pub(crate) fn seal(&self) {
-        *self.sealed.lock().unwrap() = true;
+        *self.sealed.lock_recover() = true;
     }
 
     /// Never waits for disk or queue capacity. Seal and admission are serialized.
     pub(crate) fn submit(&self, op: DiskOp) {
-        let sealed = self.sealed.lock().unwrap();
+        let sealed = self.sealed.lock_recover();
         if *sealed {
             return;
         }

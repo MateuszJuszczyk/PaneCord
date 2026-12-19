@@ -707,7 +707,7 @@ fn autocomplete_choices(response: &serde_json::Value) -> Vec<AutocompleteChoice>
 
 /// One channel webhook. `token` is a credential: it is carried so a caller can build a
 /// webhook URL, and must never be logged or shown unmasked.
-#[derive(Debug, Clone, serde::Deserialize)]
+#[derive(Clone, serde::Deserialize)]
 pub struct Webhook {
     pub id: pc_model::Snowflake,
     #[serde(default)]
@@ -727,6 +727,21 @@ pub struct Webhook {
     /// Set when an application owns the webhook instead of a user.
     #[serde(default)]
     pub application_id: Option<pc_model::Snowflake>,
+}
+
+impl std::fmt::Debug for Webhook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Webhook")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("channel_id", &self.channel_id)
+            .field("guild_id", &self.guild_id)
+            .field("token", &self.token.as_ref().map(|_| "<redacted>"))
+            .field("avatar", &self.avatar)
+            .field("user", &self.user)
+            .field("application_id", &self.application_id)
+            .finish()
+    }
 }
 
 /// The profile payload used by the native profile card.
@@ -3634,7 +3649,7 @@ impl HttpClient {
             None => serde_json::json!({ "recipients": null }),
         };
         let _: serde_json::Value = self
-            .request(
+            .request_once(
                 "POST",
                 format!("/channels/{channel}/call/ring"),
                 Some(body.to_string().into_bytes()),
@@ -8206,6 +8221,31 @@ mod tests {
             Err(Error::InvalidId)
         ));
         assert_eq!(fake.requests.lock().unwrap().len(), 0);
+    }
+
+    #[tokio::test]
+    async fn ring_call_does_not_retry_on_429() {
+        let (client, fake) = client(vec![response(429, json!({"retry_after": 0.01}), &[])]);
+        let err = client.ring_call(5, Some(9)).await.unwrap_err();
+        assert!(matches!(err, Error::RateLimited { .. }));
+        assert_eq!(fake.requests.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn webhook_debug_redacts_token() {
+        let webhook = Webhook {
+            id: pc_model::Snowflake(1),
+            name: Some("hook".into()),
+            channel_id: Some(pc_model::Snowflake(2)),
+            guild_id: Some(pc_model::Snowflake(3)),
+            token: Some("super-secret-webhook-token".into()),
+            avatar: None,
+            user: None,
+            application_id: None,
+        };
+        let formatted = format!("{webhook:?}");
+        assert!(!formatted.contains("super-secret-webhook-token"));
+        assert!(formatted.contains("<redacted>"));
     }
 
     #[tokio::test]

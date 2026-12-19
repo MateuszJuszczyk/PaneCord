@@ -98,6 +98,20 @@ private func writing(_ contents: String) -> DownloadCenter.Transfer {
     #expect(center.downloads.first?.state == .finished)
 }
 
+@Test func preCancelledDownloadTransferThrowsWithoutHanging() async throws {
+    let place = try scratch()
+    defer { discard(place) }
+    let staging = place.folder.appending(path: "cancelled.bin")
+    let task = Task {
+        withUnsafeCurrentTask { $0?.cancel() }
+        try await DownloadTransfer.fetch(source, staging) { _, _ in }
+    }
+    let error = await #expect(throws: URLError.self) {
+        try await task.value
+    }
+    #expect(error?.code == .cancelled)
+}
+
 private final class Attempts: @unchecked Sendable {
     private let lock = NSLock()
     private var count = 0

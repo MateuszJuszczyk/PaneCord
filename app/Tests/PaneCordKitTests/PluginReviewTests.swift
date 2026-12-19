@@ -67,6 +67,16 @@ struct PluginReviewTests {
         #expect(ProcessFootprint.currentBytes() > 0)
     }
 
+    @Test func heapBytesGuardsInvalidAndOversizedReadings() {
+        #expect(ProcessFootprint.heapBytes(from: -1) == nil)
+        #expect(ProcessFootprint.heapBytes(from: .nan) == nil)
+        #expect(ProcessFootprint.heapBytes(from: .infinity) == nil)
+        #expect(ProcessFootprint.heapBytes(from: 0x1p64) == UInt64.max)
+        #expect(ProcessFootprint.heapBytes(from: 0x1p70) == UInt64.max)
+        #expect(ProcessFootprint.heapBytes(from: 0) == 0)
+        #expect(ProcessFootprint.heapBytes(from: 4096) == 4096)
+    }
+
     @Test func reEnableAfterAutomaticDisablesIsCapped() {
         let plugin = RecordingPlugin(id: "cyclical")
         let host = PluginHost(defaults: makeDefaults(), directory: nil, builtIns: { [plugin] })

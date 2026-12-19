@@ -319,6 +319,49 @@ import Testing
         #expect(left == [0, 0])
         #expect(right == [0, 0])
     }
+
+    @Test func configurationChangeObserverIsThreadSafeDuringStop() async {
+        let engine = VoiceAudioEngine { _ in }
+        let target = AVAudioEngine()
+        engine.observeConfigurationChange(on: target)
+        let invocations = CapturedCount()
+        engine.onConfigurationChange = { invocations.increment() }
+
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask {
+                for _ in 0..<200 {
+                    NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: target)
+                }
+            }
+            group.addTask {
+                for i in 0..<200 {
+                    if i.isMultiple(of: 2) {
+                        engine.onConfigurationChange = { invocations.increment() }
+                    } else {
+                        engine.onConfigurationChange = nil
+                    }
+                }
+            }
+            group.addTask {
+                for _ in 0..<40 {
+                    engine.observeConfigurationChange(on: target)
+                    engine.stop()
+                }
+            }
+        }
+        engine.stop()
+        let afterStop = CapturedCount()
+        engine.onConfigurationChange = { afterStop.increment() }
+        NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: target)
+        #expect(afterStop.snapshot() == 0)
+    }
+}
+
+private final class CapturedCount: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    func increment() { lock.withLock { value += 1 } }
+    func snapshot() -> Int { lock.withLock { value } }
 }
 
 private final class CapturedVoiceFrames: @unchecked Sendable {

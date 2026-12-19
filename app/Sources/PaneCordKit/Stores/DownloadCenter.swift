@@ -348,6 +348,7 @@ public enum DownloadTransfer {
         private let progress: @Sendable (Int64, Int64?) -> Void
         private let lock = NSLock()
         private var continuation: CheckedContinuation<Void, any Error>?
+        private var completed: Result<Void, any Error>?
         private var moveFailure: (any Error)?
         private var reported: Int64 = 0
 
@@ -357,8 +358,16 @@ public enum DownloadTransfer {
         }
 
         func begin(_ task: URLSessionDownloadTask, _ continuation: CheckedContinuation<Void, any Error>) {
-            lock.withLock { self.continuation = continuation }
-            task.resume()
+            let earlyResult = lock.withLock { () -> Result<Void, any Error>? in
+                if let completed { return completed }
+                self.continuation = continuation
+                return nil
+            }
+            if let earlyResult {
+                continuation.resume(with: earlyResult)
+            } else {
+                task.resume()
+            }
         }
 
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
@@ -386,14 +395,20 @@ public enum DownloadTransfer {
         }
 
         func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
-            let (continuation, failure) = lock.withLock { () -> (CheckedContinuation<Void, any Error>?, (any Error)?) in
-                defer { self.continuation = nil }
-                return (self.continuation, moveFailure)
-            }
             let status = (task.response as? HTTPURLResponse)?.statusCode ?? 0
-            if let error = error ?? failure { continuation?.resume(throwing: error) }
-            else if !(200..<300).contains(status) { continuation?.resume(throwing: URLError(.badServerResponse)) }
-            else { continuation?.resume() }
+            let (continuation, outcome) = lock.withLock { () -> (CheckedContinuation<Void, any Error>?, Result<Void, any Error>) in
+                let result: Result<Void, any Error>
+                if let error = error ?? moveFailure { result = .failure(error) }
+                else if !(200..<300).contains(status) { result = .failure(URLError(.badServerResponse)) }
+                else { result = .success(()) }
+                if let continuation = self.continuation {
+                    self.continuation = nil
+                    return (continuation, result)
+                }
+                completed = result
+                return (nil, result)
+            }
+            continuation?.resume(with: outcome)
         }
     }
 }

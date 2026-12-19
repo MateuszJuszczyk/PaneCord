@@ -176,6 +176,9 @@ final class LocalGameActivity {
     @ObservationIgnored private var latestName: String?
     @ObservationIgnored private var nextUpdate: ContinuousClock.Instant = .now
     @ObservationIgnored private var pending: Task<Void, Never>?
+    /// Bumped by `stop()` so a coalesced update that already finished sleeping cannot
+    /// publish the departed account or clear a newer account's pending task.
+    @ObservationIgnored private var generation: UInt64 = 0
 
     init(defaults: UserDefaults = .standard, observe: @escaping Observe = { changed in
         let games = RunningGames(changed: changed)
@@ -222,10 +225,13 @@ final class LocalGameActivity {
         } else {
             // Coalesce rapid application restarts without polling when nothing changes.
             let deadline = nextUpdate
+            let token = generation
             pending = Task { [weak self] in
                 do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
-                self?.pending = nil
-                self?.send(account)
+                guard let self, !Task.isCancelled, self.generation == token,
+                      self.account == account, self.enabled, self.allowed else { return }
+                self.pending = nil
+                self.send(account)
             }
         }
     }
@@ -243,6 +249,7 @@ final class LocalGameActivity {
     }
 
     private func stop() {
+        generation &+= 1
         stopObserving?()
         stopObserving = nil
         pending?.cancel()
