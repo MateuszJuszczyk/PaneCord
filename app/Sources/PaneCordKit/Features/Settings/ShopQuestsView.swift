@@ -73,6 +73,21 @@ struct ShopQuestsState: Equatable, Sendable {
     var shop: ShopSection<[ShopCollection]> = .loading
     var quests: ShopSection<[ShopQuest]> = .loading
     var orbs: ShopSection<UInt64> = .loading
+    /// Whose answers these are.
+    var account: Snowflake?
+
+    /// Drops the answers that belong to a different account.
+    mutating func belong(to account: Snowflake?) {
+        if self.account != account { self = ShopQuestsState(account: account) }
+    }
+
+    /// Makes the next read ask again, also for a tab that answered with an empty list.
+    mutating func forget(_ tab: ShopQuestsTab) {
+        switch tab {
+        case .shop: shop = .loading
+        case .quests: quests = .loading; orbs = .loading
+        }
+    }
 }
 
 enum ShopQuestsTab: CaseIterable {
@@ -97,15 +112,16 @@ struct ShopQuestsView: View {
     private struct Reload: Equatable { var account: Snowflake?; var tab: ShopQuestsTab; var attempt: Int }
 
     var body: some View {
-        ShopQuestsContent(tab: $tab, state: state, retry: { attempt += 1 },
+        ShopQuestsContent(tab: $tab, state: state, retry: { state.forget(tab); attempt += 1 },
                           open: { ExternalURLRouter.shared.openShopPage($0) })
-            .onChange(of: model.currentUser?.id) { _, _ in state = ShopQuestsState() }
             // Only the visible tab is read, and a section that already answered is not read again.
             .task(id: Reload(account: model.currentUser?.id, tab: tab, attempt: attempt)) { await load() }
     }
 
     private func load() async {
         let service = model.service
+        // Here, not in `onChange`: the reset has to happen before this read decides what it has.
+        state.belong(to: model.currentUser?.id)
         switch tab {
         case .shop:
             if case .loaded = state.shop { return }

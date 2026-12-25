@@ -18,6 +18,19 @@ import Testing
         #expect(await ShopSection<UInt64>.load { 5 } == .loaded(5))
     }
 
+    @Test func anotherAccountAndARetryReadAgain() {
+        var state = ShopQuestsState(shop: .loaded([]), quests: .loaded([]), orbs: .loaded(1), account: 1)
+        state.belong(to: 1)
+        #expect(state.orbs == .loaded(1))
+        state.forget(.shop)
+        #expect(state.shop == .loading && state.quests == .loaded([]))
+        state.forget(.quests)
+        #expect(state.quests == .loading && state.orbs == .loading)
+        state.orbs = .loaded(1)
+        state.belong(to: 2)
+        #expect(state == ShopQuestsState(account: 2))
+    }
+
     @Test func questDatesParseWithAndWithoutFractions() {
         #expect(ShopQuest.date("2027-01-01T00:00:00+00:00") != nil)
         #expect(ShopQuest.date("2027-01-01T00:00:00.123000+00:00") != nil)
