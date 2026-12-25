@@ -1675,6 +1675,7 @@ impl PaneClient {
         let forum_selection = selection.clone();
         let thread_roster = self.thread_roster.subscribe();
         let member_window = self.member_window.subscribe();
+        let window_reset = self.member_window.clone();
         let wake = self.wake.subscribe();
         let ws = self.ws.clone();
         let hub = self.hub.clone();
@@ -1851,6 +1852,7 @@ impl PaneClient {
                         let ready_disk = disk.clone();
                         let ready_owner = ready_owner.clone();
                         let cancelled = settings_stop.clone();
+                        let window = window_reset.clone();
                         match rt()
                             .spawn_blocking(move || {
                                 let _barrier = barrier.lock_recover();
@@ -1863,6 +1865,8 @@ impl PaneClient {
                                     let user_id = snapshot.user_id.filter(|id| *id != 0).ok_or("Invalid READY user")?;
                                     if *cancelled.borrow() { return Err("Stopped".into()); }
                                     projection.apply_ready_ref(&payload.d)?;
+                                    // The list starts at the top again, and so must its ranges.
+                                    window.send_replace(None);
                                     if !projection.with_snapshot(|s| s.current_user_id.as_deref().and_then(|id| id.parse().ok()) == Some(user_id)) {
                                         return Err("Invalid READY account".into());
                                     }
@@ -13753,6 +13757,81 @@ mod tests {
                 .iter()
                 .any(|change| matches!(change, Change::ForumPostActivity { .. }))
         );
+        client.shutdown(false).await;
+    }
+
+    #[tokio::test]
+    async fn a_fresh_ready_restarts_member_ranges_from_the_top() {
+        use serde_json::json;
+        let (frames, receiver) = tokio::sync::mpsc::unbounded_channel();
+        let (sent, mut outgoing) = tokio::sync::mpsc::unbounded_channel();
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: String::new(),
+            },
+            Arc::new(Http),
+            Arc::new(ControlledTransport(Arc::new(ControlledSocket {
+                frames: tokio::sync::Mutex::new(receiver),
+                sent: Some(sent),
+            }))),
+        );
+        let emit = |value: serde_json::Value| {
+            frames
+                .send(WsFrame::Text {
+                    text: value.to_string(),
+                })
+                .unwrap();
+        };
+        let ready = |sequence| {
+            emit(json!({"op": 0, "s": sequence, "t": "READY", "d": {
+                "session_id": "ranges", "user": {"id": "1"},
+                "guilds": [{"id": "2", "channels": [{"id": "3", "type": 0}]}]
+            }}));
+        };
+        async fn ranges(
+            outgoing: &mut tokio::sync::mpsc::UnboundedReceiver<WsFrame>,
+        ) -> serde_json::Value {
+            tokio::time::timeout(std::time::Duration::from_secs(3), async {
+                loop {
+                    let Some(WsFrame::Text { text }) = outgoing.recv().await else {
+                        panic!("socket closed");
+                    };
+                    let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+                    if value["op"] == 37 {
+                        return value["d"]["subscriptions"]["2"]["channels"]["3"].clone();
+                    }
+                }
+            })
+            .await
+            .expect("no subscription was sent")
+        }
+
+        client.select_member_list(2, 3);
+        client.start("fixture-token".into()).unwrap();
+        emit(json!({"op": 10, "d": {"heartbeat_interval": 41250}}));
+        ready(1);
+        assert_eq!(ranges(&mut outgoing).await, json!([[0, 99]]));
+        emit(
+            json!({"op": 0, "s": 2, "t": "GUILD_MEMBER_LIST_UPDATE", "d": {
+                "guild_id": "2", "id": "everyone", "groups": [{"id": "online", "count": 300}],
+                "ops": [{"op": "SYNC", "range": [0, 0], "items": [{"member": {"user": {"id": "7"}}}]}]
+            }}),
+        );
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while client
+                .member_list()
+                .is_none_or(|list| list.slots.is_empty())
+            {
+                client.next_changes().await.unwrap();
+            }
+        })
+        .await
+        .expect("the list was not projected");
+        client.request_more_members(false);
+        assert_eq!(ranges(&mut outgoing).await, json!([[0, 99], [100, 199]]));
+        ready(3);
+        assert_eq!(ranges(&mut outgoing).await, json!([[0, 99]]));
         client.shutdown(false).await;
     }
 

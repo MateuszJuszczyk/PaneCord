@@ -3245,18 +3245,20 @@ impl AccountState {
             ..Default::default()
         };
         if let Some(list) = &result.selected_member_list {
-            for item in list.items.values() {
-                if let MemberListItem::Member(id) = item {
-                    if let Some(user) = s.users.get(id) {
-                        result.users.insert(id.clone(), user.clone());
-                    }
-                    if let Some(member) = s.members.get(&list.guild_id).and_then(|m| m.get(id)) {
-                        result
-                            .members
-                            .entry(list.guild_id.clone())
-                            .or_default()
-                            .insert(id.clone(), member.clone());
-                    }
+            let listed = list.items.values().filter_map(|item| match item {
+                MemberListItem::Member(id) => Some(id),
+                MemberListItem::Group { .. } => None,
+            });
+            for id in listed.chain(&list.retained) {
+                if let Some(user) = s.users.get(id) {
+                    result.users.insert(id.clone(), user.clone());
+                }
+                if let Some(member) = s.members.get(&list.guild_id).and_then(|m| m.get(id)) {
+                    result
+                        .members
+                        .entry(list.guild_id.clone())
+                        .or_default()
+                        .insert(id.clone(), member.clone());
                 }
             }
         }
@@ -4868,7 +4870,11 @@ mod member_tests {
         ]));
         // 251 rows in total: the third chunk is the last one.
         assert_eq!(s.request_member_chunk(false), None);
-        let list = s.snapshot().selected_member_list.unwrap();
+        // The projection the app reads must still know who the retained rows are.
+        let projected = s.member_list_snapshot();
+        assert!(projected.users.contains_key("150") || projected.members["g"].contains_key("150"));
+        assert!(projected.members["g"].contains_key("150"));
+        let list = projected.selected_member_list.unwrap();
         assert_eq!(list.items.len(), 151);
         assert_eq!(list.retained.len(), 100);
         apply(json!([{"op":"SYNC","range":[100,100],"items":rows(100, 100)}]));
