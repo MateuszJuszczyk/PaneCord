@@ -3011,3 +3011,12 @@
 "chat.voiceMessage.recordFailed" = "마이크 녹음을 시작할 수 없습니다.";
 "chat.voiceMessage.encodeFailed" = "음성 메시지를 인코딩할 수 없습니다.";
 "chat.voiceMessage.maxDurationReached" = "최대 녹음 시간에 도달했습니다";
+
+"voice.screen.pin" = "방송 고정";
+"voice.screen.unpin" = "방송 고정 해제";
+"voice.screen.layout.grid" = "격자 보기";
+"voice.screen.layout.focus" = "집중 보기";
+"voice.screen.audio.mute" = "방송 소리 끄기";
+"voice.screen.audio.unmute" = "방송 소리 켜기";
+"voice.screen.audio.volume" = "%@ 방송 음량";
+"voice.screen.stopOne" = "%@ 시청 중지";

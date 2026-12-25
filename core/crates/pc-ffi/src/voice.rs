@@ -714,7 +714,7 @@ impl VoiceCoordinator {
         {
             s.users.retain(|_, mapped| *mapped != other);
             if s.screen.watching(other) {
-                self.stop_screen_locked(&mut s, false, None);
+                self.stop_screen_viewer_locked(&mut s, other, None);
             }
         }
         if s.error.is_some() {
@@ -1304,6 +1304,17 @@ impl PaneClient {
             return Ok(());
         }
         self.voice.stop_screen_locked(&mut s, !watching, None);
+        self.diagnostics.record("go_live", "stopped_locally");
+        Ok(())
+    }
+
+    /// Stops watching a single Go Live stream without affecting other active viewers.
+    pub fn stop_voice_screen_watch(&self, generation: u64, user_id: u64) -> Result<(), CoreError> {
+        let mut s = self.voice.state.lock_recover();
+        if generation != s.generation {
+            return Ok(());
+        }
+        self.voice.stop_screen_viewer_locked(&mut s, user_id, None);
         self.diagnostics.record("go_live", "stopped_locally");
         Ok(())
     }

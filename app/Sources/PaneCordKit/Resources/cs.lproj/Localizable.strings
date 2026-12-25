@@ -3011,3 +3011,12 @@
 "chat.voiceMessage.recordFailed" = "Nepodařilo se spustit nahrávání z mikrofonu.";
 "chat.voiceMessage.encodeFailed" = "Nepodařilo se zakódovat hlasovou zprávu.";
 "chat.voiceMessage.maxDurationReached" = "Dosažena maximální délka";
+
+"voice.screen.pin" = "Připnout stream";
+"voice.screen.unpin" = "Odepnout stream";
+"voice.screen.layout.grid" = "Mřížka";
+"voice.screen.layout.focus" = "Zaměřený pohled";
+"voice.screen.audio.mute" = "Ztlumit zvuk streamu";
+"voice.screen.audio.unmute" = "Zapnout zvuk streamu";
+"voice.screen.audio.volume" = "Hlasitost streamu uživatele %@";
+"voice.screen.stopOne" = "Přestat sledovat %@";

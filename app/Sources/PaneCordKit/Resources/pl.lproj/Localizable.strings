@@ -3038,3 +3038,12 @@
 "chat.voiceMessage.recordFailed" = "Nie udało się rozpocząć nagrywania z mikrofonu.";
 "chat.voiceMessage.encodeFailed" = "Nie udało się zakodować wiadomości głosowej.";
 "chat.voiceMessage.maxDurationReached" = "Osiągnięto limit czasu";
+
+"voice.screen.pin" = "Przypnij stream";
+"voice.screen.unpin" = "Odepnij stream";
+"voice.screen.layout.grid" = "Widok kafelkowy";
+"voice.screen.layout.focus" = "Widok skupienia";
+"voice.screen.audio.mute" = "Wycisz dźwięk streamu";
+"voice.screen.audio.unmute" = "Włącz dźwięk streamu";
+"voice.screen.audio.volume" = "Głośność streamu użytkownika %@";
+"voice.screen.stopOne" = "Przestań oglądać %@";

@@ -3011,3 +3011,12 @@
 "chat.voiceMessage.recordFailed" = "无法从麦克风开始录音。";
 "chat.voiceMessage.encodeFailed" = "无法编码语音消息。";
 "chat.voiceMessage.maxDurationReached" = "已达到最大时长";
+
+"voice.screen.pin" = "置顶直播";
+"voice.screen.unpin" = "取消置顶";
+"voice.screen.layout.grid" = "网格视图";
+"voice.screen.layout.focus" = "聚焦视图";
+"voice.screen.audio.mute" = "静音直播音频";
+"voice.screen.audio.unmute" = "取消直播静音";
+"voice.screen.audio.volume" = "%@ 的直播音量";
+"voice.screen.stopOne" = "停止观看 %@";

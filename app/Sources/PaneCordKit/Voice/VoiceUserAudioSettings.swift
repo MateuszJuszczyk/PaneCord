@@ -46,17 +46,24 @@ public struct VoiceUserAudioSettings: Equatable, Sendable {
     }
 
     static let defaultsKey = "PaneCord.voiceUserAudio"
+    static let screenDefaultsKey = "PaneCord.voiceScreenAudio"
     public static func load(from defaults: UserDefaults = .standard) -> VoiceUserAudioSettings {
-        guard let data = defaults.data(forKey: defaultsKey),
+        load(from: defaults, forKey: defaultsKey)
+    }
+    static func load(from defaults: UserDefaults, forKey key: String) -> VoiceUserAudioSettings {
+        guard let data = defaults.data(forKey: key),
               let value = try? JSONDecoder().decode(VoiceUserAudioSettings.self, from: data) else {
             return VoiceUserAudioSettings()
         }
         return value
     }
     public func save(to defaults: UserDefaults = .standard) {
+        save(to: defaults, forKey: Self.defaultsKey, notification: .voiceUserAudioChanged)
+    }
+    func save(to defaults: UserDefaults, forKey key: String, notification: Notification.Name) {
         guard let data = try? JSONEncoder().encode(self) else { return }
-        defaults.set(data, forKey: Self.defaultsKey)
-        NotificationCenter.default.post(name: .voiceUserAudioChanged, object: nil)
+        defaults.set(data, forKey: key)
+        NotificationCenter.default.post(name: notification, object: nil)
     }
 }
 
@@ -97,4 +104,6 @@ extension VoiceUserAudioSettings: Codable {
 extension Notification.Name {
     /// Posted after a saved per-user level so a connected call picks it up on the next tick.
     static let voiceUserAudioChanged = Notification.Name("PaneCord.voiceUserAudioChanged")
+    /// Posted after a saved per-stream Go Live level so a connected call picks it up on the next tick.
+    static let voiceScreenAudioChanged = Notification.Name("PaneCord.voiceScreenAudioChanged")
 }

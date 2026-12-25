@@ -5,6 +5,11 @@ import PaneCordCore
 /// Voice handshake milestones from the core. The lines carry no tokens or session ids.
 private let voiceLog = Logger(subsystem: "app.panecord", category: "voice")
 
+struct VoiceScreenWatcher: Sendable, Equatable {
+    var userId: UInt64
+    var watchSerial: UInt64
+}
+
 struct VoiceSessionState: Sendable, Equatable {
     var generation: UInt64
     var guild: UInt64?
@@ -32,9 +37,17 @@ struct VoiceSessionState: Sendable, Equatable {
     var screenPublishClosing = false
     var watchingScreen: UInt64?
     var screenWatchSerial: UInt64?
+    var screenWatchers: [VoiceScreenWatcher] = []
     var screenError: String?
     /// Ping, server and encryption facts for the connection-info popover.
     var connection = VoiceConnectionDetails()
+
+    /// All active watchers, falling back to the legacy single-viewer fields for fakes.
+    var effectiveScreenWatchers: [VoiceScreenWatcher] {
+        if !screenWatchers.isEmpty { return screenWatchers }
+        guard let watchingScreen else { return [] }
+        return [VoiceScreenWatcher(userId: watchingScreen, watchSerial: screenWatchSerial ?? 0)]
+    }
 }
 
 /// What the voice connection reports about itself. Every field is empty until it is known.
@@ -102,6 +115,8 @@ protocol VoiceClientService: Sendable {
     /// already stopped by then, and the caller reports that distinction
     /// instead of treating the stop as fully confirmed.
     func stopScreenSession(generation: UInt64, watching: Bool) async throws
+    /// Stops watching a single Go Live stream without affecting other active viewers.
+    func stopScreenWatch(generation: UInt64, user: UInt64) async throws
     func receiveScreenFrames(generation: UInt64) async -> [VoiceRemoteVideoFrame]
     func receiveScreenPCM(generation: UInt64, watchSerial: UInt64) async -> [Int16]
     /// Blocks until screen PCM is available or `timeoutMilliseconds` elapses. Empty on timeout
@@ -149,6 +164,9 @@ extension VoiceClientService {
         throw DiscordServiceError.sendFailed("Screen sharing is unavailable")
     }
     func stopScreenSession(generation: UInt64, watching: Bool) async throws {}
+    func stopScreenWatch(generation: UInt64, user: UInt64) async throws {
+        try await stopScreenSession(generation: generation, watching: true)
+    }
     func receiveScreenFrames(generation: UInt64) async -> [VoiceRemoteVideoFrame] { [] }
     func receiveScreenPCM(generation: UInt64, watchSerial: UInt64) async -> [Int16] { [] }
     /// Services without a blocking receive wait out the timeout, then report whatever the
@@ -211,6 +229,9 @@ extension CoreDiscordClient: VoiceClientService {
                                  screenPublishAudioEpoch: state.screen.publishAudioEpoch,
                                  screenPublishClosing: state.screen.publishClosing,
                                  watchingScreen: state.screen.watching, screenWatchSerial: state.screen.watchSerial,
+                                 screenWatchers: state.screen.watchers.map {
+                                     VoiceScreenWatcher(userId: $0.userId, watchSerial: $0.watchSerial)
+                                 },
                                  screenError: state.screen.error,
                                  connection: VoiceConnectionDetails(
                                      pingMilliseconds: state.connection.pingMs.map(Int.init),
@@ -260,6 +281,9 @@ extension CoreDiscordClient: VoiceClientService {
     }
     func stopScreenSession(generation: UInt64, watching: Bool) async throws {
         try client.stopVoiceScreen(generation: generation, watching: watching)
+    }
+    func stopScreenWatch(generation: UInt64, user: UInt64) async throws {
+        try client.stopVoiceScreenWatch(generation: generation, userId: user)
     }
     func submitScreenFrame(generation: UInt64, publishSerial: UInt64, frame: Data) async throws -> UInt32 {
         try client.submitVoiceScreenFrame(generation: generation, publishSerial: publishSerial, frame: frame)

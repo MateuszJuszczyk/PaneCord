@@ -3011,3 +3011,12 @@
 "chat.voiceMessage.recordFailed" = "Mikrofondan kayıt başlatılamadı.";
 "chat.voiceMessage.encodeFailed" = "Sesli mesaj kodlanamadı.";
 "chat.voiceMessage.maxDurationReached" = "Maksimum süreye ulaşıldı";
+
+"voice.screen.pin" = "Yayını sabitle";
+"voice.screen.unpin" = "Sabitlemeyi kaldır";
+"voice.screen.layout.grid" = "Izgara görünümü";
+"voice.screen.layout.focus" = "Odak görünümü";
+"voice.screen.audio.mute" = "Yayın sesini kapat";
+"voice.screen.audio.unmute" = "Yayın sesini aç";
+"voice.screen.audio.volume" = "%@ yayın sesi düzeyi";
+"voice.screen.stopOne" = "%@ izlemeyi bırak";

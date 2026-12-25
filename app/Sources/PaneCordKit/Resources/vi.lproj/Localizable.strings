@@ -3011,3 +3011,12 @@
 "chat.voiceMessage.recordFailed" = "Không thể bắt đầu ghi âm từ micrô.";
 "chat.voiceMessage.encodeFailed" = "Không thể mã hóa tin nhắn thoại.";
 "chat.voiceMessage.maxDurationReached" = "Đã đạt thời lượng tối đa";
+
+"voice.screen.pin" = "Ghim luồng phát";
+"voice.screen.unpin" = "Bỏ ghim luồng phát";
+"voice.screen.layout.grid" = "Chế độ lưới";
+"voice.screen.layout.focus" = "Chế độ tập trung";
+"voice.screen.audio.mute" = "Tắt tiếng luồng phát";
+"voice.screen.audio.unmute" = "Bật tiếng luồng phát";
+"voice.screen.audio.volume" = "Âm lượng luồng phát của %@";
+"voice.screen.stopOne" = "Dừng xem %@";

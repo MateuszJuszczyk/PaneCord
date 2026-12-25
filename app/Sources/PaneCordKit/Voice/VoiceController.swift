@@ -398,12 +398,34 @@ extension VideoDecoder: VideoFrameDecoding {}
     @ObservationIgnored private var selectedOutputUID: String?
     @ObservationIgnored private let mixer = VoiceMixer()
     @ObservationIgnored private var userAudio = VoiceUserAudioSettings()
+    /// Per-stream Go Live audio levels and mutes, persisted separately from caller voice levels.
+    private(set) var screenAudioSettings = VoiceUserAudioSettings()
     @ObservationIgnored private var audio: (any VoiceAudioDevice)?
     @ObservationIgnored private let cameraPath: VideoSendPath
     @ObservationIgnored private let screenPath: VideoSendPath
     struct VideoAccess: Equatable {
         let generation: UInt64
         let grant: UInt64
+    }
+
+    enum ScreenLayoutMode: Equatable, Sendable {
+        case grid
+        case focus
+    }
+
+    /// Maximum simultaneous watched Go Live streams, matching the Rust viewer cap.
+    static let maximumWatchedScreens = 4
+
+    private struct WatchedScreenSession {
+        let user: Snowflake
+        let request: UUID
+        var signalled = false
+        var confirmed = false
+        var watchSerial: UInt64?
+        var decoder: (any VideoFrameDecoding)?
+        var lastFrame: ContinuousClock.Instant?
+        var playbackTask: Task<Void, Never>?
+        var pendingSamples: [Int16] = []
     }
 
     private(set) var videoGrant: UInt64?
@@ -417,31 +439,42 @@ extension VideoDecoder: VideoFrameDecoding {}
     private(set) var canSendCamera = false
     var isSendingCamera: Bool { cameraPath.isRunning }
     var canRequestScreenShare: Bool { (phase == "connected" || phase == "ready") && voiceGeneration != nil }
+    var canWatchMoreScreens: Bool { canRequestScreenShare && watchedScreens.count < Self.maximumWatchedScreens }
     var canStartScreenShare: Bool { canRequestScreenShare && videoGrant != nil && !isScreenShareClosing }
     private(set) var isSharingScreen = false
     private(set) var isScreenShareClosing = false
     var hasScreenFrames: Bool { screenPath.isAnnounced }
     var hasCameraFrames: Bool { cameraPath.isAnnounced }
-    private(set) var watchingScreen: Snowflake?
-    private(set) var screenTile: VideoTileFrame?
-    private var lastScreenFrame: ContinuousClock.Instant?
+    private(set) var watchedScreens: [Snowflake] = []
+    private(set) var screenTiles: [VideoTileFrame] = []
+    private(set) var pinnedScreen: Snowflake?
+    private(set) var screenLayoutMode: ScreenLayoutMode = .grid
+    var watchingScreen: Snowflake? { watchedScreens.first }
+    var screenTile: VideoTileFrame? { focusedScreenTile }
+    var focusedScreenTile: VideoTileFrame? {
+        if let pinnedScreen, let tile = screenTiles.first(where: { $0.user == pinnedScreen }) {
+            return tile
+        }
+        return screenTiles.first
+    }
+    var secondaryScreenTiles: [VideoTileFrame] {
+        guard let focused = focusedScreenTile else { return [] }
+        return screenTiles.filter { $0.user != focused.user }
+    }
     private(set) var screenError: String?
     @ObservationIgnored private var shareRequest: UUID?
-    @ObservationIgnored private var watchRequest: UUID?
     @ObservationIgnored private var shareSignalled = false
-    @ObservationIgnored private var watchSignalled = false
     @ObservationIgnored private var confirmedShare = false
-    @ObservationIgnored private var confirmedWatch = false
     @ObservationIgnored private var pendingScreen: (any ScreenFrameSource)?
     @ObservationIgnored private var screenOperation: Task<Void, Never>?
-    @ObservationIgnored private var watchOperation: Task<Void, Never>?
+    @ObservationIgnored private var watchSessions: [Snowflake: WatchedScreenSession] = [:]
+    @ObservationIgnored private var watchOperations: [Snowflake: Task<Void, Never>] = [:]
     @ObservationIgnored private var screenCaptureTask: Task<Void, Never>?
     @ObservationIgnored private var screenAudioTask: Task<Void, Never>?
     @ObservationIgnored private var screenAudioGate: ScreenAudioGate?
     @ObservationIgnored private var shareIncludesAudio = false
     /// What the current share encodes at, chosen in the Go Live picker.
     @ObservationIgnored private var shareConfiguration = VoiceController.screenConfiguration
-    @ObservationIgnored private var screenDecoder: (any VideoFrameDecoding)?
     @ObservationIgnored private var visibleCallPanels: Set<UUID> = []
     @ObservationIgnored private let cameraPreview = LocalCallPreview()
     @ObservationIgnored private let screenPreview = LocalCallPreview()
@@ -482,8 +515,8 @@ extension VideoDecoder: VideoFrameDecoding {}
     @ObservationIgnored private let submissionGate = VoiceCaptureGate()
     @ObservationIgnored private var captureContinuation: AsyncStream<(UInt64, [Int16])>.Continuation?
     @ObservationIgnored private var playbackTask: Task<Void, Never>?
-    @ObservationIgnored private var screenPlaybackTask: Task<Void, Never>?
-    @ObservationIgnored private var playingScreenSerial: UInt64?
+    @ObservationIgnored private var screenMixTask: Task<Void, Never>?
+    @ObservationIgnored private var screenMixWake: CheckedContinuation<Void, Never>?
     @ObservationIgnored private var leaveTask: Task<Bool, Never>?
     @ObservationIgnored private var participantsTask: Task<Void, Never>?
     @ObservationIgnored private var participantsTimer: Task<Void, Never>?
@@ -500,6 +533,7 @@ extension VideoDecoder: VideoFrameDecoding {}
     @ObservationIgnored private var lastScreenRead: UInt64 = 0
     @ObservationIgnored nonisolated(unsafe) private var deviceObserver: NSObjectProtocol?
     @ObservationIgnored nonisolated(unsafe) private var userAudioObserver: NSObjectProtocol?
+    @ObservationIgnored nonisolated(unsafe) private var screenAudioObserver: NSObjectProtocol?
 
     init(service: (any VoiceClientService)?,
          permission: @escaping @Sendable () async -> Bool = {
@@ -528,6 +562,7 @@ extension VideoDecoder: VideoFrameDecoding {}
         cameraPath = VideoSendPath(profile: Self.cameraProfile, makeEncoder: makeEncoder)
         screenPath = VideoSendPath(profile: Self.screenProfile, makeEncoder: makeEncoder)
         userAudio = VoiceUserAudioSettings.load(from: defaults)
+        screenAudioSettings = VoiceUserAudioSettings.load(from: defaults, forKey: VoiceUserAudioSettings.screenDefaultsKey)
         // A failed video step is reported once, whichever path it came from.
         cameraPath.onFailure = { [weak self] error in
             guard let self, let access = self.videoAccess, self.mayPublish(access) else { return }
@@ -559,11 +594,24 @@ extension VideoDecoder: VideoFrameDecoding {}
                 self.userAudio = VoiceUserAudioSettings.load(from: self.defaults)
             }
         }
+        // A changed per-stream level applies to the next screen-audio mix tick.
+        screenAudioObserver = NotificationCenter.default.addObserver(forName: .voiceScreenAudioChanged,
+                                                                     object: nil,
+                                                                     queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.screenAudioSettings = VoiceUserAudioSettings.load(
+                    from: self.defaults,
+                    forKey: VoiceUserAudioSettings.screenDefaultsKey
+                )
+            }
+        }
     }
 
     deinit {
         if let deviceObserver { NotificationCenter.default.removeObserver(deviceObserver) }
         if let userAudioObserver { NotificationCenter.default.removeObserver(userAudioObserver) }
+        if let screenAudioObserver { NotificationCenter.default.removeObserver(screenAudioObserver) }
         if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
         if let callActivityToken { ProcessInfo.processInfo.endActivity(callActivityToken) }
     }
@@ -922,7 +970,7 @@ extension VideoDecoder: VideoFrameDecoding {}
         refreshCaptureGate()
         if changed { reapplyDeviceSettings() }
         if serverOutputBlocked {
-            stopScreenPlayback()
+            stopAllScreenPlayback()
             audio?.clearPlayback()
         }
     }
@@ -931,7 +979,7 @@ extension VideoDecoder: VideoFrameDecoding {}
         guard deafened != value else { return }
         deafened = value
         if value {
-            stopScreenPlayback()
+            stopAllScreenPlayback()
             audio?.clearPlayback()
         }
     }
@@ -1178,7 +1226,7 @@ extension VideoDecoder: VideoFrameDecoding {}
             }
             return
         }
-        let wantsDisplay = !videoTiles.isEmpty || screenTile != nil
+        let wantsDisplay = !videoTiles.isEmpty || !screenTiles.isEmpty
         if callActivityToken != nil && callActivityPreventsDisplaySleep == wantsDisplay { return }
         if let old = callActivityToken {
             ProcessInfo.processInfo.endActivity(old)
@@ -1349,16 +1397,28 @@ extension VideoDecoder: VideoFrameDecoding {}
             stopScreenShare()
             if !byUser { screenError = LocalizedString.string("voice.screen.sourceUnavailable") }
         }
+        let watchersByUser = Dictionary(
+            uniqueKeysWithValues: state.effectiveScreenWatchers.map { ($0.userId, $0) }
+        )
         if let message = state.screenError, screenError == nil {
             if isSharingScreen && !state.sharingScreen { stopScreenShare() }
-            if let watched = watchingScreen, watched != state.watchingScreen { stopWatchingScreen() }
+            for user in watchedScreens where watchersByUser[user] == nil {
+                stopWatchingScreen(user)
+            }
             screenError = message
         }
-        if watchSignalled, let watched = watchingScreen, watched == state.watchingScreen {
-            confirmedWatch = true
-            startScreenPlayback(generation: state.generation, serial: state.screenWatchSerial)
-        } else if confirmedWatch {
-            stopWatchingScreen()
+        for user in watchedScreens {
+            guard var session = watchSessions[user] else { continue }
+            if session.signalled, let watcher = watchersByUser[user] {
+                session.confirmed = true
+                watchSessions[user] = session
+                startScreenPlayback(user: user, generation: state.generation, serial: watcher.watchSerial)
+            } else if session.confirmed {
+                stopWatchingScreen(user)
+            }
+        }
+        if playbackBlocked && screenMixTask != nil {
+            stopAllScreenPlayback()
         }
 
         if isSharingScreen && state.sharingScreen {
@@ -1461,112 +1521,292 @@ extension VideoDecoder: VideoFrameDecoding {}
         }
     }
 
-    func watchScreen(_ user: Snowflake) async {
-        if watchingScreen == user {
-            stopWatchingScreen()
+    func setScreenLayoutMode(_ mode: ScreenLayoutMode) {
+        screenLayoutMode = mode
+    }
+
+    func toggleScreenLayoutMode() {
+        screenLayoutMode = screenLayoutMode == .grid ? .focus : .grid
+    }
+
+    func pinScreen(_ user: Snowflake?) {
+        guard let user else {
+            pinnedScreen = nil
+            screenLayoutMode = .grid
             return
         }
-        guard watchingScreen == nil, canRequestScreenShare, let service, let generation = voiceGeneration else { return }
+        guard watchedScreens.contains(user) else { return }
+        if pinnedScreen == user && screenLayoutMode == .focus {
+            pinnedScreen = nil
+            screenLayoutMode = .grid
+        } else {
+            pinnedScreen = user
+            screenLayoutMode = .focus
+        }
+    }
+
+    func screenVolume(for user: Snowflake) -> Double {
+        screenAudioSettings.volume(for: user)
+    }
+
+    func isScreenMuted(_ user: Snowflake) -> Bool {
+        screenAudioSettings.isMuted(user)
+    }
+
+    func setScreenVolume(_ volume: Double, for user: Snowflake) {
+        screenAudioSettings.setVolume(volume, for: user)
+        screenAudioSettings.save(to: defaults,
+                                 forKey: VoiceUserAudioSettings.screenDefaultsKey,
+                                 notification: .voiceScreenAudioChanged)
+    }
+
+    func setScreenMuted(_ muted: Bool, for user: Snowflake) {
+        screenAudioSettings.setMuted(muted, for: user)
+        screenAudioSettings.save(to: defaults,
+                                 forKey: VoiceUserAudioSettings.screenDefaultsKey,
+                                 notification: .voiceScreenAudioChanged)
+    }
+
+    /// Mixes per-stream Go Live audio separately from caller voices using per-stream volume/mute.
+    func mixScreenFrames(_ frames: [VoiceUserAudioFrame], generation: UInt64) -> [Int16] {
+        mixer.mix(frames, generation: generation, settings: screenAudioSettings)
+    }
+
+    func watchScreen(_ user: Snowflake) async {
+        if watchedScreens.contains(user) {
+            stopWatchingScreen(user)
+            return
+        }
+        guard canWatchMoreScreens, let service, let generation = voiceGeneration else { return }
         let request = UUID()
         lastScreenRead = screenReadSequence
-        watchRequest = request
-        watchSignalled = false
-        watchingScreen = user
+        watchedScreens.append(user)
+        watchSessions[user] = WatchedScreenSession(user: user, request: request)
         screenError = nil
-        let previous = watchOperation
+        let previous = watchOperations[user]
         let operation = Task { [weak self] in
             await previous?.value
-            guard let self, watchRequest == request, voiceGeneration == generation else { return }
+            guard let self, self.watchSessions[user]?.request == request, self.voiceGeneration == generation else { return }
             do {
                 try await service.startScreenSession(generation: generation, watching: user, videoGrant: nil)
-                guard watchRequest == request, voiceGeneration == generation else { return }
-                watchSignalled = true
+                guard var session = self.watchSessions[user],
+                      session.request == request,
+                      self.voiceGeneration == generation else { return }
+                session.signalled = true
+                self.watchSessions[user] = session
             } catch {
-                guard watchRequest == request, voiceGeneration == generation else { return }
-                stopWatchingScreen()
-                screenError = LocalizedString.string("voice.screen.sessionFailed")
+                guard self.watchSessions[user]?.request == request, self.voiceGeneration == generation else { return }
+                self.stopWatchingScreen(user)
+                self.screenError = LocalizedString.string("voice.screen.sessionFailed")
             }
         }
-        watchOperation = operation
+        watchOperations[user] = operation
         await operation.value
     }
 
     func stopWatchingScreen() {
-        let wasWatching = watchingScreen != nil
-        if wasWatching { lastScreenRead = screenReadSequence }
-        watchRequest = nil
-        watchSignalled = false
-        watchingScreen = nil
-        confirmedWatch = false
-        stopScreenPlayback()
-        screenTile = nil
-        lastScreenFrame = nil
-        screenDecoder?.stop(); screenDecoder = nil
+        let users = watchedScreens
+        for user in users {
+            stopWatchingScreen(user)
+        }
+        if users.isEmpty {
+            stopAllScreenPlayback()
+        }
+    }
+
+    func stopWatchingScreen(_ user: Snowflake) {
+        guard var session = watchSessions.removeValue(forKey: user) else { return }
+        lastScreenRead = screenReadSequence
+        watchedScreens.removeAll { $0 == user }
+        session.playbackTask?.cancel()
+        session.playbackTask = nil
+        session.decoder?.stop()
+        session.decoder = nil
+        screenTiles.removeAll { $0.user == user }
+        if pinnedScreen == user {
+            pinnedScreen = nil
+            if screenTiles.count <= 1 { screenLayoutMode = .grid }
+        }
         updateSystemActivityAssertion()
-        if wasWatching, let service, let generation = voiceGeneration {
-            let previous = watchOperation
-            watchOperation = Task {
+        if watchSessions.isEmpty {
+            stopAllScreenPlayback()
+        }
+        if let service, let generation = voiceGeneration {
+            let previous = watchOperations[user]
+            watchOperations[user] = Task { [weak self] in
                 await previous?.value
                 do {
-                    try await service.stopScreenSession(generation: generation, watching: true)
+                    try await service.stopScreenWatch(generation: generation, user: user)
                 } catch {
                     voiceControllerLog.error("screen watch stop failed: \(String(describing: type(of: error)), privacy: .public)")
-                    guard voiceGeneration == generation, watchRequest == nil else { return }
-                    screenError = LocalizedString.string("voice.screen.sessionFailed")
+                    guard let self, self.voiceGeneration == generation, self.watchSessions[user] == nil else { return }
+                    self.screenError = LocalizedString.string("voice.screen.sessionFailed")
                 }
             }
         }
     }
 
-    private func startScreenPlayback(generation: UInt64, serial: UInt64?) {
+    private func startScreenPlayback(user: Snowflake, generation: UInt64, serial: UInt64?) {
         guard let serial, !playbackBlocked, generation == voiceGeneration, let service, audio != nil else {
-            if playingScreenSerial != nil { stopScreenPlayback() }
+            if playbackBlocked || audio == nil { stopAllScreenPlayback() }
             return
         }
-        guard playingScreenSerial != serial else { return }
-        stopScreenPlayback()
-        playingScreenSerial = serial
-        screenPlaybackTask = Task { [weak self] in
+        guard var session = watchSessions[user] else { return }
+        if session.watchSerial == serial && session.playbackTask != nil { return }
+        session.playbackTask?.cancel()
+        session.watchSerial = serial
+        session.pendingSamples.removeAll()
+        let request = session.request
+        session.playbackTask = Task { [weak self] in
             while !Task.isCancelled {
                 // The wait rides out the 20 ms cadence inside the core when no PCM is
                 // queued; a delivered tick keeps the same spacing as the old poll.
                 let samples = await service.receiveScreenPCM(generation: generation, watchSerial: serial,
                                                              timeoutMilliseconds: 20)
-                guard !Task.isCancelled, self?.playingScreenSerial == serial else { return }
+                guard !Task.isCancelled,
+                      let self,
+                      self.voiceGeneration == generation,
+                      let active = self.watchSessions[user],
+                      active.request == request,
+                      active.watchSerial == serial else { return }
                 if !samples.isEmpty {
-                    self?.audio?.enqueueScreenPlayback(samples)
+                    self.enqueueScreenStreamSamples(samples, for: user)
                     try? await Task.sleep(for: .milliseconds(20))
                 }
             }
         }
+        watchSessions[user] = session
+        ensureScreenMixLoop(generation: generation)
     }
 
-    private func stopScreenPlayback() {
-        screenPlaybackTask?.cancel()
-        screenPlaybackTask = nil
-        playingScreenSerial = nil
+    private func enqueueScreenStreamSamples(_ samples: [Int16], for user: Snowflake) {
+        guard var session = watchSessions[user] else { return }
+        let valid = samples.count - (samples.count % 2)
+        guard valid > 0 else { return }
+        session.pendingSamples.append(contentsOf: samples.prefix(valid))
+        let maxBuffered = VoiceFrameAssembler.samplesPerFrame * 4
+        if session.pendingSamples.count > maxBuffered {
+            let drop = session.pendingSamples.count - maxBuffered
+            let alignedDrop = drop - (drop % 2)
+            session.pendingSamples.removeFirst(alignedDrop)
+        }
+        watchSessions[user] = session
+        wakeScreenMixer()
+    }
+
+    private func ensureScreenMixLoop(generation: UInt64) {
+        guard screenMixTask == nil else { return }
+        screenMixTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, self.voiceGeneration == generation, !self.watchSessions.isEmpty, !self.playbackBlocked else {
+                    break
+                }
+                let hasAnySamples = self.watchSessions.values.contains { !$0.pendingSamples.isEmpty }
+                if !hasAnySamples {
+                    await withCheckedContinuation { continuation in
+                        self.screenMixWake = continuation
+                    }
+                    continue
+                }
+                let audibleUsers = self.watchSessions.keys.filter {
+                    !self.screenAudioSettings.isMuted($0) && self.screenAudioSettings.volume(for: $0) > 0
+                }
+                let allAudibleReady = audibleUsers.allSatisfy {
+                    !(self.watchSessions[$0]?.pendingSamples.isEmpty ?? true)
+                }
+                if audibleUsers.count > 1 && !allAudibleReady {
+                    try? await Task.sleep(for: .milliseconds(16))
+                    guard !Task.isCancelled, self.voiceGeneration == generation else { break }
+                }
+                self.mixPendingScreenAudio(generation: generation)
+            }
+            if let self {
+                self.screenMixTask = nil
+                self.screenMixWake = nil
+            }
+        }
+    }
+
+    private func wakeScreenMixer() {
+        let wake = screenMixWake
+        screenMixWake = nil
+        wake?.resume()
+    }
+
+    private func mixPendingScreenAudio(generation: UInt64) {
+        guard !playbackBlocked, generation == voiceGeneration else { return }
+        var frames: [VoiceUserAudioFrame] = []
+        let frameSize = VoiceFrameAssembler.samplesPerFrame
+        for user in watchedScreens {
+            guard var session = watchSessions[user], !session.pendingSamples.isEmpty else { continue }
+            let count = min(frameSize, session.pendingSamples.count)
+            let chunk = Array(session.pendingSamples.prefix(count))
+            session.pendingSamples.removeFirst(count)
+            watchSessions[user] = session
+            frames.append(VoiceUserAudioFrame(generation: generation, userId: user, samples: chunk))
+        }
+        guard !frames.isEmpty else { return }
+        let mixed = mixScreenFrames(frames, generation: generation)
+        if !mixed.isEmpty {
+            audio?.enqueueScreenPlayback(mixed)
+        }
+    }
+
+    private func stopAllScreenPlayback() {
+        for user in Array(watchSessions.keys) {
+            guard var session = watchSessions[user] else { continue }
+            session.playbackTask?.cancel()
+            session.playbackTask = nil
+            session.watchSerial = nil
+            session.pendingSamples.removeAll()
+            watchSessions[user] = session
+        }
+        screenMixTask?.cancel()
+        screenMixTask = nil
+        wakeScreenMixer()
         audio?.clearScreenPlayback()
     }
 
     private func drainScreenFrames(generation: UInt64) async {
-        guard watchSignalled, let request = watchRequest, let user = watchingScreen, let service else { return }
+        guard !watchSessions.isEmpty, let service else { return }
+        let signalledRequests = Dictionary(
+            uniqueKeysWithValues: watchSessions.values.filter(\.signalled).map { ($0.user, $0.request) }
+        )
+        guard !signalledRequests.isEmpty else { return }
         let frames = await service.receiveScreenFrames(generation: generation)
-        guard generation == voiceGeneration, watchRequest == request, !Task.isCancelled else { return }
-        for (index, frame) in frames.enumerated() where frame.generation == generation && frame.userId == user {
+        guard generation == voiceGeneration, !Task.isCancelled else { return }
+        var updatedTiles = false
+        for (index, frame) in frames.enumerated() where frame.generation == generation {
+            guard let expectedRequest = signalledRequests[frame.userId],
+                  let activeSession = watchSessions[frame.userId],
+                  activeSession.request == expectedRequest else { continue }
             if index > 0 {
                 await Task.yield()
-                guard generation == voiceGeneration, watchRequest == request, !Task.isCancelled else { return }
+                guard generation == voiceGeneration,
+                      watchSessions[frame.userId]?.request == expectedRequest,
+                      !Task.isCancelled else { return }
             }
-            let decoder = screenDecoder ?? makeDecoder()
-            screenDecoder = decoder
+            let decoder = watchSessions[frame.userId]?.decoder ?? makeDecoder()
+            if var session = watchSessions[frame.userId], session.request == expectedRequest {
+                session.decoder = decoder
+                watchSessions[frame.userId] = session
+            }
             let time = CMTime(value: CMTimeValue(frame.timestamp), timescale: 90_000)
             if let picture = decoder.decode(frame.data, at: time, codec: frame.codec) {
-                lastScreenFrame = .now
-                screenTile = VideoTileFrame(user: user, buffer: picture)
-                updateSystemActivityAssertion()
+                if var session = watchSessions[frame.userId], session.request == expectedRequest {
+                    session.lastFrame = .now
+                    watchSessions[frame.userId] = session
+                }
+                var tiles = screenTiles.filter { $0.user != frame.userId }
+                tiles.append(VideoTileFrame(user: frame.userId, buffer: picture))
+                screenTiles = watchedScreens.compactMap { id in tiles.first { $0.user == id } }
+                updatedTiles = true
             } else {
-                await service.requestVideoKeyframe(generation: generation, user: user, screen: true)
+                await service.requestVideoKeyframe(generation: generation, user: frame.userId, screen: true)
             }
+        }
+        if updatedTiles {
+            updateSystemActivityAssertion()
         }
     }
 
@@ -1607,9 +1847,17 @@ extension VideoDecoder: VideoFrameDecoding {}
     /// decoders that have only ever failed packets in that window. Called
     /// from the reception loop; internal so a test can drive it directly.
     func expireStaleVideo(now: ContinuousClock.Instant = .now) {
-        if let lastScreenFrame, lastScreenFrame.duration(to: now) > .seconds(2) {
-            screenTile = nil
-            self.lastScreenFrame = nil
+        var expiredScreens = false
+        for user in watchedScreens {
+            guard var session = watchSessions[user],
+                  let lastFrame = session.lastFrame,
+                  lastFrame.duration(to: now) > .seconds(2) else { continue }
+            session.lastFrame = nil
+            watchSessions[user] = session
+            screenTiles.removeAll { $0.user == user }
+            expiredScreens = true
+        }
+        if expiredScreens {
             updateSystemActivityAssertion()
         }
         for (user, arrival) in lastVideoFrame where arrival.duration(to: now) > .seconds(2) {
