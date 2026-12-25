@@ -92,7 +92,8 @@ private func cacheFile(_ account: UInt64, in directory: URL) -> URL {
 }
 
 @MainActor private func waitUntil(_ condition: @MainActor () -> Bool) async throws {
-    let deadline = ContinuousClock.now + .seconds(10)
+    // The core spaces two gateway connects ten seconds apart, so allow well past that.
+    let deadline = ContinuousClock.now + .seconds(30)
     while !condition() && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
     try #require(condition(), "The expected session transition did not arrive before the deadline")
 }
