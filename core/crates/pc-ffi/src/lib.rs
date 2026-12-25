@@ -714,7 +714,9 @@ pub struct PaneClient {
     gateway_ready: Arc<std::sync::atomic::AtomicBool>,
     member_nonce: std::sync::atomic::AtomicU64,
     cache: Option<Arc<pc_cache::CacheStore>>,
-    disk: Option<disk::DiskWriter>,
+    /// The signed-in account's own database and its writer, opened by `start` once
+    /// the token names the account.
+    account_cache: std::sync::OnceLock<(Arc<pc_cache::CacheStore>, disk::DiskWriter)>,
     cached_startup: std::sync::atomic::AtomicBool,
     /// False when this session's cache owner change failed: the session then runs
     /// cache-less instead of reading a database whose owner is uncertain.
@@ -747,7 +749,7 @@ impl Drop for PaneClient {
     fn drop(&mut self) {
         // No new cache write may be accepted once the owner is going away; queued
         // work still drains on the writer thread before its senders are gone.
-        if let Some(disk) = &self.disk {
+        if let Some((_, disk)) = self.account_cache.get() {
             disk.seal();
         }
         if let Some(rest) = self.rest.get_mut().unwrap().take() {
@@ -1491,7 +1493,7 @@ impl PaneClient {
         let cache = if config.cache_dir.trim().is_empty() {
             None
         } else {
-            pc_cache::CacheStore::open(&config.cache_dir)
+            pc_cache::CacheStore::open_device(&config.cache_dir)
                 .ok()
                 .map(Arc::new)
         };
@@ -1510,9 +1512,6 @@ impl PaneClient {
         }
         let cache_enabled = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let diagnostics = diagnostics::Diagnostics::for_transport(transport);
-        let disk = cache.clone().map(|cache| {
-            disk::DiskWriter::start(cache, cache_enabled.clone(), diagnostics.clone())
-        });
         let login = Arc::new(pc_auth::login::LoginClient::new(http.clone()));
         Arc::new(Self {
             _config: config,
@@ -1539,7 +1538,7 @@ impl PaneClient {
             gateway_ready: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             member_nonce: std::sync::atomic::AtomicU64::new(1),
             cache,
-            disk,
+            account_cache: Default::default(),
             cached_startup: std::sync::atomic::AtomicBool::new(false),
             cache_enabled,
             shutdown_gate: Arc::new(tokio::sync::Mutex::new(())),
@@ -1554,8 +1553,32 @@ impl PaneClient {
     /// present, within size, and name the same user. A partial or mismatched pair is
     /// rejected whole: neither projection is touched, so the session starts empty
     /// instead of pairing a new account with a previous one's navigation.
+    /// Opens the database of the account `token` names and binds it. Returns whether
+    /// this same token wrote it last.
+    fn open_account_cache(&self, token: &str) -> Result<bool, pc_cache::Error> {
+        let hash = token_hash(token);
+        let user_id = token_user_id(token);
+        let key = user_id.map_or_else(|| hash.clone(), |id| id.to_string());
+        let binding = pc_cache::CacheStore::open_account(&self._config.cache_dir, &key, user_id)
+            .and_then(|cache| {
+                let cache = Arc::new(cache);
+                let same_token = cache.bind_session(&hash)?;
+                let disk = disk::DiskWriter::start(
+                    cache.clone(),
+                    self.cache_enabled.clone(),
+                    self.diagnostics.clone(),
+                );
+                // Called once, by `start` under the lifecycle lock.
+                let _ = self.account_cache.set((cache, disk));
+                Ok(same_token)
+            });
+        self.cache_enabled
+            .store(binding.is_ok(), std::sync::atomic::Ordering::SeqCst);
+        binding
+    }
+
     fn restore_cached_pair(&self) -> bool {
-        let Some(cache) = &self.cache else {
+        let Some((cache, _)) = self.account_cache.get() else {
             return false;
         };
         if !self.cache_enabled.load(std::sync::atomic::Ordering::SeqCst) {
@@ -1609,11 +1632,8 @@ impl PaneClient {
         if token.trim().is_empty() {
             return Err(CoreError::AuthInvalid);
         }
-        if let Some(cache) = &self.cache {
-            let hash = token_hash(&token);
-            let binding = cache.bind_session(&hash);
-            self.cache_enabled
-                .store(binding.is_ok(), std::sync::atomic::Ordering::SeqCst);
+        if self.cache.is_some() {
+            let binding = self.open_account_cache(&token);
             if binding.is_err() {
                 self.diagnostics.record("cache", "owner_change_failed");
             }
@@ -1643,7 +1663,7 @@ impl PaneClient {
         let open_channels = self.open_channels.clone();
         let message_cache = self.messages.clone();
         let narrow_account = self.narrow_account.clone();
-        let disk = self.disk.clone();
+        let disk = self.account_cache.get().map(|(_, disk)| disk.clone());
         let session_rest = self.rest.lock_recover().clone().unwrap();
         let mut settings_stop = receiver.clone();
         let (voice_commands, voice_receiver) = tokio::sync::mpsc::channel(16);
@@ -1655,10 +1675,7 @@ impl PaneClient {
         let voice = self.voice.clone();
         let gateway_ready = self.gateway_ready.clone();
         let login = self.login.clone();
-        let device_cache = self
-            .cache
-            .clone()
-            .filter(|_| self.cache_enabled.load(std::sync::atomic::Ordering::SeqCst));
+        let device_cache = self.cache.clone();
         let ready_owner = token_hash(&token);
         let session_diag = self.diagnostics.clone();
         let task = rt().spawn(async move {
@@ -5523,7 +5540,7 @@ impl PaneClient {
         if !self.cache_enabled.load(std::sync::atomic::Ordering::SeqCst) {
             return Vec::new();
         }
-        let Some(disk) = self.cache.clone() else {
+        let Some(disk) = self.account_cache.get().map(|(cache, _)| cache.clone()) else {
             return Vec::new();
         };
         let navigation = self.navigation.clone();
@@ -5968,7 +5985,7 @@ impl PaneClient {
         let leave_batch = self.voice.take_leave_and_reset();
         // Close the cache to new writes before waiting on the network, so the final
         // clear cannot be overtaken by a write queued while logout is in flight.
-        if let Some(disk) = &self.disk {
+        if let Some((_, disk)) = self.account_cache.get() {
             disk.seal();
         }
         let hub = self.hub.clone();
@@ -5976,7 +5993,7 @@ impl PaneClient {
         let owned_cache = self
             .cache_enabled
             .swap(false, std::sync::atomic::Ordering::SeqCst);
-        let disk = self.disk.clone();
+        let disk = self.account_cache.get().map(|(_, disk)| disk.clone());
         let diag = self.diagnostics.clone();
         let _ = rt()
             .spawn(async move {
@@ -6085,9 +6102,10 @@ impl PaneClient {
     pub fn version(&self) -> String {
         env!("CARGO_PKG_VERSION").to_owned()
     }
-    /// Deletes the cached history on disk. The running session is unaffected.
+    /// Deletes the cached history of every account on disk. The running session is
+    /// unaffected.
     pub fn clear_message_cache(&self) -> Result<(), CoreError> {
-        let Some(cache) = &self.disk else {
+        let Some((_, cache)) = self.account_cache.get() else {
             return Ok(());
         };
         if !self.cache_enabled.load(std::sync::atomic::Ordering::SeqCst) {
@@ -6426,10 +6444,11 @@ impl PaneClient {
         let changes = self.hub.clone();
         let cache = self.messages.clone();
         let disk_cache = self
-            .cache
-            .clone()
+            .account_cache
+            .get()
+            .map(|(cache, _)| cache.clone())
             .filter(|_| self.cache_enabled.load(std::sync::atomic::Ordering::SeqCst));
-        let disk = self.disk.clone();
+        let disk = self.account_cache.get().map(|(_, disk)| disk.clone());
         let navigation = self.navigation.clone();
         let account = self.account.clone();
         let open_channels = self.open_channels.clone();
@@ -6561,6 +6580,30 @@ impl PaneClient {
                 message: "Not signed in".into(),
             })
     }
+}
+/// The user id a token names: its first dot-separated part is the id in base64.
+fn token_user_id(token: &str) -> Option<u64> {
+    use base64::Engine;
+    let mut parts = token.split('.');
+    let id = parts.next()?;
+    if parts.count() != 2 {
+        return None;
+    }
+    let bytes = base64::engine::general_purpose::STANDARD_NO_PAD
+        .decode(id.trim_end_matches('='))
+        .ok()?;
+    std::str::from_utf8(&bytes)
+        .ok()?
+        .parse()
+        .ok()
+        .filter(|id| *id != 0)
+}
+/// Deletes a forgotten account's cached history.
+#[uniffi::export]
+pub fn remove_account_cache(cache_dir: String, user_id: u64) -> Result<(), CoreError> {
+    pc_cache::remove_account(&cache_dir, user_id).map_err(|_| CoreError::InvalidState {
+        message: "Account cache could not be removed".into(),
+    })
 }
 fn token_hash(token: &str) -> String {
     use sha2::{Digest, Sha256};
@@ -10805,10 +10848,7 @@ mod tests {
             }),
             Arc::new(Ws),
         );
-        client.cache.as_ref().unwrap().bind_session("test").unwrap();
-        client
-            .cache_enabled
-            .store(true, std::sync::atomic::Ordering::SeqCst);
+        client.open_account_cache("test").unwrap();
         *client.rest.lock_recover() = Some(Arc::new(pc_http::HttpClient::new(
             client.http.clone(),
             "fixture-token".into(),
@@ -10824,7 +10864,7 @@ mod tests {
         assert_eq!(history.next_before, Some(11));
         let live = history.messages;
         assert_eq!(live.iter().map(|m| m.id).collect::<Vec<_>>(), [12]);
-        client.disk.as_ref().unwrap().flush();
+        client.account_cache.get().unwrap().1.flush();
         let cached = client.cached_channel_messages(10, 50).await;
         assert_eq!(cached.iter().map(|m| m.id).collect::<Vec<_>>(), [12]);
         client.shutdown(false).await;
@@ -12831,7 +12871,12 @@ mod tests {
                 .navigation
                 .apply_ready(ready.clone(), &client.hub)
                 .unwrap();
-            let cache = client.cache.as_ref().unwrap();
+            let cache = pc_cache::CacheStore::open_account(
+                dir.to_str().unwrap(),
+                &token_hash("token"),
+                None,
+            )
+            .unwrap();
             cache.put_snapshot("account", &ready.to_string()).unwrap();
             cache
                 .put_snapshot(
@@ -13148,8 +13193,9 @@ mod tests {
                 Arc::new(FailingHttp),
                 Arc::new(Ws),
             );
-            let cache = client.cache.as_ref().unwrap();
             let hash = token_hash("fixture");
+            let cache =
+                pc_cache::CacheStore::open_account(dir.to_str().unwrap(), &hash, None).unwrap();
             cache.replace_owner(&hash, None).unwrap();
             let navigation = pc_store::NavigationSnapshot {
                 user_id: Some(nav_id),
@@ -13330,7 +13376,12 @@ mod tests {
         waiter.abort();
         let _ = waiter.await;
         assert!(client.shutdown_gate.try_lock().is_err());
-        let reopened = pc_cache::CacheStore::open(dir.to_str().unwrap()).unwrap();
+        let reopened = pc_cache::CacheStore::open_account(
+            dir.to_str().unwrap(),
+            &token_hash("fake-account-secret"),
+            None,
+        )
+        .unwrap();
         assert!(reopened.account_hash().is_none());
         assert!(reopened.messages(5, 10).is_empty());
         reopened.bind_session("next").unwrap();
@@ -13382,8 +13433,8 @@ mod tests {
         .await
         .unwrap();
         // Cache writes are asynchronous; wait for the writer to drain.
-        client.disk.as_ref().unwrap().flush();
-        let cache = client.cache.as_ref().unwrap();
+        client.account_cache.get().unwrap().1.flush();
+        let cache = &client.account_cache.get().unwrap().0;
         assert!(cache.get_snapshot("account").is_some());
         assert!(cache.get_snapshot("navigation").is_some());
         client.shutdown(false).await;

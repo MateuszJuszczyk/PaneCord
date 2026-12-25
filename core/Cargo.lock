@@ -2807,6 +2807,7 @@ version = "0.1.0"
 dependencies = [
  "pc-model",
  "rusqlite",
+ "sha2",
  "thiserror 2.0.21",
 ]
 
