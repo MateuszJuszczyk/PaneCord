@@ -1306,6 +1306,7 @@
 "members.integrations.empty" = "该服务器没有集成。";
 "members.integrations.tryAgain" = "再试一次";
 "members.integrations.readOnly" = "Discord 不允许客户端添加集成。在 Discord 中管理它们。";
+"members.integrations.openAppDirectory" = "打开应用目录";
 "members.integrations.enabled" = "启用";
 "members.integrations.disabled" = "残疾人";
 "members.integrations.syncing" = "正在同步";

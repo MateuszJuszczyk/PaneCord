@@ -1306,6 +1306,7 @@
 "members.integrations.empty" = "Máy chủ này không có tích hợp.";
 "members.integrations.tryAgain" = "Thử lại";
 "members.integrations.readOnly" = "Discord không cho phép khách hàng thêm tiện ích tích hợp. Quản lý chúng trong Discord.";
+"members.integrations.openAppDirectory" = "Mở thư mục ứng dụng";
 "members.integrations.enabled" = "Đã bật";
 "members.integrations.disabled" = "Đã tắt";
 "members.integrations.syncing" = "Đang đồng bộ hóa";

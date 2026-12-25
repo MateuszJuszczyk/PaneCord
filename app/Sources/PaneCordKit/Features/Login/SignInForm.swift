@@ -82,6 +82,31 @@ public enum SignInProblem: Equatable, Sendable {
 
     /// Whether the hosted web login is the way forward.
     public var offersWebLogin: Bool { self != .newLocation }
+
+    /// The official `discord.com` page to open in the user's browser for this problem.
+    public var browserURL: URL? {
+        switch self {
+        case .newLocation: nil
+        case .actionRequired, .unsupportedSecondFactor: ExternalHandoff.loginURL
+        }
+    }
+}
+
+/// Official `discord.com` destinations opened in the system browser through `URLOpenPolicy`.
+public enum ExternalHandoff {
+    public static let loginURL = URL(string: "https://discord.com/login")!
+    public static let appDirectoryURL = URL(string: "https://discord.com/discovery/applications")!
+
+    /// Official `discord.com` page for an activity invite code, or nil when the code is empty
+    /// or contains characters that do not belong in an invite path segment.
+    public static func activityURL(code: String) -> URL? {
+        let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              trimmed.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) else {
+            return nil
+        }
+        return URL(string: "https://discord.com/invite/\(trimmed)")
+    }
 }
 
 /// A session token that came back from Discord's own login page. Only its shape is checked

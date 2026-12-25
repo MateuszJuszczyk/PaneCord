@@ -1306,6 +1306,7 @@
 "members.integrations.empty" = "이 서버에는 연동이 없습니다.";
 "members.integrations.tryAgain" = "다시 시도";
 "members.integrations.readOnly" = "Discord는 클라이언트에서 연동을 추가하는 것을 허용하지 않습니다. Discord에서 관리하세요.";
+"members.integrations.openAppDirectory" = "앱 디렉터리 열기";
 "members.integrations.enabled" = "사용 중";
 "members.integrations.disabled" = "사용 안 함";
 "members.integrations.syncing" = "동기화 중";

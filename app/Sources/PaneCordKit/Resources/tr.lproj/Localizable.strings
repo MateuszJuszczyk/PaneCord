@@ -1306,6 +1306,7 @@
 "members.integrations.empty" = "Bu sunucuda entegrasyon yok.";
 "members.integrations.tryAgain" = "Yeniden dene";
 "members.integrations.readOnly" = "Discord bir istemcinin entegrasyon eklemesine izin vermiyor. Onları Discord’da yönetin.";
+"members.integrations.openAppDirectory" = "Uygulama Dizinini Aç";
 "members.integrations.enabled" = "Etkin";
 "members.integrations.disabled" = "Devre dışı";
 "members.integrations.syncing" = "Eşitleniyor";

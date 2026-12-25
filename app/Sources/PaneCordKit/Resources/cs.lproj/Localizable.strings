@@ -1306,6 +1306,7 @@
 "members.integrations.empty" = "Tento server nemá žádné integrace.";
 "members.integrations.tryAgain" = "Zkuste to znovu";
 "members.integrations.readOnly" = "Discord neumožňuje klientovi přidat integraci. Spravujte je ve službě Discord.";
+"members.integrations.openAppDirectory" = "Otevřít adresář aplikací";
 "members.integrations.enabled" = "Povoleno";
 "members.integrations.disabled" = "Zakázáno";
 "members.integrations.syncing" = "Probíhá synchronizace";

@@ -1306,6 +1306,7 @@
 "members.integrations.empty" = "該伺服器沒有整合。";
 "members.integrations.tryAgain" = "再試一次";
 "members.integrations.readOnly" = "Discord 不允許用戶端新增整合。在 Discord 中管理它們。";
+"members.integrations.openAppDirectory" = "開啟應用程式目錄";
 "members.integrations.enabled" = "啟用";
 "members.integrations.disabled" = "殘障人士";
 "members.integrations.syncing" = "正在同步";

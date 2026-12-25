@@ -1306,6 +1306,7 @@
 "members.integrations.empty" = "Este servidor não tem integrações.";
 "members.integrations.tryAgain" = "Tentar de novo";
 "members.integrations.readOnly" = "O Discord não permite que um cliente adicione integrações. Gerencie-as no Discord.";
+"members.integrations.openAppDirectory" = "Abrir diretório de apps";
 "members.integrations.enabled" = "Ativada";
 "members.integrations.disabled" = "Desativada";
 "members.integrations.syncing" = "Sincronizando";

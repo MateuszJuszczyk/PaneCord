@@ -1306,6 +1306,7 @@
 "members.integrations.empty" = "このサーバーには連携がありません。";
 "members.integrations.tryAgain" = "再試行";
 "members.integrations.readOnly" = "Discordはクライアントからの連携追加を許可していません。Discordで管理してください。";
+"members.integrations.openAppDirectory" = "アプリディレクトリを開く";
 "members.integrations.enabled" = "有効";
 "members.integrations.disabled" = "無効";
 "members.integrations.syncing" = "同期中";

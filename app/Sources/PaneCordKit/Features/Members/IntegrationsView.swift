@@ -48,10 +48,17 @@ struct IntegrationsView: View {
                     }
                 }
             }
-            Text(LocalizedString.string("members.integrations.readOnly"))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .center, spacing: 12) {
+                Text(LocalizedString.string("members.integrations.readOnly"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Button(LocalizedString.string("members.integrations.openAppDirectory"), systemImage: "safari") {
+                    ExternalURLRouter.shared.open(ExternalHandoff.appDirectoryURL)
+                }
+                .controlSize(.small)
+            }
         }
         .padding(16)
         .frame(width: 640)

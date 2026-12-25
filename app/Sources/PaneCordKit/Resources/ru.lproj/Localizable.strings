@@ -1306,6 +1306,7 @@
 "members.integrations.empty" = "На этом сервере нет интеграций.";
 "members.integrations.tryAgain" = "Повторить";
 "members.integrations.readOnly" = "Discord не позволяет клиенту добавлять интеграции. Управляйте ими в Discord.";
+"members.integrations.openAppDirectory" = "Открыть каталог приложений";
 "members.integrations.enabled" = "Включено";
 "members.integrations.disabled" = "Отключена";
 "members.integrations.syncing" = "Синхронизация";
