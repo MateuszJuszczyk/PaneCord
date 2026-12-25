@@ -3011,3 +3011,12 @@
 "chat.voiceMessage.recordFailed" = "No se pudo iniciar la grabación desde el micrófono.";
 "chat.voiceMessage.encodeFailed" = "No se pudo codificar el mensaje de voz.";
 "chat.voiceMessage.maxDurationReached" = "Duración máxima alcanzada";
+
+"voice.screen.pin" = "Fijar transmisión";
+"voice.screen.unpin" = "Desfijar transmisión";
+"voice.screen.layout.grid" = "Vista de cuadrícula";
+"voice.screen.layout.focus" = "Vista de enfoque";
+"voice.screen.audio.mute" = "Silenciar audio de la transmisión";
+"voice.screen.audio.unmute" = "Activar audio de la transmisión";
+"voice.screen.audio.volume" = "Volumen de la transmisión de %@";
+"voice.screen.stopOne" = "Dejar de ver a %@";

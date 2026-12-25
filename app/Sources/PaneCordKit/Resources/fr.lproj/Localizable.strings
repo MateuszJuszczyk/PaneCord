@@ -3011,3 +3011,12 @@
 "chat.voiceMessage.recordFailed" = "Impossible de démarrer l’enregistrement avec le microphone.";
 "chat.voiceMessage.encodeFailed" = "Impossible d’encoder le message vocal.";
 "chat.voiceMessage.maxDurationReached" = "Durée maximale atteinte";
+
+"voice.screen.pin" = "Épingler le flux";
+"voice.screen.unpin" = "Désépingler le flux";
+"voice.screen.layout.grid" = "Vue grille";
+"voice.screen.layout.focus" = "Vue focus";
+"voice.screen.audio.mute" = "Couper le son du flux";
+"voice.screen.audio.unmute" = "Activer le son du flux";
+"voice.screen.audio.volume" = "Volume du flux de %@";
+"voice.screen.stopOne" = "Arrêter de regarder %@";

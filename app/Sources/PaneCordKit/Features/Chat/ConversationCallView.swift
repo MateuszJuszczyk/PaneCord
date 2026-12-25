@@ -103,24 +103,67 @@ struct ConversationCallView: View {
                     .frame(height: 30)
                 }
 
-                if !voice.videoTiles.isEmpty || voice.screenTile != nil {
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 8) {
-                            if let tile = voice.screenTile {
-                                let name = displayName(tile.user)
-                                VideoTile(name: name, buffer: tile.buffer, fitsContent: true)
-                                    .frame(width: 212)
-                                    .accessibilityLabel(LocalizedString.string("voice.screen.watching", name))
-                            }
-                            ForEach(voice.videoTiles) { tile in
-                                let name = displayName(tile.user)
-                                VideoTile(name: name, buffer: tile.buffer)
-                                    .frame(width: 160)
-                                    .accessibilityLabel([name, LocalizedString.string("a11y.voice.camera")].joined(separator: ", "))
+                if !voice.videoTiles.isEmpty || !voice.screenTiles.isEmpty {
+                    let isFocus = voice.screenLayoutMode == .focus && voice.screenTiles.count > 1
+                    VStack(alignment: .leading, spacing: 6) {
+                        if voice.screenTiles.count > 1 {
+                            HStack(spacing: 6) {
+                                let toggleLabel = LocalizedString.string(
+                                    voice.screenLayoutMode == .focus ? "voice.screen.layout.grid" : "voice.screen.layout.focus"
+                                )
+                                Button {
+                                    voice.toggleScreenLayoutMode()
+                                } label: {
+                                    Label(toggleLabel, systemImage: voice.screenLayoutMode == .focus ? "square.grid.2x2" : "rectangle.inset.filled")
+                                        .font(.system(size: 11, weight: .medium))
+                                }
+                                .buttonStyle(.plain)
+                                .foregroundStyle(.secondary)
+                                .help(toggleLabel)
+                                .accessibilityLabel(toggleLabel)
+                                Spacer()
                             }
                         }
+                        if isFocus, let mainTile = voice.focusedScreenTile {
+                            streamTile(mainTile, voice: voice)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 180)
+                            let secondary = voice.secondaryScreenTiles
+                            if !secondary.isEmpty || !voice.videoTiles.isEmpty {
+                                ScrollView(.horizontal) {
+                                    HStack(spacing: 8) {
+                                        ForEach(secondary) { tile in
+                                            streamTile(tile, voice: voice)
+                                                .frame(width: 148)
+                                        }
+                                        ForEach(voice.videoTiles) { tile in
+                                            let name = displayName(tile.user)
+                                            VideoTile(name: name, buffer: tile.buffer)
+                                                .frame(width: 148)
+                                                .accessibilityLabel([name, LocalizedString.string("a11y.voice.camera")].joined(separator: ", "))
+                                        }
+                                    }
+                                }
+                                .frame(height: 84)
+                            }
+                        } else {
+                            ScrollView(.horizontal) {
+                                HStack(spacing: 8) {
+                                    ForEach(voice.screenTiles) { tile in
+                                        streamTile(tile, voice: voice)
+                                            .frame(width: 212)
+                                    }
+                                    ForEach(voice.videoTiles) { tile in
+                                        let name = displayName(tile.user)
+                                        VideoTile(name: name, buffer: tile.buffer)
+                                            .frame(width: 160)
+                                            .accessibilityLabel([name, LocalizedString.string("a11y.voice.camera")].joined(separator: ", "))
+                                    }
+                                }
+                            }
+                            .frame(height: 110)
+                        }
                     }
-                    .frame(height: 110)
                 }
             }
 
@@ -210,11 +253,14 @@ struct ConversationCallView: View {
                 .accessibilityValue(controls.headphones.value)
                 .accessibilityAddTraits(controls.headphones.isSelected ? .isSelected : [])
 
-                if let watched = voice.watchingScreen {
+                if !voice.watchedScreens.isEmpty {
+                    let watchedLabel = voice.watchedScreens.count == 1
+                        ? LocalizedString.string("voice.screen.watching", displayName(voice.watchedScreens[0]))
+                        : voice.watchedScreens.map(displayName).joined(separator: ", ")
                     CallBannerIconButton(symbol: "eye.slash.fill", label: LocalizedString.string("voice.screen.watch.stop")) {
                         voice.stopWatchingScreen()
                     }
-                    .accessibilityValue(LocalizedString.string("voice.screen.watching", displayName(watched)))
+                    .accessibilityValue(watchedLabel)
                 }
                 if voice.isSharingScreen {
                     CallBannerIconButton(symbol: "rectangle.on.rectangle.slash",
@@ -267,6 +313,25 @@ struct ConversationCallView: View {
 
     private func stopRinging() {
         Task { await model.stopRinging(channel.id) }
+    }
+
+    private func streamTile(_ tile: VideoTileFrame, voice: VoiceController) -> some View {
+        let name = displayName(tile.user)
+        return VideoTile(
+            name: name,
+            buffer: tile.buffer,
+            fitsContent: true,
+            screenControls: ScreenStreamControls(
+                isPinned: voice.pinnedScreen == tile.user && voice.screenLayoutMode == .focus,
+                isMuted: voice.isScreenMuted(tile.user),
+                volume: voice.screenVolume(for: tile.user),
+                onTogglePin: { voice.pinScreen(tile.user) },
+                onToggleMute: { voice.setScreenMuted(!voice.isScreenMuted(tile.user), for: tile.user) },
+                onVolumeChange: { voice.setScreenVolume($0, for: tile.user) },
+                onClose: { voice.stopWatchingScreen(tile.user) }
+            )
+        )
+        .accessibilityLabel(LocalizedString.string("voice.screen.watching", name))
     }
 
     private func displayName(_ id: Snowflake) -> String {

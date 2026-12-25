@@ -125,9 +125,10 @@ struct VoiceConnectionPanel: View {
                 isShown: voice.isActive,
                 participants: voice.participants.map(\.user),
                 hasVideoTiles: !voice.videoTiles.isEmpty,
-                hasScreenTile: voice.screenTile != nil,
+                hasScreenTile: !voice.screenTiles.isEmpty,
                 watching: voice.watchingScreen,
-                hasMessages: voice.accessNotice != nil || voice.error != nil || voice.screenError != nil || model.voiceEffectError != nil))
+                hasMessages: voice.accessNotice != nil || voice.error != nil || voice.screenError != nil || model.voiceEffectError != nil,
+                screenCount: voice.screenTiles.count))
             .voiceMotion(value: camera.isRunning)
             .voiceMotion(value: screen.isRunning)
             .voiceMotion(value: camera.state.panelNote?.text)
@@ -196,19 +197,41 @@ struct VoiceConnectionPanel: View {
                         .transition(.voiceSection)
                 }
 
-                if let screenTile = voice.screenTile {
-                    Button {
-                        showsScreen = true
-                    } label: {
-                        VideoTile(name: name(screenTile.user), buffer: screenTile.buffer, fitsContent: true)
-                            .frame(height: 128)
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .contentShape(Rectangle())
+                if !voice.screenTiles.isEmpty {
+                    ForEach(voice.screenTiles) { tile in
+                        let controls = ScreenStreamControls(
+                            isPinned: voice.pinnedScreen == tile.user && voice.screenLayoutMode == .focus,
+                            isMuted: voice.isScreenMuted(tile.user),
+                            volume: voice.screenVolume(for: tile.user),
+                            onTogglePin: { voice.pinScreen(tile.user) },
+                            onToggleMute: { voice.setScreenMuted(!voice.isScreenMuted(tile.user), for: tile.user) },
+                            onVolumeChange: { voice.setScreenVolume($0, for: tile.user) },
+                            onClose: { voice.stopWatchingScreen(tile.user) }
+                        )
+                        ZStack(alignment: .topTrailing) {
+                            Button {
+                                voice.focusScreen(tile.user)
+                                showsScreen = true
+                            } label: {
+                                VideoTile(
+                                    name: name(tile.user),
+                                    buffer: tile.buffer,
+                                    fitsContent: true,
+                                    screenControls: controls,
+                                    showsScreenControls: false
+                                )
+                                .frame(height: 128)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help(LocalizedString.string("voice.screen.enlarge"))
+                            .accessibilityLabel(LocalizedString.string("voice.screen.enlarge"))
+
+                            ScreenStreamControlsView(name: name(tile.user), controls: controls)
+                        }
+                        .transition(.voiceSection)
                     }
-                    .buttonStyle(.plain)
-                    .help(LocalizedString.string("voice.screen.enlarge"))
-                    .accessibilityLabel(LocalizedString.string("voice.screen.enlarge"))
-                    .transition(.voiceSection)
                 } else if let user = voice.watchingScreen {
                     Text(LocalizedString.string("voice.screen.watching", name(user)))
                         .font(.system(size: 11))
@@ -487,10 +510,10 @@ struct VoiceConnectionPanel: View {
 
     private func watchTitle(for participant: VoiceParticipant) -> String? {
         let voice = model.voice
-        if voice.watchingScreen == participant.user {
+        if voice.watchedScreens.contains(participant.user) {
             return LocalizedString.string("voice.screen.watch.stop")
         }
-        guard voice.canRequestScreenShare, voice.watchingScreen == nil, participant.streaming,
+        guard voice.canWatchMoreScreens, participant.streaming,
               let me = model.currentUser?.id, participant.user != me else { return nil }
         return LocalizedString.string("voice.screen.watch.start")
     }
@@ -851,7 +874,7 @@ struct CallWorkspace: View {
     /// Small calls fit above the controls. For larger groups prefer scrolling
     /// to shrinking faces and buttons below a usable size.
     private func grid(in area: CGSize) -> (columns: [GridItem], height: CGFloat) {
-        let count = max(1, voice.participants.count + (voice.screenTile == nil ? 0 : 1)
+        let count = max(1, voice.participants.count + voice.screenTiles.count
                         + (screen.isRunning ? 1 : 0) + (camera.isRunning ? 1 : 0))
         let capacity = max(1, Int((area.width - 32 + 12) / (232 + 12)))
         let rows = (count + capacity - 1) / capacity
@@ -886,14 +909,25 @@ struct CallWorkspace: View {
             }
             Divider()
             // Keep Stop reachable even when the sender scrolls away or leaves the roster.
-            if let watched = voice.watchingScreen {
+            if !voice.watchedScreens.isEmpty {
                 HStack {
-                    if voice.screenTile == nil {
+                    if voice.screenTiles.isEmpty {
                         ProgressView().controlSize(.small)
                     }
-                    Text(LocalizedString.string("voice.screen.watching", name(watched)))
+                    Text(voice.watchedScreens.count == 1
+                         ? LocalizedString.string("voice.screen.watching", name(voice.watchedScreens[0]))
+                         : voice.watchedScreens.map(name).joined(separator: ", "))
                         .lineLimit(1)
                     Spacer()
+                    if voice.screenTiles.count > 1 {
+                        let toggleLabel = LocalizedString.string(
+                            voice.screenLayoutMode == .focus ? "voice.screen.layout.grid" : "voice.screen.layout.focus"
+                        )
+                        Button(toggleLabel, systemImage: voice.screenLayoutMode == .focus ? "square.grid.2x2" : "rectangle.inset.filled") {
+                            voice.toggleScreenLayoutMode()
+                        }
+                        .fixedSize()
+                    }
                     Button(LocalizedString.string("voice.screen.watch.stop"), systemImage: "stop.circle") {
                         voice.stopWatchingScreen()
                     }
@@ -979,16 +1013,47 @@ struct CallWorkspace: View {
         .frame(minWidth: 540, idealWidth: 750, minHeight: 380, idealHeight: 520)
     }
 
+    private func screenShareTile(_ share: VideoTileFrame) -> some View {
+        VideoTile(
+            name: name(share.user),
+            buffer: share.buffer,
+            fitsContent: true,
+            screenControls: ScreenStreamControls(
+                isPinned: voice.pinnedScreen == share.user && voice.screenLayoutMode == .focus,
+                isMuted: voice.isScreenMuted(share.user),
+                volume: voice.screenVolume(for: share.user),
+                onTogglePin: { voice.pinScreen(share.user) },
+                onToggleMute: { voice.setScreenMuted(!voice.isScreenMuted(share.user), for: share.user) },
+                onVolumeChange: { voice.setScreenVolume($0, for: share.user) },
+                onClose: { voice.stopWatchingScreen(share.user) }
+            )
+        )
+    }
+
     private func roster(in area: CGSize) -> some View {
         let layout = grid(in: area)
+        let focusedShare: VideoTileFrame? = (voice.screenLayoutMode == .focus && voice.screenTiles.count > 1)
+            ? voice.focusedScreenTile
+            : nil
+        let gridShares = focusedShare.map { focused in
+            voice.screenTiles.filter { $0.user != focused.user }
+        } ?? voice.screenTiles
         return ScrollView {
-            LazyVGrid(columns: layout.columns, spacing: 12) {
-                if let share = voice.screenTile {
-                    VideoTile(name: name(share.user), buffer: share.buffer, fitsContent: true)
-                        .frame(height: layout.height)
+            VStack(spacing: 12) {
+                if let focusedShare {
+                    screenShareTile(focusedShare)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: max(area.height * 0.58, 220))
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .transition(.opacity)
                 }
+                LazyVGrid(columns: layout.columns, spacing: 12) {
+                    ForEach(gridShares) { share in
+                        screenShareTile(share)
+                            .frame(height: layout.height)
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .transition(.opacity)
+                    }
                 if screen.isRunning {
                     ScreenPreview(frames: screen.frames)
                         .frame(height: layout.height)
@@ -1032,14 +1097,16 @@ struct CallWorkspace: View {
                     }
                     .transition(.opacity)
                 }
+                }
             }
             .voiceMotion(value: VoiceLayoutState(
                 isShown: voice.isActive,
                 participants: voice.participants.map(\.user),
                 hasVideoTiles: !voice.videoTiles.isEmpty,
-                hasScreenTile: voice.screenTile != nil,
+                hasScreenTile: !voice.screenTiles.isEmpty,
                 watching: voice.watchingScreen,
-                hasMessages: false))
+                hasMessages: false,
+                screenCount: voice.screenTiles.count))
             .voiceMotion(value: Set(voice.videoTiles.map(\.user)))
             .voiceMotion(value: camera.isRunning)
             .voiceMotion(value: screen.isRunning)
@@ -1097,7 +1164,8 @@ struct CallWorkspace: View {
     }
 
     private func canOfferWatch(_ participant: VoiceParticipant) -> Bool {
-        voice.watchingScreen == nil && participant.streaming && participant.user != model.currentUser?.id
+        voice.canWatchMoreScreens && !voice.watchedScreens.contains(participant.user)
+            && participant.streaming && participant.user != model.currentUser?.id
     }
 
     @ViewBuilder private func screenWatchButton(for participant: VoiceParticipant) -> some View {

@@ -3011,3 +3011,12 @@
 "chat.voiceMessage.recordFailed" = "マイクからの録音を開始できませんでした。";
 "chat.voiceMessage.encodeFailed" = "ボイスメッセージをエンコードできませんでした。";
 "chat.voiceMessage.maxDurationReached" = "最大録音時間に達しました";
+
+"voice.screen.pin" = "配信をピン留め";
+"voice.screen.unpin" = "ピン留めを解除";
+"voice.screen.layout.grid" = "グリッド表示";
+"voice.screen.layout.focus" = "フォーカス表示";
+"voice.screen.audio.mute" = "配信の音声をミュート";
+"voice.screen.audio.unmute" = "配信のミュートを解除";
+"voice.screen.audio.volume" = "%@の配信音量";
+"voice.screen.stopOne" = "%@の視聴を停止";

@@ -3041,3 +3041,12 @@
 "chat.voiceMessage.recordFailed" = "Could not start recording from the microphone.";
 "chat.voiceMessage.encodeFailed" = "Could not encode the voice message.";
 "chat.voiceMessage.maxDurationReached" = "Maximum duration reached";
+
+"voice.screen.pin" = "Pin stream";
+"voice.screen.unpin" = "Unpin stream";
+"voice.screen.layout.grid" = "Grid view";
+"voice.screen.layout.focus" = "Focus view";
+"voice.screen.audio.mute" = "Mute stream audio";
+"voice.screen.audio.unmute" = "Unmute stream audio";
+"voice.screen.audio.volume" = "Stream volume for %@";
+"voice.screen.stopOne" = "Stop watching %@";

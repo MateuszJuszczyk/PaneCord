@@ -9,6 +9,7 @@ struct VoiceLayoutState: Equatable {
     var hasScreenTile: Bool
     var watching: UInt64?
     var hasMessages: Bool
+    var screenCount: Int = 0
 }
 
 extension View {

@@ -3011,3 +3011,12 @@
 "chat.voiceMessage.recordFailed" = "Не удалось начать запись с микрофона.";
 "chat.voiceMessage.encodeFailed" = "Не удалось закодировать голосовое сообщение.";
 "chat.voiceMessage.maxDurationReached" = "Достигнут лимит времени";
+
+"voice.screen.pin" = "Закрепить стрим";
+"voice.screen.unpin" = "Открепить стрим";
+"voice.screen.layout.grid" = "Сетка";
+"voice.screen.layout.focus" = "Фокус";
+"voice.screen.audio.mute" = "Выключить звук стрима";
+"voice.screen.audio.unmute" = "Включить звук стрима";
+"voice.screen.audio.volume" = "Громкость стрима %@";
+"voice.screen.stopOne" = "Прекратить просмотр %@";

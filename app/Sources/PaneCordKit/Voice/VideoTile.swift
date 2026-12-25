@@ -10,28 +10,138 @@ struct VideoTileFrame: Identifiable {
     var id: Snowflake { user }
 }
 
+/// Per-stream overlay actions shown on watched Go Live tiles.
+struct ScreenStreamControls {
+    let isPinned: Bool
+    let isMuted: Bool
+    let volume: Double
+    let onTogglePin: () -> Void
+    let onToggleMute: () -> Void
+    let onVolumeChange: (Double) -> Void
+    let onClose: () -> Void
+}
+
 /// One participant's video, clipped to the app's corner treatment with their name overlaid. The
 /// view never starts or stops anything: it draws the buffer it is given.
 struct VideoTile: View {
     let name: String
     let buffer: CVPixelBuffer
     var fitsContent = false
+    var screenControls: ScreenStreamControls? = nil
+    var showsScreenControls = true
 
     var body: some View {
         VideoTileImage(buffer: buffer, fitsContent: fitsContent)
             .overlay(alignment: .bottomLeading) { label }
-            .accessibilityElement()
+            .overlay(alignment: .topTrailing) {
+                if let screenControls, showsScreenControls {
+                    ScreenStreamControlsView(name: name, controls: screenControls)
+                }
+            }
+            .accessibilityElement(children: (screenControls == nil || !showsScreenControls) ? .ignore : .contain)
             .accessibilityLabel(name)
     }
 
     private var label: some View {
-        Text(name)
-            .font(.system(size: 10, weight: .medium))
-            .foregroundStyle(.white)
-            .lineLimit(1)
-            .padding(.horizontal, 5).padding(.vertical, 2)
-            .background(Color.black.opacity(0.55), in: Capsule())
-            .padding(4)
+        HStack(spacing: 3) {
+            if screenControls?.isPinned == true {
+                Image(systemName: "pin.fill")
+                    .font(.system(size: 8))
+                    .foregroundStyle(.yellow)
+                    .accessibilityHidden(true)
+            }
+            Text(name)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+            if screenControls?.isMuted == true {
+                Image(systemName: "speaker.slash.fill")
+                    .font(.system(size: 8))
+                    .foregroundStyle(.red)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.horizontal, 5).padding(.vertical, 2)
+        .background(Color.black.opacity(0.55), in: Capsule())
+        .padding(4)
+    }
+}
+
+/// Interactive pin, mute, volume, and close capsule for a watched Go Live tile. Kept separate so
+/// callers that wrap the tile in an enlarge button can place these controls as siblings for
+/// independent hit-testing and VoiceOver access.
+struct ScreenStreamControlsView: View {
+    let name: String
+    let controls: ScreenStreamControls
+    @State private var showsVolume = false
+
+    var body: some View {
+        HStack(spacing: 2) {
+            let pinLabel = LocalizedString.string(controls.isPinned ? "voice.screen.unpin" : "voice.screen.pin")
+            Button(action: controls.onTogglePin) {
+                Image(systemName: controls.isPinned ? "pin.fill" : "pin")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(controls.isPinned ? Color.yellow : Color.white)
+                    .frame(width: 20, height: 20)
+            }
+            .buttonStyle(.plain)
+            .help(pinLabel)
+            .accessibilityLabel(pinLabel)
+
+            let muteLabel = LocalizedString.string(controls.isMuted ? "voice.screen.audio.unmute" : "voice.screen.audio.mute")
+            Button(action: controls.onToggleMute) {
+                Image(systemName: controls.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(controls.isMuted ? Color.red : Color.white)
+                    .frame(width: 20, height: 20)
+            }
+            .buttonStyle(.plain)
+            .help(muteLabel)
+            .accessibilityLabel(muteLabel)
+
+            let volumeLabel = LocalizedString.string("voice.screen.audio.volume", name)
+            Button { showsVolume.toggle() } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 20, height: 20)
+            }
+            .buttonStyle(.plain)
+            .help(volumeLabel)
+            .accessibilityLabel(volumeLabel)
+            .popover(isPresented: $showsVolume, arrowEdge: .bottom) {
+                HStack(spacing: 8) {
+                    Slider(
+                        value: Binding(
+                            get: { controls.volume },
+                            set: { controls.onVolumeChange($0) }
+                        ),
+                        in: 0...VoiceUserAudioSettings.maximumVolume
+                    )
+                    .frame(width: 120)
+                    .accessibilityLabel(volumeLabel)
+                    Text(controls.volume, format: .percent.precision(.fractionLength(0)))
+                        .font(.caption.monospacedDigit())
+                        .frame(width: 38, alignment: .trailing)
+                }
+                .padding(10)
+            }
+
+            let closeLabel = LocalizedString.string("voice.screen.stopOne", name)
+            Button(action: controls.onClose) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 20, height: 20)
+            }
+            .buttonStyle(.plain)
+            .help(closeLabel)
+            .accessibilityLabel(closeLabel)
+        }
+        .padding(.horizontal, 3)
+        .padding(.vertical, 1)
+        .background(Color.black.opacity(0.62), in: Capsule())
+        .padding(4)
     }
 }
 

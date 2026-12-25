@@ -20,6 +20,15 @@ const STOP_QUEUE_TIMEOUT: Duration = Duration::from_secs(5);
 const STOP_UNCONFIRMED: &str =
     "Discord did not confirm stopping the screen share. Rejoin the call to share again.";
 const MAX_PCM_TICKS_PER_READ: usize = 4;
+/// Safe upper bound on simultaneous Go Live viewer sessions (hardware decoders + RTC legs).
+pub(super) const MAX_SCREEN_VIEWERS: usize = 4;
+
+/// One active Go Live viewer session within the current call generation.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct VoiceScreenViewer {
+    pub user_id: u64,
+    pub watch_serial: u64,
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
 pub struct VoiceScreenState {
@@ -39,12 +48,15 @@ pub struct VoiceScreenState {
     /// The publisher has stopped locally and its Gateway stop is still pending.
     #[uniffi(default = false)]
     pub publish_closing: bool,
+    /// All active (non-closing) viewer sessions in start order.
+    #[uniffi(default = [])]
+    pub watchers: Vec<VoiceScreenViewer>,
 }
 
 #[derive(Default)]
 pub(super) struct ScreenSessions {
     outgoing: Option<Session>,
-    viewer: Option<Session>,
+    viewers: Vec<Session>,
     next: u64,
     reported_ready: Option<u64>,
     error: Option<&'static str>,
@@ -136,13 +148,22 @@ impl ScreenSessions {
 
     pub(super) fn snapshot(&self, voice_ready: bool) -> VoiceScreenState {
         let outgoing = self.active(true);
-        let viewer = self.active(false);
+        let watchers: Vec<VoiceScreenViewer> = self
+            .viewers
+            .iter()
+            .filter(|session| session.phase == Phase::Active)
+            .map(|session| VoiceScreenViewer {
+                user_id: session.target.owner.get(),
+                watch_serial: session.serial,
+            })
+            .collect();
+        let first_viewer = watchers.first();
         VoiceScreenState {
             sharing: outgoing.is_some(),
             ready: outgoing.is_some_and(Session::ready),
-            watching: viewer.map(|session| session.target.owner.get()),
+            watching: first_viewer.map(|viewer| viewer.user_id),
             error: self.error.map(str::to_owned),
-            watch_serial: viewer.map(|session| session.serial),
+            watch_serial: first_viewer.map(|viewer| viewer.watch_serial),
             publish_serial: outgoing.map(|session| session.serial),
             publish_audio_epoch: outgoing
                 .filter(|_| voice_ready)
@@ -152,31 +173,32 @@ impl ScreenSessions {
                 .outgoing
                 .as_ref()
                 .is_some_and(|session| session.phase != Phase::Active),
-        }
-    }
-
-    fn slot(&mut self, publish: bool) -> &mut Option<Session> {
-        if publish {
-            &mut self.outgoing
-        } else {
-            &mut self.viewer
+            watchers,
         }
     }
 
     fn attempt(&mut self, publish: bool, serial: u64, phase: Phase) -> Option<&mut Session> {
-        self.slot(publish)
-            .as_mut()
-            .filter(|session| session.serial == serial && session.phase == phase)
+        if publish {
+            self.outgoing
+                .as_mut()
+                .filter(|session| session.serial == serial && session.phase == phase)
+        } else {
+            self.viewers
+                .iter_mut()
+                .find(|session| session.serial == serial && session.phase == phase)
+        }
     }
 
     fn active(&self, publish: bool) -> Option<&Session> {
-        let slot = if publish {
-            &self.outgoing
+        if publish {
+            self.outgoing
+                .as_ref()
+                .filter(|session| session.phase == Phase::Active)
         } else {
-            &self.viewer
-        };
-        slot.as_ref()
-            .filter(|session| session.phase == Phase::Active)
+            self.viewers
+                .iter()
+                .find(|session| session.phase == Phase::Active)
+        }
     }
 
     pub(super) fn advertised(&self) -> bool {
@@ -185,14 +207,15 @@ impl ScreenSessions {
     }
 
     pub(super) fn watching(&self, user: u64) -> bool {
-        self.active(false)
-            .is_some_and(|session| session.target.owner.get() == user)
+        self.viewers
+            .iter()
+            .any(|session| session.phase == Phase::Active && session.target.owner.get() == user)
     }
 
     pub(super) fn stops(&self) -> impl Iterator<Item = VoiceCommand> + '_ {
         self.outgoing
             .iter()
-            .chain(&self.viewer)
+            .chain(self.viewers.iter())
             .filter(|session| session.phase != Phase::AwaitingDelete)
             .map(Session::stop_command)
     }
@@ -224,9 +247,9 @@ impl ScreenSessions {
 
     pub(super) fn request_keyframe(&mut self, user: u64) {
         if let Some(runtime) = self
-            .viewer
-            .as_mut()
-            .filter(|session| session.target.owner.get() == user)
+            .viewers
+            .iter_mut()
+            .find(|session| session.phase == Phase::Active && session.target.owner.get() == user)
             .and_then(|session| session.runtime.as_mut())
         {
             runtime.request_keyframe(user);
@@ -234,26 +257,30 @@ impl ScreenSessions {
     }
 
     pub(super) fn drain(&mut self) -> Vec<pc_voice::runtime::ReceivedCameraFrame> {
-        let Some(session) = self.viewer.as_mut() else {
-            return Vec::new();
-        };
-        let Some(runtime) = session.runtime.as_mut() else {
-            return Vec::new();
-        };
-        runtime
-            .drain_camera()
-            .into_iter()
-            .filter(|frame| frame.user == session.target.owner.get())
-            .collect()
+        let mut frames = Vec::new();
+        for session in &mut self.viewers {
+            if session.phase != Phase::Active {
+                continue;
+            }
+            let Some(runtime) = session.runtime.as_mut() else {
+                continue;
+            };
+            let owner = session.target.owner.get();
+            frames.extend(
+                runtime
+                    .drain_camera()
+                    .into_iter()
+                    .filter(|frame| frame.user == owner),
+            );
+        }
+        frames
     }
 
     pub(super) fn set_pcm_enabled(&mut self, enabled: bool) {
-        if let Some(runtime) = self
-            .viewer
-            .as_mut()
-            .and_then(|session| session.runtime.as_mut())
-        {
-            runtime.set_screen_pcm_enabled(enabled);
+        for session in &mut self.viewers {
+            if let Some(runtime) = session.runtime.as_mut() {
+                runtime.set_screen_pcm_enabled(enabled);
+            }
         }
     }
 
@@ -361,15 +388,32 @@ impl VoiceCoordinator {
         target: StreamTarget,
         commands: &Commands,
     ) -> Result<(), CoreError> {
-        if let Some(session) = state.screen.slot(publish) {
-            if session.phase != Phase::Active {
-                return Err(invalid("The previous screen share is still closing"));
+        if publish {
+            if let Some(session) = &state.screen.outgoing {
+                if session.phase != Phase::Active {
+                    return Err(invalid("The previous screen share is still closing"));
+                }
+                return if session.target == target {
+                    Ok(())
+                } else {
+                    Err(invalid("Already sharing another screen"))
+                };
             }
-            return if session.target == target {
-                Ok(())
-            } else {
-                Err(invalid("Already watching another screen share"))
-            };
+        } else {
+            if let Some(session) = state
+                .screen
+                .viewers
+                .iter()
+                .find(|session| session.target == target)
+            {
+                if session.phase != Phase::Active {
+                    return Err(invalid("The previous screen share is still closing"));
+                }
+                return Ok(());
+            }
+            if state.screen.viewers.len() >= MAX_SCREEN_VIEWERS {
+                return Err(invalid("Maximum number of watched screen shares reached"));
+            }
         }
         let permit = commands
             .try_reserve()
@@ -379,7 +423,7 @@ impl VoiceCoordinator {
         state.screen.next = serial;
         state.screen.error = None;
         let coordinator = Arc::downgrade(self);
-        *state.screen.slot(publish) = Some(Session {
+        let session = Session {
             serial,
             target,
             key: target.key(),
@@ -403,14 +447,20 @@ impl VoiceCoordinator {
                 };
                 session.timeout = None;
                 if session.runtime.is_none() {
-                    owner.stop_screen_locked(
+                    owner.stop_screen_serial_locked(
                         &mut state,
                         publish,
+                        serial,
                         Some("Screen share connection timed out"),
                     );
                 }
             })),
-        });
+        };
+        if publish {
+            state.screen.outgoing = Some(session);
+        } else {
+            state.screen.viewers.push(session);
+        }
         let command = if publish {
             StreamCommand::Start(target)
         } else {
@@ -444,20 +494,64 @@ impl VoiceCoordinator {
         publish: bool,
         error: Option<&'static str>,
     ) {
-        let (generation, serial, commands, command) = {
-            let Some(session) = state
+        if publish {
+            let Some(serial) = state
                 .screen
-                .slot(publish)
-                .as_mut()
+                .outgoing
+                .as_ref()
                 .filter(|session| session.phase == Phase::Active)
+                .map(|session| session.serial)
             else {
+                return;
+            };
+            self.stop_screen_serial_locked(state, true, serial, error);
+            return;
+        }
+        let serials: Vec<u64> = state
+            .screen
+            .viewers
+            .iter()
+            .filter(|session| session.phase == Phase::Active)
+            .map(|session| session.serial)
+            .collect();
+        for serial in serials {
+            self.stop_screen_serial_locked(state, false, serial, error);
+        }
+    }
+
+    pub(super) fn stop_screen_viewer_locked(
+        self: &Arc<Self>,
+        state: &mut State,
+        owner: u64,
+        error: Option<&'static str>,
+    ) {
+        let Some(serial) = state
+            .screen
+            .viewers
+            .iter()
+            .find(|session| session.phase == Phase::Active && session.target.owner.get() == owner)
+            .map(|session| session.serial)
+        else {
+            return;
+        };
+        self.stop_screen_serial_locked(state, false, serial, error);
+    }
+
+    fn stop_screen_serial_locked(
+        self: &Arc<Self>,
+        state: &mut State,
+        publish: bool,
+        serial: u64,
+        error: Option<&'static str>,
+    ) {
+        let (generation, commands, command) = {
+            let Some(session) = state.screen.attempt(publish, serial, Phase::Active) else {
                 return;
             };
             session.cancel_media();
             session.phase = Phase::SendingStop;
             (
                 state.generation,
-                session.serial,
                 session.commands.clone(),
                 session.stop_command(),
             )
@@ -468,7 +562,7 @@ impl VoiceCoordinator {
         match commands.try_send(vec![command]) {
             Ok(()) => self.screen_stop_sent(state, publish, serial),
             Err(mpsc::error::TrySendError::Closed(_)) => {
-                *state.screen.slot(publish) = None;
+                Self::remove_session(&mut state.screen, publish, serial);
                 state.screen.error.get_or_insert(STOP_UNCONFIRMED);
             }
             Err(mpsc::error::TrySendError::Full(_)) => {
@@ -493,26 +587,48 @@ impl VoiceCoordinator {
                             owner.screen_stop_sent(&mut state, publish, serial);
                         }
                         Ok(Err(_)) | Err(_) => {
-                            *state.screen.slot(publish) = None;
+                            Self::remove_session(&mut state.screen, publish, serial);
                             state.screen.error.get_or_insert(STOP_UNCONFIRMED);
                         }
                     }
                 });
-                if let Some(session) = state.screen.slot(publish) {
+                if let Some(session) = state.screen.attempt(publish, serial, Phase::SendingStop) {
                     session.task = Some(task);
                 }
             }
         }
     }
 
+    fn remove_session(screen: &mut ScreenSessions, publish: bool, serial: u64) {
+        if publish {
+            if screen
+                .outgoing
+                .as_ref()
+                .is_some_and(|session| session.serial == serial)
+            {
+                screen.outgoing = None;
+            }
+        } else {
+            screen.viewers.retain(|session| session.serial != serial);
+        }
+    }
+
     fn screen_stop_sent(self: &Arc<Self>, state: &mut State, publish: bool, serial: u64) {
         if !publish {
             // Discord need not send STREAM_DELETE when this viewer stops watching.
-            state.screen.viewer = None;
+            state
+                .screen
+                .viewers
+                .retain(|session| session.serial != serial);
             return;
         }
         let generation = state.generation;
-        let Some(session) = state.screen.outgoing.as_mut() else {
+        let Some(session) = state
+            .screen
+            .outgoing
+            .as_mut()
+            .filter(|session| session.serial == serial)
+        else {
             return;
         };
         session.phase = Phase::AwaitingDelete;
@@ -545,48 +661,77 @@ impl VoiceCoordinator {
         let Some(key) = data["stream_key"].as_str().filter(|key| key.len() <= 128) else {
             return;
         };
-        let publish = match (&state.screen.outgoing, &state.screen.viewer) {
-            (Some(session), _) if session.key == key => true,
-            (_, Some(session)) if session.key == key => false,
-            _ => return,
+        let (publish, serial) = if let Some(session) = state
+            .screen
+            .outgoing
+            .as_ref()
+            .filter(|session| session.key == key)
+        {
+            (true, session.serial)
+        } else if let Some(session) = state
+            .screen
+            .viewers
+            .iter()
+            .find(|session| session.key == key)
+        {
+            (false, session.serial)
+        } else {
+            return;
         };
         let quality = state.screen.quality;
         let hevc_receive = state.hevc_receive;
-        let slot = state.screen.slot(publish);
-        let Some(session) = slot.as_mut() else { return };
+        let (is_active, is_pending) = {
+            let Some(session) = (if publish {
+                state.screen.outgoing.as_mut()
+            } else {
+                state
+                    .screen
+                    .viewers
+                    .iter_mut()
+                    .find(|session| session.serial == serial)
+            }) else {
+                return;
+            };
+            (session.phase == Phase::Active, session.runtime.is_none())
+        };
         if event == "STREAM_DELETE" {
-            let was_active = session.phase == Phase::Active;
-            let was_pending = session.runtime.is_none();
-            *slot = None;
-            if was_active
+            Self::remove_session(&mut state.screen, publish, serial);
+            if is_active
                 && let Some(message) = deletion_error(data)
-                    .or(was_pending.then_some("Discord ended the screen share during setup"))
+                    .or(is_pending.then_some("Discord ended the screen share during setup"))
             {
                 state.screen.error = Some(message);
             }
             return;
         }
-        if session.phase != Phase::Active {
+        if !is_active {
             return;
         }
         let (Some((_, _, user)), Some(main_session)) = (state.target, state.session.clone()) else {
             return;
         };
-        if let Err(message) = session.apply_setup(event, data, publish) {
-            self.stop_screen_locked(state, publish, Some(message));
-            return;
-        }
-        if !connect || session.task.is_some() || session.runtime.is_some() {
-            return;
-        }
-        let (Some((rtc, _)), Some((endpoint, token))) = (session.rtc, session.server.clone())
-        else {
-            return;
+        let (rtc, server) = {
+            let Some(session) = state.screen.attempt(publish, serial, Phase::Active) else {
+                return;
+            };
+            if let Err(message) = session.apply_setup(event, data, publish) {
+                self.stop_screen_serial_locked(state, publish, serial, Some(message));
+                return;
+            }
+            if !connect || session.task.is_some() || session.runtime.is_some() {
+                return;
+            }
+            let (Some((rtc, _)), Some((endpoint, token))) = (session.rtc, session.server.clone())
+            else {
+                return;
+            };
+            (rtc, (endpoint, token))
         };
-        let (generation, serial) = (state.generation, session.serial);
+        let (endpoint, token) = server;
+        let generation = state.generation;
         let coordinator = Arc::downgrade(self);
         let quality = if publish { quality } else { None };
-        session.task = Some(rt().spawn(async move {
+        let task = rt().spawn(async move {
             let runtime = VoiceRuntime::connect_screen(
                 ConnectionInfo {
                     guild: rtc,
@@ -616,9 +761,10 @@ impl VoiceCoordinator {
                 };
                 let Ok(mut runtime) = runtime else {
                     session.task = None;
-                    owner.stop_screen_locked(
+                    owner.stop_screen_serial_locked(
                         &mut state,
                         publish,
+                        serial,
                         Some("Could not connect to the screen share"),
                     );
                     return;
@@ -650,13 +796,17 @@ impl VoiceCoordinator {
             }
             if let Some(session) = state.screen.attempt(publish, serial, Phase::Active) {
                 session.task = None;
-                owner.stop_screen_locked(
+                owner.stop_screen_serial_locked(
                     &mut state,
                     publish,
+                    serial,
                     Some("Screen share connection closed"),
                 );
             }
-        }));
+        });
+        if let Some(session) = state.screen.attempt(publish, serial, Phase::Active) {
+            session.task = Some(task);
+        }
     }
 }
 
@@ -977,7 +1127,11 @@ mod tests {
             start(&voice, publish, if publish { 3 } else { 4 }, &sender).unwrap();
             drop(commands);
             voice.stop_screen_locked(&mut voice.state.lock_recover(), publish, None);
-            assert!(voice.state.lock_recover().screen.slot(publish).is_none());
+            if publish {
+                assert!(voice.state.lock_recover().screen.outgoing.is_none());
+            } else {
+                assert!(voice.state.lock_recover().screen.viewers.is_empty());
+            }
             assert_eq!(
                 voice.snapshot().screen.error.as_deref(),
                 Some(STOP_UNCONFIRMED)
@@ -1303,6 +1457,108 @@ mod tests {
         assert_eq!(snapshot.screen.watching, Some(4));
         assert!(!snapshot.screen.sharing);
         assert!(commands.try_recv().is_err());
+    }
+
+    #[test]
+    fn watches_multiple_streams_concurrently_up_to_limit_and_closes_independently() {
+        let voice = coordinator(Some(1));
+        let (sender, mut commands) = mpsc::channel(8);
+        let first = start(&voice, false, 4, &sender).unwrap();
+        let second = start(&voice, false, 5, &sender).unwrap();
+        let third = start(&voice, false, 6, &sender).unwrap();
+        let fourth = start(&voice, false, 7, &sender).unwrap();
+        assert!(matches!(
+            start(&voice, false, 8, &sender),
+            Err(CoreError::InvalidState { message }) if message == "Maximum number of watched screen shares reached"
+        ));
+        // Reopening an already-watched owner is idempotent even at the cap.
+        assert!(start(&voice, false, 5, &sender).is_ok());
+
+        for target in [first, second, third, fourth] {
+            assert_eq!(
+                commands.try_recv().unwrap()[0].stream,
+                Some(StreamCommand::Watch(target))
+            );
+        }
+        assert!(commands.try_recv().is_err());
+
+        let snapshot = voice.snapshot();
+        let watcher_ids: Vec<u64> = snapshot.screen.watchers.iter().map(|w| w.user_id).collect();
+        assert_eq!(watcher_ids, vec![4, 5, 6, 7]);
+        assert_eq!(snapshot.screen.watching, Some(4));
+        let second_serial = snapshot.screen.watchers[1].watch_serial;
+        let first_serial = snapshot.screen.watchers[0].watch_serial;
+        assert_ne!(first_serial, second_serial);
+
+        // Setup events stay isolated per stream key.
+        voice.dispatch_inner(
+            "STREAM_CREATE",
+            &json!({"stream_key":first.key(),"rtc_server_id":"50"}),
+            false,
+        );
+        voice.dispatch_inner(
+            "STREAM_CREATE",
+            &json!({"stream_key":second.key(),"rtc_server_id":"60"}),
+            false,
+        );
+        {
+            let state = voice.state.lock_recover();
+            assert_eq!(state.screen.viewers[0].rtc, Some((50, 50)));
+            assert_eq!(state.screen.viewers[1].rtc, Some((60, 60)));
+        }
+
+        // Stopping one viewer leaves the other three untouched.
+        voice.stop_screen_viewer_locked(&mut voice.state.lock_recover(), 4, None);
+        assert_eq!(
+            commands.try_recv().unwrap()[0].stream,
+            Some(StreamCommand::Stop(first))
+        );
+        let after_stop = voice.snapshot();
+        let remaining_ids: Vec<u64> = after_stop
+            .screen
+            .watchers
+            .iter()
+            .map(|w| w.user_id)
+            .collect();
+        assert_eq!(remaining_ids, vec![5, 6, 7]);
+        assert_eq!(after_stop.screen.watching, Some(5));
+        assert_eq!(after_stop.screen.watch_serial, Some(second_serial));
+
+        // When one streamer leaves the voice channel, only their viewer closes.
+        voice.dispatch(
+            "VOICE_STATE_UPDATE",
+            &json!({"guild_id":"1","channel_id":"99","user_id":"6"}),
+        );
+        assert_eq!(
+            commands.try_recv().unwrap()[0].stream,
+            Some(StreamCommand::Stop(third))
+        );
+        let after_leave: Vec<u64> = voice
+            .snapshot()
+            .screen
+            .watchers
+            .iter()
+            .map(|w| w.user_id)
+            .collect();
+        assert_eq!(after_leave, vec![5, 7]);
+
+        // Server removal for one stream only retires that stream.
+        voice.dispatch(
+            "STREAM_SERVER_UPDATE",
+            &json!({"stream_key":second.key(),"endpoint":null}),
+        );
+        assert_eq!(
+            commands.try_recv().unwrap()[0].stream,
+            Some(StreamCommand::Stop(second))
+        );
+        let after_error: Vec<u64> = voice
+            .snapshot()
+            .screen
+            .watchers
+            .iter()
+            .map(|w| w.user_id)
+            .collect();
+        assert_eq!(after_error, vec![7]);
     }
 }
 
