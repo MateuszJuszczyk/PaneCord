@@ -42,7 +42,41 @@ pub enum Error {
     MessageTooLarge,
 }
 
+/// The file every account shared before each got its own. It now holds only the
+/// device snapshots.
+const SHARED_FILE: &str = "panecord-cache-v1.sqlite3";
+const ACCOUNT_FILE_PREFIX: &str = "panecord-account-";
+
+/// One account's database file, named by the SHA-256 of its account key.
+fn account_file(key: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!(
+        "{ACCOUNT_FILE_PREFIX}{:x}.sqlite3",
+        Sha256::digest(key.as_bytes())
+    )
+}
+
+/// Deletes one account's database and its sidecars. A missing file is success.
+pub fn remove_account(dir: &str, user_id: u64) -> Result<(), Error> {
+    remove_database(&Path::new(dir).join(account_file(&user_id.to_string())))
+}
+
+fn remove_database(path: &Path) -> Result<(), Error> {
+    for suffix in ["", "-wal", "-shm"] {
+        let mut file = path.as_os_str().to_owned();
+        file.push(suffix);
+        match std::fs::remove_file(&file) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 pub struct CacheStore {
+    /// The account this file belongs to; `None` for the shared file and for a token
+    /// that names no user id.
+    user_id: Option<u64>,
     session_owner: std::sync::OnceLock<(String, String)>,
     conn: Mutex<Connection>,
     /// Read-only WAL reader, so history and snapshot reads never wait behind a large write
@@ -58,8 +92,60 @@ impl CacheStore {
     /// is owner-only (`0700`) and the database with its `-wal`/`-shm` sidecars
     /// is owner-only too (`0600`). Existing installs are tightened on open.
     pub fn open(dir: &str) -> Result<Self, Error> {
+        Self::open_file(dir, SHARED_FILE, None)
+    }
+
+    /// Opens the database of one account. `key` is what names the file: the user id,
+    /// or a token hash when the id is unknown.
+    pub fn open_account(dir: &str, key: &str, user_id: Option<u64>) -> Result<Self, Error> {
+        Self::open_file(dir, &account_file(key), user_id)
+    }
+
+    /// Opens the shared file for device snapshots. History an earlier version kept
+    /// there moves to its owner's own file; what has no recorded owner is dropped.
+    pub fn open_device(dir: &str) -> Result<Self, Error> {
+        let store = Self::open(dir)?;
+        if let Err(error) = store.move_shared_history(dir) {
+            // Retried on the next launch; the content stays where it was.
+            eprintln!("cache migration failed: {error}");
+        }
+        Ok(store)
+    }
+
+    fn move_shared_history(&self, dir: &str) -> Result<(), Error> {
+        let mut conn = self.conn.lock_recover();
+        if !conn.query_row("SELECT EXISTS(SELECT 1 FROM meta)", [], |row| row.get(0))? {
+            return Ok(());
+        }
+        let owner: Option<u64> = conn
+            .query_row(
+                "SELECT value FROM meta WHERE key = ?1",
+                params![ACCOUNT_USER_ID_KEY],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?
+            .and_then(|id| id.parse().ok());
+        if let Some(owner) = owner {
+            let target = Path::new(dir).join(account_file(&owner.to_string()));
+            if !target.exists() {
+                // Copied aside and renamed, so a half-written copy is never opened.
+                let partial = target.with_extension("partial");
+                remove_database(&partial)?;
+                conn.execute("VACUUM INTO ?1", params![partial.to_string_lossy()])?;
+                tighten_permissions(&partial, 0o600);
+                std::fs::rename(&partial, &target)?;
+            }
+        }
+        let tx = conn.transaction()?;
+        clear_account_content(&tx)?;
+        tx.commit()?;
+        conn.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")?;
+        Ok(())
+    }
+
+    fn open_file(dir: &str, file: &str, user_id: Option<u64>) -> Result<Self, Error> {
         create_private_dir(dir)?;
-        let path = Path::new(dir).join("panecord-cache-v1.sqlite3");
+        let path = Path::new(dir).join(file);
         tighten_database_files(&path);
         let mut conn = Connection::open(&path)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
@@ -79,6 +165,7 @@ impl CacheStore {
         .ok()
         .map(Mutex::new);
         Ok(Self {
+            user_id,
             session_owner: Default::default(),
             conn: Mutex::new(conn),
             reader,
@@ -88,6 +175,9 @@ impl CacheStore {
 
     /// Bind one client handle for life. An overlapping session may change the
     /// database owner, but this handle cannot follow it to the new account.
+    ///
+    /// Returns whether this token wrote the cache last, so its snapshots may be shown
+    /// before the server answers. A new token of the same account keeps the history.
     pub fn bind_session(&self, hash: &str) -> Result<bool, Error> {
         let mut conn = self.conn.lock_recover();
         if self.session_owner.get().is_some() {
@@ -99,10 +189,20 @@ impl CacheStore {
             params![ACCOUNT_HASH_KEY, hash],
             |row| row.get::<_, bool>(0),
         )?;
-        if !same_owner {
+        let recorded: Option<String> = tx
+            .query_row(
+                "SELECT value FROM meta WHERE key = ?1",
+                params![ACCOUNT_USER_ID_KEY],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let expected = self.user_id.map(|id| id.to_string());
+        let foreign = expected.is_some() && recorded.is_some() && recorded != expected;
+        let same_account = expected.is_some() && recorded == expected;
+        if foreign || (!same_owner && !same_account) {
             clear_account_content(&tx)?;
-            set_owner(&tx, hash, None)?;
         }
+        set_owner(&tx, hash, expected.as_deref())?;
         // A token hash alone cannot distinguish two launches of the same account.
         let lease = tx.query_row(
             "INSERT OR REPLACE INTO meta(key,value) VALUES('session_lease', hex(randomblob(16))) RETURNING value",
@@ -112,7 +212,7 @@ impl CacheStore {
         self.session_owner
             .set((hash.to_owned(), lease))
             .map_err(|_| Error::OwnerChanged)?;
-        Ok(same_owner)
+        Ok(same_owner && !foreign)
     }
 
     fn verify_session(&self, tx: &Connection) -> Result<(), Error> {
@@ -259,6 +359,11 @@ impl CacheStore {
         if account.len() > MAX_SNAPSHOT_BYTES || navigation.len() > MAX_SNAPSHOT_BYTES {
             return Err(Error::SnapshotTooLarge);
         }
+        if let (Some(expected), Some(actual)) = (self.user_id, user_id)
+            && actual != expected.to_string()
+        {
+            return Err(Error::OwnerChanged);
+        }
         let mut conn = self.conn.lock_recover();
         let tx = conn.transaction()?;
         verify_owner(&tx, hash)?;
@@ -377,6 +482,33 @@ impl CacheStore {
         tx.execute_batch("DELETE FROM messages; DELETE FROM channels; DELETE FROM snapshots;")?;
         tx.commit()?;
         conn.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")?;
+        Ok(())
+    }
+
+    /// Signs this account out of the disk: clears it, then deletes the file. Refused,
+    /// like `clear`, when a newer session holds the database.
+    pub fn destroy(&self) -> Result<(), Error> {
+        self.clear()?;
+        remove_database(&self.path)
+    }
+
+    /// Deletes the database of every other account in this one's folder.
+    pub fn remove_other_accounts(&self) -> Result<(), Error> {
+        let Some(dir) = self.path.parent() else {
+            return Ok(());
+        };
+        for entry in std::fs::read_dir(dir)? {
+            let path = entry?.path();
+            let is_database = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| {
+                    name.starts_with(ACCOUNT_FILE_PREFIX) && name.ends_with(".sqlite3")
+                });
+            if is_database && path != self.path {
+                remove_database(&path)?;
+            }
+        }
         Ok(())
     }
 
@@ -942,5 +1074,63 @@ mod tests {
         assert_eq!(lease_before, lease_after);
         drop(cache);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_new_token_keeps_its_accounts_history_and_a_foreign_owner_is_wiped() {
+        let dir = temp_dir();
+        let dir = dir.to_str().unwrap();
+        let open = |id: u64| CacheStore::open_account(dir, "shared-key", Some(id)).unwrap();
+        let first = open(1);
+        assert!(!first.bind_session("token-a").unwrap());
+        first.upsert_message(10, 1, "one").unwrap();
+        let rotated = open(1);
+        assert!(!rotated.bind_session("token-b").unwrap());
+        assert_eq!(rotated.messages(10, 10), vec![(1, "one".into())]);
+        assert!(
+            rotated
+                .write_ready("token-b", Some("2"), "{}", "{}")
+                .is_err()
+        );
+        let foreign = open(2);
+        assert!(!foreign.bind_session("token-b").unwrap());
+        assert!(foreign.messages(10, 10).is_empty());
+    }
+
+    #[test]
+    fn shared_history_moves_to_its_owners_file_and_device_keys_stay() {
+        let dir = temp_dir();
+        let dir = dir.to_str().unwrap();
+        {
+            let old = CacheStore::open(dir).unwrap();
+            old.replace_owner("token-a", Some("42")).unwrap();
+            old.upsert_message(10, 1, "old history").unwrap();
+            old.put_snapshot("device_installation_id", "device")
+                .unwrap();
+        }
+        let device = CacheStore::open_device(dir).unwrap();
+        assert!(device.messages(10, 10).is_empty());
+        assert!(device.account_hash().is_none());
+        assert_eq!(
+            device.get_snapshot("device_installation_id").unwrap(),
+            "device"
+        );
+        let account = CacheStore::open_account(dir, "42", Some(42)).unwrap();
+        assert!(account.bind_session("token-a").unwrap());
+        assert_eq!(account.messages(10, 10), vec![(1, "old history".into())]);
+    }
+
+    #[test]
+    fn removing_one_account_leaves_the_others() {
+        let dir = temp_dir();
+        let dir = dir.to_str().unwrap();
+        let open = |id: u64| CacheStore::open_account(dir, &id.to_string(), Some(id)).unwrap();
+        let (a, b, c) = (open(1), open(2), open(3));
+        remove_account(dir, 2).unwrap();
+        assert!(a.path().exists() && !b.path().exists() && c.path().exists());
+        a.remove_other_accounts().unwrap();
+        assert!(a.path().exists() && !c.path().exists());
+        a.destroy().unwrap();
+        assert!(!a.path().exists());
     }
 }

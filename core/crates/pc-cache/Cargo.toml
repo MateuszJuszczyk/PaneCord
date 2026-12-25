@@ -10,4 +10,5 @@ workspace = true
 [dependencies]
 pc-model = { path = "../pc-model" }
 rusqlite = "0.32"
+sha2 = "0.10"
 thiserror = "2"

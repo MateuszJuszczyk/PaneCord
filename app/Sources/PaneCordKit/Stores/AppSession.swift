@@ -477,6 +477,7 @@ public final class AppSession {
             do { try accounts.remove(departing) }
             catch { sessionWarning = Self.persistenceWarning }
             DownloadCenter.shared.forget(account: departing)
+            forgetCachedHistory(departing)
         }
         activeAccountID = nil
         refreshRoster()
@@ -623,6 +624,7 @@ public final class AppSession {
                 // No token behind this entry: forget it. A removal failure keeps the
                 // entry (and the failure stays visible via the toast below).
                 try accounts.remove(id); refreshRoster()
+                forgetCachedHistory(id)
                 toasts.show(LocalizedString.string("accounts.switchFailed", target.displayName), kind: .error)
                 return
             }
@@ -744,10 +746,26 @@ public final class AppSession {
             return
         }
         DownloadCenter.shared.forget(account: id)
+        forgetCachedHistory(id)
         Self.deleteSelection(for: id)
         mediaPipeline.purgeNamespace(Self.mediaNamespace(account: id))
         removeDeliveredNotifications(id)
         refreshRoster()
+    }
+
+    /// Deletes a forgotten account's cached history. A client still shutting down may
+    /// hold that database, so the removal queues behind it.
+    private func forgetCachedHistory(_ id: Snowflake) {
+        let directory = coreCacheDirectory
+        let remove: @MainActor @Sendable () -> Void = { [toasts] in
+            do { try removeAccountCache(cacheDir: directory, userId: id) }
+            catch { toasts.show(Self.persistenceWarning, kind: .error) }
+        }
+        guard let previous = retiringClient else { return remove() }
+        retiringClient = Task {
+            await previous.value
+            remove()
+        }
     }
 
     /// Waits for the retired client's shutdown to finish — its session stopped and,
@@ -943,7 +961,10 @@ public final class AppSession {
                     catch { sessionWarning = Self.persistenceWarning }
                 }
                 if let target = switchingTo {
-                    do { try accounts.remove(target.id) }
+                    do {
+                        try accounts.remove(target.id)
+                        forgetCachedHistory(target.id)
+                    }
                     catch { toasts.show(Self.persistenceWarning, kind: .error) }
                     refreshRoster()
                 }
@@ -1102,6 +1123,7 @@ public final class AppSession {
                     do { try accounts.remove(revoked) }
                     catch { sessionWarning = Self.persistenceWarning }
                     DownloadCenter.shared.forget(account: revoked)
+                    forgetCachedHistory(revoked)
                     activeAccountID = nil
                     refreshRoster()
                 }
@@ -1322,9 +1344,15 @@ public final class AppSession {
             }
         }
     }
-    nonisolated private static func makeClient() -> PaneClient {
-        let cacheDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+    nonisolated private static var defaultCoreCacheDirectory: String {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
             .appendingPathComponent("app.panecord.PaneCord/Core-v1", isDirectory: true).path ?? ""
+    }
+    /// Where the core keeps each account's history; tests point it at their own folder.
+    @ObservationIgnored var coreCacheDirectory = AppSession.defaultCoreCacheDirectory
+
+    nonisolated private static func makeClient() -> PaneClient {
+        let cacheDir = defaultCoreCacheDirectory
         let config = ClientConfig(locale: Locale.current.identifier, cacheDir: cacheDir)
         // A concurrent settings change must not split one client across routes.
         let route = NetworkProxy.current

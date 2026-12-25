@@ -185,7 +185,7 @@ fn apply(cache: &pc_cache::CacheStore, op: DiskOp, diag: &Diagnostics) {
         }
         DiskOp::Finish { clear, done } => {
             let result = if clear {
-                cache.clear().map_err(|error| error.to_string())
+                cache.destroy().map_err(|error| error.to_string())
             } else {
                 Ok(())
             };
