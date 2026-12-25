@@ -371,6 +371,8 @@ pub struct Guild {
     pub features: Option<Vec<String>>,
     /// Server boost level, 0...3.
     pub premium_tier: Option<u64>,
+    /// How many boosts the server has right now.
+    pub premium_subscription_count: Option<u64>,
 }
 /// Known gateway channel data, not a permission-filtered or complete guild listing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1337,6 +1339,10 @@ fn guild_settings(guild: &mut Guild, v: &Value) {
         ("system_channel_flags", &mut guild.system_channel_flags),
         ("mfa_level", &mut guild.mfa_level),
         ("premium_tier", &mut guild.premium_tier),
+        (
+            "premium_subscription_count",
+            &mut guild.premium_subscription_count,
+        ),
     ] {
         if let Some(value) = v.get(key).and_then(Value::as_u64) {
             *slot = Some(value);

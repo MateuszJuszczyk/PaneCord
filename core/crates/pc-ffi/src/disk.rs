@@ -226,7 +226,7 @@ const READY_ROOT_KEYS: [&str; 15] = [
 
 /// Guild fields the same projection reads (identity, settings, channels, members,
 /// voice states, presences and the `properties` bundle they may arrive in).
-const READY_GUILD_KEYS: [&str; 26] = [
+const READY_GUILD_KEYS: [&str; 27] = [
     "id",
     "name",
     "icon",
@@ -246,6 +246,7 @@ const READY_GUILD_KEYS: [&str; 26] = [
     "system_channel_flags",
     "mfa_level",
     "premium_tier",
+    "premium_subscription_count",
     "afk_channel_id",
     "system_channel_id",
     "preferred_locale",

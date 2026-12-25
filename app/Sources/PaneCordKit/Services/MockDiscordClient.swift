@@ -320,6 +320,17 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
                      unfilteredGuilds: privacyUnfilteredGuilds)
     }
     public func guilds() async throws -> [GuildNode] { try await delay(); return world.nodes + createdGuilds.map(GuildNode.guild) }
+    public func nitroBoostsStatus() async -> NitroBoostsStatus? {
+        let guilds = (world.nodes + createdGuilds.map(GuildNode.guild)).flatMap { node -> [Guild] in
+            switch node {
+            case .guild(let guild): [guild]
+            case .folder(let folder): folder.guilds
+            }
+        }
+        return NitroBoostsStatus(premiumType: 0, servers: guilds.enumerated().map { index, guild in
+            .init(id: guild.id, name: guild.name, tier: index == 0 ? 2 : 0, boosts: index == 0 ? 9 : 0)
+        })
+    }
 
     /// Deterministic signed-in sessions: this Mac, a phone and a browser elsewhere.
     public func activeSessions() async throws -> [ActiveSession] {

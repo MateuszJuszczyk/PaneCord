@@ -96,6 +96,8 @@ public enum SignInProblem: Equatable, Sendable {
 public enum ExternalHandoff {
     public static let loginURL = URL(string: "https://discord.com/login")!
     public static let appDirectoryURL = URL(string: "https://discord.com/discovery/applications")!
+    /// Discord's own page for subscribing to, gifting and boosting with Nitro.
+    public static let nitroURL = URL(string: "https://discord.com/nitro")!
 
     /// Official `discord.com` page for an activity invite code, or nil when the code is empty
     /// or contains characters that do not belong in an invite path segment.

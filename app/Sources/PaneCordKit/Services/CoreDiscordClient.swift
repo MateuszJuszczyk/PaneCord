@@ -198,6 +198,15 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
         Set(client.guildManageableChannels(guild: guild) ?? [])
     }
     public func accountPremiumType() async -> Int? { client.accountPremiumType().map(Int.init) }
+    public func nitroBoostsStatus() async -> NitroBoostsStatus? {
+        let value = client.nitroBoostsStatus()
+        return NitroBoostsStatus(
+            premiumType: value.premiumType.map(Int.init),
+            servers: value.guilds.map {
+                .init(id: $0.id, name: $0.name, tier: $0.premiumTier.map(Int.init),
+                      boosts: $0.premiumSubscriptionCount.map(Int.init))
+            })
+    }
     public func channelPermission(channel: Snowflake, flag: PermissionFlag) async -> ChannelVisibilityState {
         guard channel != 0 else { return .unknown }
         switch client.channelPermission(channel: channel, bit: flag.bit) {
