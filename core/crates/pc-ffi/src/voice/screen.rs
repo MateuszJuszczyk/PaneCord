@@ -211,6 +211,28 @@ impl ScreenSessions {
             .map_err(|error| invalid(&format!("Screen frame could not be sent: {error}")))
     }
 
+    pub(super) fn video_control(
+        &mut self,
+        publish_serial: u64,
+    ) -> Option<pc_voice::runtime::VideoControl> {
+        self.outgoing
+            .as_mut()
+            .filter(|session| session.phase == Phase::Active && session.serial == publish_serial)
+            .and_then(|session| session.runtime.as_mut())
+            .and_then(VoiceRuntime::video_control)
+    }
+
+    pub(super) fn request_keyframe(&mut self, user: u64) {
+        if let Some(runtime) = self
+            .viewer
+            .as_mut()
+            .filter(|session| session.target.owner.get() == user)
+            .and_then(|session| session.runtime.as_mut())
+        {
+            runtime.request_keyframe(user);
+        }
+    }
+
     pub(super) fn drain(&mut self) -> Vec<pc_voice::runtime::ReceivedCameraFrame> {
         let Some(session) = self.viewer.as_mut() else {
             return Vec::new();

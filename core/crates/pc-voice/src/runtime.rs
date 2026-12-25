@@ -1,5 +1,5 @@
 //! Live Songbird voice session. PCM is interleaved stereo at 48 kHz.
-pub use crate::camera::ReceivedCameraFrame;
+pub use crate::camera::{ReceivedCameraFrame, VideoControl};
 use crate::{
     Secret,
     camera::CallCamera,
@@ -493,6 +493,18 @@ impl VoiceRuntime {
             self.camera.send(frame)
         } else {
             Ok(0)
+        }
+    }
+    /// What the encoder feeding `send_camera` should do, from the server's feedback.
+    pub fn video_control(&mut self) -> Option<VideoControl> {
+        (self.status() == Status::Connected)
+            .then(|| self.camera.video_control())
+            .flatten()
+    }
+    /// Ask `user`'s sender for a keyframe.
+    pub fn request_keyframe(&mut self, user: u64) {
+        if self.status() == Status::Connected {
+            self.camera.request_keyframe(user);
         }
     }
     pub fn drain_camera(&mut self) -> Vec<ReceivedCameraFrame> {

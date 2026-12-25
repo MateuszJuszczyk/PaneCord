@@ -116,6 +116,78 @@ impl KeyframeRequests {
     }
 }
 
+/// Steps the outgoing video bitrate down on loss and back up once the link is clean, between
+/// a floor and the announced quality. A recent REMB estimate caps it.
+///
+/// Transport-wide congestion control is not read: it needs an RTP header extension this client
+/// does not send, so no such feedback is ever produced for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BitrateController {
+    min: u32,
+    max: u32,
+    target: u32,
+    remb: Option<(u64, u32)>,
+    last_step: Option<u64>,
+}
+
+impl BitrateController {
+    /// Fraction lost, in 1/256, from which the rate steps down (about 10%).
+    const HEAVY_LOSS: u8 = 26;
+    /// Fraction lost up to which the rate may step up (about 2%).
+    const CLEAN_LOSS: u8 = 5;
+    /// The shortest gap between two steps.
+    pub const STEP_MS: u64 = 1_000;
+    /// How long a REMB estimate keeps capping the rate.
+    pub const REMB_MS: u64 = 5_000;
+    const FLOOR: u32 = 150_000;
+
+    /// A controller starting at `max`, the announced bitrate.
+    pub fn new(max: u32) -> Self {
+        Self {
+            min: (max / 10).max(Self::FLOOR).min(max),
+            max,
+            target: max,
+            remb: None,
+            last_step: None,
+        }
+    }
+
+    pub fn target(&self) -> u32 {
+        self.target
+    }
+
+    /// Apply one report about our video at `now` milliseconds.
+    pub fn apply(&mut self, now: u64, feedback: &Feedback) {
+        if let Some(estimate) = feedback.bitrate {
+            self.remb = Some((now, u32::try_from(estimate).unwrap_or(u32::MAX)));
+        }
+        let due = self
+            .last_step
+            .is_none_or(|last| now.saturating_sub(last) >= Self::STEP_MS);
+        if let Some(loss) = feedback.loss
+            && due
+        {
+            let target = u64::from(self.target);
+            let next = if loss >= Self::HEAVY_LOSS {
+                Some(target * (512 - u64::from(loss)) / 512)
+            } else if loss <= Self::CLEAN_LOSS && self.target < self.max {
+                Some(target * 108 / 100)
+            } else {
+                None
+            };
+            if let Some(next) = next {
+                self.target = u32::try_from(next).unwrap_or(u32::MAX);
+                self.last_step = Some(now);
+            }
+        }
+        let ceiling = self
+            .remb
+            .filter(|&(at, _)| now.saturating_sub(at) < Self::REMB_MS)
+            .map_or(self.max, |(_, estimate)| estimate.min(self.max));
+        self.target = self.target.min(ceiling).max(self.min);
+    }
+}
+
 /// Read the feedback a peer sent about `video_ssrc` out of a compound packet the caller
 /// has already authenticated.
 ///
@@ -348,6 +420,52 @@ mod tests {
         let mut oversized = padded;
         oversized[15] = 200;
         assert!(parse_feedback(&oversized, MEDIA).is_none());
+    }
+
+    #[test]
+    fn loss_steps_the_bitrate_down_to_a_floor_and_clean_reports_step_it_back() {
+        let lossy = Feedback {
+            loss: Some(128),
+            ..Feedback::default()
+        };
+        let clean = Feedback {
+            loss: Some(0),
+            ..Feedback::default()
+        };
+        let mut rate = BitrateController::new(2_000_000);
+        rate.apply(0, &lossy);
+        assert_eq!(rate.target(), 1_500_000);
+        rate.apply(100, &lossy);
+        assert_eq!(rate.target(), 1_500_000, "one step per interval");
+        for second in 1..30 {
+            rate.apply(second * 1_000, &lossy);
+        }
+        assert_eq!(rate.target(), 200_000);
+        rate.apply(30_000, &clean);
+        assert_eq!(rate.target(), 216_000);
+        for second in 31..90 {
+            rate.apply(second * 1_000, &clean);
+        }
+        assert_eq!(rate.target(), 2_000_000);
+    }
+
+    #[test]
+    fn a_remb_estimate_caps_the_bitrate_until_it_goes_stale() {
+        let mut rate = BitrateController::new(2_000_000);
+        let remb = Feedback {
+            bitrate: Some(500_000),
+            ..Feedback::default()
+        };
+        let clean = Feedback {
+            loss: Some(0),
+            ..Feedback::default()
+        };
+        rate.apply(0, &remb);
+        assert_eq!(rate.target(), 500_000);
+        rate.apply(1_000, &clean);
+        assert_eq!(rate.target(), 500_000);
+        rate.apply(BitrateController::REMB_MS, &clean);
+        assert_eq!(rate.target(), 540_000);
     }
 
     #[test]

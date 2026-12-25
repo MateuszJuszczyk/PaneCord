@@ -1,7 +1,7 @@
 //! PaneCord's H.264 camera extension to the existing Discord voice connection.
 use super::{crypto::Cipher, tasks::message::WsMessage, CryptoState};
 use crate::constants::STEREO_FRAME_SIZE;
-use discortp::rtp::MutableRtpPacket;
+use discortp::{rtcp::report::MutableReceiverReportPacket, rtp::MutableRtpPacket};
 use flume::WeakSender;
 use serde_json::{json, Value};
 use std::{
@@ -60,6 +60,45 @@ impl CameraCodec {
         }
     }
 }
+/// Video codecs a sender or the server may name, with what this client can do with them.
+/// Only codecs with a capability are offered in SelectProtocol.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SignalledCodec {
+    /// H.264, the preferred codec: sent and received.
+    H264,
+    /// H.265, received when the client decodes it in hardware.
+    H265,
+    /// VP8, recognised but neither sent nor received.
+    Vp8,
+    /// VP9, recognised but neither sent nor received.
+    Vp9,
+    /// AV1, recognised but neither sent nor received.
+    Av1,
+}
+
+impl SignalledCodec {
+    /// The codec a signalling payload names, in any case.
+    pub fn from_name(name: &str) -> Option<Self> {
+        [Self::H264, Self::H265, Self::Vp8, Self::Vp9, Self::Av1]
+            .into_iter()
+            .zip(["H264", "H265", "VP8", "VP9", "AV1"])
+            .find_map(|(codec, known)| name.eq_ignore_ascii_case(known).then_some(codec))
+    }
+
+    /// Whether this client can send the codec.
+    pub fn encodes(self) -> bool {
+        self == Self::H264
+    }
+
+    /// Whether this client can receive the codec.
+    pub fn decodes(self, hevc: bool) -> bool {
+        self == Self::H264 || (self == Self::H265 && hevc)
+    }
+}
+
+/// The payload type Discord audio is carried in.
+const OPUS_PAYLOAD_TYPE: u8 = 120;
+const MAX_FEEDBACK: usize = 32;
 const MAX_SOURCES: usize = 64;
 const MAX_PACKETS: usize = 512;
 const MAX_SCREEN_AUDIO_SAMPLES: usize = 5 * STEREO_FRAME_SIZE;
@@ -219,6 +258,7 @@ struct Signal {
     repairs: HashMap<u32, u32>,
     packets: VecDeque<CameraPacket>,
     receive_generation: u64,
+    feedback: VecDeque<Vec<u8>>,
 }
 
 struct ScreenAudio {
@@ -446,16 +486,12 @@ impl CameraMedia {
     }
 
     /// Whether the session's outgoing `video_codec` selection is one this leg
-    /// can run. A publisher can only send H.264 and a plain call defers the
-    /// choice, while a Go Live viewer may also run an H.265 session when HEVC
-    /// reception is enabled. Received packets are routed by payload type
-    /// independently of this selection.
+    /// can run. Only a publisher depends on it, and can only send H.264. Calls
+    /// and Go Live viewers stay connected whatever the sender uses: received
+    /// packets are routed by payload type, and one in a codec this client
+    /// cannot show is dropped while audio carries on.
     fn session_supported(&self, state: &Signal) -> bool {
-        match self.screen {
-            None => true,
-            Some(true) => state.h264,
-            Some(false) => state.h264 || (state.h265 && self.hevc_receive),
-        }
+        self.screen != Some(true) || state.h264
     }
 
     pub(crate) fn install(&self, transport: CameraTransport) {
@@ -734,6 +770,58 @@ impl CameraMedia {
         Ok(sent)
     }
 
+    /// Keep an authenticated RTCP compound packet about this connection's streams.
+    pub(crate) fn receive_rtcp(&self, compound: Vec<u8>) {
+        let mut state = self.signal.lock().unwrap();
+        if state.feedback.len() == MAX_FEEDBACK {
+            state.feedback.pop_front();
+        }
+        state.feedback.push_back(compound);
+    }
+
+    /// The RTCP compound packets received since the last call, oldest first.
+    pub fn take_feedback(&self) -> Vec<Vec<u8>> {
+        self.signal.lock().unwrap().feedback.drain(..).collect()
+    }
+
+    /// This connection's video SSRC (zero until assigned) and audio SSRC.
+    pub fn local_ssrcs(&self) -> (u32, u32) {
+        let state = self.signal.lock().unwrap();
+        (state.video, state.audio)
+    }
+
+    /// Transport-encrypt and send one RTCP compound packet, whose first eight
+    /// bytes (header and sender SSRC) stay in the clear.
+    pub fn send_rtcp(&self, compound: &[u8]) -> std::io::Result<()> {
+        let Some(transport) = self.secure_transport() else {
+            return Ok(());
+        };
+        if !(8..=1200).contains(&compound.len()) {
+            return Err(std::io::Error::other("Invalid RTCP packet"));
+        }
+        let mut bytes = compound.to_vec();
+        bytes.resize(
+            compound.len() + transport.cipher.mode().payload_suffix_len(),
+            0,
+        );
+        let mut rtcp = MutableReceiverReportPacket::new(&mut bytes)
+            .ok_or_else(|| std::io::Error::other("Missing RTCP header"))?;
+        let payload_size = transport
+            .nonce
+            .lock()
+            .unwrap()
+            .write_packet_nonce(&mut rtcp, compound.len() - 8);
+        transport
+            .cipher
+            .encrypt_pkt_in_place(&mut rtcp, payload_size)
+            .map_err(|_| std::io::Error::other("RTCP transport encryption failed"))?;
+        match transport.socket.send(&bytes) {
+            // A full socket buffer drops feedback; the next report repeats it.
+            Err(error) if error.kind() != std::io::ErrorKind::WouldBlock => Err(error),
+            _ => Ok(()),
+        }
+    }
+
     pub(crate) fn announcement(&self, enabled: bool) -> Value {
         let state = self.signal.lock().unwrap();
         let (video, rtx, streams) = if enabled && state.h264 && state.video != 0 {
@@ -923,16 +1011,16 @@ fn ssrc(value: &Value) -> u32 {
         .unwrap_or_default()
 }
 
+fn signalled(data: &Value) -> Option<SignalledCodec> {
+    SignalledCodec::from_name(data["video_codec"].as_str()?)
+}
+
 fn is_h264(data: &Value) -> bool {
-    data["video_codec"]
-        .as_str()
-        .is_some_and(|codec| codec.eq_ignore_ascii_case("H264"))
+    signalled(data) == Some(SignalledCodec::H264)
 }
 
 fn is_h265(data: &Value) -> bool {
-    data["video_codec"]
-        .as_str()
-        .is_some_and(|codec| codec.eq_ignore_ascii_case("H265"))
+    signalled(data) == Some(SignalledCodec::H265)
 }
 
 /// The `codecs` list for SelectProtocol (opcode 1). H.265 is receive-only and
@@ -940,13 +1028,20 @@ fn is_h265(data: &Value) -> bool {
 /// entry keeps this leg's sending role. Payload assignments are ours to pick,
 /// not Discord constants.
 pub(crate) fn select_codecs(sends: bool, receives: bool, hevc_receive: bool) -> Value {
-    let hevc = hevc_receive && receives;
-    let mut codecs = vec![json!({"name":"opus","type":"audio","priority":1000,"payload_type":120})];
+    let hevc = receives && SignalledCodec::H265.decodes(hevc_receive);
+    let mut codecs = vec![
+        json!({"name":"opus","type":"audio","priority":1000,"payload_type":OPUS_PAYLOAD_TYPE}),
+    ];
     if hevc {
         codecs.push(json!({"name":"H265","type":"video","priority":1000,"payload_type":H265_PAYLOAD_TYPE,"rtx_payload_type":H265_RTX_PAYLOAD_TYPE,"encode":false,"decode":true}));
     }
     codecs.push(json!({"name":"H264","type":"video","priority":if hevc {2000} else {1000},"payload_type":H264_PAYLOAD_TYPE,"rtx_payload_type":H264_RTX_PAYLOAD_TYPE,"encode":sends,"decode":receives}));
     json!(codecs)
+}
+
+/// Whether an RTP payload type is Discord audio.
+pub(crate) fn is_audio(payload_type: u8) -> bool {
+    payload_type == OPUS_PAYLOAD_TYPE
 }
 
 /// Whether an RTP payload type belongs to a video stream this client offered.
@@ -958,6 +1053,40 @@ pub(crate) fn supports(payload_type: u8) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_known_codec_is_modelled_and_only_usable_ones_are_offered() {
+        for name in ["h264", "H265", "VP8", "vp9", "AV1"] {
+            assert!(SignalledCodec::from_name(name).is_some(), "{name}");
+        }
+        assert_eq!(SignalledCodec::from_name("theora"), None);
+        for codec in [SignalledCodec::Vp8, SignalledCodec::Vp9, SignalledCodec::Av1] {
+            assert!(!codec.encodes() && !codec.decodes(true));
+        }
+        let offered = select_codecs(true, true, true).to_string();
+        assert!(!offered.contains("VP8") && !offered.contains("AV1"));
+    }
+
+    #[test]
+    fn a_viewer_stays_connected_to_a_sender_in_an_unsupported_codec() {
+        let viewer = CameraMedia::new(Some(false));
+        viewer.observe(4, &json!({"video_codec": "AV1"}));
+        assert!(viewer.supported_session());
+        let publisher = CameraMedia::new(Some(true));
+        publisher.observe(4, &json!({"video_codec": "AV1"}));
+        assert!(!publisher.supported_session());
+    }
+
+    #[test]
+    fn rtcp_feedback_is_kept_bounded_and_taken_once() {
+        let media = CameraMedia::new(None);
+        for index in 0..=MAX_FEEDBACK {
+            media.receive_rtcp(vec![index as u8]);
+        }
+        let taken = media.take_feedback();
+        assert_eq!((taken.len(), taken[0][0]), (MAX_FEEDBACK, 1));
+        assert!(media.take_feedback().is_empty());
+    }
 
     #[test]
     fn screen_audio_queue_keeps_complete_stereo_frames_from_current_epoch() {
@@ -1162,7 +1291,8 @@ mod tests {
         assert!(viewer.supported_session());
         let plain_viewer = CameraMedia::new(Some(false));
         plain_viewer.observe(4, &json!({"video_codec": "H265"}));
-        assert!(!plain_viewer.supported_session());
+        // It stays connected for audio; the H.265 pictures are dropped.
+        assert!(plain_viewer.supported_session());
         // Sending stays H.264 on every leg, HEVC reception or not.
         let publisher = CameraMedia::new(Some(true)).with_hevc_receive(true);
         publisher.observe(4, &json!({"video_codec": "H265"}));

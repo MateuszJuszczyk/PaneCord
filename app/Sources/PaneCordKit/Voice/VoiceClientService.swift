@@ -89,6 +89,11 @@ protocol VoiceClientService: Sendable {
     func submitVideoFrame(generation: UInt64, videoGrant: UInt64, frame: Data) async throws -> UInt32
     /// Hands a frame to the separate Go Live transport.
     func submitScreenFrame(generation: UInt64, publishSerial: UInt64, frame: Data) async throws -> UInt32
+    /// What the encoder should do, from the server feedback: for the camera, or with
+    /// `publishSerial` for that screen publication. Reading clears a pending keyframe request.
+    func videoControl(generation: UInt64, publishSerial: UInt64?) async -> VideoSendControl?
+    /// Asks a sender for a new keyframe after a frame could not be decoded. Rate-limited.
+    func requestVideoKeyframe(generation: UInt64, user: UInt64, screen: Bool) async
     func submitScreenPCM(generation: UInt64, publishSerial: UInt64, audioEpoch: UInt64, samples: [Int16]) async throws
     /// Tells Discord whether the camera is on, so the roster shows the truth.
     func setSelfVideo(generation: UInt64, videoGrant: UInt64, selfVideo: Bool) async throws
@@ -114,6 +119,13 @@ protocol VoiceClientService: Sendable {
     func voiceQualityEntitlement(guild: UInt64) async -> VoiceQualityEntitlement
 }
 
+/// What the video encoder should do, from the server feedback.
+struct VideoSendControl: Equatable, Sendable {
+    let bitrate: Int
+    /// A receiver asked for a new keyframe.
+    let keyframe: Bool
+}
+
 extension VoiceClientService {
     nonisolated func canPublishVideo(generation: UInt64, videoGrant: UInt64) -> Bool { false }
     func voiceAccess(guild: UInt64, channel: UInt64) async -> VoiceAccess { .allowed }
@@ -128,6 +140,8 @@ extension VoiceClientService {
     /// Services without a video transport accept frames and send nothing.
     func submitVideoFrame(generation: UInt64, videoGrant: UInt64, frame: Data) async throws -> UInt32 { 0 }
     func submitScreenFrame(generation: UInt64, publishSerial: UInt64, frame: Data) async throws -> UInt32 { 0 }
+    func videoControl(generation: UInt64, publishSerial: UInt64?) async -> VideoSendControl? { nil }
+    func requestVideoKeyframe(generation: UInt64, user: UInt64, screen: Bool) async {}
     func submitScreenPCM(generation: UInt64, publishSerial: UInt64, audioEpoch: UInt64, samples: [Int16]) async throws {}
     /// Services without video signalling report success without telling Discord.
     func setSelfVideo(generation: UInt64, videoGrant: UInt64, selfVideo: Bool) async throws {}
@@ -229,6 +243,14 @@ extension CoreDiscordClient: VoiceClientService {
     }
     func submitVideoFrame(generation: UInt64, videoGrant: UInt64, frame: Data) async throws -> UInt32 {
         try await client.submitVoiceVideoFrame(generation: generation, videoGrant: videoGrant, frame: frame)
+    }
+    func videoControl(generation: UInt64, publishSerial: UInt64?) async -> VideoSendControl? {
+        client.voiceVideoControl(generation: generation, publishSerial: publishSerial).map {
+            VideoSendControl(bitrate: Int($0.bitrate), keyframe: $0.keyframe)
+        }
+    }
+    func requestVideoKeyframe(generation: UInt64, user: UInt64, screen: Bool) async {
+        client.requestVoiceVideoKeyframe(generation: generation, userId: user, screen: screen)
     }
     func setSelfVideo(generation: UInt64, videoGrant: UInt64, selfVideo: Bool) async throws {
         try client.setVoiceCamera(generation: generation, videoGrant: videoGrant, enabled: selfVideo)

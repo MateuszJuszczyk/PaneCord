@@ -376,6 +376,7 @@ public final class VideoEncoder: @unchecked Sendable {
     private var output: VideoEncoderOutput?
     private var pacing: VideoFramePacing?
     private var forceNextKeyframe = false
+    private var bitrate: Int?
 
     public convenience init(onFrame: @escaping @Sendable (VideoEncodedFrame) -> Void) {
         self.init(queue: DispatchQueue(label: "PaneCord.video.encode"), onFrame: onFrame)
@@ -429,6 +430,7 @@ public final class VideoEncoder: @unchecked Sendable {
         self.output = output
         self.pacing = VideoFramePacing(frameRate: configuration.frameRate)
         self.forceNextKeyframe = false
+        bitrate = configuration.bitrate
         accepting = true
         _ = machine.finishConfiguration()
         lock.unlock()
@@ -454,6 +456,7 @@ public final class VideoEncoder: @unchecked Sendable {
         self.output = nil
         self.pacing = nil
         self.forceNextKeyframe = false
+        bitrate = nil
         _ = machine.stop()
         lock.unlock()
         withExtendedLifetime(output) {
@@ -472,6 +475,38 @@ public final class VideoEncoder: @unchecked Sendable {
             }
             self.lock.unlock()
         }
+    }
+
+    /// The bitrate the running session is asked to hold, or nil without a session.
+    public var currentBitrate: Int? {
+        lock.lock(); defer { lock.unlock() }
+        return bitrate
+    }
+
+    /// Changes the target bitrate of the running session, without a new session or keyframe.
+    public func updateBitrate(_ target: Int) {
+        guard target > 0, target <= VideoEncoderConfiguration.maximumBitrate else { return }
+        queue.async {
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            guard self.machine.state == .running, let session = self.session,
+                  Self.apply(bitrate: target, to: session) == noErr else { return }
+            self.bitrate = target
+        }
+    }
+
+    /// Sets the average bitrate and a peak cap of the same size over one second, so detailed
+    /// keyframes stay bounded for RTP packetization. The cap is best effort.
+    private static func apply(bitrate: Int, to session: VTCompressionSession) -> OSStatus {
+        let status = VTSessionSetProperty(session,
+                                          key: kVTCompressionPropertyKey_AverageBitRate,
+                                          value: NSNumber(value: bitrate))
+        let bytesPerSecond = max(bitrate / 8, 64_000)
+        let dataRateLimits: [NSNumber] = [NSNumber(value: bytesPerSecond), NSNumber(value: 1.0)]
+        _ = VTSessionSetProperty(session,
+                                 key: kVTCompressionPropertyKey_DataRateLimits,
+                                 value: dataRateLimits as CFArray)
+        return status
     }
 
     /// Encodes one captured frame. A frame that arrives before the pacing interval has passed is
@@ -561,7 +596,6 @@ public final class VideoEncoder: @unchecked Sendable {
             kVTCompressionPropertyKey_RealTime: NSNumber(value: true),
             kVTCompressionPropertyKey_ProfileLevel: kVTProfileLevel_H264_Main_AutoLevel,
             kVTCompressionPropertyKey_AllowFrameReordering: NSNumber(value: false),
-            kVTCompressionPropertyKey_AverageBitRate: NSNumber(value: configuration.bitrate),
             kVTCompressionPropertyKey_ExpectedFrameRate: NSNumber(value: configuration.frameRate),
             kVTCompressionPropertyKey_MaxKeyFrameInterval: NSNumber(value: configuration.keyframeInterval),
             kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration: NSNumber(value: maxKeyframeDuration),
@@ -571,12 +605,11 @@ public final class VideoEncoder: @unchecked Sendable {
             VTCompressionSessionInvalidate(session)
             return (nil, applied)
         }
-        // Best-effort peak-rate cap so detailed 1080p keyframes stay bounded for RTP packetization.
-        let bytesPerSecond = max(configuration.bitrate / 8, 64_000)
-        let dataRateLimits: [NSNumber] = [NSNumber(value: bytesPerSecond), NSNumber(value: 1.0)]
-        _ = VTSessionSetProperty(session,
-                                 key: kVTCompressionPropertyKey_DataRateLimits,
-                                 value: dataRateLimits as CFArray)
+        let rated = apply(bitrate: configuration.bitrate, to: session)
+        guard rated == noErr else {
+            VTCompressionSessionInvalidate(session)
+            return (nil, rated)
+        }
         return (session, noErr)
     }
 }
