@@ -3081,12 +3081,12 @@
 "shop.unavailable" = "Ten podgląd jest teraz niedostępny.";
 "shop.empty" = "W Sklepie nie ma nic do pokazania.";
 "quests.empty" = "Brak aktywnych Questów.";
-"orbs.balance" = "Orbs: %lld";
+"orbs.balance" = "Twoje Orbs: %lld";
 "orbs.unavailable" = "Saldo Orbs jest niedostępne.";
 "quests.progress" = "Postęp: %lld%%";
 "quests.notAccepted" = "Jeszcze nie przyjęty";
 "quests.completed" = "Ukończony";
 "quests.claimed" = "Nagroda odebrana";
 "quests.reward" = "Nagroda: %@";
-"quests.orbs" = "%lld Orbs";
+"quests.orbs" = "Orbs: %lld";
 "quests.ends" = "Kończy się: %@";
