@@ -2578,6 +2578,17 @@
 "updates.noReleases" = "No public release was found. Private builds can't check for updates.";
 "updates.unavailable" = "This build doesn't check for updates. Ask whoever shared it for newer versions.";
 "updates.failed" = "Couldn't check for updates. Try again later.";
+"updates.install" = "Download and Install";
+"updates.downloading" = "Downloading update…";
+"updates.cancelDownload" = "Cancel Download";
+"updates.verifying" = "Verifying update…";
+"updates.ready" = "Update downloaded and verified.";
+"updates.restart" = "Restart and Update";
+"updates.installing" = "Installing…";
+"updates.error.download" = "Couldn't download the update. Try again.";
+"updates.error.checksum" = "The downloaded file doesn't match the release checksum, so it wasn't installed.";
+"updates.error.signature" = "The downloaded app isn't a properly signed PaneCord release, so it wasn't installed.";
+"updates.error.install" = "Couldn't install the update. PaneCord wasn't changed.";
 
 /* Network proxy */
 "settings.tab.advanced" = "Advanced";

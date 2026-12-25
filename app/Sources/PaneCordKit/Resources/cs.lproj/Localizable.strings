@@ -2762,6 +2762,17 @@
 "updates.noReleases" = "Nebyla nalezena žádná veřejná verze. Soukromá sestavení nemohou kontrolovat aktualizace.";
 "updates.unavailable" = "Toto sestavení nekontroluje aktualizace. Novější verze si vyžádej od toho, kdo ti ho poslal.";
 "updates.failed" = "Aktualizace se nepodařilo zkontrolovat. Zkus to později.";
+"updates.install" = "Stáhnout a nainstalovat";
+"updates.downloading" = "Stahování aktualizace…";
+"updates.cancelDownload" = "Zrušit stahování";
+"updates.verifying" = "Ověřování aktualizace…";
+"updates.ready" = "Aktualizace je stažená a ověřená.";
+"updates.restart" = "Restartovat a aktualizovat";
+"updates.installing" = "Instalace…";
+"updates.error.download" = "Aktualizaci se nepodařilo stáhnout. Zkuste to znovu.";
+"updates.error.checksum" = "Stažený soubor neodpovídá kontrolnímu součtu vydání, proto nebyl nainstalován.";
+"updates.error.signature" = "Stažená aplikace není správně podepsané vydání PaneCord, proto nebyla nainstalována.";
+"updates.error.install" = "Aktualizaci se nepodařilo nainstalovat. PaneCord se nezměnil.";
 "settings.tab.advanced" = "Pokročilé";
 "proxy.section" = "Síť";
 "proxy.mode" = "Proxy";
