@@ -69,6 +69,11 @@ struct MediaChannelTests {
         #expect(!(await service.canApplyModeratorTags(channel: parent.id)))
     }
 
+    @Test func aChannelOnlyThreadModeratorCanRetagAnyPost() async throws {
+        #expect(try await forum(MockDiscordClient(), moderator: true).canRetagAnyPost)
+        #expect(!(try await forum(MockDiscordClient(), moderator: false).canRetagAnyPost))
+    }
+
     @Test func thumbnailsKeepTheirShapeAndNeverRevealASpoiler() throws {
         let display = MessageDisplayPreferences()
         let proxy = try #require(URL(string: "https://media.discordapp.net/attachments/1/2/clip.mp4"))

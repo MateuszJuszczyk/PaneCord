@@ -21,6 +21,8 @@ import Observation
     @ObservationIgnored private var deferredReconciliations: [Snowflake: PostRefresh] = [:]
     private(set) var details: ForumDetails?
     private(set) var canModerateTags = false
+    /// Manage Threads in this channel, overwrites included: enough to retag any post.
+    private(set) var canRetagAnyPost = false
     var error: String?
     private(set) var loading = false
     private(set) var creating = false
@@ -68,7 +70,10 @@ import Observation
             guard d.channel == parent.id, d.guild == parent.guildID else { throw DiscordServiceError.unknownChannel }
             let moderator = await service.canApplyModeratorTags(channel: parent.id)
             guard ticket == id, loadTicket == loadID else { return }
+            let retagsAny = await service.channelPermission(channel: parent.id, flag: .manageThreads) == .allowed
+            guard ticket == id, loadTicket == loadID else { return }
             canModerateTags = moderator
+            canRetagAnyPost = retagsAny
             details = d
             filter.prune(available: d.tags)
             await list.load()
