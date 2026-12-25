@@ -34,39 +34,34 @@ struct ForumView: View {
             }
             if let details = forum.details, !details.tags.isEmpty { tagFilter(details.tags).transition(.paneBanner) }
             if composing { composer.transition(.opacity.combined(with: .move(edge: .top))).paneMotion(value: forum.created?.id, duration: 0.18) }
-            if let error = forum.error ?? forum.list.error { Text(error).foregroundStyle(.secondary).textSelection(.enabled).transition(.opacity) }
+            if let error = forum.error ?? forum.list.error, !showsMediaFailure { Text(error).foregroundStyle(.secondary).textSelection(.enabled).transition(.opacity) }
             let display = MessageDisplayPreferences(app.userSettings)
-            List(posts) { post in
-                Button {
-                    Task { await app.openThread(post, parent: forum.parent.id, guild: forum.parent.guildID) }
-                } label: {
-                    ForumPostCard(post: post, tags: forum.details?.tags.filter { post.appliedTags.contains($0.id) } ?? [],
-                                  isPinned: forum.list.pinnedThreadIDs.contains(post.id),
-                                  starter: forum.list.starterMessages[post.id], display: display)
-                }.buttonStyle(.plain).accessibilityHint(LocalizedString.string("forum.openDiscussionHint"))
-                    .contextMenu {
-                        ForumPostMenuItems(forum: forum, post: post, isPinned: forum.list.pinnedThreadIDs.contains(post.id),
-                                           onRetag: { retagging = post }, onRename: { renaming = post },
-                                           onDelete: { deleting = post })
-                    }
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+            Group {
+                if isMedia { mediaGrid(display) } else { postList(display) }
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
             .overlay {
                 // Loading lives in the overlay over the (still empty) list, so the list
                 // keeps its full height instead of jumping down and back up around it.
                 if forum.loading && posts.isEmpty {
                     ProgressView(LocalizedString.string("forum.loading")).transition(.opacity)
+                } else if showsMediaFailure {
+                    ContentUnavailableView {
+                        Label(LocalizedString.string("media.error.title"), systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text(forum.error ?? forum.list.error ?? "")
+                    } actions: {
+                        Button(LocalizedString.string("common.retry")) { Task { await forum.load(kind) } }
+                    }
+                    .transition(.opacity)
                 } else if !forum.list.loading && posts.isEmpty && forum.error == nil && forum.list.error == nil {
                     if forum.isFiltering {
                         ContentUnavailableView(LocalizedString.string("forum.empty.noMatchTitle"), systemImage: "tag.slash",
                                                description: Text(LocalizedString.string(canLoadMore ? "forum.empty.noMatchLoadedBody" : "forum.empty.noMatchBody")))
                             .transition(.opacity)
                     } else {
-                        ContentUnavailableView(LocalizedString.string("forum.empty.noPostsTitle"), systemImage: "text.bubble", description: Text(LocalizedString.string("forum.empty.noPostsBody")))
+                        ContentUnavailableView(LocalizedString.string(isMedia ? "media.empty.title" : "forum.empty.noPostsTitle"),
+                                               systemImage: isMedia ? "photo.on.rectangle" : "text.bubble",
+                                               description: Text(LocalizedString.string(isMedia ? "media.empty.body" : "forum.empty.noPostsBody")))
                             .transition(.opacity)
                     }
                 }
@@ -90,7 +85,7 @@ struct ForumView: View {
         .task(id: forum.parent.id) { canManageTags = await app.canManageForumTags(channel: forum.parent.id) }
         .onDisappear { app.detachForum(forum) }
         .sheet(item: $retagging) { post in
-            ForumTagsSheet(post: post, tags: forum.details?.tags ?? []) { tags in
+            ForumTagsSheet(post: post, tags: forum.details?.tags ?? [], canModerate: forum.canModerateTags) { tags in
                 await forum.setTags(post, tags: tags)
             }
         }
@@ -112,6 +107,57 @@ struct ForumView: View {
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             guard case .success(let urls) = result else { return }
             Task { await attachments.stage(urls) }
+        }
+    }
+
+    private var isMedia: Bool { forum.parent.kind == .media }
+    private var showsMediaFailure: Bool { isMedia && posts.isEmpty && !forum.loading && (forum.error ?? forum.list.error) != nil }
+
+    private func postList(_ display: MessageDisplayPreferences) -> some View {
+        List(posts) { post in
+            postButton(post) {
+                ForumPostCard(post: post, tags: appliedTags(post),
+                              isPinned: forum.list.pinnedThreadIDs.contains(post.id),
+                              starter: forum.list.starterMessages[post.id], display: display)
+            }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+    }
+
+    private func mediaGrid(_ display: MessageDisplayPreferences) -> some View {
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 180, maximum: 280), spacing: 10)], alignment: .leading, spacing: 10) {
+                ForEach(posts) { post in
+                    postButton(post) {
+                        MediaPostCard(post: post, tags: appliedTags(post),
+                                      isPinned: forum.list.pinnedThreadIDs.contains(post.id),
+                                      starter: forum.list.starterMessages[post.id], display: display)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func appliedTags(_ post: Channel) -> [ForumTag] {
+        forum.details?.tags.filter { post.appliedTags.contains($0.id) } ?? []
+    }
+
+    private func postButton(_ post: Channel, @ViewBuilder label: () -> some View) -> some View {
+        Button {
+            Task { await app.openThread(post, parent: forum.parent.id, guild: forum.parent.guildID) }
+        } label: {
+            label()
+        }
+        .buttonStyle(.plain).accessibilityHint(LocalizedString.string("forum.openDiscussionHint"))
+        .contextMenu {
+            ForumPostMenuItems(forum: forum, post: post, isPinned: forum.list.pinnedThreadIDs.contains(post.id),
+                               onRetag: { retagging = post }, onRename: { renaming = post },
+                               onDelete: { deleting = post })
         }
     }
 
@@ -188,8 +234,8 @@ struct ForumView: View {
                                 Toggle(isOn: Binding(get: { tags.contains(tag.id) }, set: { if $0 { tags.insert(tag.id) } else { tags.remove(tag.id) } })) {
                                     ForumTagChip(tag: tag)
                                 }
-                                    .toggleStyle(.button).disabled(tag.moderated || (!tags.contains(tag.id) && tags.count >= 5))
-                                    .help(tag.moderated ? "Moderator tag; unavailable in this composer" : tag.name)
+                                    .toggleStyle(.button).disabled((tag.moderated && !forum.canModerateTags) || (!tags.contains(tag.id) && tags.count >= 5))
+                                    .help(tag.moderated && !forum.canModerateTags ? LocalizedString.string("forum.tags.moderatedHelp") : tag.name)
                             }
                         }
                     }
@@ -240,9 +286,10 @@ struct ForumView: View {
     /// A post needs a title and either text or a file, plus the tag rules the forum sets.
     private func canCreate(_ details: ForumDetails) -> Bool {
         if attachments.attachments.isEmpty {
-            return details.valid(title: title, content: content, selected: tags)
+            return details.valid(title: title, content: content, selected: tags, moderator: forum.canModerateTags)
         }
-        return details.valid(title: title, content: content.isEmpty ? "x" : content, selected: tags)
+        return details.valid(title: title, content: content.isEmpty ? "x" : content, selected: tags,
+                             moderator: forum.canModerateTags)
     }
     private static func failureText(_ failure: AttachmentDraftStore.Failure) -> String {
         switch failure {
@@ -290,7 +337,7 @@ private struct ForumPostCard: View {
                 }
             }
             Spacer(minLength: 8)
-            if let starter, let source = previewSource(starter) {
+            if let starter, let source = ForumPostPreview.source(starter, display: display, reduceMotion: reduceMotion) {
                 let side: CGFloat = 72
                 let pixels = max(1, Int((side * displayScale).rounded(.up)))
                 let url = MediaPipeline.resized(source.url, width: pixels, height: pixels,
@@ -340,15 +387,25 @@ private struct ForumPostCard: View {
             .foregroundStyle(.secondary)
         }
     }
+}
 
-    private func previewSource(_ starter: Message) -> (url: URL, animated: Bool)? {
+enum ForumPostPreview {
+    /// The first picture of a post that may be shown without revealing a spoiler. With
+    /// `videoPosters`, a video attachment counts too: the media proxy renders its first frame.
+    static func source(_ starter: Message, display: MessageDisplayPreferences, reduceMotion: Bool,
+                       videoPosters: Bool = false) -> (url: URL, animated: Bool, size: CGSize?)? {
         // Components can refer to attachments inside a spoiler container.
         guard !starter.hideContent, !starter.usesComponentsV2 else { return nil }
         if display.showsInlineMedia {
-            for attachment in starter.attachments where attachment.isImage && !attachment.isSpoiler {
-                if let url = attachment.proxyURL ?? attachment.url, Self.isAllowedPreview(url) {
-                    return (url, attachment.isAnimated && display.playsGIFs && !reduceMotion)
+            for attachment in starter.attachments where !attachment.isSpoiler
+                && (attachment.isImage || (videoPosters && attachment.kind == .video)) {
+                // Only the media proxy can turn a video into a still.
+                guard let url = attachment.isImage ? attachment.proxyURL ?? attachment.url : attachment.proxyURL,
+                      Self.isAllowedPreview(url) else { continue }
+                let size = attachment.width.flatMap { width in
+                    attachment.height.map { CGSize(width: width, height: $0) }
                 }
+                return (url, attachment.isImage && attachment.isAnimated && display.playsGIFs && !reduceMotion, size)
             }
         }
         guard display.showsEmbeds, starter.flags & MessageFlags.suppressEmbeds == 0,
@@ -362,7 +419,10 @@ private struct ForumPostCard: View {
             for image in media {
                 if let url = image.loadURL, Self.isAllowedPreview(url),
                    !hiddenPaths.contains(url.path), !hiddenPaths.contains(image.url?.path ?? url.path) {
-                    return (url, false)
+                    let size = image.width.flatMap { width in
+                        image.height.map { CGSize(width: width, height: $0) }
+                    }
+                    return (url, false, size)
                 }
             }
         }

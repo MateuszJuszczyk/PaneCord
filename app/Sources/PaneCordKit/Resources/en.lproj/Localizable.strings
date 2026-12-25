@@ -3050,3 +3050,6 @@
 "voice.screen.audio.unmute" = "Unmute stream audio";
 "voice.screen.audio.volume" = "Stream volume for %@";
 "voice.screen.stopOne" = "Stop watching %@";
+"media.empty.title" = "No media yet";
+"media.empty.body" = "Publish a post with a picture or video, or check the archive.";
+"media.error.title" = "Media could not be loaded";

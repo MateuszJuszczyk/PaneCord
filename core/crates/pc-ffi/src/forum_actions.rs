@@ -59,6 +59,35 @@ fn wrong_forum_scope() -> CoreError {
     }
 }
 
+/// Whether the account may add or remove moderator-only tags in this forum or media
+/// channel. An incomplete projection reads as no.
+fn may_moderate_tags(account: &pc_account::AccountState, guild: u64, channel: u64) -> bool {
+    use pc_account::permissions::{MANAGE_CHANNELS, MANAGE_THREADS, Visibility};
+    account.current_user_channel_permission(
+        &guild.to_string(),
+        &channel.to_string(),
+        MANAGE_THREADS | MANAGE_CHANNELS,
+    ) == Visibility::Allowed
+}
+
+/// Every requested tag must exist. Without moderation rights the moderator-only tags
+/// must stay exactly as they already are on the post.
+fn tags_permitted(
+    available: &[pc_http::thread_actions::ForumTag],
+    current: &[pc_model::Snowflake],
+    requested: &[u64],
+    moderator: bool,
+) -> bool {
+    requested
+        .iter()
+        .all(|id| available.iter().any(|t| t.id.0 == *id))
+        && (moderator
+            || available
+                .iter()
+                .filter(|t| t.moderated)
+                .all(|t| requested.contains(&t.id.0) == current.contains(&t.id)))
+}
+
 async fn verify_forum_parent(
     rest: &pc_http::HttpClient,
     changes: &pc_store::ChangeHub,
@@ -235,6 +264,7 @@ impl PaneClient {
     ) -> Result<AccountChannel, CoreError> {
         let rest = self.rest_client()?;
         let hub = self.hub.clone();
+        let account = self.account.clone();
         rt().spawn(async move {
             let d = rest
                 .forum_details(channel)
@@ -242,11 +272,12 @@ impl PaneClient {
                 .map_err(|e| action_error(e, &hub))?;
             if d.guild_id.0 != guild
                 || (d.flags & 16 != 0 && tags.is_empty())
-                || tags.iter().any(|id| {
-                    !d.available_tags
-                        .iter()
-                        .any(|t| t.id.0 == *id && !t.moderated)
-                })
+                || !tags_permitted(
+                    &d.available_tags,
+                    &[],
+                    &tags,
+                    may_moderate_tags(&account, guild, channel),
+                )
             {
                 return Err(CoreError::InvalidState {
                     message: "Forum tags or guild are invalid".into(),
@@ -283,6 +314,7 @@ impl PaneClient {
     ) -> Result<AccountChannel, CoreError> {
         let rest = self.rest_client()?;
         let hub = self.hub.clone();
+        let account = self.account.clone();
         rt().spawn(async move {
             let d = rest
                 .forum_details(channel)
@@ -290,11 +322,12 @@ impl PaneClient {
                 .map_err(|e| action_error(e, &hub))?;
             if d.guild_id.0 != guild
                 || (d.flags & 16 != 0 && tags.is_empty())
-                || tags.iter().any(|id| {
-                    !d.available_tags
-                        .iter()
-                        .any(|t| t.id.0 == *id && !t.moderated)
-                })
+                || !tags_permitted(
+                    &d.available_tags,
+                    &[],
+                    &tags,
+                    may_moderate_tags(&account, guild, channel),
+                )
             {
                 return Err(CoreError::InvalidState {
                     message: "Forum tags or guild are invalid".into(),
@@ -338,6 +371,7 @@ impl PaneClient {
     ) -> Result<AccountChannel, CoreError> {
         let rest = self.rest_client()?;
         let hub = self.hub.clone();
+        let account = self.account.clone();
         rt().spawn(async move {
             let post = rest
                 .thread_context(channel)
@@ -356,12 +390,12 @@ impl PaneClient {
                 .await
                 .map_err(|e| action_error(e, &hub))?;
             if details.guild_id.0 != guild
-                || tags.iter().any(|id| {
-                    !details
-                        .available_tags
-                        .iter()
-                        .any(|t| t.id.0 == *id && !t.moderated)
-                })
+                || !tags_permitted(
+                    &details.available_tags,
+                    &post.applied_tags,
+                    &tags,
+                    may_moderate_tags(&account, guild, parent),
+                )
             {
                 return Err(CoreError::InvalidState {
                     message: "Forum tags or guild are invalid".into(),
@@ -629,6 +663,106 @@ mod tests {
             1
         );
     }
+    struct MediaHttp {
+        requests: Mutex<Vec<HttpRequest>>,
+    }
+    #[async_trait::async_trait]
+    impl HttpTransport for MediaHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            let tags = serde_json::json!([{"id":"7","name":"Help","moderated":false},{"id":"8","name":"Staff","moderated":true}]);
+            let value = match (request.method.as_str(), request.url.as_str()) {
+                ("GET", url) if url.ends_with("/channels/3") => {
+                    serde_json::json!({"id":"3","guild_id":"2","parent_id":"1","type":11,"applied_tags":["8"]})
+                }
+                ("GET", url) if url.ends_with("/channels/1") => serde_json::json!(
+                    {"id":"1","guild_id":"2","type":16,"flags":0,"available_tags":tags}
+                ),
+                ("PATCH", url) if url.ends_with("/channels/1") => serde_json::json!(
+                    {"id":"1","guild_id":"2","type":16,"available_tags":tags}
+                ),
+                ("PATCH", url) if url.ends_with("/channels/3") => {
+                    let body: serde_json::Value =
+                        serde_json::from_slice(request.body.as_ref().unwrap()).unwrap();
+                    serde_json::json!({"id":"3","guild_id":"2","parent_id":"1","type":11,"applied_tags":body["applied_tags"]})
+                }
+                ("POST", url) if url.ends_with("/channels/1/threads") => serde_json::json!(
+                    {"id":"3","guild_id":"2","parent_id":"1","type":11,"name":"Topic"}
+                ),
+                other => panic!("unexpected request {other:?}"),
+            };
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: serde_json::to_vec(&value).unwrap(),
+            })
+        }
+    }
+
+    fn media_client(permissions: u64) -> (Arc<PaneClient>, Arc<MediaHttp>) {
+        let http = Arc::new(MediaHttp {
+            requests: Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(Ws),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        client
+            .account
+            .apply_ready(serde_json::json!({"user":{"id":"5"},"guilds":[{
+                "id":"2","owner_id":"6",
+                "roles":[{"id":"2","permissions":permissions.to_string()}],
+                "members":[{"user":{"id":"5"},"roles":[]}],
+                "channels":[{"id":"1","type":16,"permission_overwrites":[]}]
+            }]}))
+            .unwrap();
+        (client, http)
+    }
+
+    #[tokio::test]
+    async fn a_member_cannot_add_or_remove_staff_tags_in_a_media_channel() {
+        let (client, http) = media_client(1024);
+        assert!(
+            client
+                .create_forum_post(2, 1, "Topic".into(), "Hi".into(), vec![8])
+                .await
+                .is_err()
+        );
+        // Post 3 already carries the staff tag: it may stay, but not be removed.
+        assert!(client.set_forum_post_tags(2, 3, vec![7]).await.is_err());
+        assert!(
+            http.requests
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|r| r.method == "GET")
+        );
+        assert!(client.set_forum_post_tags(2, 3, vec![7, 8]).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn manage_threads_or_manage_channels_unlocks_staff_tags() {
+        use pc_account::permissions::{MANAGE_CHANNELS, MANAGE_THREADS};
+        for permission in [MANAGE_THREADS, MANAGE_CHANNELS] {
+            let (client, _) = media_client(1024 | permission);
+            client
+                .create_forum_post(2, 1, "Topic".into(), "Hi".into(), vec![8])
+                .await
+                .unwrap();
+            assert!(client.set_forum_post_tags(2, 3, vec![7]).await.is_ok());
+            // The tag set of a media channel is editable too.
+            client.set_forum_tags(2, 1, vec![]).await.unwrap();
+        }
+    }
+
     struct RetagHttp {
         requests: Mutex<Vec<HttpRequest>>,
     }

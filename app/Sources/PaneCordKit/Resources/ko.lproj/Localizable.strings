@@ -3020,3 +3020,6 @@
 "voice.screen.audio.unmute" = "방송 소리 켜기";
 "voice.screen.audio.volume" = "%@ 방송 음량";
 "voice.screen.stopOne" = "%@ 시청 중지";
+"media.empty.title" = "아직 미디어가 없습니다";
+"media.empty.body" = "사진이나 동영상이 담긴 게시물을 올리거나 보관함을 확인하세요.";
+"media.error.title" = "미디어를 불러오지 못했습니다";

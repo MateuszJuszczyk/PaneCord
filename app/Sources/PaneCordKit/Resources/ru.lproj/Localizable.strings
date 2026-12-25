@@ -3020,3 +3020,6 @@
 "voice.screen.audio.unmute" = "Включить звук стрима";
 "voice.screen.audio.volume" = "Громкость стрима %@";
 "voice.screen.stopOne" = "Прекратить просмотр %@";
+"media.empty.title" = "Пока нет медиафайлов";
+"media.empty.body" = "Опубликуйте запись с изображением или видео или загляните в архив.";
+"media.error.title" = "Не удалось загрузить медиафайлы";

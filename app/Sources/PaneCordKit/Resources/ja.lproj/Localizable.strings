@@ -3020,3 +3020,6 @@
 "voice.screen.audio.unmute" = "配信のミュートを解除";
 "voice.screen.audio.volume" = "%@の配信音量";
 "voice.screen.stopOne" = "%@の視聴を停止";
+"media.empty.title" = "メディアはまだありません";
+"media.empty.body" = "画像か動画を付けて投稿するか、アーカイブを確認してください。";
+"media.error.title" = "メディアを読み込めませんでした";

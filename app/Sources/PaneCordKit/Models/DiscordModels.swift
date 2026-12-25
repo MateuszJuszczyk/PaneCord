@@ -820,7 +820,9 @@ extension GuildFolderLayout {
 }
 
 public enum ChannelKind: String, Sendable, Hashable, Codable {
-    case category, text, announcement, forum, voice, stage
+    case category, text, announcement, forum, media, voice, stage
+    /// Forum and media channels hold posts (threads) instead of messages of their own.
+    public var holdsPosts: Bool { self == .forum || self == .media }
     /// Voice and stage channels carry a text chat of their own (a stage's sits under its stage
     /// panel), so they take messages too.
     public var isMessageable: Bool { self == .text || self == .announcement || self == .stage || self == .voice }

@@ -3020,3 +3020,6 @@
 "voice.screen.audio.unmute" = "Attiva audio dello streaming";
 "voice.screen.audio.volume" = "Volume dello streaming di %@";
 "voice.screen.stopOne" = "Smetti di guardare %@";
+"media.empty.title" = "Ancora nessun contenuto multimediale";
+"media.empty.body" = "Pubblica un post con un’immagine o un video, oppure controlla l’archivio.";
+"media.error.title" = "Impossibile caricare i contenuti multimediali";

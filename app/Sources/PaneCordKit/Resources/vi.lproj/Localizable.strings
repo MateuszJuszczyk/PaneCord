@@ -3020,3 +3020,6 @@
 "voice.screen.audio.unmute" = "Bật tiếng luồng phát";
 "voice.screen.audio.volume" = "Âm lượng luồng phát của %@";
 "voice.screen.stopOne" = "Dừng xem %@";
+"media.empty.title" = "Chưa có phương tiện nào";
+"media.empty.body" = "Đăng bài viết kèm ảnh hoặc video, hoặc xem kho lưu trữ.";
+"media.error.title" = "Không thể tải phương tiện";

@@ -16,7 +16,7 @@ struct GuildWebhooksView: View {
     /// Text-like channels, which is where Discord accepts a webhook.
     private var targets: [Channel] {
         (model.channelsByGuild[guild] ?? []).filter {
-            $0.kind == .text || $0.kind == .announcement || $0.kind == .forum
+            $0.kind == .text || $0.kind == .announcement || $0.kind.holdsPosts
         }
     }
 

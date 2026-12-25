@@ -415,12 +415,17 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     func mockThreadMembership(_ id: Snowflake) -> Bool? { threadMemberships[id] }
     public func setThreadMembership(_ thread: Channel, parent: Snowflake, guild: Snowflake, join: Bool) async throws {
         guard thread.threadKind != nil, thread.parentID == parent, thread.guildID == guild, thread.id != parent,
-              (world.channels[guild] ?? []).contains(where: { $0.id == parent && ($0.kind.isMessageable || $0.kind == .forum) }),
+              (world.channels[guild] ?? []).contains(where: { $0.id == parent && ($0.kind.isMessageable || $0.kind.holdsPosts) }),
               mockThreads(guild: guild, parent: parent).contains(where: { $0.id == thread.id }) else { throw DiscordServiceError.unknownChannel }
         try await delay()
         threadMemberships[thread.id] = join
     }
     private var createdThreads: [Snowflake: Channel] = [:]
+    /// Forum and media channels made during this session, so their posts work like seeded ones.
+    private var createdPostChannels: [Channel] = []
+    private func postAwareChannels(_ guild: Snowflake) -> [Channel] {
+        (world.channels[guild] ?? []) + createdPostChannels.filter { $0.guildID == guild }
+    }
     public func createThread(from message: Message, parent: Channel, name: String) async throws -> Channel {
         guard parent.threadKind == nil, parent.kind == .text || parent.kind == .announcement,
               parent.guildID != 0, (world.channels[parent.guildID] ?? []).contains(where: { $0.id == parent.id }),
@@ -439,7 +444,7 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     /// Forum tags applied to one post, layered over the seeded assignment.
     private var threadTags: [Snowflake: [Snowflake]] = [:]
     private func mockThreads(guild: Snowflake, parent: Snowflake) -> [Channel] {
-        guard (world.channels[guild] ?? []).contains(where: { $0.id == parent && ($0.kind.isMessageable || $0.kind == .forum) }) else { return [] }
+        guard postAwareChannels(guild).contains(where: { $0.id == parent && ($0.kind.isMessageable || $0.kind.holdsPosts) }) else { return [] }
         let baseline = [(UInt64(0x8000000000000000), "example-thread", ThreadChannelKind.public, false),
                 (UInt64(0x7000000000000000), "archived-discussion", .public, true),
                 (UInt64(0x6000000000000000), "joined-private-discussion", .private, true)].enumerated().map { index, entry in
@@ -447,7 +452,7 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
             let id = parent ^ mask
             // A forum post carries the tags the mock's forum declares, so the filter chips
             // have something to narrow. The third post stays untagged.
-            let tags: [Snowflake] = (world.channels[guild] ?? []).contains { $0.id == parent && $0.kind == .forum }
+            let tags: [Snowflake] = postAwareChannels(guild).contains { $0.id == parent && $0.kind.holdsPosts }
                 ? (index == 0 ? [1] : index == 1 ? [2] : [])
                 : []
             return Channel(id: id, guildID: guild, name: threadNames[id] ?? name, kind: .text, parentID: parent, position: 0,
@@ -469,7 +474,7 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     }
     public func fetchThread(guild: Snowflake, thread: Snowflake) async throws -> Channel {
         try await delay()
-        let parents = (world.channels[guild] ?? []).filter { $0.kind.isMessageable || $0.kind == .forum }
+        let parents = (world.channels[guild] ?? []).filter { $0.kind.isMessageable || $0.kind.holdsPosts }
         for parent in parents {
             if let found = mockThreads(guild: guild, parent: parent.id).first(where: { $0.id == thread }) { return found }
         }
@@ -497,7 +502,7 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         return mockThreads(guild: guild, parent: parent).filter { $0.threadArchived == false }
     }
     public func activeForumPosts(guild: Snowflake, parent: Snowflake, offset: UInt32) async throws -> ActiveForumPostPage {
-        guard world.channels[guild]?.contains(where: { $0.id == parent && $0.kind == .forum }) == true else {
+        guard postAwareChannels(guild).contains(where: { $0.id == parent && $0.kind.holdsPosts }) else {
             throw DiscordServiceError.unknownChannel
         }
         let posts = try await activeThreads(guild: guild, parent: parent)
@@ -513,7 +518,7 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
 
     public func forumDetails(guild: UInt64, channel: UInt64) async throws -> ForumDetails {
         try await delay()
-        guard world.channels[guild]?.contains(where: { $0.id == channel && $0.kind == .forum }) == true else { throw DiscordServiceError.unknownChannel }
+        guard postAwareChannels(guild).contains(where: { $0.id == channel && $0.kind.holdsPosts }) else { throw DiscordServiceError.unknownChannel }
         return ForumDetails(channel: channel, guild: guild, requireTag: true, tags: forumTags(channel: channel))
     }
     /// The seeded tag pair, replaced by whatever `setForumTags` last wrote.
@@ -525,7 +530,7 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     }
     public func setForumTags(guild: UInt64, channel: UInt64, tags: [ForumTagDraft]) async throws -> [ForumTag] {
         try await delay()
-        guard world.channels[guild]?.contains(where: { $0.id == channel && $0.kind == .forum }) == true else {
+        guard postAwareChannels(guild).contains(where: { $0.id == channel && $0.kind.holdsPosts }) else {
             throw DiscordServiceError.unknownChannel
         }
         let drafts = try ForumTagRules.validate(tags)
@@ -547,7 +552,8 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     }
     public func createForumPost(parent: Channel, title: String, content: String, tags: Set<UInt64>) async throws -> Channel {
         let details = try await forumDetails(guild: parent.guildID, channel: parent.id)
-        guard details.valid(title: title, content: content, selected: tags) else { throw DiscordServiceError.unknownChannel }
+        let moderator = await canApplyModeratorTags(channel: parent.id)
+        guard details.valid(title: title, content: content, selected: tags, moderator: moderator) else { throw DiscordServiceError.unknownChannel }
         sendSequence += 1
         let id = UInt64(0x9000000000000000) + sendSequence
         let post = Channel(id: id, guildID: parent.guildID, name: title, kind: .text, parentID: parent.id, position: 0, threadKind: .public, threadArchived: false)
@@ -560,9 +566,10 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
                                 files: [MessageUpload]) async throws -> Channel {
         let details = try await forumDetails(guild: parent.guildID, channel: parent.id)
         // A post needs text or a file; Discord rejects an empty first message.
+        let moderator = await canApplyModeratorTags(channel: parent.id)
         guard files.isEmpty
-            ? details.valid(title: title, content: content, selected: tags)
-            : (details.valid(title: title, content: content.isEmpty ? "x" : content, selected: tags) && files.count <= 10)
+            ? details.valid(title: title, content: content, selected: tags, moderator: moderator)
+            : (details.valid(title: title, content: content.isEmpty ? "x" : content, selected: tags, moderator: moderator) && files.count <= 10)
         else { throw DiscordServiceError.unknownChannel }
         sendSequence += 1
         let id = UInt64(0x9000000000000000) + sendSequence
@@ -583,7 +590,9 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         guard let parent = post.parentID, post.threadKind == .public, tags.count <= 5,
               mockThreads(guild: guild, parent: parent).contains(where: { $0.id == post.id }) else { throw DiscordServiceError.unknownChannel }
         let details = try await forumDetails(guild: guild, channel: parent)
-        guard tags.allSatisfy({ id in details.tags.contains { $0.id == id && !$0.moderated } }) else { throw DiscordServiceError.unknownChannel }
+        let moderator = await canApplyModeratorTags(channel: parent)
+        let applied = mockThreads(guild: guild, parent: parent).first { $0.id == post.id }?.appliedTags ?? []
+        guard details.allowsTags(tags, applied: applied, moderator: moderator) else { throw DiscordServiceError.unknownChannel }
         try await delay()
         threadTags[post.id] = tags.sorted()
         return mockThreads(guild: guild, parent: parent).first { $0.id == post.id }!
@@ -1951,8 +1960,10 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         sendSequence += 1
         // Only a voice or stage channel carries a region, matching the core's check.
         let applied = (kind == .voice || kind == .stage) ? region : nil
-        return Channel(id: SnowflakeCodec.make(date: now, sequence: sendSequence), guildID: guild, name: name,
-                       kind: kind, parentID: parent, position: 0, topic: topic, rtcRegion: applied)
+        let created = Channel(id: SnowflakeCodec.make(date: now, sequence: sendSequence), guildID: guild, name: name,
+                              kind: kind, parentID: parent, position: 0, topic: topic, rtcRegion: applied)
+        if kind.holdsPosts { createdPostChannels.append(created) }
+        return created
     }
     public func deleteChannel(_ channel: Snowflake) async throws { try await delay() }
 

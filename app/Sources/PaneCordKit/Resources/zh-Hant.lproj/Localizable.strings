@@ -3020,3 +3020,6 @@
 "voice.screen.audio.unmute" = "取消直播靜音";
 "voice.screen.audio.volume" = "%@ 的直播音量";
 "voice.screen.stopOne" = "停止觀看 %@";
+"media.empty.title" = "尚無媒體內容";
+"media.empty.body" = "發布含圖片或影片的貼文，或查看封存內容。";
+"media.error.title" = "無法載入媒體內容";
