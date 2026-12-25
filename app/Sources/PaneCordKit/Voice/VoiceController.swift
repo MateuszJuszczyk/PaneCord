@@ -143,9 +143,11 @@ protocol VideoFrameEncoding: AnyObject, Sendable {
     func stop()
     func encode(_ buffer: CVPixelBuffer, at timestamp: CMTime)
     func requestKeyframe()
+    func updateBitrate(_ bitrate: Int)
 }
 extension VideoFrameEncoding {
     func requestKeyframe() {}
+    func updateBitrate(_ bitrate: Int) {}
 }
 extension VideoEncoder: VideoFrameEncoding {}
 
@@ -178,6 +180,8 @@ final class VideoSendPath {
     /// Serialize gateway updates across rapid stop/start and a flag request already in flight.
     private var flagChange: Task<Void, Error>?
     private var flagRequested = false
+    private var maximumBitrate = 0
+    private var bitrate = 0
     private var captureStarted = false
     private(set) var isAnnounced = false
 
@@ -197,7 +201,8 @@ final class VideoSendPath {
                configuration override: VideoEncoderConfiguration? = nil,
                whileAllowed: @MainActor () -> Bool,
                send: @escaping @Sendable (UInt64, Data) async throws -> UInt32,
-               flag: @escaping @Sendable (Bool) async throws -> Void) async {
+               flag: @escaping @Sendable (Bool) async throws -> Void,
+               control: @escaping @Sendable (UInt64) async -> VideoSendControl? = { _ in nil }) async {
         guard !Task.isCancelled, !source.isRunning else { return }
         let configuration = override ?? profile.configuration
         let gate = VideoFrameGate(frameRate: configuration.frameRate)
@@ -210,6 +215,8 @@ final class VideoSendPath {
         self.ticket = ticket
         self.generation = generation
         self.flag = flag
+        maximumBitrate = configuration.bitrate
+        bitrate = configuration.bitrate
         guard encoder.start(configuration) == nil, encoder.isRunning else {
             stop(clearFlag: false)
             onFailure?(profile.encoderFailure)
@@ -233,6 +240,7 @@ final class VideoSendPath {
             for await frame in frames {
                 guard !Task.isCancelled else { return }
                 await self?.send(frame, generation: generation, ticket: ticket, send: send)
+                await self?.adapt(generation: generation, ticket: ticket, control: control)
             }
         }
     }
@@ -260,6 +268,18 @@ final class VideoSendPath {
             _ = await previous?.result
             try await flag(false)
         }
+    }
+
+    /// Applies the server feedback to the encoder, never above the configured bitrate.
+    private func adapt(generation: UInt64, ticket id: UUID,
+                       control: @Sendable (UInt64) async -> VideoSendControl?) async {
+        guard self.ticket == id, let wanted = await control(generation), self.ticket == id else { return }
+        let target = min(wanted.bitrate, maximumBitrate)
+        if target > 0, target != bitrate {
+            bitrate = target
+            encoder?.updateBitrate(target)
+        }
+        if wanted.keyframe { encoder?.requestKeyframe() }
     }
 
     /// Hands one encoded frame to the core. A failure stops the path and is reported once, so a
@@ -1240,7 +1260,8 @@ extension VideoDecoder: VideoFrameDecoding {}
                                },
                                flag: { on in
                                    try await service.setSelfVideo(generation: generation, videoGrant: access.grant, selfVideo: on)
-                               })
+                               },
+                               control: { await service.videoControl(generation: $0, publishSerial: nil) })
     }
 
     /// Starts signalling first, then waits for the separate encrypted media leg before capture.
@@ -1373,7 +1394,8 @@ extension VideoDecoder: VideoFrameDecoding {}
                                         send: { generation, bytes in
                                             try await service.submitScreenFrame(generation: generation, publishSerial: serial, frame: bytes)
                                         },
-                                        flag: { _ in })
+                                        flag: { _ in },
+                                        control: { await service.videoControl(generation: $0, publishSerial: serial) })
         }
     }
 
@@ -1540,6 +1562,8 @@ extension VideoDecoder: VideoFrameDecoding {}
                 lastScreenFrame = .now
                 screenTile = VideoTileFrame(user: user, buffer: picture)
                 updateSystemActivityAssertion()
+            } else {
+                await service.requestVideoKeyframe(generation: generation, user: user, screen: true)
             }
         }
     }
@@ -1644,6 +1668,9 @@ extension VideoDecoder: VideoFrameDecoding {}
             guard let buffer = decoder.decode(frame.data, at: timestamp, codec: frame.codec) else {
                 videoDecodeFailures += 1
                 reportVideoFailure(LocalizedString.string("voice.video.decodeFailed"))
+                if let generation {
+                    await service?.requestVideoKeyframe(generation: generation, user: frame.userId, screen: false)
+                }
                 continue
             }
             // Only a good frame counts as liveness for the tile.

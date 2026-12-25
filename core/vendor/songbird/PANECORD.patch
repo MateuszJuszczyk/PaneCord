@@ -20,11 +20,10 @@
  builtin-queue = []
  default = [
      "driver",
-@@ -358,6 +359,16 @@
- 
+@@ -359,6 +360,16 @@
  [dev-dependencies.ntest]
  version = "0.9"
-+
+ 
 +[dev-dependencies.openmls]
 +version = "=0.8.1"
 +default-features = false
@@ -34,10 +33,10 @@
 +
 +[dev-dependencies.openmls_rust_crypto]
 +version = "=0.5.1"
- 
++
  [dev-dependencies.symphonia]
  version = "0.5.2"
-Binary files a/resources/loop.wav and b/resources/loop.wav differ
+ features = [
 --- a/src/config.rs
 +++ b/src/config.rs
 @@ -32,6 +32,11 @@
@@ -79,11 +78,11 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
      }
 --- a/src/driver/camera.rs
 +++ b/src/driver/camera.rs
-@@ -0,0 +1,1173 @@
+@@ -0,0 +1,1303 @@
 +//! PaneCord's H.264 camera extension to the existing Discord voice connection.
 +use super::{crypto::Cipher, tasks::message::WsMessage, CryptoState};
 +use crate::constants::STEREO_FRAME_SIZE;
-+use discortp::rtp::MutableRtpPacket;
++use discortp::{rtcp::report::MutableReceiverReportPacket, rtp::MutableRtpPacket};
 +use flume::WeakSender;
 +use serde_json::{json, Value};
 +use std::{
@@ -142,6 +141,45 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 +        }
 +    }
 +}
++/// Video codecs a sender or the server may name, with what this client can do with them.
++/// Only codecs with a capability are offered in SelectProtocol.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum SignalledCodec {
++    /// H.264, the preferred codec: sent and received.
++    H264,
++    /// H.265, received when the client decodes it in hardware.
++    H265,
++    /// VP8, recognised but neither sent nor received.
++    Vp8,
++    /// VP9, recognised but neither sent nor received.
++    Vp9,
++    /// AV1, recognised but neither sent nor received.
++    Av1,
++}
++
++impl SignalledCodec {
++    /// The codec a signalling payload names, in any case.
++    pub fn from_name(name: &str) -> Option<Self> {
++        [Self::H264, Self::H265, Self::Vp8, Self::Vp9, Self::Av1]
++            .into_iter()
++            .zip(["H264", "H265", "VP8", "VP9", "AV1"])
++            .find_map(|(codec, known)| name.eq_ignore_ascii_case(known).then_some(codec))
++    }
++
++    /// Whether this client can send the codec.
++    pub fn encodes(self) -> bool {
++        self == Self::H264
++    }
++
++    /// Whether this client can receive the codec.
++    pub fn decodes(self, hevc: bool) -> bool {
++        self == Self::H264 || (self == Self::H265 && hevc)
++    }
++}
++
++/// The payload type Discord audio is carried in.
++const OPUS_PAYLOAD_TYPE: u8 = 120;
++const MAX_FEEDBACK: usize = 32;
 +const MAX_SOURCES: usize = 64;
 +const MAX_PACKETS: usize = 512;
 +const MAX_SCREEN_AUDIO_SAMPLES: usize = 5 * STEREO_FRAME_SIZE;
@@ -301,6 +339,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 +    repairs: HashMap<u32, u32>,
 +    packets: VecDeque<CameraPacket>,
 +    receive_generation: u64,
++    feedback: VecDeque<Vec<u8>>,
 +}
 +
 +struct ScreenAudio {
@@ -528,16 +567,12 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 +    }
 +
 +    /// Whether the session's outgoing `video_codec` selection is one this leg
-+    /// can run. A publisher can only send H.264 and a plain call defers the
-+    /// choice, while a Go Live viewer may also run an H.265 session when HEVC
-+    /// reception is enabled. Received packets are routed by payload type
-+    /// independently of this selection.
++    /// can run. Only a publisher depends on it, and can only send H.264. Calls
++    /// and Go Live viewers stay connected whatever the sender uses: received
++    /// packets are routed by payload type, and one in a codec this client
++    /// cannot show is dropped while audio carries on.
 +    fn session_supported(&self, state: &Signal) -> bool {
-+        match self.screen {
-+            None => true,
-+            Some(true) => state.h264,
-+            Some(false) => state.h264 || (state.h265 && self.hevc_receive),
-+        }
++        self.screen != Some(true) || state.h264
 +    }
 +
 +    pub(crate) fn install(&self, transport: CameraTransport) {
@@ -816,6 +851,58 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 +        Ok(sent)
 +    }
 +
++    /// Keep an authenticated RTCP compound packet about this connection's streams.
++    pub(crate) fn receive_rtcp(&self, compound: Vec<u8>) {
++        let mut state = self.signal.lock().unwrap();
++        if state.feedback.len() == MAX_FEEDBACK {
++            state.feedback.pop_front();
++        }
++        state.feedback.push_back(compound);
++    }
++
++    /// The RTCP compound packets received since the last call, oldest first.
++    pub fn take_feedback(&self) -> Vec<Vec<u8>> {
++        self.signal.lock().unwrap().feedback.drain(..).collect()
++    }
++
++    /// This connection's video SSRC (zero until assigned) and audio SSRC.
++    pub fn local_ssrcs(&self) -> (u32, u32) {
++        let state = self.signal.lock().unwrap();
++        (state.video, state.audio)
++    }
++
++    /// Transport-encrypt and send one RTCP compound packet, whose first eight
++    /// bytes (header and sender SSRC) stay in the clear.
++    pub fn send_rtcp(&self, compound: &[u8]) -> std::io::Result<()> {
++        let Some(transport) = self.secure_transport() else {
++            return Ok(());
++        };
++        if !(8..=1200).contains(&compound.len()) {
++            return Err(std::io::Error::other("Invalid RTCP packet"));
++        }
++        let mut bytes = compound.to_vec();
++        bytes.resize(
++            compound.len() + transport.cipher.mode().payload_suffix_len(),
++            0,
++        );
++        let mut rtcp = MutableReceiverReportPacket::new(&mut bytes)
++            .ok_or_else(|| std::io::Error::other("Missing RTCP header"))?;
++        let payload_size = transport
++            .nonce
++            .lock()
++            .unwrap()
++            .write_packet_nonce(&mut rtcp, compound.len() - 8);
++        transport
++            .cipher
++            .encrypt_pkt_in_place(&mut rtcp, payload_size)
++            .map_err(|_| std::io::Error::other("RTCP transport encryption failed"))?;
++        match transport.socket.send(&bytes) {
++            // A full socket buffer drops feedback; the next report repeats it.
++            Err(error) if error.kind() != std::io::ErrorKind::WouldBlock => Err(error),
++            _ => Ok(()),
++        }
++    }
++
 +    pub(crate) fn announcement(&self, enabled: bool) -> Value {
 +        let state = self.signal.lock().unwrap();
 +        let (video, rtx, streams) = if enabled && state.h264 && state.video != 0 {
@@ -1005,16 +1092,16 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 +        .unwrap_or_default()
 +}
 +
++fn signalled(data: &Value) -> Option<SignalledCodec> {
++    SignalledCodec::from_name(data["video_codec"].as_str()?)
++}
++
 +fn is_h264(data: &Value) -> bool {
-+    data["video_codec"]
-+        .as_str()
-+        .is_some_and(|codec| codec.eq_ignore_ascii_case("H264"))
++    signalled(data) == Some(SignalledCodec::H264)
 +}
 +
 +fn is_h265(data: &Value) -> bool {
-+    data["video_codec"]
-+        .as_str()
-+        .is_some_and(|codec| codec.eq_ignore_ascii_case("H265"))
++    signalled(data) == Some(SignalledCodec::H265)
 +}
 +
 +/// The `codecs` list for SelectProtocol (opcode 1). H.265 is receive-only and
@@ -1022,13 +1109,20 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 +/// entry keeps this leg's sending role. Payload assignments are ours to pick,
 +/// not Discord constants.
 +pub(crate) fn select_codecs(sends: bool, receives: bool, hevc_receive: bool) -> Value {
-+    let hevc = hevc_receive && receives;
-+    let mut codecs = vec![json!({"name":"opus","type":"audio","priority":1000,"payload_type":120})];
++    let hevc = receives && SignalledCodec::H265.decodes(hevc_receive);
++    let mut codecs = vec![
++        json!({"name":"opus","type":"audio","priority":1000,"payload_type":OPUS_PAYLOAD_TYPE}),
++    ];
 +    if hevc {
 +        codecs.push(json!({"name":"H265","type":"video","priority":1000,"payload_type":H265_PAYLOAD_TYPE,"rtx_payload_type":H265_RTX_PAYLOAD_TYPE,"encode":false,"decode":true}));
 +    }
 +    codecs.push(json!({"name":"H264","type":"video","priority":if hevc {2000} else {1000},"payload_type":H264_PAYLOAD_TYPE,"rtx_payload_type":H264_RTX_PAYLOAD_TYPE,"encode":sends,"decode":receives}));
 +    json!(codecs)
++}
++
++/// Whether an RTP payload type is Discord audio.
++pub(crate) fn is_audio(payload_type: u8) -> bool {
++    payload_type == OPUS_PAYLOAD_TYPE
 +}
 +
 +/// Whether an RTP payload type belongs to a video stream this client offered.
@@ -1040,6 +1134,40 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 +#[cfg(test)]
 +mod tests {
 +    use super::*;
++
++    #[test]
++    fn every_known_codec_is_modelled_and_only_usable_ones_are_offered() {
++        for name in ["h264", "H265", "VP8", "vp9", "AV1"] {
++            assert!(SignalledCodec::from_name(name).is_some(), "{name}");
++        }
++        assert_eq!(SignalledCodec::from_name("theora"), None);
++        for codec in [SignalledCodec::Vp8, SignalledCodec::Vp9, SignalledCodec::Av1] {
++            assert!(!codec.encodes() && !codec.decodes(true));
++        }
++        let offered = select_codecs(true, true, true).to_string();
++        assert!(!offered.contains("VP8") && !offered.contains("AV1"));
++    }
++
++    #[test]
++    fn a_viewer_stays_connected_to_a_sender_in_an_unsupported_codec() {
++        let viewer = CameraMedia::new(Some(false));
++        viewer.observe(4, &json!({"video_codec": "AV1"}));
++        assert!(viewer.supported_session());
++        let publisher = CameraMedia::new(Some(true));
++        publisher.observe(4, &json!({"video_codec": "AV1"}));
++        assert!(!publisher.supported_session());
++    }
++
++    #[test]
++    fn rtcp_feedback_is_kept_bounded_and_taken_once() {
++        let media = CameraMedia::new(None);
++        for index in 0..=MAX_FEEDBACK {
++            media.receive_rtcp(vec![index as u8]);
++        }
++        let taken = media.take_feedback();
++        assert_eq!((taken.len(), taken[0][0]), (MAX_FEEDBACK, 1));
++        assert!(media.take_feedback().is_empty());
++    }
 +
 +    #[test]
 +    fn screen_audio_queue_keeps_complete_stereo_frames_from_current_epoch() {
@@ -1244,7 +1372,8 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 +        assert!(viewer.supported_session());
 +        let plain_viewer = CameraMedia::new(Some(false));
 +        plain_viewer.observe(4, &json!({"video_codec": "H265"}));
-+        assert!(!plain_viewer.supported_session());
++        // It stays connected for audio; the H.265 pictures are dropped.
++        assert!(plain_viewer.supported_session());
 +        // Sending stays H.264 on every leg, HEVC reception or not.
 +        let publisher = CameraMedia::new(Some(true)).with_hevc_receive(true);
 +        publisher.observe(4, &json!({"video_codec": "H265"}));
@@ -1516,10 +1645,11 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
          }
  
          let (cipher, dave_session, dave_protocol_version) =
-@@ -216,6 +312,23 @@
+@@ -215,6 +311,23 @@
+         let udp_tx = udp.into_std()?;
  
          let ssrc = ready.ssrc;
- 
++
 +        let nonce = Arc::new(std::sync::Mutex::new(chosen_crypto.into()));
 +        #[cfg(feature = "panecord-require-dave")]
 +        let camera = client.camera().cloned();
@@ -1536,10 +1666,9 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 +                ws: ws_msg_tx.downgrade(),
 +            });
 +        }
-+
+ 
          let mix_conn = MixerConnection {
              #[cfg(feature = "receive")]
-             cipher: cipher.clone(),
 @@ -223,7 +336,9 @@
              cipher,
              dave_session: dave_session.clone(),
@@ -1773,19 +1902,23 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
      }
 --- a/src/driver/crypto.rs
 +++ b/src/driver/crypto.rs
-@@ -348,11 +348,21 @@
-         packet: &mut impl MutablePacket,
-         payload_len: usize,
-     ) -> Result<(), CryptoError> {
+@@ -344,15 +344,25 @@
+     /// and `payload_len` specifies the number of bytes after the header including this nonce.
+     #[inline]
+     pub fn encrypt_pkt_in_place(
++        &self,
++        packet: &mut impl MutablePacket,
++        payload_len: usize,
++    ) -> Result<(), CryptoError> {
 +        self.encrypt_pkt_with_clear_prefix(packet, payload_len, 0)
 +    }
 +
 +    pub(crate) fn encrypt_pkt_with_clear_prefix(
-+        &self,
-+        packet: &mut impl MutablePacket,
-+        payload_len: usize,
+         &self,
+         packet: &mut impl MutablePacket,
+         payload_len: usize,
 +        clear_payload_len: usize,
-+    ) -> Result<(), CryptoError> {
+     ) -> Result<(), CryptoError> {
          let mode = self.mode();
          let header_len = packet.packet().len() - packet.payload().len();
  
@@ -1936,7 +2069,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 +    // Sharing each binding separately distinguishes a rejoin from an unchanged
 +    // announcement, even when the user ID and SSRC are both reused.
 +    sources: RwLock<Option<HashMap<u32, Arc<UserId>>>>,
-+}
+ }
 +
 +impl Default for SsrcTracker {
 +    fn default() -> Self {
@@ -2006,7 +2139,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 +        tracker.bind(first, 7);
 +        assert!(tracker.source(7).is_none());
 +    }
- }
++}
 --- a/src/driver/tasks/message/ws.rs
 +++ b/src/driver/tasks/message/ws.rs
 @@ -4,9 +4,11 @@
@@ -2042,16 +2175,18 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
      pub interconnect: Interconnect,
      pub mix_rx: Receiver<MixerMessage>,
      pub muted: bool,
-@@ -88,6 +92,17 @@
-     raw_msg: Option<OutputMessage>,
- }
+@@ -86,8 +90,19 @@
  
+     #[cfg(test)]
+     raw_msg: Option<OutputMessage>,
++}
++
 +enum PacketAudio<'a> {
 +    Tracks(&'a MixType),
 +    #[cfg(feature = "panecord-require-dave")]
 +    Soundshare(&'a [i16; STEREO_FRAME_SIZE]),
-+}
-+
+ }
+ 
 +#[cfg(feature = "panecord-require-dave")]
 +const SOUNDSHARE_PREAMBLE: [u8; 4] = [0xbe, 0xde, 0, 1];
 +#[cfg(feature = "panecord-require-dave")]
@@ -2086,7 +2221,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
              },
              MixerMessage::SetConn(conn, ssrc) => {
                  self.conn_active = Some(conn);
-@@ -508,7 +532,7 @@
+@@ -508,16 +532,53 @@
      }
  
      pub fn crypto_mode(&self) -> CryptoMode {
@@ -2095,10 +2230,10 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
          if cfg!(not(test)) {
              mode.expect("Shouldn't be mixing packets without access to a cipher + UDP dest.")
          } else {
-@@ -516,8 +540,45 @@
-         }
-     }
-
+             mode.unwrap_or_else(|| self.config.crypto_mode)
++        }
++    }
++
 +    pub(crate) fn has_media_source(&self) -> bool {
 +        !self.tracks.is_empty() || self.is_screen_publisher()
 +    }
@@ -2119,7 +2254,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 +    fn mix_screen_audio(&mut self, packet: &mut [u8]) -> Result<usize> {
 +        if self.muted || self.config.mix_mode != MixMode::Stereo {
 +            return Ok(0);
-+        }
+         }
 +        let Some((epoch, frame)) = self.screen_publisher().and_then(CameraMedia::take_screen_audio)
 +        else {
 +            return Ok(0);
@@ -2129,8 +2264,8 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 +            self.screen_audio_epoch = Some(epoch);
 +        }
 +        self.prep_packet(PacketAudio::Soundshare(&frame), packet)
-+    }
-+
+     }
+ 
      #[inline]
      pub fn mix_and_build_packet(&mut self, packet: &mut [u8]) -> Result<usize> {
 +        #[cfg(feature = "panecord-require-dave")]
@@ -2290,12 +2425,10 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
              let now = now.unwrap_or_else(Instant::now);
              if now >= self.keepalive_deadline {
                  conn.udp_tx.send(&self.keepalive_packet)?;
-@@ -880,5 +997,137 @@
-         }
-
+@@ -882,3 +999,135 @@
          MixType::MixedPcm(len)
-+    }
-+}
+     }
+ }
 +
 +#[cfg(all(test, feature = "panecord-require-dave"))]
 +mod panecord_tests {
@@ -2426,8 +2559,8 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 +            mixer.conn_active.as_ref().unwrap().dave_protocol_version.store(version, Ordering::Relaxed);
 +            assert_eq!(mixer.prep_packet(PacketAudio::Tracks(&MixType::Passthrough(3)), &mut packet).unwrap(), 0);
 +        }
-     }
- }
++    }
++}
 --- a/src/driver/tasks/mixer/panecord_tests/loopback.rs
 +++ b/src/driver/tasks/mixer/panecord_tests/loopback.rs
 @@ -0,0 +1,276 @@
@@ -2719,7 +2852,16 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
                          .attempt(&mut retrying, &interconnect, &config)
 --- a/src/driver/tasks/udp_rx/mod.rs
 +++ b/src/driver/tasks/udp_rx/mod.rs
-@@ -46,6 +46,8 @@
+@@ -17,6 +17,8 @@
+     demux::{self, DemuxedMut},
+     rtp::RtpPacket,
+ };
++#[cfg(feature = "panecord-require-dave")]
++use discortp::rtcp::report::MutableReceiverReportPacket;
+ use discortp::{MutablePacket, Packet};
+ use flume::Receiver;
+ use std::sync::{
+@@ -46,6 +48,8 @@
      udp_socket: UdpSocket,
      dave_session: Arc<RwLock<Option<davey::DaveSession>>>,
      dave_protocol_version: Arc<AtomicU16>,
@@ -2728,7 +2870,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
  }
  
  impl UdpRx {
-@@ -89,15 +91,18 @@
+@@ -89,15 +93,18 @@
                          silent: HashSet::new(),
                      };
  
@@ -2750,7 +2892,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
                              },
                              Err(e) => {
                                  warn!("Decode error for SSRC {ssrc}: {e:?}");
-@@ -114,33 +119,6 @@
+@@ -114,33 +121,6 @@
                      // periodic cleanup.
                      let now = Instant::now();
  
@@ -2784,8 +2926,19 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
                      // now remove all dead ssrcs.
                      self.decoder_map.retain(|_, v| v.prune_time > now);
  
-@@ -162,21 +140,63 @@
+@@ -160,23 +140,82 @@
+         // try to make contact every 20ms.
+         let crypto_mode = self.crypto_mode;
  
++        // The parsed view of a feedback-only RTCP packet exposes no bytes.
++        #[cfg(feature = "panecord-require-dave")]
++        let rtcp_range = packet.get(1).is_some_and(|kind| (200..=206).contains(kind));
++        #[cfg(feature = "panecord-require-dave")]
++        let raw = if self.camera.is_some() && rtcp_range {
++            packet.to_vec()
++        } else {
++            Vec::new()
++        };
          match demux::demux_mut(packet.as_mut()) {
              DemuxedMut::Rtp(mut rtp) => {
 +                #[cfg(feature = "panecord-require-dave")]
@@ -2828,6 +2981,14 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 +                        return;
 +                    }
 +                }
++                // A video codec this client never offered must not reach the voice decoder.
++                #[cfg(feature = "panecord-require-dave")]
++                if self.camera.is_some()
++                    && matches!(rtp.get_payload_type(), discortp::rtp::RtpType::Dynamic(pt)
++                        if !crate::driver::camera::is_audio(pt))
++                {
++                    return;
++                }
                  if !rtp_valid(&rtp.to_immutable()) {
                      error!("Illegal RTP message received.");
                      return;
@@ -2855,7 +3016,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
                          }
                      });
  
-@@ -189,11 +209,16 @@
+@@ -189,11 +228,16 @@
                      None
                  };
  
@@ -2876,7 +3037,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
                      let body_length = body.len();
  
                      // If the packet is transport-decrypted, DAVE is enabled, and the packet
-@@ -202,8 +227,12 @@
+@@ -202,8 +246,12 @@
                      // - 8 byte truncated AES128-GCM authentication tag
                      // - 1 byte protocol supplemental data size
                      // - 2 byte magic marker
@@ -2891,7 +3052,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
                          && body_length >= 11
                          && body[body_length - DAVE_MAGIC_MARKER.len()..body_length]
                              == DAVE_MAGIC_MARKER
-@@ -211,7 +240,7 @@
+@@ -211,7 +259,7 @@
                          // Silently drop encrypted packets if it's not possible to decrypt them for
                          // one reason or another; otherwise there'd be error logs for trying to decode
                          // Opus
@@ -2900,7 +3061,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
                              return;
                          };
                          let Some(ref mut dave_session) = *self.dave_session.write().unwrap() else {
-@@ -229,7 +258,6 @@
+@@ -229,7 +277,6 @@
                                  packet_data = Some((
                                      rtp_body_start,
                                      rtp_body_tail + (body.len() - decrypted_body.len()),
@@ -2908,7 +3069,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
                                  ));
                                  body[..decrypted_body.len()].copy_from_slice(&decrypted_body);
                              },
-@@ -251,18 +279,19 @@
+@@ -251,18 +298,19 @@
                  }
  
                  let rtp = rtp.to_immutable();
@@ -2934,7 +3095,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
  
                  // Only do this on RTP, rather than RTCP -- this pins decoder state liveness
                  // to *speech* rather than just presence.
-@@ -270,7 +299,9 @@
+@@ -270,7 +318,9 @@
  
                  let store_pkt = StoredPacket {
                      packet: packet.freeze(),
@@ -2945,7 +3106,27 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
                  };
                  let packet = store_pkt.packet.clone();
                  entry.store_packet(store_pkt, &self.config);
-@@ -321,7 +352,7 @@
+@@ -284,6 +334,19 @@
+                 )));
+             },
+             DemuxedMut::Rtcp(mut rtcp) => {
++                // Read video feedback from a copy, as one opaque compound: the
++                // parsed view below cannot decrypt a packet that leads with feedback.
++                #[cfg(feature = "panecord-require-dave")]
++                if let Some(camera) = &self.camera {
++                    let mut copy = raw;
++                    if let Some(mut view) = MutableReceiverReportPacket::new(&mut copy) {
++                        if let Ok((_, tail)) = self.cipher.decrypt_pkt_in_place(&mut view, 0) {
++                            let end = copy.len().saturating_sub(tail);
++                            copy.truncate(end);
++                            camera.receive_rtcp(copy);
++                        }
++                    }
++                }
+                 let packet_data = if self.config.decode_mode.should_decrypt() {
+                     let out = self.cipher.decrypt_rtcp_in_place(&mut rtcp);
+ 
+@@ -321,7 +384,7 @@
      }
  }
  
@@ -2954,7 +3135,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
  pub(crate) async fn runner(
      mut interconnect: Interconnect,
      rx: Receiver<UdpRxMessage>,
-@@ -332,6 +363,9 @@
+@@ -332,6 +395,9 @@
      ssrc_signalling: Arc<SsrcTracker>,
      dave_session: Arc<RwLock<Option<davey::DaveSession>>>,
      dave_protocol_version: Arc<AtomicU16>,
@@ -2964,7 +3145,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
  ) {
      trace!("UDP receive handle started.");
  
-@@ -345,6 +379,8 @@
+@@ -345,6 +411,8 @@
          udp_socket,
          dave_session,
          dave_protocol_version,
@@ -2973,11 +3154,10 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
      };
  
      state.run(&mut interconnect).await;
-@@ -355,4 +391,29 @@
- #[inline]
+@@ -356,3 +424,28 @@
  fn rtp_valid(packet: &RtpPacket<'_>) -> bool {
      packet.get_version() == RTP_VERSION && packet.get_payload_type() == RTP_PROFILE_TYPE
-+}
+ }
 +
 +#[cfg(feature = "panecord-require-dave")]
 +fn dave_frame_allowed(version: u16, authenticated: bool, body: &[u8]) -> bool {
@@ -3002,7 +3182,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 +        frame[end-1] ^= 1;
 +        assert!(!dave_frame_allowed(davey::DAVE_PROTOCOL_VERSION, true, &frame));
 +    }
- }
++}
 --- a/src/driver/tasks/udp_rx/playout_buffer.rs
 +++ b/src/driver/tasks/udp_rx/playout_buffer.rs
 @@ -8,6 +8,8 @@
@@ -3014,17 +3194,17 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
  }
  
  /// Determines whether an SSRC's packets should be decoded.
-@@ -190,10 +192,6 @@
-         }
-
+@@ -191,10 +193,6 @@
+ 
          out
--    }
+     }
 -
 -    pub fn next_seq(&self) -> RtpSequence {
 -        self.next_seq
-     }
+-    }
  }
-
+ 
+ #[inline]
 --- a/src/driver/tasks/udp_rx/ssrc_state.rs
 +++ b/src/driver/tasks/udp_rx/ssrc_state.rs
 @@ -2,29 +2,27 @@
@@ -3184,7 +3364,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 +            audio.truncate(self.channels.channels() * len);
              out.decoded_voice = Some(audio);
          }
-
+ 
          Ok(Some(out))
      }
  
@@ -3262,7 +3442,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 +    use super::*;
 +    use bytes::Bytes;
 +    use std::num::NonZeroU8;
-
+ 
 -                        break;
 +    #[test]
 +    fn playout_survives_sequence_wrap_and_conceals_only_real_losses() {
@@ -3371,7 +3551,7 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 +            },
 +            &config,
 +        );
-
+ 
 -        Ok((pkt, data.len() - start))
 +        let voice = state.get_voice_tick(&config).unwrap().unwrap();
 +        let pcm = voice.decoded_voice.unwrap();
@@ -4694,11 +4874,10 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
                          e
                      })
                      .ok())
-@@ -192,4 +330,95 @@
-         // ping/pong; will also be internally handled by tokio-websockets.
+@@ -193,3 +331,94 @@
          _ => return Ok(None),
      };
-+}
+ }
 +
 +#[cfg(all(
 +    test,
@@ -4789,4 +4968,5 @@ Binary files a/resources/loop.wav and b/resources/loop.wav differ
 +        assert_eq!(sequence.load(Ordering::Acquire), 3);
 +        peer.await.unwrap();
 +    }
- }
++}
+Binary files a/resources/loop.wav and b/resources/loop.wav differ

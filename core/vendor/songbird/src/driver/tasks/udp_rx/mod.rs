@@ -17,6 +17,8 @@ use discortp::{
     demux::{self, DemuxedMut},
     rtp::RtpPacket,
 };
+#[cfg(feature = "panecord-require-dave")]
+use discortp::rtcp::report::MutableReceiverReportPacket;
 use discortp::{MutablePacket, Packet};
 use flume::Receiver;
 use std::sync::{
@@ -138,6 +140,15 @@ impl UdpRx {
         // try to make contact every 20ms.
         let crypto_mode = self.crypto_mode;
 
+        // The parsed view of a feedback-only RTCP packet exposes no bytes.
+        #[cfg(feature = "panecord-require-dave")]
+        let rtcp_range = packet.get(1).is_some_and(|kind| (200..=206).contains(kind));
+        #[cfg(feature = "panecord-require-dave")]
+        let raw = if self.camera.is_some() && rtcp_range {
+            packet.to_vec()
+        } else {
+            Vec::new()
+        };
         match demux::demux_mut(packet.as_mut()) {
             DemuxedMut::Rtp(mut rtp) => {
                 #[cfg(feature = "panecord-require-dave")]
@@ -179,6 +190,14 @@ impl UdpRx {
                         }
                         return;
                     }
+                }
+                // A video codec this client never offered must not reach the voice decoder.
+                #[cfg(feature = "panecord-require-dave")]
+                if self.camera.is_some()
+                    && matches!(rtp.get_payload_type(), discortp::rtp::RtpType::Dynamic(pt)
+                        if !crate::driver::camera::is_audio(pt))
+                {
+                    return;
                 }
                 if !rtp_valid(&rtp.to_immutable()) {
                     error!("Illegal RTP message received.");
@@ -315,6 +334,19 @@ impl UdpRx {
                 )));
             },
             DemuxedMut::Rtcp(mut rtcp) => {
+                // Read video feedback from a copy, as one opaque compound: the
+                // parsed view below cannot decrypt a packet that leads with feedback.
+                #[cfg(feature = "panecord-require-dave")]
+                if let Some(camera) = &self.camera {
+                    let mut copy = raw;
+                    if let Some(mut view) = MutableReceiverReportPacket::new(&mut copy) {
+                        if let Ok((_, tail)) = self.cipher.decrypt_pkt_in_place(&mut view, 0) {
+                            let end = copy.len().saturating_sub(tail);
+                            copy.truncate(end);
+                            camera.receive_rtcp(copy);
+                        }
+                    }
+                }
                 let packet_data = if self.config.decode_mode.should_decrypt() {
                     let out = self.cipher.decrypt_rtcp_in_place(&mut rtcp);
 

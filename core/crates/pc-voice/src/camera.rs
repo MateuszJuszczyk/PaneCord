@@ -1,5 +1,6 @@
 //! H.264 frames on the live Songbird/DAVE connection.
 use crate::{
+    feedback::{self, BitrateController, KeyframeRequests},
     video::{self, VideoStream},
     video_codec::VideoCodec,
     video_sps,
@@ -34,8 +35,29 @@ fn packet_codec(codec: CameraCodec) -> VideoCodec {
     }
 }
 
+/// What the capture side should do to its encoder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VideoControl {
+    /// Target bitrate in bits per second.
+    pub bitrate: u32,
+    /// A receiver asked for a new keyframe since the last read.
+    pub keyframe: bool,
+}
+
+/// An empty receiver report followed by a picture loss indication: RTCP compounds lead with a
+/// report.
+fn picture_loss(sender: u32, media: u32) -> Vec<u8> {
+    let mut compound = vec![0x80, 201, 0, 1];
+    compound.extend_from_slice(&sender.to_be_bytes());
+    compound.extend_from_slice(&feedback::pli(sender, media));
+    compound
+}
+
 #[derive(Default)]
 pub(crate) struct CallCamera {
+    bitrate: Option<BitrateController>,
+    keyframe_requests: KeyframeRequests,
+    clock: Option<Instant>,
     pub handle: Arc<Camera>,
     connection: Option<Arc<CameraMedia>>,
     send: Option<VideoStream>,
@@ -74,6 +96,8 @@ impl CallCamera {
         if !same {
             self.send = None;
             self.receiving.clear();
+            self.bitrate = None;
+            self.keyframe_requests.reset();
             self.connection = connection.clone();
         }
         connection
@@ -89,6 +113,61 @@ impl CallCamera {
         self.handle
             .connection()
             .is_some_and(|media| media.announce(enabled))
+    }
+
+    /// Read the feedback the server sent about our video and say what the encoder should do.
+    /// `None` without a connection that has a video source.
+    pub fn video_control(&mut self) -> Option<VideoControl> {
+        let media = self.refresh()?;
+        let (ssrc, _) = media.local_ssrcs();
+        if ssrc == 0 {
+            return None;
+        }
+        let now = self.millis();
+        let max = self.handle.video_quality().bitrate;
+        let controller = self
+            .bitrate
+            .get_or_insert_with(|| BitrateController::new(max));
+        let mut keyframe = false;
+        for compound in media.take_feedback() {
+            if let Some(report) = feedback::parse_feedback(&compound, ssrc) {
+                controller.apply(now, &report);
+                keyframe |= report.keyframe;
+            }
+        }
+        let bitrate = controller.target();
+        Some(VideoControl {
+            bitrate,
+            keyframe: keyframe && self.keyframe_requests.request(now),
+        })
+    }
+
+    /// Ask `user` for a new keyframe, for a decoder that cannot continue. Rate-limited.
+    pub fn request_keyframe(&mut self, user: u64) {
+        let Some(media) = self.refresh() else {
+            return;
+        };
+        let now = self.millis();
+        for (&(_, ssrc), assembly) in self
+            .receiving
+            .iter_mut()
+            .filter(|(source, _)| source.0 == user)
+        {
+            if assembly.requests.request(now) {
+                send_picture_loss(&media, ssrc);
+            }
+        }
+    }
+
+    /// Milliseconds since this leg first asked for the time.
+    fn millis(&mut self) -> u64 {
+        u64::try_from(
+            self.clock
+                .get_or_insert_with(Instant::now)
+                .elapsed()
+                .as_millis(),
+        )
+        .unwrap_or(u64::MAX)
     }
 
     pub fn send(&mut self, frame: &[u8]) -> std::io::Result<u32> {
@@ -158,8 +237,21 @@ impl CallCamera {
                 });
             }
         }
+        let millis = self.millis();
+        for (&(_, ssrc), assembly) in &mut self.receiving {
+            if assembly.lost && assembly.requests.request(millis) {
+                assembly.lost = false;
+                send_picture_loss(&media, ssrc);
+            }
+        }
         frames.into()
     }
+}
+
+fn send_picture_loss(media: &CameraMedia, ssrc: u32) {
+    let (_, audio) = media.local_ssrcs();
+    // Best effort: a lost or refused request is repeated by the next damaged frame.
+    let _ = media.send_rtcp(&picture_loss(audio, ssrc));
 }
 
 /// A single access unit, including its non-VCL NAL units and DAVE trailer.
@@ -177,6 +269,11 @@ struct Assembly {
     packets: usize,
     bytes: Vec<u8>,
     pending: HashMap<u16, (Vec<u8>, bool)>,
+    /// Sequence number of the last packet of the last complete access unit.
+    last_end: Option<u16>,
+    /// Part of the stream went missing since a keyframe was last requested.
+    lost: bool,
+    requests: KeyframeRequests,
 }
 
 impl Assembly {
@@ -192,6 +289,9 @@ impl Assembly {
             packets: 0,
             bytes: Vec::new(),
             pending: HashMap::new(),
+            last_end: None,
+            lost: false,
+            requests: KeyframeRequests::new(),
         }
     }
 
@@ -241,6 +341,7 @@ impl Assembly {
         }
         self.closed = true;
         self.pending.clear();
+        self.last_end = Some(self.expected.wrapping_sub(1));
         Some(&self.bytes)
     }
 
@@ -259,12 +360,19 @@ impl Assembly {
     }
 
     fn discard(&mut self) {
+        self.lost = true;
+        self.last_end = None;
         self.closed = true;
         self.bytes.clear();
         self.pending.clear();
     }
 
     fn reset(&mut self, packet: &CameraPacket, now: Instant) {
+        // An unfinished unit is being abandoned, or whole units never arrived.
+        self.lost |= (self.timestamp.is_some() && !self.closed)
+            || self
+                .last_end
+                .is_some_and(|end| end.wrapping_add(1) != packet.sequence);
         self.codec = Some(packet_codec(packet.codec));
         self.timestamp = Some(packet.timestamp);
         self.expected = packet.sequence;
@@ -734,6 +842,42 @@ mod tests {
             [0, 0, 0, 1, 0x41, 0x9a, 9]
         );
         assert_eq!(assembly.codec(), Some(VideoCodec::H264));
+    }
+
+    #[test]
+    fn missing_packets_ask_for_a_keyframe_and_a_clean_stream_does_not() {
+        let now = Instant::now();
+        let nal = || vec![0x41, 0x9a, 7];
+        let mut assembly = Assembly::new(now);
+        for index in 0..3 {
+            let next = packet(
+                CameraCodec::H264,
+                3_000 * u32::from(index + 1),
+                index,
+                true,
+                nal(),
+            );
+            assert!(assembly.push(&next, now).is_some());
+        }
+        assert!(!assembly.lost);
+        // A whole access unit (sequence 3) never arrived.
+        assembly.push(&packet(CameraCodec::H264, 12_000, 4, true, nal()), now);
+        assert!(assembly.lost);
+        // A unit left unfinished when the next one starts.
+        let mut assembly = Assembly::new(now);
+        assembly.push(&packet(CameraCodec::H264, 3_000, 0, false, nal()), now);
+        assembly.push(&packet(CameraCodec::H264, 6_000, 1, true, nal()), now);
+        assert!(assembly.lost);
+    }
+
+    #[test]
+    fn a_picture_loss_compound_is_readable_feedback() {
+        let compound = picture_loss(9, 71);
+        assert!(
+            crate::feedback::parse_feedback(&compound, 71)
+                .unwrap()
+                .keyframe
+        );
     }
 
     #[test]

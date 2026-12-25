@@ -87,6 +87,24 @@ pub struct VoiceVideoFrame {
     pub data: Vec<u8>,
 }
 
+/// What the camera or screen encoder should do, from the server feedback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct VoiceVideoControl {
+    /// Target bitrate in bits per second.
+    pub bitrate: u32,
+    /// A receiver asked for a new keyframe.
+    pub keyframe: bool,
+}
+
+impl From<pc_voice::runtime::VideoControl> for VoiceVideoControl {
+    fn from(control: pc_voice::runtime::VideoControl) -> Self {
+        Self {
+            bitrate: control.bitrate,
+            keyframe: control.keyframe,
+        }
+    }
+}
+
 #[derive(Default, PartialEq, Eq, Clone, Copy)]
 struct ServerAudio {
     muted: bool,
@@ -1307,6 +1325,39 @@ impl PaneClient {
             return Ok(0);
         }
         s.screen.send(publish_serial, &frame)
+    }
+
+    /// The encoder instructions for the camera, or with `publish_serial` for that screen
+    /// publication. `None` while there is no video source to control. Reading clears a
+    /// pending keyframe request.
+    pub fn voice_video_control(
+        &self,
+        generation: u64,
+        publish_serial: Option<u64>,
+    ) -> Option<VoiceVideoControl> {
+        let mut s = self.voice.state.lock_recover();
+        if generation != s.generation || s.error.is_some() {
+            return None;
+        }
+        match publish_serial {
+            Some(serial) => s.screen.video_control(serial),
+            None => s.runtime.as_mut().and_then(VoiceRuntime::video_control),
+        }
+        .map(VoiceVideoControl::from)
+    }
+
+    /// Ask `user_id` for a new keyframe of their camera, or of the watched screen. For a
+    /// decoder that cannot continue; rate-limited, so it can be called per failed frame.
+    pub fn request_voice_video_keyframe(&self, generation: u64, user_id: u64, screen: bool) {
+        let mut s = self.voice.state.lock_recover();
+        if generation != s.generation || s.error.is_some() {
+            return;
+        }
+        if screen {
+            s.screen.request_keyframe(user_id);
+        } else if let Some(runtime) = &mut s.runtime {
+            runtime.request_keyframe(user_id);
+        }
     }
 
     pub fn receive_voice_screen_frames(&self, generation: u64) -> Vec<VoiceVideoFrame> {
