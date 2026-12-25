@@ -1137,6 +1137,10 @@
 "members.soundboard.loading" = "サウンドを読み込み中…";
 "members.soundboard.empty" = "このサーバーにはまだサウンドがありません。";
 "members.soundboard.tryAgain" = "再試行";
+"members.soundboard.preview" = "%@を試聴";
+"members.soundboard.stopPreview" = "試聴を停止";
+"members.soundboard.previewFailed" = "このサウンドを再生できませんでした。";
+"members.soundboard.previewMuted" = "スピーカーミュート中は試聴できません。";
 "members.soundboard.deleteTitle" = "%@を削除しますか？";
 "members.soundboard.deleteTitleFallback" = "サウンドを削除しますか？";
 "members.soundboard.delete" = "削除";

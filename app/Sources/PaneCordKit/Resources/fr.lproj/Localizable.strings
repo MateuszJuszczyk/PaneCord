@@ -1137,6 +1137,10 @@
 "members.soundboard.loading" = "Chargement des sons…";
 "members.soundboard.empty" = "Ce serveur n’a pas encore de son.";
 "members.soundboard.tryAgain" = "Réessayer";
+"members.soundboard.preview" = "Écouter %@";
+"members.soundboard.stopPreview" = "Arrêter l’écoute";
+"members.soundboard.previewFailed" = "Impossible de lire ce son.";
+"members.soundboard.previewMuted" = "L’écoute est désactivée tant que vous êtes en sourdine.";
 "members.soundboard.deleteTitle" = "Supprimer %@ ?";
 "members.soundboard.deleteTitleFallback" = "Supprimer le son ?";
 "members.soundboard.delete" = "Supprimer";

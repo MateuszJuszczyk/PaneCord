@@ -1137,6 +1137,10 @@
 "members.soundboard.loading" = "Načítání zvuků…";
 "members.soundboard.empty" = "Tento server zatím nemá žádné zvuky.";
 "members.soundboard.tryAgain" = "Zkuste to znovu";
+"members.soundboard.preview" = "Poslechnout %@";
+"members.soundboard.stopPreview" = "Zastavit poslech";
+"members.soundboard.previewFailed" = "Tento zvuk se nepodařilo přehrát.";
+"members.soundboard.previewMuted" = "Při vypnutém zvuku je poslech nedostupný.";
 "members.soundboard.deleteTitle" = "Smazat %@?";
 "members.soundboard.deleteTitleFallback" = "Smazat zvuk?";
 "members.soundboard.delete" = "Smazat";

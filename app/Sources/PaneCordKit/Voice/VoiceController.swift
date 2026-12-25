@@ -369,6 +369,8 @@ extension VideoDecoder: VideoFrameDecoding {}
     private(set) var serverInputBlocked = false
     private(set) var serverOutputBlocked = false
     private var playbackBlocked: Bool { deafened || serverOutputBlocked }
+    /// Whether nothing should be audible to the user (self or server deafen).
+    var outputBlocked: Bool { playbackBlocked }
     /// The local mute/deafen above is already in effect, but its update has
     /// not reached Discord yet. Shown separately from the flags themselves
     /// so a screen reader can tell "muted, synchronisation pending" from a

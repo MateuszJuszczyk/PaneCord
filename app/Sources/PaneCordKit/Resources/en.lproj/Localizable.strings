@@ -1138,6 +1138,10 @@
 "members.soundboard.loading" = "Loading sounds…";
 "members.soundboard.empty" = "This server has no sounds yet.";
 "members.soundboard.tryAgain" = "Try Again";
+"members.soundboard.preview" = "Preview %@";
+"members.soundboard.stopPreview" = "Stop preview";
+"members.soundboard.previewFailed" = "Couldn’t play this sound.";
+"members.soundboard.previewMuted" = "Preview is off while you’re deafened.";
 "members.soundboard.deleteTitle" = "Delete %@?";
 "members.soundboard.deleteTitleFallback" = "Delete sound?";
 "members.soundboard.delete" = "Delete";

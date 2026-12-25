@@ -1137,6 +1137,10 @@
 "members.soundboard.loading" = "Cargando sonidos…";
 "members.soundboard.empty" = "Este servidor aún no tiene sonidos.";
 "members.soundboard.tryAgain" = "Reintentar";
+"members.soundboard.preview" = "Escuchar %@";
+"members.soundboard.stopPreview" = "Detener escucha";
+"members.soundboard.previewFailed" = "No se pudo reproducir este sonido.";
+"members.soundboard.previewMuted" = "La escucha está desactivada mientras estás ensordecido.";
 "members.soundboard.deleteTitle" = "¿Eliminar %@?";
 "members.soundboard.deleteTitleFallback" = "¿Eliminar sonido?";
 "members.soundboard.delete" = "Eliminar";

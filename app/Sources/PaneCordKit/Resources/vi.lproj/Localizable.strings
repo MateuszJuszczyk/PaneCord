@@ -1137,6 +1137,10 @@
 "members.soundboard.loading" = "Đang tải âm thanh…";
 "members.soundboard.empty" = "Máy chủ này chưa có âm thanh.";
 "members.soundboard.tryAgain" = "Thử lại";
+"members.soundboard.preview" = "Nghe thử %@";
+"members.soundboard.stopPreview" = "Dừng nghe thử";
+"members.soundboard.previewFailed" = "Không phát được âm thanh này.";
+"members.soundboard.previewMuted" = "Không thể nghe thử khi đang tắt tiếng loa.";
 "members.soundboard.deleteTitle" = "Xóa %@?";
 "members.soundboard.deleteTitleFallback" = "Xóa âm thanh?";
 "members.soundboard.delete" = "Xóa";

@@ -1137,6 +1137,10 @@
 "members.soundboard.loading" = "Загрузка звуков…";
 "members.soundboard.empty" = "На этом сервере пока нет звуков.";
 "members.soundboard.tryAgain" = "Повторить";
+"members.soundboard.preview" = "Прослушать %@";
+"members.soundboard.stopPreview" = "Остановить прослушивание";
+"members.soundboard.previewFailed" = "Не удалось воспроизвести этот звук.";
+"members.soundboard.previewMuted" = "Прослушивание отключено, пока выключен звук.";
 "members.soundboard.deleteTitle" = "Удалить %@?";
 "members.soundboard.deleteTitleFallback" = "Удалить звук?";
 "members.soundboard.delete" = "Удалить";
