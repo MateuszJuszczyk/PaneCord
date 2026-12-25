@@ -60,7 +60,7 @@ enum ShopSection<Value: Equatable & Sendable>: Equatable, Sendable {
     case failed
     case loaded(Value)
 
-    static func load(_ read: () async throws -> Value?) async -> Self {
+    static func load(_ read: @Sendable () async throws -> Value?) async -> Self {
         do {
             return try await read().map(Self.loaded) ?? .unavailable
         } catch {
