@@ -1,0 +1,112 @@
+import AppKit
+import Foundation
+import SwiftUI
+import Testing
+@testable import PaneCordKit
+
+@Suite struct ShopQuestsReadOnlyTests {
+    @MainActor private final class Recorder {
+        var launched: [URL] = []
+        var confirmed: [String] = []
+    }
+
+    private struct Outage: Error {}
+
+    @Test func aMissingPageIsUnavailableAndAnOutageIsRetryable() async {
+        #expect(await ShopSection<UInt64>.load { nil } == .unavailable)
+        #expect(await ShopSection<UInt64>.load { throw Outage() } == .failed)
+        #expect(await ShopSection<UInt64>.load { 5 } == .loaded(5))
+    }
+
+    @Test func questDatesParseWithAndWithoutFractions() {
+        #expect(ShopQuest.date("2027-01-01T00:00:00+00:00") != nil)
+        #expect(ShopQuest.date("2027-01-01T00:00:00.123000+00:00") != nil)
+        #expect(ShopQuest.date("soon") == nil)
+    }
+
+    @Test func questStatusSaysHowFarTheAccountGot() {
+        var quest = ShopQuest(id: 1, name: "Play", game: "Game")
+        #expect(quest.status == LocalizedString.string("quests.notAccepted"))
+        quest.percent = 40
+        #expect(quest.status == LocalizedString.string("quests.progress", Int64(40)))
+        quest.completed = true
+        #expect(quest.status == LocalizedString.string("quests.completed"))
+        quest.claimed = true
+        #expect(quest.status == LocalizedString.string("quests.claimed"))
+    }
+
+    @Test @MainActor func leavingForTheShopAsksFirstAndGoesOnlyToDiscord() {
+        let recorder = Recorder()
+        let router = ExternalURLRouter(
+            confirm: { recorder.confirmed.append($0); return true },
+            launch: { recorder.launched.append($0) })
+        let pages = [ExternalHandoff.shopURL, ExternalHandoff.questsURL, ExternalHandoff.questURL(id: 42)]
+        pages.forEach(router.openShopPage)
+        #expect(recorder.confirmed == ["discord.com", "discord.com", "discord.com"])
+        #expect(recorder.launched == pages)
+        #expect(pages.map(\.absoluteString) == [
+            "https://discord.com/shop", "https://discord.com/quest-home", "https://discord.com/quests/42",
+        ])
+    }
+
+    @Test @MainActor func everyStateOfBothTabsRenders() {
+        let quest = ShopQuest(id: 1, name: "Play", game: "Game", reward: "Halo", orbs: 700,
+                              expiresAt: Date(timeIntervalSince1970: 0), percent: 40)
+        let collection = ShopCollection(id: 2, name: "Fantasy", summary: "Swords",
+                                        items: [.init(id: 3, name: "Halo", summary: "Gold")])
+        let states = [
+            ShopQuestsState(),
+            ShopQuestsState(shop: .unavailable, quests: .unavailable, orbs: .unavailable),
+            ShopQuestsState(shop: .failed, quests: .failed, orbs: .failed),
+            ShopQuestsState(shop: .loaded([]), quests: .loaded([]), orbs: .loaded(0)),
+            ShopQuestsState(shop: .loaded([collection]), quests: .loaded([quest]), orbs: .loaded(1200)),
+        ]
+        for state in states {
+            for tab in ShopQuestsTab.allCases {
+                let host = NSHostingView(rootView: ShopQuestsContent(tab: .constant(tab), state: state,
+                                                                     retry: {}, open: { _ in })
+                    .frame(width: 560, height: 540))
+                host.layoutSubtreeIfNeeded()
+                #expect(host.fittingSize.width == 560)
+            }
+        }
+    }
+
+    /// Buying, claiming and enrolling have no code here: the core module only ever sends `GET`,
+    /// and no source file names a purchase or billing route for these pages.
+    @Test func noWriteOrPaymentRouteExists() throws {
+        var root = URL(fileURLWithPath: #filePath)
+        for _ in 0..<4 { root.deleteLastPathComponent() }
+        let core = try String(contentsOf: root.appendingPathComponent("core/crates/pc-http/src/catalog.rs"), encoding: .utf8)
+        for verb in ["\"POST\"", "\"PUT\"", "\"PATCH\"", "\"DELETE\""] { #expect(!core.contains(verb)) }
+        let sources = [
+            "core/crates/pc-http/src/catalog.rs", "core/crates/pc-ffi/src/catalog.rs",
+            "app/Sources/PaneCordKit/Features/Settings/ShopQuestsView.swift",
+        ]
+        for path in sources {
+            let text = try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8).lowercased()
+            for route in ["/purchase", "/redeem", "claim-reward", "/enroll", "/billing", "/payment", "/cart", "payment_source"] {
+                #expect(!text.contains(route), "\(route) in \(path)")
+            }
+        }
+    }
+
+    @Test func shopStringsExistInAllFifteenLocalizations() throws {
+        let root = try #require(LocalizedString.bundle.resourceURL)
+        let languages = try FileManager.default.contentsOfDirectory(atPath: root.path).filter { $0.hasSuffix(".lproj") }
+        #expect(languages.count == 15)
+        let keys = [
+            "settings.tab.shop", "shop.tab.shop", "shop.tab.quests", "shop.readOnly", "shop.openOnDiscord",
+            "shop.retry", "shop.loadFailed", "shop.unavailable", "shop.empty", "quests.empty", "orbs.balance",
+            "orbs.unavailable", "quests.progress", "quests.notAccepted", "quests.completed", "quests.claimed",
+            "quests.reward", "quests.orbs", "quests.ends",
+        ]
+        for language in languages {
+            let data = try Data(contentsOf: root.appendingPathComponent("\(language)/Localizable.strings"))
+            let table = try #require(PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: String])
+            for key in keys {
+                #expect(table[key]?.isEmpty == false, "missing \(key) in \(language)")
+            }
+        }
+    }
+}

@@ -320,6 +320,19 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
                      unfilteredGuilds: privacyUnfilteredGuilds)
     }
     public func guilds() async throws -> [GuildNode] { try await delay(); return world.nodes + createdGuilds.map(GuildNode.guild) }
+    public func shopCollections() async throws -> [ShopCollection]? {
+        try await delay()
+        return [ShopCollection(id: 1, name: "Fantasy", summary: "Demo collection", items: [
+            .init(id: 2, name: "Golden Halo", summary: "An avatar decoration"),
+            .init(id: 3, name: "Starfall", summary: "A profile effect"),
+        ])]
+    }
+    public func activeQuests() async throws -> [ShopQuest]? {
+        try await delay()
+        return [ShopQuest(id: 4, name: "Play the demo", game: "Demo Game", reward: "700 Orbs", orbs: 700,
+                          expiresAt: Date().addingTimeInterval(604_800), percent: 40)]
+    }
+    public func orbsBalance() async throws -> UInt64? { try await delay(); return 1200 }
     public func nitroBoostsStatus() async -> NitroBoostsStatus? {
         let guilds = (world.nodes + createdGuilds.map(GuildNode.guild)).flatMap { node -> [Guild] in
             switch node {

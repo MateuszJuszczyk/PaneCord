@@ -100,6 +100,11 @@ public protocol DiscordClientService: NavigationAdminService, ProfileExtrasServi
     /// Nitro tier and server boost state as last reported. Read-only; `nil` when the client
     /// has no such projection.
     func nitroBoostsStatus() async -> NitroBoostsStatus?
+    /// Read-only Shop, Quest and Orbs previews. `nil` means Discord offers no such page here;
+    /// a thrown error is worth retrying. Nothing in this app buys, claims or enrolls.
+    func shopCollections() async throws -> [ShopCollection]?
+    func activeQuests() async throws -> [ShopQuest]?
+    func orbsBalance() async throws -> UInt64?
     /// Channels where the current user may delete other members' messages.
     func manageableChannels(guild: Snowflake) async -> Set<Snowflake>
     func projectedChannels(guild: Snowflake) async -> ChannelNavigationListing?
@@ -669,6 +674,9 @@ public extension DiscordClientService {
     func channelPermission(channel: Snowflake, flag: PermissionFlag) async -> ChannelVisibilityState { .unknown }
     func accountPremiumType() async -> Int? { nil }
     func nitroBoostsStatus() async -> NitroBoostsStatus? { nil }
+    func shopCollections() async throws -> [ShopCollection]? { nil }
+    func activeQuests() async throws -> [ShopQuest]? { nil }
+    func orbsBalance() async throws -> UInt64? { nil }
     func manageableChannels(guild: Snowflake) async -> Set<Snowflake> { [] }
     func visibleChannels(_ channels: [Channel], policy: [Snowflake: ChannelVisibilityState]) -> [Channel] {
         channels.filter { policy[$0.id] != .denied }

@@ -147,6 +147,7 @@ public struct SettingsView: View {
         case .privacy: PrivacyPane()
         case .sessions: SessionsPane()
         case .nitro: NitroBoostsPane()
+        case .shop: ShopQuestsView()
         case .general: GeneralPane()
         case .appearance: AppearancePane()
         case .notifications: NotificationsPane()
@@ -175,13 +176,13 @@ public struct SettingsView: View {
     }
 
     private enum Pane: CaseIterable, Identifiable {
-        case account, privacy, sessions, nitro, general, appearance, notifications, voiceVideo, activity, games, shortcuts, language, plugins, advanced, about
+        case account, privacy, sessions, nitro, shop, general, appearance, notifications, voiceVideo, activity, games, shortcuts, language, plugins, advanced, about
 
         var id: Self { self }
 
         var group: PaneGroup {
             switch self {
-            case .account, .privacy, .sessions, .nitro: .account
+            case .account, .privacy, .sessions, .nitro, .shop: .account
             case .general, .appearance, .notifications, .voiceVideo, .activity, .games, .shortcuts, .language, .plugins, .advanced, .about: .app
             }
         }
@@ -192,6 +193,7 @@ public struct SettingsView: View {
             case .privacy: ("settings.tab.privacy", "hand.raised")
             case .sessions: ("sessions.tab", "laptopcomputer.and.iphone")
             case .nitro: ("settings.tab.nitro", "gift")
+            case .shop: ("settings.tab.shop", "bag")
             case .general: ("settings.tab.general", "gearshape")
             case .appearance: ("settings.tab.appearance", "paintpalette")
             case .notifications: ("settings.tab.notifications", "bell")

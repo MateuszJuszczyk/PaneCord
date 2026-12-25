@@ -99,6 +99,10 @@ public enum ExternalHandoff {
     /// Discord's own page for subscribing to, gifting and boosting with Nitro.
     public static let nitroURL = URL(string: "https://discord.com/nitro")!
 
+    public static let shopURL = URL(string: "https://discord.com/shop")!
+    public static let questsURL = URL(string: "https://discord.com/quest-home")!
+    public static func questURL(id: Snowflake) -> URL { URL(string: "https://discord.com/quests/\(id)")! }
+
     /// Official `discord.com` page for an activity invite code, or nil when the code is empty
     /// or contains characters that do not belong in an invite path segment.
     public static func activityURL(code: String) -> URL? {
