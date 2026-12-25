@@ -181,7 +181,12 @@ fn apply(cache: &pc_cache::CacheStore, op: DiskOp, diag: &Diagnostics) {
             }
         }
         DiskOp::ClearContent { done } => {
-            let _ = done.send(cache.clear_content().map_err(|error| error.to_string()));
+            // Other accounts' files go on this thread too: `Finish` queues behind it, so
+            // no next account can open its database while they are being deleted.
+            let result = cache
+                .clear_content()
+                .and_then(|()| cache.remove_other_accounts());
+            let _ = done.send(result.map_err(|error| error.to_string()));
         }
         DiskOp::Finish { clear, done } => {
             let result = if clear {
@@ -525,6 +530,23 @@ mod tests {
         assert_eq!(reopened.account_hash().as_deref(), Some("b"));
         assert_eq!(reopened.messages(10, 10), vec![(11, "new owner".into())]);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn clearing_removes_other_accounts_before_the_writer_answers() {
+        let (_, dir) = temp_cache();
+        let open = |id: u64| {
+            pc_cache::CacheStore::open_account(dir.to_str().unwrap(), &id.to_string(), Some(id))
+                .unwrap()
+        };
+        let other = open(2);
+        let writer = DiskWriter::start(
+            Arc::new(open(1)),
+            Arc::new(AtomicBool::new(true)),
+            Diagnostics::new(),
+        );
+        writer.clear_content().unwrap();
+        assert!(!other.path().exists());
     }
 
     #[test]

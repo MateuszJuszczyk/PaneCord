@@ -6105,7 +6105,7 @@ impl PaneClient {
     /// Deletes the cached history of every account on disk. The running session is
     /// unaffected.
     pub fn clear_message_cache(&self) -> Result<(), CoreError> {
-        let Some((store, cache)) = self.account_cache.get() else {
+        let Some((_, cache)) = self.account_cache.get() else {
             return Ok(());
         };
         if !self.cache_enabled.load(std::sync::atomic::Ordering::SeqCst) {
@@ -6113,16 +6113,9 @@ impl PaneClient {
                 message: "No active cache owner".into(),
             });
         }
-        cache
-            .clear_content()
-            .and_then(|()| {
-                store
-                    .remove_other_accounts()
-                    .map_err(|error| error.to_string())
-            })
-            .map_err(|_| CoreError::InvalidState {
-                message: "Message cache could not be cleared".into(),
-            })
+        cache.clear_content().map_err(|_| CoreError::InvalidState {
+            message: "Message cache could not be cleared".into(),
+        })
     }
     /// True when this client restored account/navigation data from the cache.
     /// Also false once `start` discarded a cache that belonged to another account, and when
