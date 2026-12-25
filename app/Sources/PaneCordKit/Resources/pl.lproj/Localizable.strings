@@ -1119,6 +1119,10 @@
 "members.soundboard.loading" = "Wczytywanie dźwięków…";
 "members.soundboard.empty" = "Ten serwer nie ma jeszcze dźwięków.";
 "members.soundboard.tryAgain" = "Spróbuj ponownie";
+"members.soundboard.preview" = "Odsłuchaj: %@";
+"members.soundboard.stopPreview" = "Zatrzymaj odsłuch";
+"members.soundboard.previewFailed" = "Nie udało się odtworzyć tego dźwięku.";
+"members.soundboard.previewMuted" = "Odsłuch jest wyłączony, gdy masz wyciszony dźwięk.";
 "members.soundboard.deleteTitle" = "Usunąć %@?";
 "members.soundboard.deleteTitleFallback" = "Usunąć dźwięk?";
 "members.soundboard.delete" = "Usuń";

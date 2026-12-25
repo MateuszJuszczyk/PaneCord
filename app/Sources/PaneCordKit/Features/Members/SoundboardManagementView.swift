@@ -65,6 +65,7 @@ struct SoundboardManagementView: View {
     @State private var picker: NSOpenPanel?
     /// A rejection this view made before any call, shown ahead of the model's last failure.
     @State private var localError: String?
+    @State private var preview = SoundboardPreviewPlayer()
 
     private var sounds: [SoundboardSound] { model.soundboardSoundsByGuild[guild] ?? [] }
     private var error: String? { localError ?? model.soundboardError }
@@ -112,6 +113,9 @@ struct SoundboardManagementView: View {
         .padding(16)
         .frame(width: 460)
         .task(id: retry) { await load() }
+        .onChange(of: model.voice.outputBlocked) { _, blocked in if blocked { preview.stop() } }
+        .onChange(of: model.voice.channel) { preview.stop() }
+        .onDisappear { preview.stop() }
         .confirmationDialog(
             confirming.map { LocalizedString.string("members.soundboard.deleteTitle", $0.name) }
                 ?? LocalizedString.string("members.soundboard.deleteTitleFallback"),
@@ -140,8 +144,14 @@ struct SoundboardManagementView: View {
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                    if preview.phase(of: sound.id) == .failed {
+                        Text(LocalizedString.string("members.soundboard.previewFailed"))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.red)
+                    }
                 }
                 Spacer(minLength: 0)
+                previewButton(sound)
                 if editing != sound.id {
                     Menu {
                         Button(LocalizedString.string("members.soundboard.edit"), systemImage: "pencil") { beginEdit(sound) }
@@ -165,6 +175,31 @@ struct SoundboardManagementView: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func previewButton(_ sound: SoundboardSound) -> some View {
+        let phase = preview.phase(of: sound.id)
+        let muted = model.voice.outputBlocked
+        let label = muted ? LocalizedString.string("members.soundboard.previewMuted")
+            : phase == .loading || phase == .playing ? LocalizedString.string("members.soundboard.stopPreview")
+            : LocalizedString.string("members.soundboard.preview", sound.name)
+        return Button {
+            preview.toggle(sound, muted: muted)
+        } label: {
+            Group {
+                if phase == .loading {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: phase == .playing ? "stop.fill" : "play.fill")
+                }
+            }
+            .frame(width: 22, height: 22)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(muted)
+        .help(label)
+        .accessibilityLabel(label)
     }
 
     private func editor(_ sound: SoundboardSound) -> some View {
@@ -270,6 +305,7 @@ struct SoundboardManagementView: View {
 
     private func delete(_ sound: SoundboardSound) {
         confirming = nil
+        if preview.soundID == sound.id { preview.stop() }
         busy = sound.id
         localError = nil
         Task {

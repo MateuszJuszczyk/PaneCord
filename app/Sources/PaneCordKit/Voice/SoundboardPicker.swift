@@ -7,6 +7,7 @@ struct SoundboardPicker: View {
     var guild: Snowflake
     var channel: Snowflake
     @State private var loading = true
+    @State private var preview = SoundboardPreviewPlayer()
 
     private var sounds: [SoundboardSound] {
         model.defaultSoundboardSounds + (model.soundboardSoundsByGuild[guild] ?? [])
@@ -29,6 +30,11 @@ struct SoundboardPicker: View {
                     }
                 }
             }
+            if preview.phase == .failed {
+                Text(LocalizedString.string("members.soundboard.previewFailed"))
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let error = model.soundboardError {
                 Text(error).font(.system(size: 11)).foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
@@ -39,10 +45,14 @@ struct SoundboardPicker: View {
             await model.loadSoundboard(guild: guild)
             loading = false
         }
+        .onChange(of: model.voice.outputBlocked) { _, blocked in if blocked { preview.stop() } }
+        .onChange(of: model.voice.channel) { preview.stop() }
+        .onDisappear { preview.stop() }
     }
 
     private func button(_ sound: SoundboardSound) -> some View {
         Button {
+            preview.play(sound, muted: model.voice.outputBlocked)
             Task { await model.playSoundboardSound(channel, sound: sound.id) }
         } label: {
             VStack(spacing: 1) {
@@ -61,6 +71,14 @@ struct SoundboardPicker: View {
         }
         .buttonStyle(.plain)
         .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+        .overlay(alignment: .topTrailing) {
+            if preview.phase(of: sound.id) == .loading { ProgressView().controlSize(.mini) }
+        }
+        .overlay {
+            if preview.phase(of: sound.id) == .failed {
+                RoundedRectangle(cornerRadius: 6).strokeBorder(.red)
+            }
+        }
         .disabled(!sound.available)
         .opacity(sound.available ? 1 : 0.45)
         .help(sound.available ? "Play \(sound.name)" : "\(sound.name) is unavailable")

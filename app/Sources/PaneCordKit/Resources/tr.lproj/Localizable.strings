@@ -1137,6 +1137,10 @@
 "members.soundboard.loading" = "Sesler yükleniyor…";
 "members.soundboard.empty" = "Bu sunucuda henüz ses yok.";
 "members.soundboard.tryAgain" = "Yeniden dene";
+"members.soundboard.preview" = "%@ sesini dinle";
+"members.soundboard.stopPreview" = "Dinlemeyi durdur";
+"members.soundboard.previewFailed" = "Bu ses çalınamadı.";
+"members.soundboard.previewMuted" = "Sağırlaştırılmışken dinleme kapalıdır.";
 "members.soundboard.deleteTitle" = "%@ silinsin mi?";
 "members.soundboard.deleteTitleFallback" = "Ses silinsin mi?";
 "members.soundboard.delete" = "Sil";

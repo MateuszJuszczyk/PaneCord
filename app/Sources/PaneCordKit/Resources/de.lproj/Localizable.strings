@@ -1138,6 +1138,10 @@
 "members.soundboard.loading" = "Sounds werden geladen…";
 "members.soundboard.empty" = "Dieser Server hat noch keine Sounds.";
 "members.soundboard.tryAgain" = "Erneut versuchen";
+"members.soundboard.preview" = "%@ anhören";
+"members.soundboard.stopPreview" = "Wiedergabe stoppen";
+"members.soundboard.previewFailed" = "Dieser Sound konnte nicht abgespielt werden.";
+"members.soundboard.previewMuted" = "Anhören ist aus, solange du taubgeschaltet bist.";
 "members.soundboard.deleteTitle" = "%@ löschen?";
 "members.soundboard.deleteTitleFallback" = "Sound löschen?";
 "members.soundboard.delete" = "Löschen";

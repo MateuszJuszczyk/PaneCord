@@ -1137,6 +1137,10 @@
 "members.soundboard.loading" = "Caricamento suoni...";
 "members.soundboard.empty" = "Questo server non ha ancora suoni.";
 "members.soundboard.tryAgain" = "Riprova";
+"members.soundboard.preview" = "Ascolta %@";
+"members.soundboard.stopPreview" = "Interrompi ascolto";
+"members.soundboard.previewFailed" = "Impossibile riprodurre questo suono.";
+"members.soundboard.previewMuted" = "L’ascolto è disattivato mentre l’audio è escluso.";
 "members.soundboard.deleteTitle" = "Eliminare %@?";
 "members.soundboard.deleteTitleFallback" = "Eliminare l'audio?";
 "members.soundboard.delete" = "Elimina";

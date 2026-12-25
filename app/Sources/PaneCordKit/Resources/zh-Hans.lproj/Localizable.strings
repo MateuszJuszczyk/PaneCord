@@ -1137,6 +1137,10 @@
 "members.soundboard.loading" = "正在加载声音...";
 "members.soundboard.empty" = "该服务器还没有声音。";
 "members.soundboard.tryAgain" = "再试一次";
+"members.soundboard.preview" = "试听 %@";
+"members.soundboard.stopPreview" = "停止试听";
+"members.soundboard.previewFailed" = "无法播放此声音。";
+"members.soundboard.previewMuted" = "闭听时无法试听。";
 "members.soundboard.deleteTitle" = "删除%@？";
 "members.soundboard.deleteTitleFallback" = "删除声音？";
 "members.soundboard.delete" = "删除";
