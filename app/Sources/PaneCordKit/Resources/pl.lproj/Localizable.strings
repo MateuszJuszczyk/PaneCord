@@ -2503,7 +2503,7 @@
 "signIn.continueOnDiscord" = "Kontynuuj na stronie Discorda";
 "signIn.problem.newLocation" = "Otwórz e-mail od Discorda i potwierdź to logowanie, a potem zaloguj się ponownie. Jeśli nie dotarł, wyślij go jeszcze raz.";
 "signIn.problem.actionRequired" = "Discord wymaga kroku, który można zakończyć tylko na jego stronie, na przykład ustawienia nowego hasła.";
-"signIn.problem.unsupportedSecondFactor" = "To konto używa klucza bezpieczeństwa lub klucza dostępu. Zaloguj się na stronie Discorda.";
+"signIn.problem.unsupportedSecondFactor" = "To konto używa klucza bezpieczeństwa lub klucza dostępu. Aby zalogować się do PaneCord, użyj kodu QR. Logowanie na stronie Discorda loguje tylko w przeglądarce.";
 "webLogin.title" = "Logowanie na stronie Discorda";
 "webLogin.detail" = "Zaloguj się tak jak w przeglądarce. PaneCord przejmie sesję dopiero po zakończeniu.";
 "webLogin.riskWarning" = "Ostrzeżenie: sesja z tej strony jest powiązana z logowaniem w tej przeglądarce. Używanie jej w PaneCord może wyglądać jak nieznany klient i narazić konto.";

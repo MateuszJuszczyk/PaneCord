@@ -2506,7 +2506,7 @@
 "signIn.continueOnDiscord" = "Continue on Discord's Website";
 "signIn.problem.newLocation" = "Open the email Discord sent and confirm this login, then sign in again. If it did not arrive, send it again.";
 "signIn.problem.actionRequired" = "Discord needs a step that only its own page can finish, such as choosing a new password.";
-"signIn.problem.unsupportedSecondFactor" = "This account uses a security key or passkey. Sign in on Discord's own page instead.";
+"signIn.problem.unsupportedSecondFactor" = "This account uses a security key or passkey. To sign in to PaneCord, use the QR code. Signing in on Discord's website only signs in your browser.";
 "webLogin.title" = "Sign in on Discord's website";
 "webLogin.detail" = "Sign in as you would in a browser. PaneCord only picks up the session when you finish.";
 "webLogin.riskWarning" = "Warning: the session this page issues is tied to this browser's sign-in. Presenting it from PaneCord can look like an unfamiliar client and may put the account at risk.";

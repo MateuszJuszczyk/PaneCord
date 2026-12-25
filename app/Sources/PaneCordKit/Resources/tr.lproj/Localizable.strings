@@ -2694,7 +2694,7 @@
 "signIn.continueOnDiscord" = "Discord'un Web Sitesinde Devam Et";
 "signIn.problem.newLocation" = "Discord'un gönderdiği postayı açıp bu oturum açmayı onayla, sonra tekrar oturum aç. Gelmediyse tekrar gönder.";
 "signIn.problem.actionRequired" = "Discord yalnızca kendi sayfasının bitirebileceği bir adım istiyor, örneğin yeni parola seçmek gibi.";
-"signIn.problem.unsupportedSecondFactor" = "Bu hesap bir güvenlik anahtarı veya geçiş anahtarı kullanıyor. Bunun yerine Discord'un kendi sayfasında oturum aç.";
+"signIn.problem.unsupportedSecondFactor" = "Bu hesap bir güvenlik anahtarı veya geçiş anahtarı kullanıyor. PaneCord'da oturum açmak için QR kodunu kullan. Discord'un web sitesinde oturum açmak yalnızca tarayıcında oturum açar.";
 "webLogin.title" = "Discord'un Web Sitesinde Oturum Aç";
 "webLogin.detail" = "Tarayıcıdaki gibi oturum aç. PaneCord oturumu yalnızca bitirdiğinde alır.";
 "webLogin.riskWarning" = "Uyarı: Bu sayfadaki oturum bu tarayıcıdaki oturuma bağlıdır. PaneCord'dan kullanmak bilinmeyen bir istemci gibi görünebilir ve hesabı riske atabilir.";

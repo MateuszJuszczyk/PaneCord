@@ -2694,7 +2694,7 @@
 "signIn.continueOnDiscord" = "在 Discord 网站上继续";
 "signIn.problem.newLocation" = "打开 Discord 发送的邮件并确认此次登录，然后重新登录。如果未收到，请再次发送。";
 "signIn.problem.actionRequired" = "Discord 需要一个只有其自身页面才能完成的步骤，例如设置新密码。";
-"signIn.problem.unsupportedSecondFactor" = "此帐户使用安全密钥或通行密钥。请改为在 Discord 自己的页面登录。";
+"signIn.problem.unsupportedSecondFactor" = "此帐户使用安全密钥或通行密钥。要登录 PaneCord，请使用二维码。在 Discord 网站登录仅会登录你的浏览器。";
 "webLogin.title" = "在 Discord 网站上登录";
 "webLogin.detail" = "像在浏览器中一样登录。PaneCord 仅在你完成后获取会话。";
 "webLogin.riskWarning" = "警告：此页面发布的会话与此浏览器的登录相关。从 PaneCord 使用它可能看起来像未知客户端，并可能危及账户。";
