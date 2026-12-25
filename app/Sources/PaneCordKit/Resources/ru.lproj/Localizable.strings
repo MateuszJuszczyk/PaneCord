@@ -1306,6 +1306,7 @@
 "members.integrations.empty" = "На этом сервере нет интеграций.";
 "members.integrations.tryAgain" = "Повторить";
 "members.integrations.readOnly" = "Discord не позволяет клиенту добавлять интеграции. Управляйте ими в Discord.";
+"members.integrations.openAppDirectory" = "Открыть каталог приложений";
 "members.integrations.enabled" = "Включено";
 "members.integrations.disabled" = "Отключена";
 "members.integrations.syncing" = "Синхронизация";
@@ -2693,7 +2694,7 @@
 "signIn.continueOnDiscord" = "Продолжить на веб-сайте Discord";
 "signIn.problem.newLocation" = "Откройте письмо, отправленное Discord, и подтвердите этот вход, затем войдите снова. Если оно не пришло, отправьте ещё раз.";
 "signIn.problem.actionRequired" = "Discord нужен шаг, который может завершить только его собственная страница, например выбор нового пароля.";
-"signIn.problem.unsupportedSecondFactor" = "Этот аккаунт использует ключ безопасности или ключ доступа. Войдите вместо этого на собственной странице Discord.";
+"signIn.problem.unsupportedSecondFactor" = "Этот аккаунт использует ключ безопасности или ключ доступа. Чтобы войти в PaneCord, используйте QR-код. Вход на сайте Discord работает только для браузера.";
 "webLogin.title" = "Войти на веб-сайте Discord";
 "webLogin.detail" = "Войдите как в браузере. PaneCord подхватит сессию только после завершения.";
 "webLogin.riskWarning" = "Предупреждение: сеанс с этой страницы привязан к входу в этом браузере. Его использование из PaneCord может выглядеть как незнакомый клиент и подвергнуть аккаунт риску.";

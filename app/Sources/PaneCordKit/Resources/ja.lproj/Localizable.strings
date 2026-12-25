@@ -1306,6 +1306,7 @@
 "members.integrations.empty" = "このサーバーには連携がありません。";
 "members.integrations.tryAgain" = "再試行";
 "members.integrations.readOnly" = "Discordはクライアントからの連携追加を許可していません。Discordで管理してください。";
+"members.integrations.openAppDirectory" = "アプリディレクトリを開く";
 "members.integrations.enabled" = "有効";
 "members.integrations.disabled" = "無効";
 "members.integrations.syncing" = "同期中";
@@ -2693,7 +2694,7 @@
 "signIn.continueOnDiscord" = "Discordのウェブサイトで続行";
 "signIn.problem.newLocation" = "Discordから送信されたメールを開いてこのログインを確認し、もう一度ログインしてください。届いていない場合は再送信してください。";
 "signIn.problem.actionRequired" = "Discordでは、Discord自身のページでしか完了できない手順（新しいパスワードの選択など）が必要です。";
-"signIn.problem.unsupportedSecondFactor" = "このアカウントはセキュリティキーまたはパスキーを使用しています。代わりにDiscord自身のページでログインしてください。";
+"signIn.problem.unsupportedSecondFactor" = "このアカウントはセキュリティキーまたはパスキーを使用しています。PaneCordにログインするにはQRコードを使用してください。Discordのウェブサイトでのログインはブラウザのみに適用されます。";
 "webLogin.title" = "Discordのウェブサイトでログイン";
 "webLogin.detail" = "ブラウザと同じようにログインしてください。PaneCordは完了したときにセッションを取得します。";
 "webLogin.riskWarning" = "警告: このページで発行されるセッションは、このブラウザのサインインに結び付いています。PaneCord から使うと見慣れないクライアントに見え、アカウントの危険につながる場合があります。";

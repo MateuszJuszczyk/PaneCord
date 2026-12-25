@@ -1306,6 +1306,7 @@
 "members.integrations.empty" = "Tento server nemá žádné integrace.";
 "members.integrations.tryAgain" = "Zkuste to znovu";
 "members.integrations.readOnly" = "Discord neumožňuje klientovi přidat integraci. Spravujte je ve službě Discord.";
+"members.integrations.openAppDirectory" = "Otevřít adresář aplikací";
 "members.integrations.enabled" = "Povoleno";
 "members.integrations.disabled" = "Zakázáno";
 "members.integrations.syncing" = "Probíhá synchronizace";
@@ -2693,7 +2694,7 @@
 "signIn.continueOnDiscord" = "Pokračovat na webu Discordu";
 "signIn.problem.newLocation" = "Otevři e-mail, který poslal Discord, a potvrď toto přihlášení, pak se přihlas znovu. Pokud nedorazil, pošli ho znovu.";
 "signIn.problem.actionRequired" = "Discord potřebuje krok, který může dokončit jen jeho vlastní stránka, například volbu nového hesla.";
-"signIn.problem.unsupportedSecondFactor" = "Tento účet používá bezpečnostní klíč nebo přístupový klíč. Přihlas se místo toho na stránce Discordu.";
+"signIn.problem.unsupportedSecondFactor" = "Tento účet používá bezpečnostní klíč nebo přístupový klíč. Pro přihlášení do PaneCord použij QR kód. Přihlášení na webu Discordu přihlásí jen prohlížeč.";
 "webLogin.title" = "Přihlásit se na webu Discordu";
 "webLogin.detail" = "Přihlas se jako v prohlížeči. PaneCord převezme relaci až po dokončení.";
 "webLogin.riskWarning" = "Upozornění: Relace z této stránky je vázána na přihlášení v tomto prohlížeči. Její používání v PaneCord může vypadat jako neznámý klient a ohrozit účet.";

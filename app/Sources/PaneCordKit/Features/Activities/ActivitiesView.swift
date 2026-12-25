@@ -116,12 +116,14 @@ struct ActivitiesView: View {
                     .textSelection(.enabled)
                     .lineLimit(1)
                 Spacer(minLength: 0)
-                if let url = invite.url {
-                    Button(LocalizedString.string("activities.openInDiscord")) { ExternalURLRouter.shared.open(url) }
-                        .controlSize(.small)
+                if let url = ExternalHandoff.activityURL(code: invite.code) {
+                    Button(LocalizedString.string("activities.openInDiscord"), systemImage: "safari") {
+                        ExternalURLRouter.shared.open(url)
+                    }
+                    .controlSize(.small)
                     Button(LocalizedString.string("activities.copyLink")) {
                         NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(url.absoluteString, forType: .string)
+                        NSPasteboard.general.setString((invite.url ?? url).absoluteString, forType: .string)
                     }
                     .controlSize(.small)
                 }

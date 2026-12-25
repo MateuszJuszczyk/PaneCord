@@ -1306,6 +1306,7 @@
 "members.integrations.empty" = "該伺服器沒有整合。";
 "members.integrations.tryAgain" = "再試一次";
 "members.integrations.readOnly" = "Discord 不允許用戶端新增整合。在 Discord 中管理它們。";
+"members.integrations.openAppDirectory" = "開啟應用程式目錄";
 "members.integrations.enabled" = "啟用";
 "members.integrations.disabled" = "殘障人士";
 "members.integrations.syncing" = "正在同步";
@@ -2693,7 +2694,7 @@
 "signIn.continueOnDiscord" = "在 Discord 網站上繼續";
 "signIn.problem.newLocation" = "開啟 Discord 寄出的郵件並確認此次登入，然後重新登入。如果未收到，請再次寄送。";
 "signIn.problem.actionRequired" = "Discord 需要一個只有其自身頁面才能完成的步驟，例如設定新密碼。";
-"signIn.problem.unsupportedSecondFactor" = "此帳號使用安全金鑰或通行金鑰。請改在 Discord 自己的頁面登入。";
+"signIn.problem.unsupportedSecondFactor" = "此帳號使用安全金鑰或通行金鑰。若要登入 PaneCord，請使用 QR 碼。在 Discord 網站登入只會登入你的瀏覽器。";
 "webLogin.title" = "在 Discord 網站上登入";
 "webLogin.detail" = "像在瀏覽器中一樣登入。PaneCord 僅在你完成後取得工作階段。";
 "webLogin.riskWarning" = "警告：此頁面發布的工作階段與此瀏覽器的登入相關。從 PaneCord 使用它可能看起來像未知用戶端，並可能危及帳戶。";

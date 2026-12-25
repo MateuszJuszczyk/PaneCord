@@ -65,7 +65,7 @@ public struct PasswordSignInView: View {
                     .transition(.opacity)
                 if let problem {
                     SignInProblemActions(problem: problem, isBusy: isBusy, canResubmit: form.canSubmit,
-                                         onResubmit: submit, onWebLogin: onWebLogin)
+                                         onResubmit: submit, onUseQr: onUseQr, onWebLogin: onWebLogin)
                         .padding(.bottom, 16)
                         .transition(.opacity)
                 }
@@ -81,9 +81,11 @@ public struct PasswordSignInView: View {
                     .padding(.top, 20)
                     .transition(.opacity)
             }
-            Button(LocalizedString.string("signIn.useQr"), action: onUseQr)
-                .buttonStyle(.link)
-                .padding(.top, 22)
+            if error == nil || problem != .unsupportedSecondFactor {
+                Button(LocalizedString.string("signIn.useQr"), action: onUseQr)
+                    .buttonStyle(.link)
+                    .padding(.top, 22)
+            }
             if let onWebLogin {
                 Button(LocalizedString.string("signIn.useWeb"), action: onWebLogin)
                     .buttonStyle(.link)
@@ -195,7 +197,9 @@ struct SignInProblemActions: View {
     let isBusy: Bool
     let canResubmit: Bool
     let onResubmit: () -> Void
+    let onUseQr: () -> Void
     let onWebLogin: (() -> Void)?
+    var onOpenBrowser: (URL) -> Void = { ExternalURLRouter.shared.open($0) }
 
     var body: some View {
         VStack(spacing: 8) {
@@ -208,11 +212,24 @@ struct SignInProblemActions: View {
                     Button(LocalizedString.string("signIn.openMail"), systemImage: "envelope", action: Self.openMail)
                     Button(LocalizedString.string("signIn.resendEmail"), systemImage: "arrow.clockwise", action: onResubmit)
                         .disabled(isBusy || !canResubmit)
-                case .actionRequired, .unsupportedSecondFactor:
+                case .actionRequired:
                     if let onWebLogin {
                         Button(LocalizedString.string("signIn.continueOnDiscord"), systemImage: "safari", action: onWebLogin)
                             .disabled(isBusy)
+                    } else if let url = problem.browserURL {
+                        Button(LocalizedString.string("signIn.continueOnDiscord"), systemImage: "safari") {
+                            onOpenBrowser(url)
+                        }
+                        .disabled(isBusy)
                     }
+                case .unsupportedSecondFactor:
+                    if let url = problem.browserURL {
+                        Button(LocalizedString.string("signIn.continueOnDiscord"), systemImage: "safari") {
+                            onOpenBrowser(url)
+                        }
+                        .disabled(isBusy)
+                    }
+                    Button(LocalizedString.string("signIn.useQr"), systemImage: "qrcode", action: onUseQr)
                 }
             }
             .controlSize(.regular)
@@ -223,7 +240,7 @@ struct SignInProblemActions: View {
         switch problem {
         case .newLocation: "signIn.problem.newLocation"
         case .actionRequired: "signIn.problem.actionRequired"
-        case .unsupportedSecondFactor: onWebLogin == nil ? "signIn.failure.unsupportedMfa" : "signIn.problem.unsupportedSecondFactor"
+        case .unsupportedSecondFactor: "signIn.problem.unsupportedSecondFactor"
         }
     }
 

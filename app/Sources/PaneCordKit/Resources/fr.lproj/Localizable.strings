@@ -1306,6 +1306,7 @@
 "members.integrations.empty" = "Ce serveur n’a pas d’intégration.";
 "members.integrations.tryAgain" = "Réessayer";
 "members.integrations.readOnly" = "Discord ne permet pas à un client d’ajouter des intégrations. Gérez-les dans Discord.";
+"members.integrations.openAppDirectory" = "Ouvrir le répertoire d’applications";
 "members.integrations.enabled" = "Activée";
 "members.integrations.disabled" = "Désactivée";
 "members.integrations.syncing" = "Synchronisation";
@@ -2693,7 +2694,7 @@
 "signIn.continueOnDiscord" = "Continuer sur le site web de Discord";
 "signIn.problem.newLocation" = "Ouvrez l’e-mail envoyé par Discord et confirmez cette connexion, puis reconnectez-vous. S’il n’est pas arrivé, renvoyez-le.";
 "signIn.problem.actionRequired" = "Discord a besoin d’une étape que seule sa page peut terminer, comme choisir un nouveau mot de passe.";
-"signIn.problem.unsupportedSecondFactor" = "Ce compte utilise une clé de sécurité ou une clé d’accès. Connectez-vous plutôt sur la page de Discord.";
+"signIn.problem.unsupportedSecondFactor" = "Ce compte utilise une clé de sécurité ou une clé d’accès. Pour vous connecter à PaneCord, utilisez le code QR. La connexion sur le site de Discord ne connecte que votre navigateur.";
 "webLogin.title" = "Se connecter sur le site web de Discord";
 "webLogin.detail" = "Connectez-vous comme dans un navigateur. PaneCord ne récupère la session que lorsque vous terminez.";
 "webLogin.riskWarning" = "Attention : la session de cette page est liée à la connexion dans ce navigateur. L’utiliser depuis PaneCord peut ressembler à un client inconnu et mettre le compte en danger.";

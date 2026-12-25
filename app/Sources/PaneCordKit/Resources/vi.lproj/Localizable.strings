@@ -1306,6 +1306,7 @@
 "members.integrations.empty" = "Máy chủ này không có tích hợp.";
 "members.integrations.tryAgain" = "Thử lại";
 "members.integrations.readOnly" = "Discord không cho phép khách hàng thêm tiện ích tích hợp. Quản lý chúng trong Discord.";
+"members.integrations.openAppDirectory" = "Mở thư mục ứng dụng";
 "members.integrations.enabled" = "Đã bật";
 "members.integrations.disabled" = "Đã tắt";
 "members.integrations.syncing" = "Đang đồng bộ hóa";
@@ -2693,7 +2694,7 @@
 "signIn.continueOnDiscord" = "Tiếp tục trên trang web Discord";
 "signIn.problem.newLocation" = "Mở thư Discord đã gửi và xác nhận đăng nhập này, rồi đăng nhập lại. Nếu không nhận được, hãy gửi lại.";
 "signIn.problem.actionRequired" = "Discord cần một bước mà chỉ trang của chính nó mới hoàn thành được, chẳng hạn như chọn mật khẩu mới.";
-"signIn.problem.unsupportedSecondFactor" = "Tài khoản này dùng khóa bảo mật hoặc khóa truy cập. Hãy đăng nhập trên trang của Discord.";
+"signIn.problem.unsupportedSecondFactor" = "Tài khoản này dùng khóa bảo mật hoặc khóa truy cập. Để đăng nhập PaneCord, hãy dùng mã QR. Đăng nhập trên trang web Discord chỉ đăng nhập trong trình duyệt của bạn.";
 "webLogin.title" = "Đăng nhập trên trang web Discord";
 "webLogin.detail" = "Đăng nhập như trong trình duyệt. PaneCord chỉ lấy phiên khi bạn hoàn thành.";
 "webLogin.riskWarning" = "Cảnh báo: phiên từ trang này gắn với đăng nhập của trình duyệt này. Sử dụng từ PaneCord có thể trông như một ứng dụng lạ và gây nguy hiểm cho tài khoản.";
