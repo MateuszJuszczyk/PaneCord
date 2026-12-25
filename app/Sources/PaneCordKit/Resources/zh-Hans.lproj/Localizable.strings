@@ -3023,3 +3023,6 @@
 "media.empty.title" = "暂无媒体内容";
 "media.empty.body" = "发布带图片或视频的帖子，或查看归档。";
 "media.error.title" = "无法加载媒体内容";
+"members.list.loadMoreFailed" = "无法加载更多成员。";
+"search.error.unknownUser" = "没有已知用户匹配“%@”。请滚动成员列表或输入其 ID。";
+"search.error.ambiguousUser" = "有多人匹配“%1$@”：%2$@。请使用用户名。";

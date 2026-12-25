@@ -3053,3 +3053,6 @@
 "media.empty.title" = "Noch keine Medien";
 "media.empty.body" = "Veröffentliche einen Beitrag mit Bild oder Video oder sieh im Archiv nach.";
 "media.error.title" = "Medien konnten nicht geladen werden";
+"members.list.loadMoreFailed" = "Weitere Mitglieder konnten nicht geladen werden.";
+"search.error.unknownUser" = "Keine bekannte Person passt zu „%@“. Scrolle durch die Mitgliederliste oder gib die ID ein.";
+"search.error.ambiguousUser" = "Mehrere Personen passen zu „%1$@“: %2$@. Verwende einen Benutzernamen.";

@@ -3023,3 +3023,6 @@
 "media.empty.title" = "Aún no hay contenido multimedia";
 "media.empty.body" = "Publica una entrada con una imagen o un vídeo, o revisa el archivo.";
 "media.error.title" = "No se pudo cargar el contenido multimedia";
+"members.list.loadMoreFailed" = "No se pudieron cargar más miembros.";
+"search.error.unknownUser" = "Ningún usuario conocido coincide con «%@». Desplázate por la lista de miembros o escribe su ID.";
+"search.error.ambiguousUser" = "Varias personas coinciden con «%1$@»: %2$@. Usa un nombre de usuario.";

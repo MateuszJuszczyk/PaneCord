@@ -3023,3 +3023,6 @@
 "media.empty.title" = "Ainda não há mídia";
 "media.empty.body" = "Publique um post com uma imagem ou um vídeo, ou veja o arquivo.";
 "media.error.title" = "Não foi possível carregar a mídia";
+"members.list.loadMoreFailed" = "Não foi possível carregar mais membros.";
+"search.error.unknownUser" = "Nenhum usuário conhecido corresponde a “%@”. Role a lista de membros ou digite o ID.";
+"search.error.ambiguousUser" = "Várias pessoas correspondem a “%1$@”: %2$@. Use um nome de usuário.";

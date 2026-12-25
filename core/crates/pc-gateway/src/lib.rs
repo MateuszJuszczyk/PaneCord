@@ -475,6 +475,7 @@ pub async fn run_with_voice_commands(
     let (_presence, presence) = presence_commands();
     let (_members, members) = member_requests();
     let (_thread, thread) = thread_roster_requests();
+    let (_window, window) = member_window_requests();
     run_with_command_input(
         connector,
         token,
@@ -487,6 +488,7 @@ pub async fn run_with_voice_commands(
         presence,
         members,
         thread,
+        window,
     )
     .await
 }
@@ -545,9 +547,10 @@ pub async fn run_with_voice_queue_presence_and_members(
     members: watch::Receiver<Option<MemberRequest>>,
 ) -> Result<(), Error> {
     let (_thread, thread) = thread_roster_requests();
+    let (_window, window) = member_window_requests();
     run_with_thread_rosters(
         connector, token, properties, output, stop, selection, wake, commands, presence, members,
-        thread,
+        thread, window,
     )
     .await
 }
@@ -556,6 +559,38 @@ pub async fn run_with_voice_queue_presence_and_members(
 /// as `thread_member_lists`, and Discord answers with `THREAD_MEMBER_LIST_UPDATE`.
 pub fn thread_roster_requests() -> (watch::Sender<Option<u64>>, watch::Receiver<Option<u64>>) {
     watch::channel(None)
+}
+
+/// Member list rows are subscribed in chunks of this many, as the desktop client does (unofficial).
+pub const MEMBER_CHUNK: u32 = 100;
+
+/// How far down one channel's member list the account has scrolled, in chunks of
+/// [`MEMBER_CHUNK`] rows. `attempt` changes to ask for the newest chunk again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MemberWindow {
+    pub channel_id: u64,
+    pub chunk: u32,
+    pub attempt: u32,
+}
+
+pub fn member_window_requests() -> (
+    watch::Sender<Option<MemberWindow>>,
+    watch::Receiver<Option<MemberWindow>>,
+) {
+    watch::channel(None)
+}
+
+/// The first chunk plus the two newest ones: the service accepts only a few ranges at once.
+fn member_ranges(chunk: u32) -> Vec<[u32; 2]> {
+    let mut chunks = vec![0, chunk.saturating_sub(1), chunk];
+    chunks.dedup();
+    chunks
+        .into_iter()
+        .map(|c| {
+            let first = c.saturating_mul(MEMBER_CHUNK);
+            [first, first.saturating_add(MEMBER_CHUNK - 1)]
+        })
+        .collect()
 }
 
 /// Runs the gateway with voice, presence, member requests and a thread participant request.
@@ -572,6 +607,7 @@ pub async fn run_with_thread_rosters(
     presence: watch::Receiver<Option<PresenceCommand>>,
     members: watch::Receiver<Option<MemberRequest>>,
     thread: watch::Receiver<Option<u64>>,
+    window: watch::Receiver<Option<MemberWindow>>,
 ) -> Result<(), Error> {
     run_with_command_input(
         connector,
@@ -585,6 +621,7 @@ pub async fn run_with_thread_rosters(
         presence,
         members,
         thread,
+        window,
     )
     .await
 }
@@ -648,6 +685,7 @@ async fn run_with_command_input(
     mut presence: watch::Receiver<Option<PresenceCommand>>,
     mut members: watch::Receiver<Option<MemberRequest>>,
     thread: watch::Receiver<Option<u64>>,
+    window: watch::Receiver<Option<MemberWindow>>,
 ) -> Result<(), Error> {
     let mut resume = Resume::default();
     let mut own_user_id: Option<u64> = None;
@@ -659,6 +697,8 @@ async fn run_with_command_input(
         sent: None,
         thread,
         sent_thread: None,
+        window,
+        sent_window: None,
         asked: Default::default(),
         wake,
         probe: watch::channel(None).0,
@@ -796,6 +836,8 @@ struct Subscription {
     /// The thread whose participant list the account wants, and the one last requested.
     thread: watch::Receiver<Option<u64>>,
     sent_thread: Option<u64>,
+    window: watch::Receiver<Option<MemberWindow>>,
+    sent_window: Option<MemberWindow>,
     /// Channels whose member rows this client has asked for. Discord remembers them, even
     /// after the account moves to another server; cleared on fresh `READY` and bounded.
     asked: AskedChannels,
@@ -955,7 +997,8 @@ async fn connection(
                 ready = true;
                 let desired = *subscription.selection.borrow_and_update();
                 let thread = *subscription.thread.borrow_and_update();
-                update_selection(&inbound.socket.sender(), &mut subscription.sent, &mut subscription.sent_thread, &mut subscription.asked, desired, thread, true).await?;
+                let window = *subscription.window.borrow_and_update();
+                update_selection(&inbound.socket.sender(), subscription, desired, thread, window, true).await?;
                 let command = presence.borrow_and_update().clone();
                 if let Some(command) = command {
                     send_presence(&inbound.socket.sender(), &command).await?;
@@ -1018,14 +1061,24 @@ async fn connection(
                 if changed.is_err() { return Err(Error::Cancelled); }
                 let desired = *subscription.selection.borrow_and_update();
                 let thread = *subscription.thread.borrow_and_update();
-                update_selection(&inbound.socket.sender(), &mut subscription.sent, &mut subscription.sent_thread, &mut subscription.asked, desired, thread, false).await?;
+                let window = *subscription.window.borrow_and_update();
+                update_selection(&inbound.socket.sender(), subscription, desired, thread, window, false).await?;
                 continue;
             },
             changed = subscription.thread.changed(), if ready => {
                 if changed.is_err() { return Err(Error::Cancelled); }
                 let desired = *subscription.selection.borrow_and_update();
                 let thread = *subscription.thread.borrow_and_update();
-                update_selection(&inbound.socket.sender(), &mut subscription.sent, &mut subscription.sent_thread, &mut subscription.asked, desired, thread, false).await?;
+                let window = *subscription.window.borrow_and_update();
+                update_selection(&inbound.socket.sender(), subscription, desired, thread, window, false).await?;
+                continue;
+            },
+            changed = subscription.window.changed(), if ready => {
+                if changed.is_err() { return Err(Error::Cancelled); }
+                let desired = *subscription.selection.borrow_and_update();
+                let thread = *subscription.thread.borrow_and_update();
+                let window = *subscription.window.borrow_and_update();
+                update_selection(&inbound.socket.sender(), subscription, desired, thread, window, false).await?;
                 continue;
             },
             result = inbound.next() => result?,
@@ -1073,6 +1126,7 @@ async fn connection(
                     subscription.asked.clear();
                     subscription.sent = None;
                     subscription.sent_thread = None;
+                    subscription.sent_window = None;
                     *own_user_id = payload
                         .d
                         .get("user")
@@ -1148,16 +1202,24 @@ async fn connection(
 
 async fn update_selection(
     sender: &GatewaySender,
-    sent: &mut Option<(u64, u64)>,
-    sent_thread: &mut Option<u64>,
-    asked: &mut AskedChannels,
+    subscription: &mut Subscription,
     desired: Option<(u64, u64)>,
     thread: Option<u64>,
+    window: Option<MemberWindow>,
     replay: bool,
 ) -> Result<(), Error> {
+    let Subscription {
+        sent,
+        sent_thread,
+        sent_window,
+        asked,
+        ..
+    } = subscription;
     // A participant list only means something inside a guild the account is looking at.
     let thread = desired.and(thread);
-    if !replay && *sent == desired && *sent_thread == thread {
+    // A window left over from another channel does not apply to this one.
+    let window = window.filter(|w| desired.is_some_and(|(_, channel)| channel == w.channel_id));
+    if !replay && *sent == desired && *sent_thread == thread && *sent_window == window {
         return Ok(());
     }
     // Asking again for rows Discord already holds changes nothing for it, so it never sends
@@ -1173,6 +1235,23 @@ async fn update_selection(
         preflight.insert(guild.to_string(), other);
         send(sender, json!({"op":37,"d":{"subscriptions":preflight}})).await?;
     }
+    let chunk = window.map_or(0, |w| w.chunk);
+    // A retry of the same chunk: the service only sends rows it does not already hold, so
+    // drop the newest range first and ask for it again.
+    if let Some((guild, channel)) = desired
+        && *sent == desired
+        && chunk > 0
+        && sent_window.is_some_and(|old| {
+            old.chunk == chunk && window.is_some_and(|new| new.attempt != old.attempt)
+        })
+    {
+        let mut without = serde_json::Map::new();
+        without.insert(
+            guild.to_string(),
+            json!({"channels":{channel.to_string(): member_ranges(chunk - 1)}}),
+        );
+        send(sender, json!({"op":37,"d":{"subscriptions":without}})).await?;
+    }
     let mut subscriptions = serde_json::Map::new();
     if let Some((guild, _)) = *sent
         && desired.is_none_or(|(new_guild, _)| new_guild != guild)
@@ -1180,7 +1259,7 @@ async fn update_selection(
         subscriptions.insert(guild.to_string(), json!({"channels":{}}));
     }
     if let Some((guild, channel)) = desired {
-        let mut subscription = json!({"typing":true,"activities":true,"threads":true,"channels":{channel.to_string(): [[0,99]]}});
+        let mut subscription = json!({"typing":true,"activities":true,"threads":true,"channels":{channel.to_string(): member_ranges(chunk)}});
         match thread {
             Some(thread) => {
                 subscription["thread_member_lists"] = json!([thread.to_string()]);
@@ -1198,6 +1277,7 @@ async fn update_selection(
     }
     *sent = desired;
     *sent_thread = thread;
+    *sent_window = window;
     Ok(())
 }
 
@@ -2819,6 +2899,7 @@ mod tests {
         let (_presence, presence) = presence_commands();
         let (_members, members) = member_requests();
         let (thread, thread_receiver) = thread_roster_requests();
+        let (_window, window) = member_window_requests();
         let task = tokio::spawn(run_with_thread_rosters(
             Arc::new(Connector(conn)),
             "token".into(),
@@ -2831,6 +2912,7 @@ mod tests {
             presence,
             members,
             thread_receiver,
+            window,
         ));
         input(&tx, json!({"op":10,"d":{"heartbeat_interval":300000}})).await;
         loop {
@@ -2901,6 +2983,7 @@ mod tests {
         let (_presence, presence) = presence_commands();
         let (_members, members) = member_requests();
         let (_thread, thread_receiver) = thread_roster_requests();
+        let (_window, window) = member_window_requests();
         let task = tokio::spawn(run_with_thread_rosters(
             Arc::new(Connector(conn)),
             "token".into(),
@@ -2913,6 +2996,7 @@ mod tests {
             presence,
             members,
             thread_receiver,
+            window,
         ));
         input(&tx, json!({"op":10,"d":{"heartbeat_interval":300000}})).await;
         loop {
@@ -3501,5 +3585,64 @@ mod tests {
                 Some("BIG")
             );
         }
+    }
+
+    #[test]
+    fn member_ranges_keep_the_top_and_the_two_newest_chunks() {
+        assert_eq!(member_ranges(0), [[0, 99]]);
+        assert_eq!(member_ranges(1), [[0, 99], [100, 199]]);
+        assert_eq!(member_ranges(4), [[0, 99], [300, 399], [400, 499]]);
+    }
+
+    #[tokio::test]
+    async fn scrolling_resubscribes_ranges_and_a_retry_drops_the_newest_first() {
+        let (conn, _input, mut sent) = fake();
+        let socket = GatewaySocket::spawn(conn, &tokio::runtime::Handle::current());
+        let sender = socket.sender();
+        let (_selection, selection) = watch::channel(None);
+        let (_thread, thread) = thread_roster_requests();
+        let (_window, window) = member_window_requests();
+        let mut subscription = Subscription {
+            selection,
+            sent: None,
+            thread,
+            sent_thread: None,
+            window,
+            sent_window: None,
+            asked: Default::default(),
+            wake: watch::channel(0).1,
+            probe: watch::channel(None).0,
+        };
+        let window = |channel_id, chunk, attempt| {
+            Some(MemberWindow {
+                channel_id,
+                chunk,
+                attempt,
+            })
+        };
+        let ranges = |frame: &Value| frame["d"]["subscriptions"]["1"]["channels"]["2"].clone();
+        let mut ask = async |w| {
+            update_selection(&sender, &mut subscription, Some((1, 2)), None, w, false)
+                .await
+                .unwrap();
+        };
+        ask(None).await;
+        assert_eq!(ranges(&sent.recv().await.unwrap()), json!([[0, 99]]));
+        ask(window(2, 1, 0)).await;
+        assert_eq!(
+            ranges(&sent.recv().await.unwrap()),
+            json!([[0, 99], [100, 199]])
+        );
+        // The same window sends nothing.
+        ask(window(2, 1, 0)).await;
+        ask(window(2, 1, 1)).await;
+        assert_eq!(ranges(&sent.recv().await.unwrap()), json!([[0, 99]]));
+        assert_eq!(
+            ranges(&sent.recv().await.unwrap()),
+            json!([[0, 99], [100, 199]])
+        );
+        // Another channel's window does not apply.
+        ask(window(9, 3, 0)).await;
+        assert_eq!(ranges(&sent.recv().await.unwrap()), json!([[0, 99]]));
     }
 }

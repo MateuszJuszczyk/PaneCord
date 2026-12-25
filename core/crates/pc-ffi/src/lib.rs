@@ -707,6 +707,8 @@ pub struct PaneClient {
     selection: tokio::sync::watch::Sender<Option<(u64, u64)>>,
     /// The thread whose participant list is open, subscribed through the gateway.
     thread_roster: tokio::sync::watch::Sender<Option<u64>>,
+    /// How far the member list has been scrolled, subscribed through the gateway.
+    member_window: tokio::sync::watch::Sender<Option<pc_gateway::MemberWindow>>,
     selection_lock: Mutex<()>,
     wake: tokio::sync::watch::Sender<u64>,
     rest: Mutex<Option<Arc<pc_http::HttpClient>>>,
@@ -1307,6 +1309,12 @@ pub struct MemberListSnapshot {
     pub member_count: Option<u64>,
     pub online_count: Option<u64>,
     pub slots: Vec<MemberSlot>,
+    /// Members loaded earlier whose rows are no longer subscribed.
+    pub retained: Vec<MemberView>,
+    /// Rows exist past what was asked for.
+    pub has_more: bool,
+    /// Rows asked for while scrolling have not arrived yet.
+    pub loading_more: bool,
 }
 #[derive(Clone, uniffi::Record)]
 pub struct GuildMembersSnapshot {
@@ -1430,9 +1438,16 @@ fn project_member_list(s: &pc_account::AccountSnapshot) -> Option<MemberListSnap
         list_id: list.list_id.clone(),
         loading: list.list_id.is_none(),
         partial: true,
-        slot_limit: 100,
+        slot_limit: pc_account::MEMBER_LIST_LIMIT as u32,
         member_count: list.member_count,
         online_count: list.online_count,
+        retained: list
+            .retained
+            .iter()
+            .filter_map(|id| project_member(s, guild_id, id))
+            .collect(),
+        has_more: list.has_more(),
+        loading_more: list.chunk > 0 && !list.chunk_loaded(),
         slots: list
             .items
             .iter()
@@ -1529,6 +1544,7 @@ impl PaneClient {
             lifecycle: Mutex::new(Lifecycle::default()),
             selection: tokio::sync::watch::channel(None).0,
             thread_roster: tokio::sync::watch::channel(None).0,
+            member_window: pc_gateway::member_window_requests().0,
             selection_lock: Mutex::new(()),
             wake: tokio::sync::watch::channel(0).0,
             rest: Mutex::new(None),
@@ -1658,6 +1674,7 @@ impl PaneClient {
         let selection = self.selection.subscribe();
         let forum_selection = selection.clone();
         let thread_roster = self.thread_roster.subscribe();
+        let member_window = self.member_window.subscribe();
         let wake = self.wake.subscribe();
         let ws = self.ws.clone();
         let hub = self.hub.clone();
@@ -1748,6 +1765,7 @@ impl PaneClient {
                 presence_receiver,
                 member_receiver,
                 thread_roster,
+                member_window,
             ));
             loop {
                 let event = tokio::select! {
@@ -2185,11 +2203,33 @@ impl PaneClient {
     }
     pub fn select_member_list(&self, guild_id: u64, channel_id: u64) {
         let _guard = self.selection_lock.lock_recover();
-        self.account
-            .select_member_list(&guild_id.to_string(), &channel_id.to_string());
+        if self
+            .account
+            .select_member_list(&guild_id.to_string(), &channel_id.to_string())
+        {
+            // A new list starts at the top again.
+            self.member_window.send_replace(None);
+        }
         self.selection.send_replace(Some((guild_id, channel_id)));
         self.hub
             .push(pc_store::Change::MemberListChanged { guild: guild_id });
+    }
+    /// Subscribes the next rows of the selected member list; `retry` asks again for rows
+    /// that never arrived. Does nothing when there is nothing to ask for.
+    pub fn request_more_members(&self, retry: bool) {
+        let _guard = self.selection_lock.lock_recover();
+        let Some((channel, chunk, attempt)) = self.account.request_member_chunk(retry) else {
+            return;
+        };
+        let Ok(channel_id) = channel.parse() else {
+            return;
+        };
+        self.member_window
+            .send_replace(Some(pc_gateway::MemberWindow {
+                channel_id,
+                chunk,
+                attempt,
+            }));
     }
     pub fn clear_member_list(&self) {
         let _guard = self.selection_lock.lock_recover();

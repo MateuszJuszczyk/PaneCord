@@ -3023,3 +3023,6 @@
 "media.empty.title" = "Chưa có phương tiện nào";
 "media.empty.body" = "Đăng bài viết kèm ảnh hoặc video, hoặc xem kho lưu trữ.";
 "media.error.title" = "Không thể tải phương tiện";
+"members.list.loadMoreFailed" = "Không thể tải thêm thành viên.";
+"search.error.unknownUser" = "Không có người dùng đã biết nào khớp “%@”. Hãy cuộn danh sách thành viên hoặc nhập ID.";
+"search.error.ambiguousUser" = "Có nhiều người khớp “%1$@”: %2$@. Hãy dùng tên người dùng.";

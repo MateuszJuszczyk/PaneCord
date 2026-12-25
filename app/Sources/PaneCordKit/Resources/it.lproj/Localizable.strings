@@ -3023,3 +3023,6 @@
 "media.empty.title" = "Ancora nessun contenuto multimediale";
 "media.empty.body" = "Pubblica un post con un’immagine o un video, oppure controlla l’archivio.";
 "media.error.title" = "Impossibile caricare i contenuti multimediali";
+"members.list.loadMoreFailed" = "Impossibile caricare altri membri.";
+"search.error.unknownUser" = "Nessun utente noto corrisponde a “%@”. Scorri l’elenco dei membri o inserisci il suo ID.";
+"search.error.ambiguousUser" = "Più persone corrispondono a “%1$@”: %2$@. Usa un nome utente.";

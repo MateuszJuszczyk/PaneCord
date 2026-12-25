@@ -162,6 +162,29 @@ public final class MessageSearchModel {
         selectedResultID = nil
     }
 
+    /// Turns the name typed after `from:` or `mention:` into a user ID. A username match wins
+    /// over display names and server nicknames; several people under one name is an error
+    /// that lists them.
+    nonisolated static func resolveUser(_ name: String, users: [User], members: [Member]) throws -> Snowflake {
+        if let id = Snowflake(name) { return id }
+        let wanted = name.lowercased()
+        var usernames: [Snowflake: String] = [:]
+        var byName: Set<Snowflake> = []
+        var byUsername: Set<Snowflake> = []
+        for (user, nickname) in users.map({ ($0, String?.none) }) + members.map({ ($0.user, $0.nickname) }) {
+            usernames[user.id] = user.username
+            if user.username.lowercased() == wanted { byUsername.insert(user.id) }
+            if user.displayName.lowercased() == wanted || nickname?.lowercased() == wanted { byName.insert(user.id) }
+        }
+        let matches = byUsername.isEmpty ? byName : byUsername
+        if matches.count == 1, let id = matches.first { return id }
+        guard !matches.isEmpty else {
+            throw MessageSearchError.invalidFilter(LocalizedString.string("search.error.unknownUser", name))
+        }
+        let listed = matches.compactMap { usernames[$0] }.sorted().prefix(5).joined(separator: ", ")
+        throw MessageSearchError.invalidFilter(LocalizedString.string("search.error.ambiguousUser", name, listed))
+    }
+
     static func failure(_ error: Error) -> Phase {
         if let error = error as? MessageSearchError {
             return .failed(message: error.errorDescription ?? "", unavailable: error == .notImplemented)

@@ -1572,6 +1572,13 @@ public final class AppModel {
         dmCalls.first { $0.channelID == channel }
     }
 
+    /// Called when the member list is scrolled to its end.
+    public func requestMoreMembers(retry: Bool = false) async {
+        guard case .guild = scope else { return }
+        await service.requestMoreMembers(retry: retry)
+        await refreshMembers()
+    }
+
     public func refreshMembers() async {
         guard case .guild(let guild) = scope, let channel = selectedChannelID else {
             memberPresentation = nil; memberLoadError = nil

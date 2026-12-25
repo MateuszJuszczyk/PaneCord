@@ -172,6 +172,13 @@ struct MemberListView: View {
                                       onToggleSelection: { toggle(member) })
                         }
                     }
+                    if results == nil, let presentation = model.memberPresentation,
+                       presentation.hasMore || presentation.isLoadingMore {
+                        MoreMembersRow(isLoading: presentation.isLoadingMore,
+                                       count: presentation.members.count)
+                            // A row per channel: its timeout never carries over.
+                            .id(model.selectedChannelID)
+                    }
                 }
                 .paneMotion(value: status, duration: 0.18)
                 .padding(.horizontal, 8)
@@ -528,6 +535,47 @@ struct MemberListView: View {
                                   members: unknown.sorted { $0.displayName < $1.displayName }, isOffline: false))
         }
         return result
+    }
+}
+
+/// The end of a partly loaded list. Coming into view asks for the next rows.
+private struct MoreMembersRow: View {
+    @Environment(AppModel.self) private var model
+    var isLoading: Bool
+    var count: Int
+    @State private var timedOut = false
+    @State private var attempt = 0
+
+    private struct Key: Equatable {
+        let isLoading: Bool
+        let count: Int
+        let attempt: Int
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if timedOut {
+                Text(LocalizedString.string("members.list.loadMoreFailed"))
+                    .font(.caption).foregroundStyle(.secondary)
+                Button(LocalizedString.string("members.list.retry")) {
+                    attempt += 1
+                    Task { await model.requestMoreMembers(retry: true) }
+                }
+                .controlSize(.small)
+            } else {
+                HStack {
+                    ProgressView().controlSize(.small)
+                    Text(LocalizedString.string("members.list.loading")).font(.caption)
+                }
+            }
+        }
+        .padding(10)
+        .task(id: Key(isLoading: isLoading, count: count, attempt: attempt)) {
+            timedOut = false
+            await model.requestMoreMembers()
+            do { try await Task.sleep(for: .seconds(10)) } catch { return }
+            timedOut = true
+        }
     }
 }
 
