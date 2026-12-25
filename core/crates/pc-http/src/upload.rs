@@ -29,12 +29,18 @@ pub struct StagedAttachment {
     pub upload_filename: String,
 }
 
+pub use crate::IS_VOICE_MESSAGE;
+
 /// One file that has been stored and can be named in a message.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct UploadedAttachment {
     pub id: u32,
     pub filename: String,
     pub uploaded_filename: String,
+    /// Voice-message duration in seconds (included only when present and valid).
+    pub duration_secs: Option<f64>,
+    /// Base64-encoded voice-message waveform samples (0–255 per bucket).
+    pub waveform: Option<String>,
 }
 
 /// The content type Discord records for a staged file. The web client labels everything as
@@ -287,25 +293,34 @@ impl HttpClient {
         if uploaded.is_empty() || uploaded.len() > MAX_STAGED_ATTACHMENTS {
             return Err(Error::InvalidAttachmentCount);
         }
+        let is_voice = uploaded
+            .iter()
+            .any(|file| file.duration_secs.is_some() || file.waveform.is_some());
         let mut body = serde_json::json!({
             "content": content,
             "nonce": nonce,
             "enforce_nonce": true,
             "attachments": uploaded
                 .iter()
-                .map(|file| serde_json::json!({
-                    "id": file.id.to_string(),
-                    "filename": file.filename,
-                    "uploaded_filename": file.uploaded_filename,
-                }))
+                .map(|file| {
+                    let mut entry = serde_json::json!({
+                        "id": file.id.to_string(),
+                        "filename": file.filename,
+                        "uploaded_filename": file.uploaded_filename,
+                    });
+                    crate::apply_voice_attachment_fields(
+                        &mut entry,
+                        file.duration_secs,
+                        file.waveform.as_deref(),
+                    );
+                    entry
+                })
                 .collect::<Vec<_>>(),
         });
         if let Some(id) = reply_to {
             body["message_reference"] = serde_json::json!({ "message_id": id.to_string() });
         }
-        if silent {
-            body["flags"] = serde_json::json!(crate::SUPPRESS_NOTIFICATIONS);
-        }
+        crate::apply_message_flags(&mut body, silent, is_voice);
         if tts {
             body["tts"] = serde_json::json!(true);
         }
@@ -328,6 +343,8 @@ mod tests {
         UploadAttachment {
             filename: name.into(),
             bytes: bytes.to_vec(),
+            duration_secs: None,
+            waveform: None,
         }
     }
 
@@ -528,6 +545,8 @@ mod tests {
             id: 0,
             filename: "report.pdf".into(),
             uploaded_filename: "0/report.pdf".into(),
+            duration_secs: None,
+            waveform: None,
         }];
         let message = client
             .send_message_with_uploaded_attachments(
@@ -559,6 +578,80 @@ mod tests {
             body["attachments"][0]["uploaded_filename"],
             json!("0/report.pdf")
         );
+        assert!(body.get("flags").is_none());
+        assert!(body["attachments"][0].get("duration_secs").is_none());
+        assert!(body["attachments"][0].get("waveform").is_none());
+    }
+
+    #[tokio::test]
+    async fn sending_voice_message_sets_flag_and_attachment_metadata() {
+        let (client, fake) = client(vec![response(
+            200,
+            json!({"id":"10","channel_id":"5","author":{"id":"1"},"timestamp":"2026-01-01T00:00:00Z"}),
+            &[],
+        )]);
+        let uploaded = [UploadedAttachment {
+            id: 0,
+            filename: "voice-message.ogg".into(),
+            uploaded_filename: "0/voice-message.ogg".into(),
+            duration_secs: Some(4.32),
+            waveform: Some("AAAPHz8=".into()),
+        }];
+        client
+            .send_message_with_uploaded_attachments(
+                5,
+                String::new(),
+                "vn".into(),
+                None,
+                &uploaded,
+                false,
+                false,
+            )
+            .await
+            .unwrap();
+        let requests = fake.requests.lock().unwrap();
+        let body: serde_json::Value =
+            serde_json::from_slice(requests[0].1.body.as_deref().unwrap()).unwrap();
+        assert_eq!(body["flags"], json!(IS_VOICE_MESSAGE));
+        assert_eq!(body["attachments"][0]["duration_secs"], json!(4.32));
+        assert_eq!(body["attachments"][0]["waveform"], json!("AAAPHz8="));
+    }
+
+    #[tokio::test]
+    async fn sending_voice_message_combines_silent_and_ignores_invalid_duration() {
+        let (client, fake) = client(vec![response(
+            200,
+            json!({"id":"11","channel_id":"5","author":{"id":"1"},"timestamp":"2026-01-01T00:00:00Z"}),
+            &[],
+        )]);
+        let uploaded = [UploadedAttachment {
+            id: 0,
+            filename: "voice-message.ogg".into(),
+            uploaded_filename: "0/voice-message.ogg".into(),
+            duration_secs: Some(f64::NAN),
+            waveform: Some("AAAA".into()),
+        }];
+        client
+            .send_message_with_uploaded_attachments(
+                5,
+                String::new(),
+                "vn2".into(),
+                None,
+                &uploaded,
+                true,
+                false,
+            )
+            .await
+            .unwrap();
+        let requests = fake.requests.lock().unwrap();
+        let body: serde_json::Value =
+            serde_json::from_slice(requests[0].1.body.as_deref().unwrap()).unwrap();
+        assert_eq!(
+            body["flags"],
+            json!(crate::SUPPRESS_NOTIFICATIONS | IS_VOICE_MESSAGE)
+        );
+        assert!(body["attachments"][0].get("duration_secs").is_none());
+        assert_eq!(body["attachments"][0]["waveform"], json!("AAAA"));
     }
 
     #[tokio::test]

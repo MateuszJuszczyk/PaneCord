@@ -2992,3 +2992,22 @@
 "voice.camera.unavailable" = "カメラを使用できません。接続を確認して、もう一度お試しください。";
 "voice.screen.loadFailed" = "画面とウインドウを読み込めませんでした。リストを更新してください。";
 "voice.screen.captureFailed" = "画面またはウインドウをキャプチャできませんでした。対象を選び直してください。";
+
+"chat.composer.recordVoice" = "ボイスメッセージを録音";
+"chat.composer.recordVoiceHint" = "マイクからボイスメッセージの録音を開始します";
+"chat.voiceMessage.requestingPermission" = "マイクへのアクセスを要求しています…";
+"chat.voiceMessage.recording" = "ボイスメッセージを録音中";
+"chat.voiceMessage.preparing" = "ボイスメッセージを準備中…";
+"chat.voiceMessage.cancel" = "録音をキャンセル";
+"chat.voiceMessage.stop" = "録音を停止";
+"chat.voiceMessage.play" = "プレビューを再生";
+"chat.voiceMessage.pause" = "プレビューを一時停止";
+"chat.voiceMessage.send" = "ボイスメッセージを送信";
+"chat.voiceMessage.previewLabel" = "ボイスメッセージのプレビュー、%@";
+"chat.voiceMessage.permissionDenied" = "マイクへのアクセスが拒否されています。システム設定 → プライバシーとセキュリティ → マイクで許可してください。";
+"chat.voiceMessage.openSettings" = "設定を開く";
+"chat.voiceMessage.dismiss" = "閉じる";
+"chat.voiceMessage.emptyRecording" = "録音が短すぎるため送信できません。";
+"chat.voiceMessage.recordFailed" = "マイクからの録音を開始できませんでした。";
+"chat.voiceMessage.encodeFailed" = "ボイスメッセージをエンコードできませんでした。";
+"chat.voiceMessage.maxDurationReached" = "最大録音時間に達しました";

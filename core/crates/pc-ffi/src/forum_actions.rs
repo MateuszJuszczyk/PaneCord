@@ -305,6 +305,8 @@ impl PaneClient {
                 .map(|file| pc_http::UploadAttachment {
                     filename: file.filename,
                     bytes: file.bytes,
+                    duration_secs: file.duration_secs,
+                    waveform: file.waveform,
                 })
                 .collect();
             let post = rest
@@ -744,6 +746,8 @@ mod upload_tests {
         let files = vec![UploadFile {
             filename: "shot.png".into(),
             bytes: vec![1, 2, 3],
+            duration_secs: None,
+            waveform: None,
         }];
         assert!(
             client

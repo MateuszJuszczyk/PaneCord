@@ -206,17 +206,44 @@ pub const MAX_MEMBER_SEARCH_ROLES: usize = 100;
 pub struct UploadAttachment {
     pub filename: String,
     pub bytes: Vec<u8>,
+    /// Voice-message duration in seconds (included only when sending a voice message).
+    pub duration_secs: Option<f64>,
+    /// Base64-encoded voice-message waveform samples (0–255 per bucket).
+    pub waveform: Option<String>,
 }
 
 /// Discord's `SUPPRESS_NOTIFICATIONS` message flag, which the `@silent` prefix sets. A silent
 /// message still mentions and still counts as unread; it only skips the push notification.
 pub const SUPPRESS_NOTIFICATIONS: u32 = 1 << 12;
 
-/// Adds the silent flag to a message body. Absent means the message notifies normally, so the
-/// field is left out rather than sent as zero.
-fn apply_silent(body: &mut serde_json::Value, silent: bool) {
+/// Discord's `IS_VOICE_MESSAGE` message flag (`1 << 13`).
+pub const IS_VOICE_MESSAGE: u32 = pc_model::message_flags::IS_VOICE_MESSAGE as u32;
+
+/// Combines silent and voice-message flags on a message body; omitted when zero.
+pub(crate) fn apply_message_flags(body: &mut serde_json::Value, silent: bool, is_voice: bool) {
+    let mut flags = 0u32;
     if silent {
-        body["flags"] = serde_json::json!(SUPPRESS_NOTIFICATIONS);
+        flags |= SUPPRESS_NOTIFICATIONS;
+    }
+    if is_voice {
+        flags |= IS_VOICE_MESSAGE;
+    }
+    if flags != 0 {
+        body["flags"] = serde_json::json!(flags);
+    }
+}
+
+/// Adds finite non-negative `duration_secs` and non-empty `waveform` to an attachment JSON object.
+pub(crate) fn apply_voice_attachment_fields(
+    entry: &mut serde_json::Value,
+    duration_secs: Option<f64>,
+    waveform: Option<&str>,
+) {
+    if let Some(duration) = duration_secs.filter(|d| d.is_finite() && *d >= 0.0) {
+        entry["duration_secs"] = serde_json::json!(duration);
+    }
+    if let Some(wave) = waveform.filter(|w| !w.is_empty()) {
+        entry["waveform"] = serde_json::json!(wave);
     }
 }
 
@@ -236,12 +263,23 @@ fn multipart_body(
     silent: bool,
     tts: bool,
 ) -> Result<(String, Vec<u8>), Error> {
-    let mut payload = serde_json::json!({"content":content,"nonce":nonce,"enforce_nonce":true,
-        "attachments":files.iter().enumerate().map(|(id, f)| serde_json::json!({"id":id,"filename":f.filename})).collect::<Vec<_>>()});
+    let is_voice = files
+        .iter()
+        .any(|f| f.duration_secs.is_some() || f.waveform.is_some());
+    let mut payload = serde_json::json!({
+        "content": content,
+        "nonce": nonce,
+        "enforce_nonce": true,
+        "attachments": files.iter().enumerate().map(|(id, f)| {
+            let mut entry = serde_json::json!({"id": id, "filename": f.filename});
+            apply_voice_attachment_fields(&mut entry, f.duration_secs, f.waveform.as_deref());
+            entry
+        }).collect::<Vec<_>>(),
+    });
     if let Some(id) = reply_to {
         payload["message_reference"] = serde_json::json!({"message_id":id.to_string()});
     }
-    apply_silent(&mut payload, silent);
+    apply_message_flags(&mut payload, silent, is_voice);
     apply_tts(&mut payload, tts);
     multipart_with_payload(payload, files)
 }
@@ -4424,7 +4462,7 @@ impl HttpClient {
         if let Some(id) = reply_to {
             body["message_reference"] = serde_json::json!({"message_id":id.to_string()});
         }
-        apply_silent(&mut body, silent);
+        apply_message_flags(&mut body, silent, false);
         apply_tts(&mut body, tts);
         self.request_with_context(
             "POST",
@@ -10138,10 +10176,14 @@ mod tests {
             UploadAttachment {
                 filename: "a.txt".into(),
                 bytes: b"panecord-boundary-0\0data".to_vec(),
+                duration_secs: None,
+                waveform: None,
             },
             UploadAttachment {
                 filename: "b.bin".into(),
                 bytes: vec![0, 255, 1],
+                duration_secs: None,
+                waveform: None,
             },
         ];
         client
@@ -10206,6 +10248,8 @@ mod tests {
         let files = vec![UploadAttachment {
             filename: "a.txt".into(),
             bytes: b"bytes".to_vec(),
+            duration_secs: None,
+            waveform: None,
         }];
         client
             .send_message_with_attachments(
@@ -10230,6 +10274,36 @@ mod tests {
             .unwrap();
         let payload: serde_json::Value = serde_json::from_str(json).unwrap();
         assert_eq!(payload["tts"], json!(true));
+        assert!(payload.get("flags").is_none());
+    }
+    #[test]
+    fn multipart_voice_message_sets_flag_and_attachment_metadata() {
+        let (_, body) = multipart_body(
+            String::new(),
+            "voice-1".into(),
+            None,
+            &[UploadAttachment {
+                filename: "voice-message.ogg".into(),
+                bytes: b"OggS".to_vec(),
+                duration_secs: Some(2.5),
+                waveform: Some("AAEC".into()),
+            }],
+            false,
+            false,
+        )
+        .unwrap();
+        let text = String::from_utf8_lossy(&body);
+        let json = text
+            .split("Content-Type: application/json\r\n\r\n")
+            .nth(1)
+            .unwrap()
+            .split("\r\n--")
+            .next()
+            .unwrap();
+        let payload: serde_json::Value = serde_json::from_str(json).unwrap();
+        assert_eq!(payload["flags"], json!(IS_VOICE_MESSAGE));
+        assert_eq!(payload["attachments"][0]["duration_secs"], json!(2.5));
+        assert_eq!(payload["attachments"][0]["waveform"], json!("AAEC"));
     }
     #[test]
     fn attachment_boundary_search_is_bounded() {
@@ -10244,7 +10318,9 @@ mod tests {
                 None,
                 &[UploadAttachment {
                     filename: "fixture.txt".into(),
-                    bytes
+                    bytes,
+                    duration_secs: None,
+                    waveform: None,
                 }],
                 false,
                 false
@@ -10258,6 +10334,8 @@ mod tests {
         let file = |name: &str, bytes: Vec<u8>| UploadAttachment {
             filename: name.into(),
             bytes,
+            duration_secs: None,
+            waveform: None,
         };
         for name in ["", "a\r\nb", "a\"b", "a/b", "a\\b"] {
             assert!(matches!(

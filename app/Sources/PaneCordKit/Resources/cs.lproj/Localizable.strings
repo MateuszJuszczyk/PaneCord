@@ -2992,3 +2992,22 @@
 "voice.camera.unavailable" = "Kamera není dostupná. Zkontrolujte připojení a zkuste to znovu.";
 "voice.screen.loadFailed" = "Nepodařilo se načíst obrazovky a okna. Obnovte seznam.";
 "voice.screen.captureFailed" = "Obrazovku nebo okno se nepodařilo zachytit. Vyberte zdroj znovu.";
+
+"chat.composer.recordVoice" = "Nahrát hlasovou zprávu";
+"chat.composer.recordVoiceHint" = "Spustí nahrávání hlasové zprávy z mikrofonu";
+"chat.voiceMessage.requestingPermission" = "Žádost o přístup k mikrofonu…";
+"chat.voiceMessage.recording" = "Nahrávání hlasové zprávy";
+"chat.voiceMessage.preparing" = "Příprava hlasové zprávy…";
+"chat.voiceMessage.cancel" = "Zrušit nahrávání";
+"chat.voiceMessage.stop" = "Zastavit nahrávání";
+"chat.voiceMessage.play" = "Přehrát náhled";
+"chat.voiceMessage.pause" = "Pozastavit náhled";
+"chat.voiceMessage.send" = "Odeslat hlasovou zprávu";
+"chat.voiceMessage.previewLabel" = "Náhled hlasové zprávy, %@";
+"chat.voiceMessage.permissionDenied" = "Přístup k mikrofonu byl odepřen. Povolte jej v Nastavení systému → Soukromí a zabezpečení → Mikrofon.";
+"chat.voiceMessage.openSettings" = "Otevřít nastavení";
+"chat.voiceMessage.dismiss" = "Zavřít";
+"chat.voiceMessage.emptyRecording" = "Nahrávka byla příliš krátká k odeslání.";
+"chat.voiceMessage.recordFailed" = "Nepodařilo se spustit nahrávání z mikrofonu.";
+"chat.voiceMessage.encodeFailed" = "Nepodařilo se zakódovat hlasovou zprávu.";
+"chat.voiceMessage.maxDurationReached" = "Dosažena maximální délka";

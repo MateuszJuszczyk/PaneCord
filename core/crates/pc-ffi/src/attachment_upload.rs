@@ -1,5 +1,32 @@
 use super::*;
+use base64::{Engine, engine::general_purpose::STANDARD};
 use pc_http::upload::{UploadObserver, UploadedAttachment};
+
+/// Ogg Opus voice message encoded from PCM via the bundled `libopus`.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct EncodedVoiceMessage {
+    pub ogg_bytes: Vec<u8>,
+    pub duration_secs: f64,
+    pub waveform_base64: String,
+}
+
+/// Encode mono 16-bit PCM at `sample_rate` Hz into an RFC 7845 Ogg Opus stream.
+#[uniffi::export]
+pub fn encode_voice_message_pcm(
+    pcm: Vec<i16>,
+    sample_rate: u32,
+) -> Result<EncodedVoiceMessage, CoreError> {
+    let encoded = pc_voice::voice_message::encode_ogg_opus(&pcm, sample_rate).map_err(|error| {
+        CoreError::InvalidState {
+            message: error.to_string(),
+        }
+    })?;
+    Ok(EncodedVoiceMessage {
+        ogg_bytes: encoded.ogg_bytes,
+        duration_secs: encoded.duration_secs,
+        waveform_base64: STANDARD.encode(&encoded.waveform),
+    })
+}
 
 /// One observer belongs to one composer send attempt, including any rate-limit replays.
 #[uniffi::export(foreign)]
@@ -71,6 +98,8 @@ impl PaneClient {
                 .map(|file| pc_http::UploadAttachment {
                     filename: file.filename,
                     bytes: file.bytes,
+                    duration_secs: file.duration_secs,
+                    waveform: file.waveform,
                 })
                 .collect();
             let send = async {
@@ -85,6 +114,8 @@ impl PaneClient {
                             id: slot.id,
                             filename: file.filename,
                             uploaded_filename: slot.upload_filename,
+                            duration_secs: file.duration_secs,
+                            waveform: file.waveform,
                         });
                     }
                     rest.send_message_with_uploaded_attachments(
@@ -118,5 +149,135 @@ impl PaneClient {
         })
         .await
         .map_err(|_| CoreError::Cancelled)?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encode_voice_message_pcm_returns_ogg_and_base64_waveform() {
+        let pcm: Vec<i16> = (0..4_800)
+            .map(|i| {
+                ((i as f64 * 440.0 * 2.0 * std::f64::consts::PI / 48_000.0).sin() * 12_000.0) as i16
+            })
+            .collect();
+        let encoded = encode_voice_message_pcm(pcm, 48_000).unwrap();
+        assert!(encoded.ogg_bytes.starts_with(b"OggS"));
+        assert!((encoded.duration_secs - 0.1).abs() < 1e-6);
+        let decoded = STANDARD.decode(&encoded.waveform_base64).unwrap();
+        assert_eq!(decoded.len(), pc_voice::voice_message::MAX_WAVEFORM_BUCKETS);
+        assert!(decoded.iter().any(|&v| v > 150));
+    }
+
+    struct VoiceUploadHttp {
+        requests: std::sync::Mutex<Vec<HttpRequest>>,
+    }
+
+    #[async_trait::async_trait]
+    impl HttpTransport for VoiceUploadHttp {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            let body = if request.url.ends_with("/attachments") {
+                serde_json::json!({
+                    "attachments": [{
+                        "id": "0",
+                        "upload_url": "https://discord-attachments-uploads-prd.storage.googleapis.com/0/voice-message.ogg",
+                        "upload_filename": "0/voice-message.ogg"
+                    }]
+                })
+                .to_string()
+                .into_bytes()
+            } else if request
+                .url
+                .starts_with("https://discord-attachments-uploads-prd.")
+            {
+                vec![]
+            } else {
+                serde_json::json!({
+                    "id": "99",
+                    "channel_id": "5",
+                    "author": {"id": "1"},
+                    "timestamp": "2026-01-01T00:00:00Z",
+                    "flags": pc_http::IS_VOICE_MESSAGE
+                })
+                .to_string()
+                .into_bytes()
+            };
+            self.requests.lock().unwrap().push(request);
+            Ok(HttpResponse {
+                status: 200,
+                headers: vec![],
+                body,
+            })
+        }
+    }
+
+    struct NoopWs;
+
+    #[async_trait::async_trait]
+    impl WsTransport for NoopWs {
+        async fn connect(
+            &self,
+            _: String,
+            _: Vec<HttpHeader>,
+            _: u32,
+        ) -> Result<Arc<WsConnectionHandle>, TransportError> {
+            unreachable!("offline voice upload fixture must not connect")
+        }
+    }
+
+    #[tokio::test]
+    async fn send_attachment_batch_forwards_voice_metadata_in_staged_path() {
+        let http = Arc::new(VoiceUploadHttp {
+            requests: std::sync::Mutex::new(vec![]),
+        });
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            http.clone(),
+            Arc::new(NoopWs),
+        );
+        *client.rest.lock().unwrap() = Some(Arc::new(pc_http::HttpClient::new(
+            client.http.clone(),
+            "fixture-token".into(),
+        )));
+        client
+            .send_attachment_batch(
+                5,
+                String::new(),
+                "vn".into(),
+                None,
+                vec![UploadFile {
+                    filename: "voice-message.ogg".into(),
+                    bytes: b"OggS".to_vec(),
+                    duration_secs: Some(1.25),
+                    waveform: Some("AQID".into()),
+                }],
+                false,
+                false,
+                true,
+                None,
+            )
+            .await
+            .unwrap();
+        let requests = http.requests.lock().unwrap();
+        assert_eq!(requests.len(), 3, "stage, upload, send");
+        let sent_body: serde_json::Value =
+            serde_json::from_slice(requests[2].body.as_deref().unwrap()).unwrap();
+        assert_eq!(
+            sent_body["flags"],
+            serde_json::json!(pc_http::IS_VOICE_MESSAGE)
+        );
+        assert_eq!(
+            sent_body["attachments"][0]["duration_secs"],
+            serde_json::json!(1.25)
+        );
+        assert_eq!(
+            sent_body["attachments"][0]["waveform"],
+            serde_json::json!("AQID")
+        );
     }
 }

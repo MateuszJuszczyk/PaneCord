@@ -2992,3 +2992,22 @@
 "voice.camera.unavailable" = "Caméra indisponible. Vérifiez la connexion et réessayez.";
 "voice.screen.loadFailed" = "Impossible de charger les écrans et fenêtres. Actualisez la liste.";
 "voice.screen.captureFailed" = "Impossible de capturer cet écran ou cette fenêtre. Sélectionnez à nouveau la source.";
+
+"chat.composer.recordVoice" = "Enregistrer un message vocal";
+"chat.composer.recordVoiceHint" = "Commence l’enregistrement d’un message vocal avec votre microphone";
+"chat.voiceMessage.requestingPermission" = "Demande d’accès au microphone…";
+"chat.voiceMessage.recording" = "Enregistrement du message vocal";
+"chat.voiceMessage.preparing" = "Préparation du message vocal…";
+"chat.voiceMessage.cancel" = "Annuler l’enregistrement";
+"chat.voiceMessage.stop" = "Arrêter l’enregistrement";
+"chat.voiceMessage.play" = "Écouter l’aperçu";
+"chat.voiceMessage.pause" = "Mettre en pause l’aperçu";
+"chat.voiceMessage.send" = "Envoyer le message vocal";
+"chat.voiceMessage.previewLabel" = "Aperçu du message vocal, %@";
+"chat.voiceMessage.permissionDenied" = "L’accès au microphone est refusé. Activez-le dans Réglages Système → Confidentialité et sécurité → Microphone.";
+"chat.voiceMessage.openSettings" = "Ouvrir les réglages";
+"chat.voiceMessage.dismiss" = "Fermer";
+"chat.voiceMessage.emptyRecording" = "L’enregistrement était trop court pour être envoyé.";
+"chat.voiceMessage.recordFailed" = "Impossible de démarrer l’enregistrement avec le microphone.";
+"chat.voiceMessage.encodeFailed" = "Impossible d’encoder le message vocal.";
+"chat.voiceMessage.maxDurationReached" = "Durée maximale atteinte";

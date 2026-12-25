@@ -19,6 +19,7 @@ pub mod transport_feedback;
 pub mod video;
 pub mod video_codec;
 pub mod video_sps;
+pub mod voice_message;
 pub mod wire;
 
 /// A credential whose debug representation never exposes its contents.

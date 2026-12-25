@@ -60,6 +60,10 @@ use messages::{Projector, asset_hash, avatar_url};
 pub struct UploadFile {
     pub filename: String,
     pub bytes: Vec<u8>,
+    #[uniffi(default = None)]
+    pub duration_secs: Option<f64>,
+    #[uniffi(default = None)]
+    pub waveform: Option<String>,
 }
 
 #[derive(Clone, uniffi::Record)]
@@ -10931,6 +10935,8 @@ mod tests {
             vec![UploadFile {
                 filename: "fixture.txt".into(),
                 bytes: b"file bytes".to_vec(),
+                duration_secs: None,
+                waveform: None,
             }]
         };
         let (client, http, release) = gated_client();
@@ -16485,6 +16491,8 @@ mod tests {
                 vec![UploadFile {
                     filename: "a.txt".into(),
                     bytes: b"bytes".to_vec(),
+                    duration_secs: None,
+                    waveform: None,
                 }],
                 false,
                 false,
