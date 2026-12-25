@@ -2762,6 +2762,17 @@
 "updates.noReleases" = "Không tìm thấy bản phát hành công khai nào. Bản dựng riêng tư không thể kiểm tra cập nhật.";
 "updates.unavailable" = "Bản dựng này không kiểm tra cập nhật. Hãy hỏi người đã chia sẻ để có phiên bản mới hơn.";
 "updates.failed" = "Không thể kiểm tra cập nhật. Hãy thử lại sau.";
+"updates.install" = "Tải về và cài đặt";
+"updates.downloading" = "Đang tải bản cập nhật…";
+"updates.cancelDownload" = "Hủy tải về";
+"updates.verifying" = "Đang xác minh bản cập nhật…";
+"updates.ready" = "Đã tải và xác minh bản cập nhật.";
+"updates.restart" = "Khởi động lại và cập nhật";
+"updates.installing" = "Đang cài đặt…";
+"updates.error.download" = "Không tải được bản cập nhật. Hãy thử lại.";
+"updates.error.checksum" = "Tệp đã tải không khớp mã kiểm tra của bản phát hành nên không được cài đặt.";
+"updates.error.signature" = "Ứng dụng đã tải không phải bản phát hành PaneCord được ký hợp lệ nên không được cài đặt.";
+"updates.error.install" = "Không cài được bản cập nhật. PaneCord không bị thay đổi.";
 "settings.tab.advanced" = "Nâng cao";
 "proxy.section" = "Mạng";
 "proxy.mode" = "Proxy";

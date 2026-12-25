@@ -56,6 +56,10 @@ xcrun stapler staple "$app"
 
 The exporter verifies the team, Developer ID Application requirement, timestamp, hardened runtime, entitlements, resource files, embedded metadata, stapled ticket and Gatekeeper assessment. It repeats these checks on the unzipped copy. Export produces an arm64 ZIP, a source archive from the same commit and checksums. Retain the matching dSYM privately for symbolication.
 
+## In-app updates
+
+A build packaged with `PANECORD_UPDATES_ENABLED=true` and signed with Developer ID can replace itself. Every published release must attach the exported `PaneCord-<version>-macOS-arm64.zip` and `SHA256SUMS`, tagged `v<version>`. The app installs only an archive that matches the checksum, is signed by the same team and reports that newer version. Ad-hoc builds keep the browser download.
+
 ## Final acceptance on another Mac
 
 - Download the final ZIP through a quarantining client on a clean macOS 26 machine. Confirm Gatekeeper accepts it offline. Compare About and the binary UUID with the recorded version and dSYM. Confirm the icon, Twemoji, translated warning and keyboard navigation. Quitting at the warning must leave sign-in idle.

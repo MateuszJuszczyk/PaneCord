@@ -259,7 +259,7 @@ The interface was built first on mock data. Unavailable controls are disabled wi
 - **State and cache:** no full permission coverage (missing data gives Unknown; only a certain Denied is filtered), a full member list and subscriptions of all ranges of large guilds, a full channel sync after READY. The message window is held by Swift, not the core, as contract v2 assumes.
 - **Lifecycle:** a real session has a NSWorkspace wake observer and an NWPathMonitor. A wake or an offline → online transition after a 2 s debounce goes to `system_event`; the heartbeat probe has a 5 s limit for an ACK, then reconnect/resume. The first network snapshot and interface changes with the connection kept do not trigger a probe. Stop removes the observers and cancels pending tasks. The app does not call `init_logging`, so there is no log file.
 - **Calls and accounts:** DM calls, camera video, screen share, Stage speaker/audience roles and multiple accounts are implemented, but were not verified between two live accounts. Server-side premium permissions are not covered.
-- **Distribution:** the app is signed locally ad hoc. There is no Developer ID signing, notarisation, DMG or auto-update.
+- **Distribution:** the app is signed locally ad hoc. There is no Developer ID signing, notarisation or DMG. The in-app updater works only in a Developer ID build with update checks on ([releasing](releasing.md)).
 
 ---
 

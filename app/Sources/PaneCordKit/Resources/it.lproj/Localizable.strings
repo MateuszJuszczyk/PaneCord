@@ -2762,6 +2762,17 @@
 "updates.noReleases" = "Non è stata trovata nessuna versione pubblica. Le build private non possono cercare aggiornamenti.";
 "updates.unavailable" = "Questa build non cerca aggiornamenti. Chiedi le versioni più recenti a chi te l’ha condivisa.";
 "updates.failed" = "Impossibile verificare gli aggiornamenti. Riprova più tardi.";
+"updates.install" = "Scarica e installa";
+"updates.downloading" = "Download dell’aggiornamento…";
+"updates.cancelDownload" = "Annulla download";
+"updates.verifying" = "Verifica dell’aggiornamento…";
+"updates.ready" = "Aggiornamento scaricato e verificato.";
+"updates.restart" = "Riavvia e aggiorna";
+"updates.installing" = "Installazione…";
+"updates.error.download" = "Impossibile scaricare l’aggiornamento. Riprova.";
+"updates.error.checksum" = "Il file scaricato non corrisponde al checksum della versione e non è stato installato.";
+"updates.error.signature" = "L’app scaricata non è una versione di PaneCord firmata correttamente e non è stata installata.";
+"updates.error.install" = "Impossibile installare l’aggiornamento. PaneCord non è stato modificato.";
 "settings.tab.advanced" = "Avanzate";
 "proxy.section" = "Rete";
 "proxy.mode" = "Proxy";

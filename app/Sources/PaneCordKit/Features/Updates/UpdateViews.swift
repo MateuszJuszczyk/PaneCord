@@ -31,6 +31,7 @@ struct UpdateBanner: View {
 /// jump when the answer arrives.
 struct UpdateSheet: View {
     let checker: UpdateChecker
+    var installer = UpdateInstaller.shared
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -61,20 +62,83 @@ struct UpdateSheet: View {
             }
             .frame(height: 220)
             .animation(reduceMotion ? nil : .paneStandard, value: checker.state)
+            if case .available(let release) = checker.state, installer.canInstall(release) {
+                progress(installer.phase(for: release))
+            }
             HStack {
                 Spacer()
                 Button(LocalizedString.string("common.done")) { dismiss() }.keyboardShortcut(.cancelAction)
                 if case .available(let release) = checker.state {
-                    Button(LocalizedString.string("updates.download")) {
-                        NSWorkspace.shared.open(release.download ?? release.page)
-                        dismiss()
+                    if installer.canInstall(release) {
+                        installButtons(release)
+                    } else {
+                        browserButton(release).keyboardShortcut(.defaultAction)
                     }
-                    .keyboardShortcut(.defaultAction)
                 }
             }
         }
         .padding(20)
         .frame(width: 460)
+    }
+
+    @ViewBuilder private func progress(_ phase: UpdateInstaller.Phase) -> some View {
+        switch phase {
+        case .idle:
+            EmptyView()
+        case .downloading(let fraction):
+            ProgressView(value: fraction) { Text(LocalizedString.string("updates.downloading")).font(.callout) }
+        case .verifying:
+            busy(LocalizedString.string("updates.verifying"))
+        case .ready:
+            Label(LocalizedString.string("updates.ready"), systemImage: "checkmark.shield").font(.callout)
+        case .installing:
+            busy(LocalizedString.string("updates.installing"))
+        case .failed(let failure):
+            Label(Self.message(failure), systemImage: "exclamationmark.triangle")
+                .font(.callout).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func busy(_ text: String) -> some View {
+        HStack(spacing: 8) {
+            ProgressView().controlSize(.small)
+            Text(text).font(.callout)
+        }
+    }
+
+    private static func message(_ failure: UpdateInstaller.Failure) -> String {
+        switch failure {
+        case .download: LocalizedString.string("updates.error.download")
+        case .checksum: LocalizedString.string("updates.error.checksum")
+        case .signature: LocalizedString.string("updates.error.signature")
+        case .install: LocalizedString.string("updates.error.install")
+        }
+    }
+
+    @ViewBuilder private func installButtons(_ release: AppRelease) -> some View {
+        switch installer.phase(for: release) {
+        case .idle:
+            Button(LocalizedString.string("updates.install")) { installer.download(release) }
+                .keyboardShortcut(.defaultAction)
+        case .downloading, .verifying:
+            Button(LocalizedString.string("updates.cancelDownload")) { installer.cancel() }
+        case .ready:
+            Button(LocalizedString.string("updates.restart")) { Task { await installer.installAndRestart() } }
+                .keyboardShortcut(.defaultAction)
+        case .installing:
+            EmptyView()
+        case .failed:
+            browserButton(release)
+            Button(LocalizedString.string("updates.install")) { installer.download(release) }
+                .keyboardShortcut(.defaultAction)
+        }
+    }
+
+    private func browserButton(_ release: AppRelease) -> some View {
+        Button(LocalizedString.string("updates.download")) {
+            NSWorkspace.shared.open(release.download ?? release.page)
+            dismiss()
+        }
     }
 
     private var title: String {

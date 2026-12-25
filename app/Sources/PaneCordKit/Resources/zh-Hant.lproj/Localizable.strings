@@ -2762,6 +2762,17 @@
 "updates.noReleases" = "找不到公開發布的版本。私有版本無法檢查更新。";
 "updates.unavailable" = "此版本不會檢查更新。請向分享給你的人索取新版本。";
 "updates.failed" = "無法檢查更新。請稍後再試一次。";
+"updates.install" = "下載並安裝";
+"updates.downloading" = "正在下載更新項目…";
+"updates.cancelDownload" = "取消下載";
+"updates.verifying" = "正在驗證更新項目…";
+"updates.ready" = "更新項目已下載並通過驗證。";
+"updates.restart" = "重新啟動並更新";
+"updates.installing" = "正在安裝…";
+"updates.error.download" = "無法下載更新項目，請再試一次。";
+"updates.error.checksum" = "下載的檔案與發行版本的校驗碼不符，因此未安裝。";
+"updates.error.signature" = "下載的 App 不是正確簽署的 PaneCord 發行版本，因此未安裝。";
+"updates.error.install" = "無法安裝更新項目。PaneCord 未被更動。";
 "settings.tab.advanced" = "進階";
 "proxy.section" = "網路";
 "proxy.mode" = "代理";

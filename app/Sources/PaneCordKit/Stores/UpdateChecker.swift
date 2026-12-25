@@ -11,6 +11,9 @@ public struct AppRelease: Equatable, Sendable {
     public let page: URL
     /// The app archive, when the release attached one.
     public let download: URL?
+    /// The zipped app and the release's `SHA256SUMS`, which an in-place update needs.
+    public var archive: URL? = nil
+    public var checksums: URL? = nil
 }
 
 /// A dotted version such as `1.2.0` or `v1.3.0-beta.2`, ordered numerically. A pre-release
@@ -44,9 +47,8 @@ struct ReleaseVersion: Comparable, Equatable {
     }
 }
 
-/// Checks GitHub for a newer PaneCord release. It reads one public endpoint, sends no account
-/// data, and only ever opens a download in the browser: installing stays with the person
-/// until builds are signed and notarized.
+/// Checks GitHub for a newer PaneCord release. It reads one public endpoint and sends no
+/// account data. `UpdateInstaller` does any installing, only for Developer ID builds.
 @MainActor @Observable
 public final class UpdateChecker {
     public enum State: Equatable {
@@ -177,18 +179,24 @@ public final class UpdateChecker {
               payload.draft != true, isGitHub(payload.html_url),
               ReleaseVersion(payload.tag_name) != nil,
               payload.html_url.path == "/MateuszJuszczyk/PaneCord/releases/tag/\(payload.tag_name)" else { return nil }
-        let download = payload.assets?.first {
-            let name = $0.name.lowercased()
-            return (name.hasSuffix(".dmg") || name.hasSuffix(".zip")) && isGitHub($0.browser_download_url)
-                && !$0.name.contains("/")
+        let assets = (payload.assets ?? []).filter {
+            isGitHub($0.browser_download_url) && !$0.name.contains("/")
                 && $0.browser_download_url.path == "/MateuszJuszczyk/PaneCord/releases/download/\(payload.tag_name)/\($0.name)"
+        }
+        let download = assets.first {
+            let name = $0.name.lowercased()
+            return name.hasSuffix(".dmg") || name.hasSuffix(".zip")
         }?.browser_download_url
+        let zips = assets.filter { $0.name.lowercased().hasSuffix(".zip") }
+        let archive = (zips.first { $0.name.hasSuffix("-macOS-arm64.zip") } ?? zips.first)?.browser_download_url
+        let checksums = assets.first { $0.name == "SHA256SUMS" }?.browser_download_url
         let title = payload.name?.trimmingCharacters(in: .whitespacesAndNewlines)
         return AppRelease(version: payload.tag_name, name: title?.isEmpty == false ? title! : payload.tag_name,
-                          notes: String((payload.body ?? "").prefix(8_000)), page: payload.html_url, download: download)
+                          notes: String((payload.body ?? "").prefix(8_000)), page: payload.html_url, download: download,
+                          archive: archive, checksums: checksums)
     }
 
-    static func isGitHub(_ url: URL) -> Bool {
+    nonisolated static func isGitHub(_ url: URL) -> Bool {
         url.scheme == "https" && url.host?.lowercased() == "github.com" && url.port == nil
             && url.user == nil && url.password == nil && url.query == nil && url.fragment == nil
     }

@@ -2762,6 +2762,17 @@
 "updates.noReleases" = "Herkese açık bir sürüm bulunamadı. Özel derlemeler güncellemeleri denetleyemez.";
 "updates.unavailable" = "Bu derleme güncellemeleri denetlemez. Yeni sürümler için sana gönderen kişiye sor.";
 "updates.failed" = "Güncellemeler denetlenemedi. Sonra tekrar dene.";
+"updates.install" = "İndir ve Yükle";
+"updates.downloading" = "Güncelleme indiriliyor…";
+"updates.cancelDownload" = "İndirmeyi İptal Et";
+"updates.verifying" = "Güncelleme doğrulanıyor…";
+"updates.ready" = "Güncelleme indirildi ve doğrulandı.";
+"updates.restart" = "Yeniden Başlat ve Güncelle";
+"updates.installing" = "Yükleniyor…";
+"updates.error.download" = "Güncelleme indirilemedi. Yeniden deneyin.";
+"updates.error.checksum" = "İndirilen dosya sürümün sağlama toplamıyla eşleşmediği için yüklenmedi.";
+"updates.error.signature" = "İndirilen uygulama doğru imzalanmış bir PaneCord sürümü olmadığı için yüklenmedi.";
+"updates.error.install" = "Güncelleme yüklenemedi. PaneCord değiştirilmedi.";
 "settings.tab.advanced" = "Gelişmiş";
 "proxy.section" = "Ağ";
 "proxy.mode" = "Proxy";
