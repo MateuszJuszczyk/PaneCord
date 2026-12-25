@@ -847,6 +847,7 @@ struct Composer: View {
                     .accessibilityLabel(LocalizedString.string("chat.composer.recordVoice"))
                     .accessibilityHint(LocalizedString.string("chat.composer.recordVoiceHint"))
             }
+            if editState.message == nil { giftButton }
             favoriteGIFButton
             Button { showsEmojiPicker.toggle() } label: { Image(systemName: "face.smiling") }
                 .buttonStyle(ComposerToolStyle(isActive: showsEmojiPicker))
@@ -865,6 +866,17 @@ struct Composer: View {
                 }
                 .onChange(of: showsEmojiPicker) { _, shown in if !shown { stickerQuery = ""; opensStickers = false } }
         }
+    }
+
+    /// Gifting happens on discord.com only; the app has no purchase form or endpoint.
+    private var giftButton: some View {
+        let title = LocalizedString.string("chat.composer.gift")
+        return Button {
+            ExternalURLRouter.shared.openNitro(label: title)
+        } label: { Image(systemName: "gift") }
+            .buttonStyle(ComposerToolStyle())
+            .help(title)
+            .accessibilityLabel(title)
     }
 
     @ViewBuilder private var favoriteGIFButton: some View {
