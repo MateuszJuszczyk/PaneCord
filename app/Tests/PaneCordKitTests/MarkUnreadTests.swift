@@ -32,6 +32,22 @@ private actor MarkUnreadFixture: DiscordClientService {
             Message(id: id, channelID: channel, author: id == 30 ? me : them, content: "m\(id)", timestamp: Date(timeIntervalSince1970: 1_700_000_000 + Double(id)))
         }
     }
+    var fetchFails = false
+    func failFetch() { fetchFails = true }
+    private func history(_ ids: ClosedRange<Snowflake>) -> [Message] {
+        let author = User(id: 9, username: "them", displayName: "Them", avatarHue: 0)
+        return ids.map { id in
+            Message(id: id, channelID: 2, author: author, content: "m", timestamp: Date(timeIntervalSince1970: Double(id)), mentionsMe: id == 80)
+        }
+    }
+    func messagesAround(channel: Snowflake, message: Snowflake, limit: Int) async throws -> [Message] {
+        history(1...50)
+    }
+    func messages(channel: Snowflake, after: Snowflake, limit: Int) async throws -> [Message] {
+        if fetchFails { throw DiscordServiceError.unknownChannel }
+        guard after < 100 else { return [] }
+        return history((after + 1)...min(100, after + Snowflake(limit)))
+    }
     func members(guild: Snowflake) async throws -> [Member] { [] }
     func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message { throw DiscordServiceError.unknownChannel }
 }
@@ -122,4 +138,37 @@ private actor MarkUnreadFixture: DiscordClientService {
     // Moving the marker forward past an unacked ping uncovers it from the badge instead.
     #expect(AppModel.unreadMentionCount(after: 45, loaded: loaded, isPrivate: false, me: 7,
                                         currentCount: 2, acknowledgedID: 30) == 1)
+}
+
+@Test(arguments: [true, false]) @MainActor func markUnreadAcrossHistory(isPrivate: Bool) async throws {
+    let service = MarkUnreadFixture()
+    let model = AppModel(service: service, persistsAppearance: false)
+    await model.bootstrap()
+    await model.select(channel: 2)
+    let timeline = model.timeline(for: 2)
+    await timeline.jump(to: 25)
+    try await service.acknowledge(channel: 2, message: 100)
+    await model.refreshReadStates(ids: [2])
+    if !isPrivate { model.privateChannels = [] }
+    let target = try #require(timeline.messages.first { $0.id == 25 })
+    await model.markUnread(target)
+    #expect(await service.calls.first?.mentions == (isPrivate ? 76 : 1))
+    #expect(timeline.messages.count == 50)
+}
+
+@Test @MainActor func markUnreadFetchFailurePreservesMarker() async throws {
+    let service = MarkUnreadFixture()
+    let model = AppModel(service: service, persistsAppearance: false)
+    await model.bootstrap()
+    await model.select(channel: 2)
+    let timeline = model.timeline(for: 2)
+    await timeline.jump(to: 25)
+    try await service.acknowledge(channel: 2, message: 100)
+    await model.refreshReadStates(ids: [2])
+    await service.failFetch()
+    let target = try #require(timeline.messages.first { $0.id == 25 })
+    await model.markUnread(target)
+    #expect(await service.calls.isEmpty)
+    #expect(!model.manualUnreadChannels.contains(2))
+    #expect(model.readStates.states[2]?.acknowledgedID == 100)
 }
