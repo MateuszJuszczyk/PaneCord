@@ -131,6 +131,7 @@ fn quest(value: &Value) -> Option<Quest> {
     let reward_name = text(&reward["messages"]["name"], 100);
     let tasks = config
         .get("task_config_v2")
+        .filter(|tasks| tasks.is_object())
         .unwrap_or(&config["task_config"]);
     let completed = status["completed_at"].is_string();
     Some(Quest {
@@ -280,6 +281,19 @@ mod tests {
                 "https://discord.com/api/v9/users/@me/virtual-currency/balance",
             ]
         );
+    }
+
+    #[test]
+    fn a_null_new_task_config_falls_back_to_the_old_one() {
+        let row = json!({"id": "1", "config": {
+            "messages": {"quest_name": "Old"},
+            "task_config_v2": null,
+            "task_config": {"tasks": {"PLAY_ON_DESKTOP": {"target": 10}}}
+        }, "user_status": {
+            "enrolled_at": "2026-12-01T00:00:00+00:00",
+            "progress": {"PLAY_ON_DESKTOP": {"value": 5}}
+        }});
+        assert_eq!(quest(&row).unwrap().percent, Some(50));
     }
 
     #[tokio::test]

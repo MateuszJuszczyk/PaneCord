@@ -16,6 +16,9 @@ import Testing
         #expect(await ShopSection<UInt64>.load { nil } == .unavailable)
         #expect(await ShopSection<UInt64>.load { throw Outage() } == .failed)
         #expect(await ShopSection<UInt64>.load { 5 } == .loaded(5))
+        // A tab switch asks again only for what never got an answer.
+        #expect(ShopSection<UInt64>.unavailable.answered && ShopSection<UInt64>.loaded(5).answered)
+        #expect(!ShopSection<UInt64>.failed.answered && !ShopSection<UInt64>.loading.answered)
     }
 
     @Test func anotherAccountAndARetryReadAgain() {

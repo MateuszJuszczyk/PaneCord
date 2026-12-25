@@ -60,6 +60,14 @@ enum ShopSection<Value: Equatable & Sendable>: Equatable, Sendable {
     case failed
     case loaded(Value)
 
+    /// Discord has answered, so only Retry asks again.
+    var answered: Bool {
+        switch self {
+        case .loaded, .unavailable: true
+        case .loading, .failed: false
+        }
+    }
+
     static func load(_ read: @Sendable () async throws -> Value?) async -> Self {
         do {
             return try await read().map(Self.loaded) ?? .unavailable
@@ -114,7 +122,7 @@ struct ShopQuestsView: View {
     var body: some View {
         ShopQuestsContent(tab: $tab, state: state, retry: { state.forget(tab); attempt += 1 },
                           open: { ExternalURLRouter.shared.openShopPage($0) })
-            // Only the visible tab is read, and a section that already answered is not read again.
+            // Only the visible tab is read, and a section Discord answered is not read again.
             .task(id: Reload(account: model.currentUser?.id, tab: tab, attempt: attempt)) { await load() }
     }
 
@@ -124,18 +132,18 @@ struct ShopQuestsView: View {
         state.belong(to: model.currentUser?.id)
         switch tab {
         case .shop:
-            if case .loaded = state.shop { return }
+            if state.shop.answered { return }
             state.shop = .loading
             let shop = await ShopSection.load { try await service.shopCollections() }
             if !Task.isCancelled { state.shop = shop }
         case .quests:
-            if case .loaded = state.quests {} else {
+            if !state.quests.answered {
                 state.quests = .loading
                 let quests = await ShopSection.load { try await service.activeQuests() }
                 if Task.isCancelled { return }
                 state.quests = quests
             }
-            if case .loaded = state.orbs { return }
+            if state.orbs.answered { return }
             state.orbs = .loading
             let orbs = await ShopSection.load { try await service.orbsBalance() }
             if !Task.isCancelled { state.orbs = orbs }
