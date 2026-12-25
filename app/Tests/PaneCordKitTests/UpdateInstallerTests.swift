@@ -203,6 +203,17 @@ private let release = AppRelease(
     #expect(fixture.installedVersion == "1.0.0")
 }
 
+@MainActor @Test func aDownloadCancelledBeforeItStartsNeverStages() async throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    let installer = fixture.installer(fixture.assets())
+    installer.download(release)
+    let task = try #require(installer.task)
+    installer.cancel()
+    await task.value
+    #expect(installer.staging == nil, "a cancelled task must not claim the next download's staging")
+}
+
 @Test func onlyOurHTTPSUpdateAssetsAreDownloaded() async throws {
     let file = FileManager.default.temporaryDirectory.appendingPathComponent("asset-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: file) }

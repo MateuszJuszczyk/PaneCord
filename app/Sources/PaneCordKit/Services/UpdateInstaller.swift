@@ -114,6 +114,8 @@ public final class UpdateInstaller {
     private func prepare(_ release: String, archive: URL, checksums: URL) async {
         var folder: URL?
         do {
+            // A download cancelled before this task ran must not take over `staging`.
+            try Task.checkCancellation()
             // On the app's own volume, so the final swap is a rename.
             let work = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
                                                    appropriateFor: app, create: true)
