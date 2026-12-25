@@ -20,6 +20,9 @@ import Observation
     @ObservationIgnored private var currentRefresh: PostRefresh?
     @ObservationIgnored private var deferredReconciliations: [Snowflake: PostRefresh] = [:]
     private(set) var details: ForumDetails?
+    private(set) var canModerateTags = false
+    /// Manage Threads in this channel, overwrites included: enough to retag any post.
+    private(set) var canRetagAnyPost = false
     var error: String?
     private(set) var loading = false
     private(set) var creating = false
@@ -65,6 +68,12 @@ import Observation
             try Task.checkCancellation()
             guard ticket == id, loadTicket == loadID else { return }
             guard d.channel == parent.id, d.guild == parent.guildID else { throw DiscordServiceError.unknownChannel }
+            let moderator = await service.canApplyModeratorTags(channel: parent.id)
+            guard ticket == id, loadTicket == loadID else { return }
+            let retagsAny = await service.channelPermission(channel: parent.id, flag: .manageThreads) == .allowed
+            guard ticket == id, loadTicket == loadID else { return }
+            canModerateTags = moderator
+            canRetagAnyPost = retagsAny
             details = d
             filter.prune(available: d.tags)
             await list.load()
@@ -202,8 +211,9 @@ import Observation
     func create(title: String, content: String, tags: Set<UInt64>, files: [MessageUpload] = []) async {
         guard !creating, created == nil, let details,
               files.isEmpty
-                ? details.valid(title: title, content: content, selected: tags)
-                : (details.valid(title: title, content: content.isEmpty ? "x" : content, selected: tags) && files.count <= 10),
+                ? details.valid(title: title, content: content, selected: tags, moderator: canModerateTags)
+                : (details.valid(title: title, content: content.isEmpty ? "x" : content, selected: tags,
+                                 moderator: canModerateTags) && files.count <= 10),
               let forums = service as? any ForumClientService else { return }
         let id = ticket
         creating = true; error = nil
@@ -236,7 +246,7 @@ import Observation
     /// so the sheet can close only on success.
     func setTags(_ post: Channel, tags: Set<UInt64>) async -> Bool {
         guard !creating, let details, tags.count <= 5,
-              tags.allSatisfy({ id in details.tags.contains { $0.id == id && !$0.moderated } }),
+              details.allowsTags(tags, applied: post.appliedTags, moderator: canModerateTags),
               let forums = service as? any ForumClientService else { return false }
         let id = ticket
         creating = true; error = nil

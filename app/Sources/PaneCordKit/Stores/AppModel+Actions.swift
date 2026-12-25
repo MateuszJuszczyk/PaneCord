@@ -25,7 +25,7 @@ extension AppModel {
     }
 
     /// Whether the open channel has pins, and threads of its own, to show.
-    public var canShowPins: Bool { selectedChannelID != nil && selectedChannel?.kind != .forum }
+    public var canShowPins: Bool { selectedChannelID != nil && selectedChannel?.kind.holdsPosts != true }
 
     public var canShowThreads: Bool {
         guard let channel = selectedChannel else { return false }

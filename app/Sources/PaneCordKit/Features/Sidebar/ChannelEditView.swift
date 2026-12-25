@@ -50,7 +50,7 @@ struct ChannelEditView: View {
     }
 
     private var isTextLike: Bool {
-        kind == .text || kind == .announcement || kind == .forum
+        kind == .text || kind == .announcement || kind.holdsPosts
     }
 
     /// Only a voice or stage channel carries an RTP region.
@@ -67,7 +67,7 @@ struct ChannelEditView: View {
 
     /// The forum whose own settings the sheet edits; its guidelines replace the topic field.
     private var editedForum: Channel? {
-        if case .edit(let channel) = mode, channel.kind == .forum { return channel }
+        if case .edit(let channel) = mode, channel.kind.holdsPosts { return channel }
         return nil
     }
 
@@ -210,7 +210,7 @@ struct ChannelEditView: View {
             switch mode {
             case .edit(let channel):
                 // A forum's topic is its guidelines, written with the other forum settings.
-                let writesTopic = isTextLike && channel.kind != .forum
+                let writesTopic = isTextLike && !channel.kind.holdsPosts
                 var accepted = await model.editChannel(
                     channel,
                     name: trimmed,
@@ -218,7 +218,7 @@ struct ChannelEditView: View {
                     clearTopic: writesTopic && topic.isEmpty,
                     slowmode: slowmode == channel.slowmode ? nil : slowmode,
                     nsfw: isTextLike ? nsfw : nil)
-                if accepted, channel.kind == .forum, forum.isDirty {
+                if accepted, channel.kind.holdsPosts, forum.isDirty {
                     accepted = await model.saveForumSettings(channel, forum.edited)
                     if accepted { forum.adopt(forum.edited) }
                 }

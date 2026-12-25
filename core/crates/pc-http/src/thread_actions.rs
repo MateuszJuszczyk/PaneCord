@@ -84,6 +84,8 @@ pub struct ThreadContext {
     pub parent_id: Option<pc_model::Snowflake>,
     #[serde(rename = "type")]
     pub kind: u8,
+    #[serde(default)]
+    pub applied_tags: Vec<pc_model::Snowflake>,
 }
 /// Whether a tag's emoji is one Discord accepts: at most one of a custom emoji id and a unicode
 /// emoji name, a non-zero id, and a name that is neither blank nor over the length limit.
@@ -124,7 +126,7 @@ impl HttpClient {
         let details: ForumDetails = self
             .request("GET", format!("/channels/{channel}"), None)
             .await?;
-        if details.id.0 != channel || details.kind != 15 || details.guild_id.0 == 0 {
+        if details.id.0 != channel || !matches!(details.kind, 15 | 16) || details.guild_id.0 == 0 {
             return Err(ThreadActionError::InvalidInput);
         }
         Ok(details)

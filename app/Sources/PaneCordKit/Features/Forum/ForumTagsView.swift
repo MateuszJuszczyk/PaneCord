@@ -1,19 +1,21 @@
 import SwiftUI
 
-/// Edits the tag set of one existing forum post. Moderator-only tags are shown
-/// but disabled, matching the composer: the core rejects them for a normal member.
+/// Edits the tag set of one existing forum post. Moderator-only tags are locked for members
+/// without moderation rights, matching the composer and the core.
 struct ForumTagsSheet: View {
     let post: Channel
     let tags: [ForumTag]
+    let canModerate: Bool
     let onSave: @MainActor (Set<UInt64>) async -> Bool
     @Environment(\.dismiss) private var dismiss
     @State private var selected: Set<UInt64>
     @State private var saving = false
     @State private var failure: String?
 
-    init(post: Channel, tags: [ForumTag], onSave: @escaping @MainActor (Set<UInt64>) async -> Bool) {
+    init(post: Channel, tags: [ForumTag], canModerate: Bool, onSave: @escaping @MainActor (Set<UInt64>) async -> Bool) {
         self.post = post
         self.tags = tags
+        self.canModerate = canModerate
         self.onSave = onSave
         _selected = State(initialValue: Set(post.appliedTags))
     }
@@ -34,8 +36,8 @@ struct ForumTagsSheet: View {
                             ForumTagChip(tag: tag)
                         }
                         .toggleStyle(.checkbox)
-                        .disabled(tag.moderated || (!selected.contains(tag.id) && selected.count >= 5))
-                        .help(tag.moderated ? "Moderator tag; unavailable here" : tag.name)
+                        .disabled((tag.moderated && !canModerate) || (!selected.contains(tag.id) && selected.count >= 5))
+                        .help(tag.moderated && !canModerate ? LocalizedString.string("forum.tags.moderatedHelp") : tag.name)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

@@ -83,6 +83,7 @@ struct ForumPostMenuItems: View {
         let moderator = app.canModerateThreads(in: post.guildID)
         let editable = app.canEditPost(post)
         let busy = forum.moderating.contains(post.id)
+        let retags = editable || forum.canRetagAnyPost
         Group {
             if moderator {
                 Button(LocalizedString.string(isPinned ? "forum.post.unpin" : "forum.post.pin"), systemImage: isPinned ? "pin.slash" : "pin") { run(.pin(!isPinned)) }
@@ -94,10 +95,12 @@ struct ForumPostMenuItems: View {
                     Button(LocalizedString.string(archived ? "forum.post.open" : "forum.post.close"), systemImage: archived ? "arrow.uturn.backward" : "archivebox") { run(.close(!archived)) }
                 }
                 Button(LocalizedString.string("chat.threads.rename"), systemImage: "pencil", action: onRename)
+            }
+            if retags {
                 Button(LocalizedString.string("forum.tags.open"), systemImage: "tag", action: onRetag)
                     .disabled(forum.details == nil || forum.creating)
             }
-            if moderator || editable { Divider() }
+            if moderator || retags { Divider() }
             Button(LocalizedString.string(post.isThreadMember ? "chat.threads.leave" : "chat.threads.join"),
                    systemImage: post.isThreadMember ? "bell.slash" : "bell") { run(.follow(!post.isThreadMember)) }
             if post.isThreadMember {

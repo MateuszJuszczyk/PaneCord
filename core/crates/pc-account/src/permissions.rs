@@ -13,6 +13,8 @@ pub enum Visibility {
 pub const VIEW_CHANNEL: u64 = 1024;
 pub const ADMINISTRATOR: u64 = 8;
 pub const MANAGE_MESSAGES: u64 = 8192;
+pub const MANAGE_CHANNELS: u64 = 1 << 4;
+pub const MANAGE_THREADS: u64 = 1 << 34;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PermissionOverwrite {
     pub id: String,

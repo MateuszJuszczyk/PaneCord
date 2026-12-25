@@ -223,7 +223,8 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
             switch raw {
             case 0, 10, 11, 12: kind = .text
             case 5: kind = .announcement
-            case 15, 16: kind = .forum
+            case 15: kind = .forum
+            case 16: kind = .media
             case 2: kind = .voice
             case 13: kind = .stage
             default: return nil
@@ -251,7 +252,8 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
             case 0: kind = .text
             case 4: kind = .category
             case 5: kind = .announcement
-            case 15, 16: kind = .forum
+            case 15: kind = .forum
+            case 16: kind = .media
             case 2: kind = .voice
             case 13: kind = .stage
             case 10, 11, 12: kind = .text // Stored separately; never a sidebar text channel.
@@ -285,7 +287,8 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
             case 0: kind = .text
             case 4: kind = .category
             case 5: kind = .announcement
-            case 15, 16: kind = .forum
+            case 15: kind = .forum
+            case 16: kind = .media
             case 2: kind = .voice
             case 13: kind = .stage
             default: return nil
@@ -1603,6 +1606,7 @@ extension CoreDiscordClient {
         case .announcement: 5
         case .stage: 13
         case .forum: 15
+        case .media: 16
         }
         let value = try await client.createGuildChannel(guild: guild, name: name, kind: wireKind, parent: parent, topic: topic, region: region)
         guard let resultKind = Self.channelKind(value.kind) else { throw DiscordServiceError.unknownChannel }
@@ -2300,7 +2304,8 @@ extension CoreDiscordClient {
         case 4: .category
         case 5: .announcement
         case 13: .stage
-        case 15, 16: .forum
+        case 15: .forum
+        case 16: .media
         default: nil
         }
     }

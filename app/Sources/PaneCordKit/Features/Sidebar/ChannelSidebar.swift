@@ -209,7 +209,7 @@ private struct ChannelRow: View {
                                      startTime: channel.voiceStartTime)
                 return
             }
-            guard channel.kind.isMessageable || channel.kind == .forum else { return }
+            guard channel.kind.isMessageable || channel.kind.holdsPosts else { return }
             Task { await model.select(channel: channel.id) }
         } label: {
             HStack(spacing: 8) {

@@ -3047,3 +3047,6 @@
 "voice.screen.audio.unmute" = "Włącz dźwięk streamu";
 "voice.screen.audio.volume" = "Głośność streamu użytkownika %@";
 "voice.screen.stopOne" = "Przestań oglądać %@";
+"media.empty.title" = "Brak multimediów";
+"media.empty.body" = "Opublikuj post ze zdjęciem lub filmem albo zajrzyj do archiwum.";
+"media.error.title" = "Nie udało się wczytać multimediów";

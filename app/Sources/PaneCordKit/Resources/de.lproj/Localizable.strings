@@ -3050,3 +3050,6 @@
 "voice.screen.audio.unmute" = "Stream-Ton aktivieren";
 "voice.screen.audio.volume" = "Stream-Lautstärke für %@";
 "voice.screen.stopOne" = "Zuschauen beenden: %@";
+"media.empty.title" = "Noch keine Medien";
+"media.empty.body" = "Veröffentliche einen Beitrag mit Bild oder Video oder sieh im Archiv nach.";
+"media.error.title" = "Medien konnten nicht geladen werden";

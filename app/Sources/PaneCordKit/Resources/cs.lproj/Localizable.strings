@@ -3020,3 +3020,6 @@
 "voice.screen.audio.unmute" = "Zapnout zvuk streamu";
 "voice.screen.audio.volume" = "Hlasitost streamu uživatele %@";
 "voice.screen.stopOne" = "Přestat sledovat %@";
+"media.empty.title" = "Zatím žádná média";
+"media.empty.body" = "Zveřejněte příspěvek s obrázkem nebo videem, nebo se podívejte do archivu.";
+"media.error.title" = "Média se nepodařilo načíst";

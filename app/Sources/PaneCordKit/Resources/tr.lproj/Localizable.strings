@@ -3020,3 +3020,6 @@
 "voice.screen.audio.unmute" = "Yayın sesini aç";
 "voice.screen.audio.volume" = "%@ yayın sesi düzeyi";
 "voice.screen.stopOne" = "%@ izlemeyi bırak";
+"media.empty.title" = "Henüz medya yok";
+"media.empty.body" = "Resim veya video içeren bir gönderi paylaşın ya da arşive bakın.";
+"media.error.title" = "Medya yüklenemedi";

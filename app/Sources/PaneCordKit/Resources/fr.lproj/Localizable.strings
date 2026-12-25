@@ -3020,3 +3020,6 @@
 "voice.screen.audio.unmute" = "Activer le son du flux";
 "voice.screen.audio.volume" = "Volume du flux de %@";
 "voice.screen.stopOne" = "Arrêter de regarder %@";
+"media.empty.title" = "Aucun média pour l’instant";
+"media.empty.body" = "Publiez un post avec une image ou une vidéo, ou consultez les archives.";
+"media.error.title" = "Impossible de charger les médias";

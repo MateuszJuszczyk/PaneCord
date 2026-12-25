@@ -46,7 +46,7 @@ extension AppModel {
 extension AppModel {
     /// Writes a forum's guidelines and defaults.
     func saveForumSettings(_ channel: Channel, _ settings: ForumSettings) async -> Bool {
-        guard channel.id != 0, channel.guildID != 0, channel.kind == .forum else { return false }
+        guard channel.id != 0, channel.guildID != 0, channel.kind.holdsPosts else { return false }
         do {
             _ = try await service.saveForumSettings(channel: channel.id, settings)
             await refreshProjectedChannels(guild: channel.guildID)

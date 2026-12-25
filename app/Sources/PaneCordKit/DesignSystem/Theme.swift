@@ -179,6 +179,7 @@ extension ChannelKind {
         case .text: "number"
         case .announcement: "megaphone"
         case .forum: "bubble.left.and.text.bubble.right"
+        case .media: "photo.on.rectangle"
         case .voice: "speaker.wave.2"
         case .stage: "person.wave.2"
         }

@@ -169,11 +169,17 @@ public struct ForumDetails: Sendable, Equatable {
     public var guild: UInt64
     public var requireTag: Bool
     public var tags: [ForumTag]
-    public func valid(title: String, content: String, selected: Set<UInt64>) -> Bool {
+    public func valid(title: String, content: String, selected: Set<UInt64>, moderator: Bool = false) -> Bool {
         !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && title.unicodeScalars.count <= 100 &&
         !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && content.unicodeScalars.count <= 2000 &&
         selected.count <= 5 && (!requireTag || !selected.isEmpty) &&
-        selected.allSatisfy { id in tags.contains { $0.id == id && !$0.moderated } }
+        allowsTags(selected, moderator: moderator)
+    }
+    /// Every selected tag must exist. Without moderation rights the moderator-only tags must
+    /// stay exactly as they already are on the post. The core applies the same rule.
+    public func allowsTags(_ selected: Set<UInt64>, applied: [UInt64] = [], moderator: Bool) -> Bool {
+        selected.allSatisfy { id in tags.contains { $0.id == id } } &&
+        (moderator || tags.allSatisfy { !$0.moderated || selected.contains($0.id) == applied.contains($0.id) })
     }
 }
 struct ForumActivity: Sendable {
@@ -211,6 +217,14 @@ public protocol ForumClientService: Sendable {
     /// a reorder, an addition and a deletion are all one call.
     func setForumTags(guild: UInt64, channel: UInt64, tags: [ForumTagDraft]) async throws -> [ForumTag]
 }
+extension DiscordClientService {
+    /// Moderator-only tags need Manage Threads or Manage Channels in the parent channel.
+    /// An incomplete projection reads as no.
+    func canApplyModeratorTags(channel: Snowflake) async -> Bool {
+        if await channelPermission(channel: channel, flag: .manageThreads) == .allowed { return true }
+        return await channelPermission(channel: channel, flag: .manageChannels) == .allowed
+    }
+}
 extension ForumClientService {
     public func forumPost(guild: Snowflake, parent: Snowflake, thread: Snowflake) async throws -> ForumPostMetadata {
         throw MessageSearchError.notImplemented
@@ -239,13 +253,13 @@ extension CoreDiscordClient: ForumClientService {
         return ForumPostMetadata(channel: Self.listedThread(post.channel, guild: guild), pinned: post.pinned)
     }
     public func createForumPost(parent: Channel, title: String, content: String, tags: Set<UInt64>) async throws -> Channel {
-        guard parent.kind == .forum, parent.threadKind == nil else { throw DiscordServiceError.unknownChannel }
+        guard parent.kind.holdsPosts, parent.threadKind == nil else { throw DiscordServiceError.unknownChannel }
         let c = try await client.createForumPost(guild: parent.guildID, channel: parent.id, name: title, content: content, tags: tags.sorted())
         return Self.forumPost(c, guild: parent.guildID, parent: parent.id)
     }
     public func createForumPost(parent: Channel, title: String, content: String, tags: Set<UInt64>,
                                 files: [MessageUpload]) async throws -> Channel {
-        guard parent.kind == .forum, parent.threadKind == nil, files.count <= 10 else {
+        guard parent.kind.holdsPosts, parent.threadKind == nil, files.count <= 10 else {
             throw DiscordServiceError.unknownChannel
         }
         let uploads = files.map { UploadFile(filename: $0.filename, bytes: $0.data) }

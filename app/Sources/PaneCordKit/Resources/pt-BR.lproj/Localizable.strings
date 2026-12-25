@@ -3020,3 +3020,6 @@
 "voice.screen.audio.unmute" = "Ativar áudio da transmissão";
 "voice.screen.audio.volume" = "Volume da transmissão de %@";
 "voice.screen.stopOne" = "Parar de assistir %@";
+"media.empty.title" = "Ainda não há mídia";
+"media.empty.body" = "Publique um post com uma imagem ou um vídeo, ou veja o arquivo.";
+"media.error.title" = "Não foi possível carregar a mídia";

@@ -344,7 +344,7 @@ public struct RootView: View {
         if model.showingFriends { return LocalizedString.string("friends.title") }
         if let channel = model.selectedChannel {
             switch channel.kind {
-            case .text, .announcement, .forum: return "# \(channel.name)"
+            case .text, .announcement, .forum, .media: return "# \(channel.name)"
             default: return channel.name
             }
         }
