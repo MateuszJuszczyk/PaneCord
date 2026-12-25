@@ -751,11 +751,16 @@ struct Composer: View {
         }
         .onChange(of: editState.generation) {
             stagingTask?.cancel()
-            voiceRecorder.cancel()
+            voiceRecorder.stopForInterruption()
             input.reset()
             if editState.message != nil {
                 showsFavoriteGIFs = false
                 focused = true
+            }
+        }
+        .onChange(of: model.selectedTimeline?.contextTarget != nil) { _, viewingContext in
+            if viewingContext {
+                voiceRecorder.stopForInterruption()
             }
         }
         .onChange(of: replyState.generation) { if replyState.reply != nil { focused = true } }

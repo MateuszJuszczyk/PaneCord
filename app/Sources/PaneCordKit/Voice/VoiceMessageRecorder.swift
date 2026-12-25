@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreAudio
 import Foundation
 import Observation
 import PaneCordCore
@@ -20,16 +21,30 @@ public struct VoiceMessageRecording: Equatable, Sendable {
 
 /// Abstract audio capture session so offline tests never open a physical microphone.
 protocol VoiceMessageCaptureSession: AnyObject {
+    var isCapturing: Bool { get }
     func stop()
 }
 
 private final class LiveVoiceMessageCaptureSession: VoiceMessageCaptureSession {
     private let engine: VoiceAudioEngine
+    private let device: AudioDeviceID
+    private let inputUID: String?
 
     init(onSamples: @escaping @Sendable ([Int16]) -> Void) throws {
         let engine = VoiceAudioEngine(onCapture: onSamples)
-        _ = try engine.startCapture(inputUID: VoiceDeviceSettings.load().inputUID)
+        let uid = VoiceDeviceSettings.load().inputUID
+        let device = try engine.startCapture(inputUID: uid)
         self.engine = engine
+        self.device = device
+        self.inputUID = uid
+    }
+
+    var isCapturing: Bool {
+        guard engine.isCapturing(on: device) else { return false }
+        if inputUID == nil, CoreAudioDevices.defaultDeviceID(kAudioHardwarePropertyDefaultInputDevice) != device {
+            return false
+        }
+        return true
     }
 
     func stop() {
@@ -122,6 +137,7 @@ final class VoiceMessageRecorder {
     @ObservationIgnored private var generation: UInt64 = 0
     @ObservationIgnored private var encodeTask: Task<Void, Never>?
     @ObservationIgnored private var permissionTask: Task<Void, Never>?
+    @ObservationIgnored private var monitorTask: Task<Void, Never>?
     @ObservationIgnored private var previewFileURL: URL?
     @ObservationIgnored private var previewPlayer: AVPlayer?
     @ObservationIgnored private var previewTimeObserver: Any?
@@ -247,6 +263,18 @@ final class VoiceMessageRecorder {
             }
             self.session = capture
             self.state = .recording
+            self.monitorTask?.cancel()
+            self.monitorTask = Task { [weak self, weak capture] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(100))
+                    guard !Task.isCancelled, let self, let capture,
+                          self.generation == token, self.state == .recording else { return }
+                    if !capture.isCapturing {
+                        self.stopAndPreparePreview()
+                        return
+                    }
+                }
+            }
         } catch {
             buffer.clear()
             self.buffer = nil
@@ -283,6 +311,8 @@ final class VoiceMessageRecorder {
     /// Stop recording and encode the captured PCM into an Ogg Opus preview.
     func stopAndPreparePreview() {
         guard state == .recording else { return }
+        monitorTask?.cancel()
+        monitorTask = nil
         session?.stop()
         session = nil
         let samples = buffer?.drain() ?? []
@@ -315,6 +345,19 @@ final class VoiceMessageRecorder {
             case .failure:
                 self.state = .failed(LocalizedString.string("chat.voiceMessage.encodeFailed"))
             }
+        }
+    }
+
+    /// Preserve an active recording as a preview and cancel a pending permission prompt
+    /// when the composer is temporarily hidden or disabled (editing or viewing older context).
+    func stopForInterruption() {
+        switch state {
+        case .recording:
+            stopAndPreparePreview()
+        case .requestingPermission:
+            cancel()
+        default:
+            break
         }
     }
 
@@ -402,6 +445,8 @@ final class VoiceMessageRecorder {
     private func stopCaptureAndTasks() {
         permissionTask?.cancel()
         permissionTask = nil
+        monitorTask?.cancel()
+        monitorTask = nil
         encodeTask?.cancel()
         encodeTask = nil
         session?.stop()

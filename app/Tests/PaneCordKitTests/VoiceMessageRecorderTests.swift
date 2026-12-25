@@ -6,6 +6,7 @@ import Testing
 struct VoiceMessageRecorderTests {
     private final class FakeCaptureSession: VoiceMessageCaptureSession {
         var stopped = false
+        var isCapturing = true
         func stop() { stopped = true }
     }
 
@@ -179,6 +180,81 @@ struct VoiceMessageRecorderTests {
             if case .failed = encodeFails.state { return true }
             return false
         }
+    }
+
+    @Test func disconnectDuringRecordingPreservesAudioAsPreview() async throws {
+        var onSamples: (@Sendable ([Int16]) -> Void)?
+        let session = FakeCaptureSession()
+        let recorder = VoiceMessageRecorder(
+            requestPermission: { true },
+            startCapture: { callback in
+                onSamples = callback
+                return session
+            }
+        )
+
+        recorder.start()
+        try await waitFor { recorder.state == .recording }
+        onSamples?(Self.sineStereoPCM(duration: 0.2))
+        try await waitFor { recorder.elapsedSeconds > 0.19 }
+
+        session.isCapturing = false
+        try await waitFor {
+            if case .preview = recorder.state { return true }
+            return false
+        }
+        #expect(session.stopped)
+        guard case .preview(let recording) = recorder.state else {
+            Issue.record("Expected preview after disconnect, got \(recorder.state)")
+            return
+        }
+        #expect(abs(recording.durationSecs - 0.2) < 0.01)
+    }
+
+    @Test func stopForInterruptionPreservesRecordingCancelsPermissionAndKeepsPreview() async throws {
+        // Active recording becomes a preview instead of being discarded.
+        var onSamples: (@Sendable ([Int16]) -> Void)?
+        let session = FakeCaptureSession()
+        let recorder = VoiceMessageRecorder(
+            requestPermission: { true },
+            startCapture: { callback in
+                onSamples = callback
+                return session
+            }
+        )
+        recorder.start()
+        try await waitFor { recorder.state == .recording }
+        onSamples?(Self.sineStereoPCM(duration: 0.15))
+        try await waitFor { recorder.elapsedSeconds > 0.14 }
+
+        recorder.stopForInterruption()
+        try await waitFor {
+            if case .preview = recorder.state { return true }
+            return false
+        }
+        guard case .preview(let saved) = recorder.state else {
+            Issue.record("Expected preview after interruption, got \(recorder.state)")
+            return
+        }
+
+        // A second interruption must keep the unsent preview intact.
+        recorder.stopForInterruption()
+        #expect(recorder.state == .preview(saved))
+
+        // A pending permission prompt is cancelled so capture cannot start while hidden.
+        var finishPermission: CheckedContinuation<Bool, Never>?
+        let pending = VoiceMessageRecorder(
+            requestPermission: {
+                await withCheckedContinuation { finishPermission = $0 }
+            },
+            startCapture: { _ in Issue.record("Capture must not start after interruption"); throw FakeCaptureError() }
+        )
+        pending.start()
+        try await waitFor { finishPermission != nil }
+        pending.stopForInterruption()
+        finishPermission?.resume(returning: true)
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(pending.state == .idle)
     }
 
     @Test func voiceUploadRoutesThroughStagedPath() {
