@@ -2992,3 +2992,22 @@
 "voice.camera.unavailable" = "Camera không khả dụng. Kiểm tra kết nối rồi thử lại.";
 "voice.screen.loadFailed" = "Không tải được màn hình và cửa sổ. Hãy làm mới danh sách.";
 "voice.screen.captureFailed" = "Không thể chụp màn hình hoặc cửa sổ này. Hãy chọn lại nguồn.";
+
+"chat.composer.recordVoice" = "Ghi âm tin nhắn thoại";
+"chat.composer.recordVoiceHint" = "Bắt đầu ghi âm tin nhắn thoại từ micrô của bạn";
+"chat.voiceMessage.requestingPermission" = "Đang yêu cầu quyền truy cập micrô…";
+"chat.voiceMessage.recording" = "Đang ghi âm tin nhắn thoại";
+"chat.voiceMessage.preparing" = "Đang chuẩn bị tin nhắn thoại…";
+"chat.voiceMessage.cancel" = "Hủy bản ghi";
+"chat.voiceMessage.stop" = "Dừng ghi âm";
+"chat.voiceMessage.play" = "Nghe thử";
+"chat.voiceMessage.pause" = "Tạm dừng nghe thử";
+"chat.voiceMessage.send" = "Gửi tin nhắn thoại";
+"chat.voiceMessage.previewLabel" = "Xem trước tin nhắn thoại, %@";
+"chat.voiceMessage.permissionDenied" = "Quyền truy cập micrô bị từ chối. Hãy bật trong Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Micrô.";
+"chat.voiceMessage.openSettings" = "Mở Cài đặt";
+"chat.voiceMessage.dismiss" = "Đóng";
+"chat.voiceMessage.emptyRecording" = "Bản ghi quá ngắn để gửi.";
+"chat.voiceMessage.recordFailed" = "Không thể bắt đầu ghi âm từ micrô.";
+"chat.voiceMessage.encodeFailed" = "Không thể mã hóa tin nhắn thoại.";
+"chat.voiceMessage.maxDurationReached" = "Đã đạt thời lượng tối đa";

@@ -2992,3 +2992,22 @@
 "voice.camera.unavailable" = "Kamera kullanılamıyor. Bağlantıyı kontrol edip tekrar deneyin.";
 "voice.screen.loadFailed" = "Ekranlar ve pencereler yüklenemedi. Listeyi yenileyin.";
 "voice.screen.captureFailed" = "Ekran veya pencere yakalanamadı. Kaynağı yeniden seçin.";
+
+"chat.composer.recordVoice" = "Sesli mesaj kaydet";
+"chat.composer.recordVoiceHint" = "Mikrofonunuzdan sesli mesaj kaydetmeye başlar";
+"chat.voiceMessage.requestingPermission" = "Mikrofon erişimi isteniyor…";
+"chat.voiceMessage.recording" = "Sesli mesaj kaydediliyor";
+"chat.voiceMessage.preparing" = "Sesli mesaj hazırlanıyor…";
+"chat.voiceMessage.cancel" = "Kaydı iptal et";
+"chat.voiceMessage.stop" = "Kaydı durdur";
+"chat.voiceMessage.play" = "Önizlemeyi oynat";
+"chat.voiceMessage.pause" = "Önizlemeyi duraklat";
+"chat.voiceMessage.send" = "Sesli mesaj gönder";
+"chat.voiceMessage.previewLabel" = "Sesli mesaj önizlemesi, %@";
+"chat.voiceMessage.permissionDenied" = "Mikrofon erişimi reddedildi. Sistem Ayarları → Gizlilik ve Güvenlik → Mikrofon bölümünden etkinleştirin.";
+"chat.voiceMessage.openSettings" = "Ayarları Aç";
+"chat.voiceMessage.dismiss" = "Kapat";
+"chat.voiceMessage.emptyRecording" = "Kayıt gönderilemeyecek kadar kısaydı.";
+"chat.voiceMessage.recordFailed" = "Mikrofondan kayıt başlatılamadı.";
+"chat.voiceMessage.encodeFailed" = "Sesli mesaj kodlanamadı.";
+"chat.voiceMessage.maxDurationReached" = "Maksimum süreye ulaşıldı";

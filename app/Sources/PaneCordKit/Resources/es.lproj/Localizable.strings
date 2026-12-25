@@ -2992,3 +2992,22 @@
 "voice.camera.unavailable" = "Cámara no disponible. Comprueba la conexión e inténtalo de nuevo.";
 "voice.screen.loadFailed" = "No se pudieron cargar las pantallas y ventanas. Actualiza la lista.";
 "voice.screen.captureFailed" = "No se pudo capturar esta pantalla o ventana. Vuelve a elegir la fuente.";
+
+"chat.composer.recordVoice" = "Grabar mensaje de voz";
+"chat.composer.recordVoiceHint" = "Inicia la grabación de un mensaje de voz desde el micrófono";
+"chat.voiceMessage.requestingPermission" = "Solicitando acceso al micrófono…";
+"chat.voiceMessage.recording" = "Grabando mensaje de voz";
+"chat.voiceMessage.preparing" = "Preparando mensaje de voz…";
+"chat.voiceMessage.cancel" = "Cancelar grabación";
+"chat.voiceMessage.stop" = "Detener grabación";
+"chat.voiceMessage.play" = "Reproducir vista previa";
+"chat.voiceMessage.pause" = "Pausar vista previa";
+"chat.voiceMessage.send" = "Enviar mensaje de voz";
+"chat.voiceMessage.previewLabel" = "Vista previa del mensaje de voz, %@";
+"chat.voiceMessage.permissionDenied" = "Se denegó el acceso al micrófono. Actívalo en Ajustes del Sistema → Privacidad y seguridad → Micrófono.";
+"chat.voiceMessage.openSettings" = "Abrir ajustes";
+"chat.voiceMessage.dismiss" = "Cerrar";
+"chat.voiceMessage.emptyRecording" = "La grabación fue demasiado corta para enviarla.";
+"chat.voiceMessage.recordFailed" = "No se pudo iniciar la grabación desde el micrófono.";
+"chat.voiceMessage.encodeFailed" = "No se pudo codificar el mensaje de voz.";
+"chat.voiceMessage.maxDurationReached" = "Duración máxima alcanzada";

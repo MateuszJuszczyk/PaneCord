@@ -2992,3 +2992,22 @@
 "voice.camera.unavailable" = "相機無法使用。請檢查連線後再試一次。";
 "voice.screen.loadFailed" = "無法載入螢幕和視窗。請重新整理列表。";
 "voice.screen.captureFailed" = "無法擷取此螢幕或視窗。請重新選取來源。";
+
+"chat.composer.recordVoice" = "錄製語音訊息";
+"chat.composer.recordVoiceHint" = "開始使用麥克風錄製語音訊息";
+"chat.voiceMessage.requestingPermission" = "正在要求麥克風權限…";
+"chat.voiceMessage.recording" = "正在錄製語音訊息";
+"chat.voiceMessage.preparing" = "正在準備語音訊息…";
+"chat.voiceMessage.cancel" = "取消錄音";
+"chat.voiceMessage.stop" = "停止錄音";
+"chat.voiceMessage.play" = "播放預覽";
+"chat.voiceMessage.pause" = "暫停預覽";
+"chat.voiceMessage.send" = "傳送語音訊息";
+"chat.voiceMessage.previewLabel" = "語音訊息預覽，%@";
+"chat.voiceMessage.permissionDenied" = "麥克風存取遭拒。請在「系統設定」→「隱私權與安全性」→「麥克風」中允許存取。";
+"chat.voiceMessage.openSettings" = "打開設定";
+"chat.voiceMessage.dismiss" = "關閉";
+"chat.voiceMessage.emptyRecording" = "錄音太短，無法傳送。";
+"chat.voiceMessage.recordFailed" = "無法從麥克風開始錄音。";
+"chat.voiceMessage.encodeFailed" = "無法編碼語音訊息。";
+"chat.voiceMessage.maxDurationReached" = "已達到最長時長";

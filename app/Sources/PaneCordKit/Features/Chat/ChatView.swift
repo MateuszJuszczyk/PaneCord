@@ -503,6 +503,7 @@ struct Composer: View {
     @State private var opensStickers = false
     /// Server emoji for `:name:` autocomplete. The picker popover owns its own instance.
     @State private var emojiAutocomplete = EmojiPickerModel()
+    @State private var voiceRecorder = VoiceMessageRecorder()
     @FocusState private var focused: Bool
     @State private var drop = SendDrop()
 
@@ -589,6 +590,19 @@ struct Composer: View {
         // One glass container: the send button is a water drop that pinches off the capsule
         // and coalesces back into it (see `SendDrop`). Driven per display frame only while it
         // moves; at rest the timeline is paused.
+        if editState.message == nil && !voiceRecorder.isIdle {
+            let accent = model.appearance.accent
+            let accentColor: Color = accent == .monochrome ? .primary : accent.color
+            let accentForeground: Color = accent == .monochrome ? Color(nsColor: .windowBackgroundColor) : accent.contrastingForeground
+            VoiceMessageComposerBar(
+                recorder: voiceRecorder,
+                accent: accentColor,
+                accentForeground: accentForeground,
+                canSend: canSendVoiceMessage,
+                onSend: sendVoiceMessage
+            )
+            .transition(.opacity.combined(with: .move(edge: .bottom)))
+        } else {
         TimelineView(.animation(paused: drop.start == nil)) { timeline in
         let shape = drop.shape(at: timeline.date)
         GlassEffectContainer(spacing: SendDrop.mergeDistance) {
@@ -673,6 +687,7 @@ struct Composer: View {
         }
         .onChange(of: canSend, initial: true) { old, new in moveDrop(shown: new, animated: old != new) }
         }
+        }
         // Suggestions float above the composer instead of growing it, so the message list's
         // height (and its scroll position) stays put while the list opens and narrows.
         .overlay(alignment: .topLeading) {
@@ -736,10 +751,16 @@ struct Composer: View {
         }
         .onChange(of: editState.generation) {
             stagingTask?.cancel()
+            voiceRecorder.stopForInterruption()
             input.reset()
             if editState.message != nil {
                 showsFavoriteGIFs = false
                 focused = true
+            }
+        }
+        .onChange(of: model.selectedTimeline?.contextTarget != nil) { _, viewingContext in
+            if viewingContext {
+                voiceRecorder.stopForInterruption()
             }
         }
         .onChange(of: replyState.generation) { if replyState.reply != nil { focused = true } }
@@ -763,11 +784,12 @@ struct Composer: View {
             draft = model.draft(for: channelID)
             focused = true
         }
-        .onDisappear { discardAttachmentDraft(); model.flushDrafts() }
-        .onChange(of: model.currentUser?.id) { showsFavoriteGIFs = false }
+        .onDisappear { voiceRecorder.cancel(); discardAttachmentDraft(); model.flushDrafts() }
+        .onChange(of: model.currentUser?.id) { showsFavoriteGIFs = false; voiceRecorder.cancel() }
         .onChange(of: channelID) {
             creatingPoll = false
             showsFavoriteGIFs = false
+            voiceRecorder.cancel()
             discardAttachmentDraft()
             attachmentDraft.selectChannel(String(channelID))
             input.reset()
@@ -780,7 +802,7 @@ struct Composer: View {
     /// Which accessory rows (reply, edit, attachments, notices) are showing, so they
     /// slide in and stack/unstack smoothly instead of pushing the composer pill down.
     private var accessorySignature: String {
-        "\(editState.message != nil)|\(replyState.reply?.messageID ?? 0)|\(model.interactionNotice?.channel == channelID)|\(model.slowmodeSeconds(for: channelID) > 0)|\(editState.message == nil && SilentSend.isSilent(draft))|\(localCommandError ?? "")|\(attachmentDraft.attachments.count)|\(attachmentDraft.isLoading)|\(attachmentDraft.failure != nil)"
+        "\(editState.message != nil)|\(replyState.reply?.messageID ?? 0)|\(model.interactionNotice?.channel == channelID)|\(model.slowmodeSeconds(for: channelID) > 0)|\(editState.message == nil && SilentSend.isSilent(draft))|\(localCommandError ?? "")|\(attachmentDraft.attachments.count)|\(attachmentDraft.isLoading)|\(attachmentDraft.failure != nil)|\(voiceRecorder.state != .idle)"
     }
 
     private var insertionTools: some View {
@@ -817,6 +839,14 @@ struct Composer: View {
 
     private var expressionTools: some View {
         HStack(spacing: 2) {
+            if editState.message == nil {
+                Button { voiceRecorder.start() } label: { Image(systemName: "mic") }
+                    .buttonStyle(ComposerToolStyle())
+                    .disabled(isEnqueuing || !voiceRecorder.isIdle || model.slowmodeRemaining(for: channelID) > 0)
+                    .help(LocalizedString.string("chat.composer.recordVoice"))
+                    .accessibilityLabel(LocalizedString.string("chat.composer.recordVoice"))
+                    .accessibilityHint(LocalizedString.string("chat.composer.recordVoiceHint"))
+            }
             favoriteGIFButton
             Button { showsEmojiPicker.toggle() } label: { Image(systemName: "face.smiling") }
                 .buttonStyle(ComposerToolStyle(isActive: showsEmojiPicker))
@@ -857,6 +887,44 @@ struct Composer: View {
                     sendFavoriteGIF($0, account: account)
                 }
                 .id(account)
+            }
+        }
+    }
+
+    private var canSendVoiceMessage: Bool {
+        editState.message == nil && !isEnqueuing && model.slowmodeRemaining(for: channelID) == 0
+    }
+
+    private func sendVoiceMessage(_ recording: VoiceMessageRecording) {
+        guard canSendVoiceMessage, model.selectedChannelID == channelID, let author = model.currentUser else { return }
+        let timeline = model.timeline(for: channelID)
+        let upload = MessageUpload(
+            filename: "voice-message.ogg",
+            data: recording.oggData,
+            durationSecs: recording.durationSecs,
+            waveform: recording.waveformBase64
+        )
+        let owner = pickerToken
+        let token = replyState.generation
+        let replyID = replyState.reply?.messageID
+        isEnqueuing = true
+        Task {
+            guard pickerToken == owner, model.selectedChannelID == channelID,
+                  model.currentUser?.id == author.id,
+                  model.slowmodeRemaining(for: channelID) == 0,
+                  editState.message == nil else {
+                if pickerToken == owner { isEnqueuing = false }
+                return
+            }
+            let success = await timeline.send("", author: author, replyTo: replyID, files: [upload], ttsAllowed: false, onEnqueued: {
+                guard pickerToken == owner, model.selectedChannelID == channelID else { return }
+                isEnqueuing = false
+            })
+            if pickerToken == owner { isEnqueuing = false }
+            if success, model.currentUser?.id == author.id {
+                model.recordPulseOutgoing(channel: channelID)
+                replyState.complete(generation: token, channelID: channelID)
+                model.noteSent(to: channelID)
             }
         }
     }

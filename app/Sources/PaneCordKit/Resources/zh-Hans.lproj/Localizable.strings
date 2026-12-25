@@ -2992,3 +2992,22 @@
 "voice.camera.unavailable" = "摄像头不可用。请检查连接并重试。";
 "voice.screen.loadFailed" = "无法加载屏幕和窗口。请刷新列表。";
 "voice.screen.captureFailed" = "无法捕捉此屏幕或窗口。请重新选择来源。";
+
+"chat.composer.recordVoice" = "录制语音消息";
+"chat.composer.recordVoiceHint" = "开始使用麦克风录制语音消息";
+"chat.voiceMessage.requestingPermission" = "正在请求麦克风权限…";
+"chat.voiceMessage.recording" = "正在录制语音消息";
+"chat.voiceMessage.preparing" = "正在准备语音消息…";
+"chat.voiceMessage.cancel" = "取消录音";
+"chat.voiceMessage.stop" = "停止录音";
+"chat.voiceMessage.play" = "播放预览";
+"chat.voiceMessage.pause" = "暂停预览";
+"chat.voiceMessage.send" = "发送语音消息";
+"chat.voiceMessage.previewLabel" = "语音消息预览，%@";
+"chat.voiceMessage.permissionDenied" = "麦克风访问被拒绝。请在“系统设置”→“隐私与安全性”→“麦克风”中允许访问。";
+"chat.voiceMessage.openSettings" = "打开设置";
+"chat.voiceMessage.dismiss" = "关闭";
+"chat.voiceMessage.emptyRecording" = "录音太短，无法发送。";
+"chat.voiceMessage.recordFailed" = "无法从麦克风开始录音。";
+"chat.voiceMessage.encodeFailed" = "无法编码语音消息。";
+"chat.voiceMessage.maxDurationReached" = "已达到最大时长";

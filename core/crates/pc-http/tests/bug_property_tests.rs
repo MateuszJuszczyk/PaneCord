@@ -104,6 +104,8 @@ async fn prop_b4e43762_rest_input_validation_boundaries() {
                 vec![UploadAttachment {
                     filename: bad_name.into(),
                     bytes: vec![1, 2, 3],
+                    duration_secs: None,
+                    waveform: None,
                 }],
                 false,
                 false,
@@ -119,6 +121,8 @@ async fn prop_b4e43762_rest_input_validation_boundaries() {
         .map(|i| UploadAttachment {
             filename: format!("f{i}.txt"),
             bytes: vec![b'a'],
+            duration_secs: None,
+            waveform: None,
         })
         .collect();
     assert!(matches!(

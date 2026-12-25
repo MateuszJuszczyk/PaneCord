@@ -720,7 +720,7 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
         if draft.files.isEmpty {
             return Self.message(try await client.sendChatMessage(channel: channel, content: draft.content, nonce: draft.nonce, replyTo: draft.replyTo, silent: draft.silent, tts: draft.tts))
         }
-        let files = draft.files.map { UploadFile(filename: $0.filename, bytes: $0.data) }
+        let files = draft.files.map { UploadFile(filename: $0.filename, bytes: $0.data, durationSecs: $0.durationSecs, waveform: $0.waveform) }
         let transfer = progress.map { AttachmentTransfer(observer: ComposerUploadObserver(update: $0)) }
         return try await withTaskCancellationHandler {
             try Task.checkCancellation()

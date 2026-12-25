@@ -2992,3 +2992,22 @@
 "voice.camera.unavailable" = "Камера недоступна. Проверьте подключение и повторите попытку.";
 "voice.screen.loadFailed" = "Не удалось загрузить экраны и окна. Обновите список.";
 "voice.screen.captureFailed" = "Не удалось захватить экран или окно. Выберите источник заново.";
+
+"chat.composer.recordVoice" = "Записать голосовое сообщение";
+"chat.composer.recordVoiceHint" = "Начинает запись голосового сообщения с микрофона";
+"chat.voiceMessage.requestingPermission" = "Запрос доступа к микрофону…";
+"chat.voiceMessage.recording" = "Запись голосового сообщения";
+"chat.voiceMessage.preparing" = "Подготовка голосового сообщения…";
+"chat.voiceMessage.cancel" = "Отменить запись";
+"chat.voiceMessage.stop" = "Остановить запись";
+"chat.voiceMessage.play" = "Прослушать запись";
+"chat.voiceMessage.pause" = "Пауза";
+"chat.voiceMessage.send" = "Отправить голосовое сообщение";
+"chat.voiceMessage.previewLabel" = "Предпрослушивание голосового сообщения, %@";
+"chat.voiceMessage.permissionDenied" = "Доступ к микрофону запрещён. Разрешите его в Системных настройках → Конфиденциальность и безопасность → Микрофон.";
+"chat.voiceMessage.openSettings" = "Открыть настройки";
+"chat.voiceMessage.dismiss" = "Закрыть";
+"chat.voiceMessage.emptyRecording" = "Запись слишком короткая для отправки.";
+"chat.voiceMessage.recordFailed" = "Не удалось начать запись с микрофона.";
+"chat.voiceMessage.encodeFailed" = "Не удалось закодировать голосовое сообщение.";
+"chat.voiceMessage.maxDurationReached" = "Достигнут лимит времени";

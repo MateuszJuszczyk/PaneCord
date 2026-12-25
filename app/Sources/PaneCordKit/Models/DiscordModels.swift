@@ -2267,7 +2267,15 @@ public struct Message: Identifiable, Hashable, Sendable {
 public struct MessageUpload: Hashable, Sendable {
     public var filename: String
     public var data: Data
-    public init(filename: String, data: Data) { self.filename = filename; self.data = data }
+    public var durationSecs: Double?
+    public var waveform: String?
+    public var isVoiceMessage: Bool { durationSecs != nil || waveform != nil }
+    public init(filename: String, data: Data, durationSecs: Double? = nil, waveform: String? = nil) {
+        self.filename = filename
+        self.data = data
+        self.durationSecs = durationSecs
+        self.waveform = waveform
+    }
 }
 
 /// Which upload path a draft needs. The one-shot multipart request caps one file at 8 MB and
@@ -2322,6 +2330,9 @@ public struct MessageDraft: Hashable, Sendable {
 
     /// The path this draft has to take. A draft with no files needs neither.
     public var uploadPath: MessageUploadPath {
+        if files.contains(where: \.isVoiceMessage) {
+            return .staged
+        }
         let total = files.reduce(0) { $0 + $1.data.count }
         if files.contains(where: { $0.data.count > Self.multipartFileLimit })
             || total > Self.multipartTotalLimit {

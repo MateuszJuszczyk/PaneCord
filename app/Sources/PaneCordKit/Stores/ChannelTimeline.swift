@@ -526,6 +526,9 @@ public final class ChannelTimeline {
         }
         var pending = Message(id: localID, channelID: channelID, author: author, content: spoken, timestamp: now, reply: reply, nonce: nonce, delivery: .sending)
         pending.pendingUploadNames = files.map(\.filename)
+        if files.contains(where: \.isVoiceMessage) {
+            pending.flags |= MessageFlags.voiceMessage
+        }
         let draft = MessageDraft(content: spoken, nonce: nonce, replyTo: replyTo, files: files, silent: silent, tts: tts)
         pendingDrafts[nonce] = draft
         if let lease {

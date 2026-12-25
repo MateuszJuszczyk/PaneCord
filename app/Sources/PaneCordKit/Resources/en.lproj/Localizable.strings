@@ -3022,3 +3022,22 @@
 "voice.camera.unavailable" = "The camera is unavailable. Check the connection and try again.";
 "voice.screen.loadFailed" = "Could not load displays and windows. Try refreshing the list.";
 "voice.screen.captureFailed" = "Could not capture this screen or window. Select the source again.";
+
+"chat.composer.recordVoice" = "Record voice message";
+"chat.composer.recordVoiceHint" = "Starts recording a voice message from your microphone";
+"chat.voiceMessage.requestingPermission" = "Requesting microphone access…";
+"chat.voiceMessage.recording" = "Recording voice message";
+"chat.voiceMessage.preparing" = "Preparing voice message…";
+"chat.voiceMessage.cancel" = "Cancel recording";
+"chat.voiceMessage.stop" = "Stop recording";
+"chat.voiceMessage.play" = "Play preview";
+"chat.voiceMessage.pause" = "Pause preview";
+"chat.voiceMessage.send" = "Send voice message";
+"chat.voiceMessage.previewLabel" = "Voice message preview, %@";
+"chat.voiceMessage.permissionDenied" = "Microphone access is denied. Enable it in System Settings → Privacy & Security → Microphone.";
+"chat.voiceMessage.openSettings" = "Open Settings";
+"chat.voiceMessage.dismiss" = "Dismiss";
+"chat.voiceMessage.emptyRecording" = "Recording was too short to send.";
+"chat.voiceMessage.recordFailed" = "Could not start recording from the microphone.";
+"chat.voiceMessage.encodeFailed" = "Could not encode the voice message.";
+"chat.voiceMessage.maxDurationReached" = "Maximum duration reached";

@@ -573,6 +573,8 @@ mod tests {
         let files = vec![crate::UploadAttachment {
             filename: "shot.png".into(),
             bytes: vec![1, 2, 3],
+            duration_secs: None,
+            waveform: None,
         }];
         c.create_forum_post_with_attachments(1, "Topic", "Look", &[2], files.clone())
             .await
@@ -599,7 +601,9 @@ mod tests {
                 &[],
                 vec![crate::UploadAttachment {
                     filename: "a/b.png".into(),
-                    bytes: vec![1]
+                    bytes: vec![1],
+                    duration_secs: None,
+                    waveform: None,
                 }]
             )
             .await
