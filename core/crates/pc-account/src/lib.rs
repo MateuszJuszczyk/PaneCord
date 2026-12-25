@@ -750,9 +750,12 @@ pub enum MemberListItem {
     Member(String),
     Group { id: String, count: u64 },
 }
-const MEMBER_LIST_LIMIT: usize = 100;
+/// Hard bound on the member list rows of one channel; scrolling stops here.
+pub const MEMBER_LIST_LIMIT: usize = 5_000;
+/// Rows per subscribed range.
+pub const MEMBER_LIST_CHUNK: usize = 100;
 
-/// Sparse indices in the first 100 slots; missing entries are unloaded, not empty.
+/// Sparse indices below [`MEMBER_LIST_LIMIT`]; missing entries are unloaded, not empty.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MemberList {
     pub guild_id: String,
@@ -761,6 +764,32 @@ pub struct MemberList {
     pub items: BTreeMap<usize, MemberListItem>,
     pub member_count: Option<u64>,
     pub online_count: Option<u64>,
+    /// Members whose range the session no longer subscribes to. They stay on screen but
+    /// receive no further updates. Bounded by [`MEMBER_LIST_LIMIT`].
+    pub retained: BTreeSet<String>,
+    /// Rows the whole list has (one header per group plus its members), when reported.
+    pub row_count: Option<u64>,
+    /// Newest chunk asked for, and how many times it was asked again.
+    pub chunk: u32,
+    pub attempt: u32,
+}
+
+impl MemberList {
+    /// Whether the newest requested chunk needs no more waiting: a row of it arrived, or
+    /// the list has since shrunk to end before it.
+    pub fn chunk_loaded(&self) -> bool {
+        let first = self.chunk as usize * MEMBER_LIST_CHUNK;
+        self.items
+            .range(first..first + MEMBER_LIST_CHUNK)
+            .next()
+            .is_some()
+            || (first > 0 && self.row_count.is_some_and(|rows| rows <= first as u64))
+    }
+    /// Whether rows exist past the newest requested chunk and the bound allows asking.
+    pub fn has_more(&self) -> bool {
+        let next = (self.chunk as usize + 1) * MEMBER_LIST_CHUNK;
+        next < MEMBER_LIST_LIMIT && self.row_count.is_some_and(|rows| rows > next as u64)
+    }
 }
 /// Progress of one opcode-8 guild member request.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1561,10 +1590,11 @@ fn member_exempt(s: &AccountSnapshot, guild: &str, id: &str) -> bool {
     s.current_user_id.as_deref() == Some(id)
         || s.selected_member_list.as_ref().is_some_and(|list| {
             list.guild_id == guild
-                && list
-                    .items
-                    .values()
-                    .any(|item| matches!(item, MemberListItem::Member(m) if m == id))
+                && (list.retained.contains(id)
+                    || list
+                        .items
+                        .values()
+                        .any(|item| matches!(item, MemberListItem::Member(m) if m == id)))
         })
 }
 fn member(s: &mut AccountSnapshot, guild: &str, v: &Value) -> Option<String> {
@@ -1695,6 +1725,12 @@ fn member_list_update(s: &mut AccountSnapshot, v: &Value) {
             .and_then(|n| usize::try_from(n).ok())
             .filter(|n| *n <= 100_000)
     };
+    if let Some(groups) = v.get("groups").and_then(Value::as_array) {
+        list.row_count = Some(groups.iter().fold(0u64, |rows, group| {
+            rows.saturating_add(group.get("count").and_then(Value::as_u64).unwrap_or(0))
+                .saturating_add(1)
+        }));
+    }
     if let Some(ops) = v.get("ops").and_then(Value::as_array) {
         for op in ops {
             match op.get("op").and_then(Value::as_str) {
@@ -1736,7 +1772,20 @@ fn member_list_update(s: &mut AccountSnapshot, v: &Value) {
                     ) else {
                         continue;
                     };
-                    list.items.retain(|i, _| *i < a || *i > b);
+                    let MemberList {
+                        items, retained, ..
+                    } = &mut list;
+                    items.retain(|i, item| {
+                        if *i < a || *i > b {
+                            return true;
+                        }
+                        if let MemberListItem::Member(id) = item
+                            && retained.len() < MEMBER_LIST_LIMIT
+                        {
+                            retained.insert(id.clone());
+                        }
+                        false
+                    });
                 }
                 Some("INSERT") => {
                     let Some(i) = op.get("index").and_then(index) else {
@@ -1793,6 +1842,12 @@ fn member_list_update(s: &mut AccountSnapshot, v: &Value) {
                 }
                 _ => {}
             }
+        }
+    }
+    // A member who is live again, in any subscribed row, is no longer a retained one.
+    for item in list.items.values() {
+        if let MemberListItem::Member(id) = item {
+            list.retained.remove(id);
         }
     }
     s.selected_member_list = Some(list);
@@ -2597,20 +2652,40 @@ fn guild_members(s: &mut AccountSnapshot, guild: &str, v: &Value) {
 }
 
 impl AccountState {
-    pub fn select_member_list(&self, guild_id: &str, channel_id: &str) {
+    /// Returns true when this started a new list, so rows and scroll depth were reset.
+    pub fn select_member_list(&self, guild_id: &str, channel_id: &str) -> bool {
         let mut state = self.inner.write_recover();
         if state
             .selected_member_list
             .as_ref()
             .is_some_and(|list| list.guild_id == guild_id && list.channel_id == channel_id)
         {
-            return;
+            return false;
         }
         state.selected_member_list = Some(MemberList {
             guild_id: guild_id.into(),
             channel_id: channel_id.into(),
             ..Default::default()
         });
+        true
+    }
+    /// Moves the selected list one chunk down, or asks for a missing chunk again when
+    /// `retry` is set. Returns `(channel_id, chunk, attempt)` when something must be sent.
+    pub fn request_member_chunk(&self, retry: bool) -> Option<(String, u32, u32)> {
+        let mut state = self.inner.write_recover();
+        let list = state.selected_member_list.as_mut()?;
+        if list.chunk_loaded() {
+            if !list.has_more() {
+                return None;
+            }
+            list.chunk += 1;
+            list.attempt = 0;
+        } else if retry && list.chunk > 0 {
+            list.attempt = list.attempt.wrapping_add(1);
+        } else {
+            return None;
+        }
+        Some((list.channel_id.clone(), list.chunk, list.attempt))
     }
     pub fn clear_member_list(&self) {
         self.inner.write_recover().selected_member_list = None;
@@ -3170,18 +3245,20 @@ impl AccountState {
             ..Default::default()
         };
         if let Some(list) = &result.selected_member_list {
-            for item in list.items.values() {
-                if let MemberListItem::Member(id) = item {
-                    if let Some(user) = s.users.get(id) {
-                        result.users.insert(id.clone(), user.clone());
-                    }
-                    if let Some(member) = s.members.get(&list.guild_id).and_then(|m| m.get(id)) {
-                        result
-                            .members
-                            .entry(list.guild_id.clone())
-                            .or_default()
-                            .insert(id.clone(), member.clone());
-                    }
+            let listed = list.items.values().filter_map(|item| match item {
+                MemberListItem::Member(id) => Some(id),
+                MemberListItem::Group { .. } => None,
+            });
+            for id in listed.chain(&list.retained) {
+                if let Some(user) = s.users.get(id) {
+                    result.users.insert(id.clone(), user.clone());
+                }
+                if let Some(member) = s.members.get(&list.guild_id).and_then(|m| m.get(id)) {
+                    result
+                        .members
+                        .entry(list.guild_id.clone())
+                        .or_default()
+                        .insert(id.clone(), member.clone());
                 }
             }
         }
@@ -4748,19 +4825,73 @@ mod member_tests {
     use super::*;
     use serde_json::json;
     #[test]
-    fn list_projection_stays_within_first_hundred_slots() {
+    fn list_projection_stays_within_the_row_bound() {
         let s = AccountState::default();
         s.select_member_list("g", "c");
-        let items: Vec<_> = (0..101)
+        let items: Vec<_> = (0..MEMBER_LIST_LIMIT + 1)
             .map(|i| json!({"member":{"user":{"id":i.to_string()}}}))
             .collect();
-        s.apply_dispatch("GUILD_MEMBER_LIST_UPDATE", json!({"guild_id":"g","id":"list","ops":[{"op":"SYNC","range":[0,100],"items":items},{"op":"INSERT","index":0,"item":{"member":{"user":{"id":"new"}}}}]})).unwrap();
+        s.apply_dispatch("GUILD_MEMBER_LIST_UPDATE", json!({"guild_id":"g","id":"list","ops":[{"op":"SYNC","range":[0,MEMBER_LIST_LIMIT],"items":items},{"op":"INSERT","index":0,"item":{"member":{"user":{"id":"new"}}}}]})).unwrap();
         let snapshot = s.snapshot();
         let list = snapshot.selected_member_list.unwrap();
-        assert_eq!(list.items.len(), 100);
+        assert_eq!(list.items.len(), MEMBER_LIST_LIMIT);
         assert_eq!(list.items[&0], MemberListItem::Member("new".into()));
-        assert!(!list.items.contains_key(&100));
-        assert!(!snapshot.users.contains_key("100"));
+        assert!(!list.items.contains_key(&MEMBER_LIST_LIMIT));
+        assert!(!snapshot.users.contains_key(&MEMBER_LIST_LIMIT.to_string()));
+    }
+    #[test]
+    fn scrolling_asks_for_further_chunks_and_keeps_dropped_rows() {
+        let s = AccountState::default();
+        assert!(s.select_member_list("g", "c"));
+        let rows = |from: usize, to: usize| -> Vec<Value> {
+            (from..=to)
+                .map(|i| json!({"member":{"user":{"id":i.to_string()}}}))
+                .collect()
+        };
+        let apply = |ops: Value| {
+            s.apply_dispatch(
+                "GUILD_MEMBER_LIST_UPDATE",
+                json!({"guild_id":"g","id":"list","groups":[{"id":"online","count":250}],"ops":ops}),
+            )
+            .unwrap()
+        };
+        // Nothing arrived yet, so there is nothing to scroll past.
+        assert_eq!(s.request_member_chunk(false), None);
+        apply(json!([{"op":"SYNC","range":[0,99],"items":rows(0, 99)}]));
+        assert_eq!(s.request_member_chunk(false), Some(("c".into(), 1, 0)));
+        // Still loading: scrolling again asks nothing, a retry asks the same chunk again.
+        assert_eq!(s.request_member_chunk(false), None);
+        assert_eq!(s.request_member_chunk(true), Some(("c".into(), 1, 1)));
+        apply(json!([{"op":"SYNC","range":[100,199],"items":rows(100, 199)}]));
+        assert_eq!(s.request_member_chunk(false), Some(("c".into(), 2, 0)));
+        apply(json!([
+            {"op":"INVALIDATE","range":[100,199]},
+            {"op":"SYNC","range":[200,250],"items":rows(200, 250)}
+        ]));
+        // 251 rows in total: the third chunk is the last one.
+        assert_eq!(s.request_member_chunk(false), None);
+        // The projection the app reads must still know who the retained rows are.
+        let projected = s.member_list_snapshot();
+        assert!(projected.users.contains_key("150") || projected.members["g"].contains_key("150"));
+        assert!(projected.members["g"].contains_key("150"));
+        let list = projected.selected_member_list.unwrap();
+        assert_eq!(list.items.len(), 151);
+        assert_eq!(list.retained.len(), 100);
+        apply(json!([{"op":"SYNC","range":[100,100],"items":rows(100, 100)}]));
+        assert_eq!(
+            s.snapshot().selected_member_list.unwrap().retained.len(),
+            99
+        );
+        // The list shrinking above the asked rows ends the wait for them.
+        s.apply_dispatch(
+            "GUILD_MEMBER_LIST_UPDATE",
+            json!({"guild_id":"g","id":"list","groups":[{"id":"online","count":50}],"ops":[{"op":"INVALIDATE","range":[200,299]}]}),
+        )
+        .unwrap();
+        let list = s.snapshot().selected_member_list.unwrap();
+        assert!(list.chunk_loaded() && !list.has_more());
+        assert!(!s.select_member_list("g", "c"));
+        assert!(s.select_member_list("g", "other"));
     }
     #[test]
     fn selection_survives_ready_but_resets_list_and_same_selection_is_stable() {

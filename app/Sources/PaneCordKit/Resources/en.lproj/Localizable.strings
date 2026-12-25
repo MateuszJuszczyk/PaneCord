@@ -3053,3 +3053,6 @@
 "media.empty.title" = "No media yet";
 "media.empty.body" = "Publish a post with a picture or video, or check the archive.";
 "media.error.title" = "Media could not be loaded";
+"members.list.loadMoreFailed" = "Couldn't load more members.";
+"search.error.unknownUser" = "No known user matches “%@”. Scroll the member list or type their ID.";
+"search.error.ambiguousUser" = "Several people match “%1$@”: %2$@. Use a username.";

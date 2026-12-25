@@ -3023,3 +3023,6 @@
 "media.empty.title" = "メディアはまだありません";
 "media.empty.body" = "画像か動画を付けて投稿するか、アーカイブを確認してください。";
 "media.error.title" = "メディアを読み込めませんでした";
+"members.list.loadMoreFailed" = "メンバーをさらに読み込めませんでした。";
+"search.error.unknownUser" = "「%@」に一致する既知のユーザーがいません。メンバーリストをスクロールするか、IDを入力してください。";
+"search.error.ambiguousUser" = "「%1$@」に一致するユーザーが複数います: %2$@。ユーザー名を使ってください。";

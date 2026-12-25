@@ -3023,3 +3023,6 @@
 "media.empty.title" = "아직 미디어가 없습니다";
 "media.empty.body" = "사진이나 동영상이 담긴 게시물을 올리거나 보관함을 확인하세요.";
 "media.error.title" = "미디어를 불러오지 못했습니다";
+"members.list.loadMoreFailed" = "멤버를 더 불러오지 못했습니다.";
+"search.error.unknownUser" = "“%@”와(과) 일치하는 알려진 사용자가 없습니다. 멤버 목록을 스크롤하거나 ID를 입력하세요.";
+"search.error.ambiguousUser" = "“%1$@”와(과) 일치하는 사용자가 여러 명입니다: %2$@. 사용자 이름을 사용하세요.";

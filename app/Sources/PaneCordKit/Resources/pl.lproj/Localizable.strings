@@ -3050,3 +3050,6 @@
 "media.empty.title" = "Brak multimediów";
 "media.empty.body" = "Opublikuj post ze zdjęciem lub filmem albo zajrzyj do archiwum.";
 "media.error.title" = "Nie udało się wczytać multimediów";
+"members.list.loadMoreFailed" = "Nie udało się wczytać kolejnych osób.";
+"search.error.unknownUser" = "Nie znaleziono znanej osoby „%@”. Przewiń listę członków albo wpisz ID.";
+"search.error.ambiguousUser" = "Do „%1$@” pasuje kilka osób: %2$@. Użyj nazwy użytkownika.";

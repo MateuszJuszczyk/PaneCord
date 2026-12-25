@@ -635,6 +635,9 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
         if let guild, let channel { client.selectMemberList(guildId: guild, channelId: channel) }
         else { client.clearMemberList() }
     }
+    public func requestMoreMembers(retry: Bool) async {
+        client.requestMoreMembers(retry: retry)
+    }
     public func members(guild: Snowflake) async throws -> [Member] {
         let snapshot = client.guildMembers(guildId: guild)
         let table = Self.roleTable(snapshot.roles ?? [])
@@ -667,12 +670,18 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
             let cached = snapshot.knownMembers.compactMap { Self.member($0, roleTable: roles) }
             return MemberPresentation(members: cached, isLoading: false, isPartial: true)
         }
+        let listed = list.slots.compactMap { slot -> MemberView? in
+            guard case .member(let value) = slot.item else { return nil }
+            return value
+        }
+        // Rows scrolled out of the subscription follow the live ones, which win on duplicates.
         var seen: Set<Snowflake> = []
-        let members = list.slots.compactMap { slot -> Member? in
-            guard case .member(let value) = slot.item, seen.insert(value.userId).inserted else { return nil }
+        let members = (listed + list.retained).compactMap { value -> Member? in
+            guard seen.insert(value.userId).inserted else { return nil }
             return Self.member(value, roleTable: roles)
         }
-        return MemberPresentation(members: members, isLoading: list.loading, isPartial: list.partial)
+        return MemberPresentation(members: members, isLoading: list.loading, isPartial: list.partial,
+                                  hasMore: list.hasMore, isLoadingMore: list.loadingMore)
     }
     /// A guild's roles projected once, keyed by id with their list order, so mapping a
     /// member list is O(members × own roles) instead of O(members × guild roles).
@@ -965,16 +974,20 @@ extension CoreDiscordClient {
         guard !query.isEmpty else { return SearchResultsPage(totalResults: 0, messages: []) }
         guard (0...9975).contains(query.offset) else { throw MessageSearchError.invalidFilter("Invalid search offset") }
         let snapshot = client.accountProjection()
-        let users = [snapshot.user].compactMap { $0 } + snapshot.privateChannels.flatMap(\.recipients)
-        func resolveUser(_ name: String) throws -> UInt64 {
-            if let id = UInt64(name) { return id }
-            let matches = Set(users.filter { $0.username.lowercased() == name.lowercased() || $0.displayName.lowercased() == name.lowercased() }.map(\.id))
-            guard matches.count == 1, let id = matches.first else { throw MessageSearchError.invalidFilter("Cannot uniquely resolve user: \(name)") }
-            return id
-        }
         let id: UInt64
         let isGuild: Bool
         switch scope { case .guild(let value): id = value; isGuild = true; case .channel(let value): id = value; isGuild = false }
+        // Everyone this account already knows: itself, DM partners, friends and, in a
+        // server, the members loaded so far.
+        let users = ([snapshot.user].compactMap { $0 } + snapshot.privateChannels.flatMap(\.recipients)
+            + client.projectedRelationships().compactMap(\.user)).map(Self.user)
+        var members: [Member] = []
+        if isGuild, !query.from.isEmpty || query.mention != nil {
+            members = try await self.members(guild: id)
+        }
+        func resolveUser(_ name: String) throws -> UInt64 {
+            try MessageSearchModel.resolveUser(name, users: users, members: members)
+        }
         let availableChannels = isGuild ? try await resolveSearchChannels(guild: id, names: query.channels) : []
         let channelIDs = try query.channels.map { name -> UInt64 in
             if let value = UInt64(name) { return value }

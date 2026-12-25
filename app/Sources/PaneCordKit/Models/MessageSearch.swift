@@ -258,7 +258,7 @@ public struct SearchQuery: Hashable, Sendable {
         case "after": return SearchDay(value).map(SearchFilter.after)
         case "during": return SearchDay(value).map(SearchFilter.during)
         case "pinned": return boolean(value).map(SearchFilter.pinned)
-        case "mention":
+        case "mention", "mentions":
             let name = value.hasPrefix("@") ? String(value.dropFirst()) : value
             return name.isEmpty ? nil : .mention(name)
         case "link": return .link(value)

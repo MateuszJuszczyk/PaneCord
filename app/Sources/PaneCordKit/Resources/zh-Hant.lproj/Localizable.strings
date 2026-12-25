@@ -3023,3 +3023,6 @@
 "media.empty.title" = "尚無媒體內容";
 "media.empty.body" = "發布含圖片或影片的貼文，或查看封存內容。";
 "media.error.title" = "無法載入媒體內容";
+"members.list.loadMoreFailed" = "無法載入更多成員。";
+"search.error.unknownUser" = "沒有已知使用者符合「%@」。請捲動成員列表或輸入其 ID。";
+"search.error.ambiguousUser" = "有多人符合「%1$@」：%2$@。請使用使用者名稱。";

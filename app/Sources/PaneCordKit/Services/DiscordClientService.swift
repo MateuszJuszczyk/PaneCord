@@ -141,6 +141,9 @@ public protocol DiscordClientService: NavigationAdminService, ProfileExtrasServi
     func guildRoleMemberCounts(guild: Snowflake) async throws -> [Snowflake: Int]
     func selectMembers(guild: Snowflake?, channel: Snowflake?) async
     func memberPresentation(guild: Snowflake, channel: Snowflake) async throws -> MemberPresentation
+    /// Asks for the next rows of the selected member list; `retry` asks again for rows that
+    /// never arrived.
+    func requestMoreMembers(retry: Bool) async
     func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message
     func sendMessage(channel: Snowflake, draft: MessageDraft, progress: UploadProgressHandler?) async throws -> Message
     func editMessage(channel: Snowflake, message: Snowflake, content: String) async throws -> Message
@@ -618,12 +621,19 @@ public struct MemberPresentation: Sendable {
     public var members: [Member]
     public var isLoading: Bool
     public var isPartial: Bool
-    public init(members: [Member], isLoading: Bool = false, isPartial: Bool = false) {
+    /// The list has rows past the ones asked for so far.
+    public var hasMore: Bool
+    /// Rows asked for while scrolling have not arrived yet.
+    public var isLoadingMore: Bool
+    public init(members: [Member], isLoading: Bool = false, isPartial: Bool = false,
+                hasMore: Bool = false, isLoadingMore: Bool = false) {
         self.members = members; self.isLoading = isLoading; self.isPartial = isPartial
+        self.hasMore = hasMore; self.isLoadingMore = isLoadingMore
     }
 }
 public extension DiscordClientService {
     func selectMembers(guild: Snowflake?, channel: Snowflake?) async {}
+    func requestMoreMembers(retry: Bool) async {}
     func memberPresentation(guild: Snowflake, channel: Snowflake) async throws -> MemberPresentation {
         MemberPresentation(members: try await members(guild: guild))
     }

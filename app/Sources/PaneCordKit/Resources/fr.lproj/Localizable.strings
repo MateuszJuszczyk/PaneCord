@@ -3023,3 +3023,6 @@
 "media.empty.title" = "Aucun média pour l’instant";
 "media.empty.body" = "Publiez un post avec une image ou une vidéo, ou consultez les archives.";
 "media.error.title" = "Impossible de charger les médias";
+"members.list.loadMoreFailed" = "Impossible de charger plus de membres.";
+"search.error.unknownUser" = "Aucune personne connue ne correspond à « %@ ». Faites défiler la liste des membres ou saisissez son identifiant.";
+"search.error.ambiguousUser" = "Plusieurs personnes correspondent à « %1$@ » : %2$@. Utilisez un nom d’utilisateur.";
