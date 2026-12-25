@@ -17,6 +17,7 @@ uniffi::setup_scaffolding!();
 mod account_profile;
 mod account_security;
 mod captcha;
+mod catalog;
 pub use captcha::CaptchaSolution;
 mod attachment_upload;
 pub use attachment_upload::{AttachmentTransfer, AttachmentUploadObserver, UploadBodyProgress};

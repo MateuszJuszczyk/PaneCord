@@ -81,6 +81,8 @@ struct LocalizationCatalog {
         localeIdentifier: "de-DE",
         untranslatedKeys: [
             // Badges and values that are only format specifiers.
+            "shop.tab.shop",
+            "shop.tab.quests",
             "chat.row.botBadge",
             "members.list.botBadge",
             "profile.botBadge",

@@ -2,6 +2,7 @@
 pub mod account_profile;
 pub mod account_security;
 pub mod captcha;
+pub mod catalog;
 pub mod connections;
 pub mod emoji_frecency;
 pub mod forum_posts;

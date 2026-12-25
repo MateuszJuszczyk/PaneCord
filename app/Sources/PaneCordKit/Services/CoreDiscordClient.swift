@@ -1275,6 +1275,21 @@ extension CoreDiscordClient {
                                    source: row.source.flatMap(URL.init(string:)), width: row.width, height: row.height)
         }
     }
+    public func shopCollections() async throws -> [ShopCollection]? {
+        try await client.shopCollections()?.map { collection in
+            ShopCollection(id: collection.id, name: collection.name, summary: collection.summary,
+                           items: collection.items.map { .init(id: $0.id, name: $0.name, summary: $0.summary) })
+        }
+    }
+    public func activeQuests() async throws -> [ShopQuest]? {
+        let now = Date()
+        return try await client.currentQuests()?.map { quest in
+            ShopQuest(id: quest.id, name: quest.name, game: quest.game, reward: quest.reward, orbs: quest.orbs,
+                      expiresAt: quest.expiresAt.flatMap(ShopQuest.date), percent: quest.percent.map(Int.init),
+                      completed: quest.completed, claimed: quest.claimed)
+        }.filter { $0.expiresAt.map { $0 > now } ?? true }
+    }
+    public func orbsBalance() async throws -> UInt64? { try await client.orbsBalance() }
     public func editableBadges() async throws -> [UserBadge] {
         try await client.editableBadges().map(Self.badge)
     }
