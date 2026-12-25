@@ -28,17 +28,17 @@ struct VideoTile: View {
     let buffer: CVPixelBuffer
     var fitsContent = false
     var screenControls: ScreenStreamControls? = nil
-    @State private var showsVolume = false
+    var showsScreenControls = true
 
     var body: some View {
         VideoTileImage(buffer: buffer, fitsContent: fitsContent)
             .overlay(alignment: .bottomLeading) { label }
             .overlay(alignment: .topTrailing) {
-                if let screenControls {
-                    controlsOverlay(screenControls)
+                if let screenControls, showsScreenControls {
+                    ScreenStreamControlsView(name: name, controls: screenControls)
                 }
             }
-            .accessibilityElement(children: screenControls == nil ? .ignore : .contain)
+            .accessibilityElement(children: (screenControls == nil || !showsScreenControls) ? .ignore : .contain)
             .accessibilityLabel(name)
     }
 
@@ -65,8 +65,17 @@ struct VideoTile: View {
         .background(Color.black.opacity(0.55), in: Capsule())
         .padding(4)
     }
+}
 
-    private func controlsOverlay(_ controls: ScreenStreamControls) -> some View {
+/// Interactive pin, mute, volume, and close capsule for a watched Go Live tile. Kept separate so
+/// callers that wrap the tile in an enlarge button can place these controls as siblings for
+/// independent hit-testing and VoiceOver access.
+struct ScreenStreamControlsView: View {
+    let name: String
+    let controls: ScreenStreamControls
+    @State private var showsVolume = false
+
+    var body: some View {
         HStack(spacing: 2) {
             let pinLabel = LocalizedString.string(controls.isPinned ? "voice.screen.unpin" : "voice.screen.pin")
             Button(action: controls.onTogglePin) {

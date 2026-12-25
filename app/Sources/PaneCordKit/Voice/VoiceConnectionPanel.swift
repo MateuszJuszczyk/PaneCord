@@ -199,31 +199,37 @@ struct VoiceConnectionPanel: View {
 
                 if !voice.screenTiles.isEmpty {
                     ForEach(voice.screenTiles) { tile in
-                        Button {
-                            voice.pinScreen(tile.user)
-                            showsScreen = true
-                        } label: {
-                            VideoTile(
-                                name: name(tile.user),
-                                buffer: tile.buffer,
-                                fitsContent: true,
-                                screenControls: ScreenStreamControls(
-                                    isPinned: voice.pinnedScreen == tile.user && voice.screenLayoutMode == .focus,
-                                    isMuted: voice.isScreenMuted(tile.user),
-                                    volume: voice.screenVolume(for: tile.user),
-                                    onTogglePin: { voice.pinScreen(tile.user) },
-                                    onToggleMute: { voice.setScreenMuted(!voice.isScreenMuted(tile.user), for: tile.user) },
-                                    onVolumeChange: { voice.setScreenVolume($0, for: tile.user) },
-                                    onClose: { voice.stopWatchingScreen(tile.user) }
+                        let controls = ScreenStreamControls(
+                            isPinned: voice.pinnedScreen == tile.user && voice.screenLayoutMode == .focus,
+                            isMuted: voice.isScreenMuted(tile.user),
+                            volume: voice.screenVolume(for: tile.user),
+                            onTogglePin: { voice.pinScreen(tile.user) },
+                            onToggleMute: { voice.setScreenMuted(!voice.isScreenMuted(tile.user), for: tile.user) },
+                            onVolumeChange: { voice.setScreenVolume($0, for: tile.user) },
+                            onClose: { voice.stopWatchingScreen(tile.user) }
+                        )
+                        ZStack(alignment: .topTrailing) {
+                            Button {
+                                voice.focusScreen(tile.user)
+                                showsScreen = true
+                            } label: {
+                                VideoTile(
+                                    name: name(tile.user),
+                                    buffer: tile.buffer,
+                                    fitsContent: true,
+                                    screenControls: controls,
+                                    showsScreenControls: false
                                 )
-                            )
-                            .frame(height: 128)
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .contentShape(Rectangle())
+                                .frame(height: 128)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help(LocalizedString.string("voice.screen.enlarge"))
+                            .accessibilityLabel(LocalizedString.string("voice.screen.enlarge"))
+
+                            ScreenStreamControlsView(name: name(tile.user), controls: controls)
                         }
-                        .buttonStyle(.plain)
-                        .help(LocalizedString.string("voice.screen.enlarge"))
-                        .accessibilityLabel(LocalizedString.string("voice.screen.enlarge"))
                         .transition(.voiceSection)
                     }
                 } else if let user = voice.watchingScreen {
@@ -1007,29 +1013,47 @@ struct CallWorkspace: View {
         .frame(minWidth: 540, idealWidth: 750, minHeight: 380, idealHeight: 520)
     }
 
+    private func screenShareTile(_ share: VideoTileFrame) -> some View {
+        VideoTile(
+            name: name(share.user),
+            buffer: share.buffer,
+            fitsContent: true,
+            screenControls: ScreenStreamControls(
+                isPinned: voice.pinnedScreen == share.user && voice.screenLayoutMode == .focus,
+                isMuted: voice.isScreenMuted(share.user),
+                volume: voice.screenVolume(for: share.user),
+                onTogglePin: { voice.pinScreen(share.user) },
+                onToggleMute: { voice.setScreenMuted(!voice.isScreenMuted(share.user), for: share.user) },
+                onVolumeChange: { voice.setScreenVolume($0, for: share.user) },
+                onClose: { voice.stopWatchingScreen(share.user) }
+            )
+        )
+    }
+
     private func roster(in area: CGSize) -> some View {
         let layout = grid(in: area)
+        let focusedShare: VideoTileFrame? = (voice.screenLayoutMode == .focus && voice.screenTiles.count > 1)
+            ? voice.focusedScreenTile
+            : nil
+        let gridShares = focusedShare.map { focused in
+            voice.screenTiles.filter { $0.user != focused.user }
+        } ?? voice.screenTiles
         return ScrollView {
-            LazyVGrid(columns: layout.columns, spacing: 12) {
-                ForEach(voice.screenTiles) { share in
-                    VideoTile(
-                        name: name(share.user),
-                        buffer: share.buffer,
-                        fitsContent: true,
-                        screenControls: ScreenStreamControls(
-                            isPinned: voice.pinnedScreen == share.user && voice.screenLayoutMode == .focus,
-                            isMuted: voice.isScreenMuted(share.user),
-                            volume: voice.screenVolume(for: share.user),
-                            onTogglePin: { voice.pinScreen(share.user) },
-                            onToggleMute: { voice.setScreenMuted(!voice.isScreenMuted(share.user), for: share.user) },
-                            onVolumeChange: { voice.setScreenVolume($0, for: share.user) },
-                            onClose: { voice.stopWatchingScreen(share.user) }
-                        )
-                    )
-                    .frame(height: voice.pinnedScreen == share.user && voice.screenLayoutMode == .focus ? max(layout.height, 260) : layout.height)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .transition(.opacity)
+            VStack(spacing: 12) {
+                if let focusedShare {
+                    screenShareTile(focusedShare)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: max(area.height * 0.58, 220))
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .transition(.opacity)
                 }
+                LazyVGrid(columns: layout.columns, spacing: 12) {
+                    ForEach(gridShares) { share in
+                        screenShareTile(share)
+                            .frame(height: layout.height)
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .transition(.opacity)
+                    }
                 if screen.isRunning {
                     ScreenPreview(frames: screen.frames)
                         .frame(height: layout.height)
@@ -1072,6 +1096,7 @@ struct CallWorkspace: View {
                         screenWatchButton(for: participant)
                     }
                     .transition(.opacity)
+                }
                 }
             }
             .voiceMotion(value: VoiceLayoutState(

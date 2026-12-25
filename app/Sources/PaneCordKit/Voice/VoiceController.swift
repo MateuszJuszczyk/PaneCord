@@ -1529,6 +1529,12 @@ extension VideoDecoder: VideoFrameDecoding {}
         screenLayoutMode = screenLayoutMode == .grid ? .focus : .grid
     }
 
+    func focusScreen(_ user: Snowflake) {
+        guard watchedScreens.contains(user) else { return }
+        pinnedScreen = user
+        screenLayoutMode = .focus
+    }
+
     func pinScreen(_ user: Snowflake?) {
         guard let user else {
             pinnedScreen = nil

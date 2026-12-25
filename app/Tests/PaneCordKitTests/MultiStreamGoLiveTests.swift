@@ -169,6 +169,12 @@ private final class DecoderCounter: @unchecked Sendable {
         #expect(controller.focusedScreenTile?.user == 22)
         #expect(controller.secondaryScreenTiles.map(\.user) == [11])
 
+        // Repeatedly focusing stream 22 (as enlarging the viewer does) must not toggle it off.
+        controller.focusScreen(22)
+        #expect(controller.screenLayoutMode == .focus)
+        #expect(controller.pinnedScreen == 22)
+        #expect(controller.focusedScreenTile?.user == 22)
+
         // Closing stream 11 must leave stream 22 live, without clearing screen playback.
         let clearsBefore = audio.clearScreenCount
         controller.stopWatchingScreen(11)
