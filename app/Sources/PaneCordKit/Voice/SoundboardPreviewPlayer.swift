@@ -23,6 +23,8 @@ final class SoundboardPreviewPlayer {
     private let makeOutput: MakeOutput
     @ObservationIgnored private var output: (any SoundboardPreviewOutput)?
     @ObservationIgnored private var owner: UUID?
+    /// Identifies one start, so a replaced clip's late callback cannot end its replay.
+    @ObservationIgnored private var run = UUID()
     @ObservationIgnored private lazy var ownership = makeOwnership()
     @ObservationIgnored private var accountEnded: AnyCancellable?
 
@@ -73,6 +75,8 @@ final class SoundboardPreviewPlayer {
         guard let owner = pipeline.sessionID else { phase = .failed; return }
         self.owner = owner
         phase = .loading
+        let run = UUID()
+        self.run = run
         let volume = Self.volume(clip: sound.volume, output: settings.outputVolume)
         let deviceUID = settings.outputUID
         ownership.load(Self.url(for: sound.id), owner: owner) { [weak self] file in
@@ -80,7 +84,7 @@ final class SoundboardPreviewPlayer {
             guard let file else { fail(); return }
             phase = .playing
             output = makeOutput(file, Self.mimeType(of: file), volume, deviceUID) { [weak self] failed in
-                guard let self, self.soundID == sound.id, self.output != nil else { return }
+                guard let self, self.run == run, self.output != nil else { return }
                 if failed { self.fail() } else { self.stop() }
             }
         }

@@ -305,6 +305,7 @@ struct SoundboardManagementView: View {
 
     private func delete(_ sound: SoundboardSound) {
         confirming = nil
+        if preview.soundID == sound.id { preview.stop() }
         busy = sound.id
         localError = nil
         Task {

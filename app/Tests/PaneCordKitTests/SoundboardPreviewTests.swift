@@ -101,6 +101,17 @@ import Testing
         #expect(broken.phase(of: sound.id) == .failed)
     }
 
+    @Test func aReplacedClipCannotEndItsReplay() async throws {
+        let outputs = Outputs()
+        let player = outputs.player(pipeline(Data("ID3".utf8)))
+        player.play(sound, muted: false, settings: settings(1))
+        try await waitFor { player.phase == .playing }
+        player.play(sound, muted: false, settings: settings(1))
+        try await waitFor { outputs.started.count == 2 }
+        outputs.started[0].finished(true)
+        #expect(player.phase(of: sound.id) == .playing)
+    }
+
     @Test func endingTheAccountStopsThePreview() async throws {
         let outputs = Outputs()
         let pipeline = pipeline(Data("ID3".utf8))

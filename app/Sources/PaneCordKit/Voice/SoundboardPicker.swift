@@ -71,6 +71,14 @@ struct SoundboardPicker: View {
         }
         .buttonStyle(.plain)
         .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+        .overlay(alignment: .topTrailing) {
+            if preview.phase(of: sound.id) == .loading { ProgressView().controlSize(.mini) }
+        }
+        .overlay {
+            if preview.phase(of: sound.id) == .failed {
+                RoundedRectangle(cornerRadius: 6).strokeBorder(.red)
+            }
+        }
         .disabled(!sound.available)
         .opacity(sound.available ? 1 : 0.45)
         .help(sound.available ? "Play \(sound.name)" : "\(sound.name) is unavailable")
