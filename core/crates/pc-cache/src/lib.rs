@@ -415,15 +415,16 @@ impl CacheStore {
                 "INSERT INTO messages(channel_id, message_id, payload) VALUES(?1, ?2, ?3)
                  ON CONFLICT(channel_id, message_id) DO UPDATE SET payload = excluded.payload",
             )?;
+            let mut delete = tx
+                .prepare_cached("DELETE FROM messages WHERE channel_id = ?1 AND message_id = ?2")?;
             for (id, payload) in upserts {
                 if payload.len() > MAX_MESSAGE_BYTES {
+                    delete.execute(params![channel, id])?;
                     continue;
                 }
                 upsert.execute(params![channel, id, payload])?;
                 wrote = true;
             }
-            let mut delete = tx
-                .prepare_cached("DELETE FROM messages WHERE channel_id = ?1 AND message_id = ?2")?;
             for id in removes {
                 delete.execute(params![channel, id])?;
             }
@@ -805,6 +806,21 @@ mod tests {
         assert!(channels <= MAX_CHANNELS as i64);
         assert!(messages <= (MAX_CHANNELS * MAX_MESSAGES_PER_CHANNEL) as i64);
         drop(conn);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn oversized_edit_removes_only_the_previous_message() {
+        let dir = temp_dir();
+        let cache = CacheStore::open(dir.to_str().unwrap()).unwrap();
+        cache
+            .write_messages(7, &[(1, "old"), (2, "keep")], &[])
+            .unwrap();
+        cache.upsert_message(8, 1, "other").unwrap();
+        let edit = "x".repeat(MAX_MESSAGE_BYTES + 1);
+        cache.upsert_message(7, 1, &edit).unwrap();
+        assert_eq!(cache.messages(7, 10), vec![(2, "keep".to_owned())]);
+        assert_eq!(cache.messages(8, 10), vec![(1, "other".to_owned())]);
         let _ = std::fs::remove_dir_all(dir);
     }
 

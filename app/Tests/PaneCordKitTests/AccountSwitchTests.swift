@@ -423,6 +423,12 @@ final class ClientSequence: @unchecked Sendable {
     session.switchAccount(to: 1)
     session.signIn()
     session.retry()
+    var form = SignInForm()
+    form.login = "user@example.invalid"
+    form.password = "synthetic"
+    await session.submitSignIn(form)
+    session.beginAddingAccount()
+    #expect(!session.isAddingAccount)
     session.presentWebLogin()
     #expect(session.requiresSignInNotice && !session.isRestoring && !session.webLoginPresented)
     #expect(session.navigationAttempt == initial)
@@ -606,4 +612,56 @@ private actor RecoverySockets: WsTransport {
     session.storeRotatedToken("token-rotated-after-failure")
     #expect(session.sessionWarning != nil)
     #expect(try accounts.tokens.token(for: 1) == "token-rotated-after-failure")
+}
+
+private struct UpgradeTokens: AccountTokenStore {
+    let current = MemoryAccountTokenStore()
+    func token(for account: Snowflake) throws -> String? {
+        if account == 2 { throw PreviousLogin() }
+        return try current.token(for: account)
+    }
+    func save(_ token: String, for account: Snowflake) throws { try current.save(token, for: account) }
+    func remove(_ account: Snowflake) throws { try current.remove(account) }
+}
+
+@MainActor @Test func oldSavedLoginCanBeRetriedCancelledAndForgottenAtCapacity() async throws {
+    let suite = "upgrade-accounts-\(UUID())"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let accounts = AccountRoster(defaults: defaults, tokens: UpgradeTokens())
+    for id in 1...AccountRoster.maximum {
+        accounts.upsert(SavedAccount(id: Snowflake(id), username: "user", displayName: "User"))
+    }
+    let (session, slot) = makeSession(plan: [("1", false), ("1", false)], token: "one", accounts: accounts, toasts: ToastCenter())
+    defer { session.stop() }
+    session.restore()
+    try await waitUntil { session.model != nil }
+    #expect(!session.canAddAccount)
+    session.switchAccount(to: 2)
+    #expect(session.isAddingAccount && session.model == nil)
+    #expect(session.error == PreviousLogin().localizedDescription)
+    session.cancelAddingAccount()
+    try await waitUntil { session.model != nil && session.activeAccountID == 1 }
+    session.removeAccount(2)
+    #expect(accounts.account(2) == nil)
+    #expect(try slot.load() == "one")
+    #expect(session.sessionWarning == nil)
+}
+
+@MainActor @Test func signingOutWithOnlyAnOldLoginLeftExplainsHowToReturn() async throws {
+    let suite = "upgrade-logout-\(UUID())"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let accounts = AccountRoster(defaults: defaults, tokens: UpgradeTokens())
+    accounts.upsert(SavedAccount(id: 2, username: "two", displayName: "Two"))
+    let (session, slot) = makeSession(plan: [("1", false)], token: "one", accounts: accounts, toasts: ToastCenter())
+    defer { session.stop() }
+    session.restore()
+    try await waitUntil { session.model != nil }
+    session.signOut()
+    #expect(try slot.load() == nil)
+    #expect(try accounts.tokens.token(for: 1) == nil)
+    #expect(session.savedAccounts.map(\.id) == [2])
+    #expect(session.error == PreviousLogin().localizedDescription)
+    #expect(!session.isAddingAccount && !session.isBusy)
 }

@@ -158,6 +158,7 @@ struct PaneCordApp: App {
                 }
             }
             CommandGroup(after: .help) {
+                Button(LocalizedString.string("report.title")) { openWindow(id: "report-problem") }
                 Button(NavigationCommand.showShortcuts.title) { openWindow(id: "keyboard-shortcuts") }
                     .keyboardShortcut(menuShortcuts[.showShortcuts])
             }
@@ -240,6 +241,14 @@ struct PaneCordApp: App {
         .defaultSize(width: 420, height: 460)
         .keyboardShortcut("l", modifiers: [.command, .option])
         .defaultLaunchBehavior(.suppressed)
+        Window(LocalizedString.string("report.title"), id: "report-problem") {
+            ReportProblemView()
+                .environment(\.accountSession, mockModel == nil ? session : nil)
+                .id(localization.language)
+        }
+        .defaultSize(width: 600, height: 420)
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
         Window(LocalizedString.string("shortcuts.title"), id: "keyboard-shortcuts") {
             KeyboardShortcutsView(shortcuts: shortcuts).id(localization.language)
         }

@@ -101,3 +101,32 @@ extension Diagnostics {
         }
     }
 }
+
+extension Diagnostics {
+    @MainActor
+    static func preview(session: AppSession?) async -> String? {
+        let attempt = session?.navigationAttempt
+        let usage: StorageUsage? = if let root = StorageUsage.cacheRoot {
+            await Task.detached(priority: .utility) { StorageUsage.measure(in: root) }.value
+        } else {
+            nil
+        }
+        guard !Task.isCancelled, attempt == session?.navigationAttempt else { return nil }
+        let diagnostics = Diagnostics(
+            build: BuildInfo(bundle: .main).displayString,
+            client: ClientIdentity(clientIdentity()).machineString,
+            system: Diagnostics.systemDescription,
+            language: LocalizationStore.shared.language ?? Locale.current.identifier,
+            signedIn: session?.model != nil,
+            gateway: session?.gatewayState ?? "demo",
+            proxy: ProxySettingsStore.system.storedMode,
+            usage: usage,
+            activity: activityCounters()
+        )
+        return diagnostics.preview(events: session?.takeDiagnosticEvents() ?? [])
+    }
+
+    func preview(events: [String]) -> String {
+        ([report] + events).joined(separator: "\n")
+    }
+}

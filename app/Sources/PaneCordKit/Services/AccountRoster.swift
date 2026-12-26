@@ -39,12 +39,16 @@ public final class MemoryAccountTokenStore: AccountTokenStore, @unchecked Sendab
 public final class KeychainAccountTokenStore: AccountTokenStore, @unchecked Sendable {
     private let backend: any SessionKeychainBackend
     private let lock = NSLock()
-    public convenience init() { self.init(backend: SystemKeychainBackend()) }
-    init(backend: any SessionKeychainBackend) { self.backend = backend }
+    private let suffix: String
+    public convenience init() { self.init(backend: SystemKeychainBackend(silent: CredentialSlot.suffix != ".local"), suffix: CredentialSlot.suffix) }
+    init(backend: any SessionKeychainBackend, suffix: String = "") {
+        self.backend = backend
+        self.suffix = suffix
+    }
 
     private func query(_ account: Snowflake) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: "app.panecord.account", kSecAttrAccount as String: String(account)]
+         kSecAttrService as String: "app.panecord.account" + suffix, kSecAttrAccount as String: String(account)]
     }
 
     public func token(for account: Snowflake) throws -> String? {
@@ -53,8 +57,14 @@ public final class KeychainAccountTokenStore: AccountTokenStore, @unchecked Send
             request[kSecReturnData as String] = true
             request[kSecMatchLimit as String] = kSecMatchLimitOne
             let (status, result) = backend.copy(request)
-            if status == errSecItemNotFound { return nil }
-            guard status == errSecSuccess else { throw KeychainFailure(status: status) }
+            if status == errSecItemNotFound {
+                if !suffix.isEmpty,
+                   try CredentialSlot.hasLegacyItem(query(account), service: "app.panecord.account", backend: backend) {
+                    throw PreviousLogin()
+                }
+                return nil
+            }
+            guard status == errSecSuccess else { throw KeychainFailure(status: status, readingLogin: true) }
             guard let data = result as? Data, let token = String(data: data, encoding: .utf8) else {
                 throw KeychainFailure(status: errSecDecode)
             }
@@ -85,12 +95,34 @@ public final class KeychainAccountTokenStore: AccountTokenStore, @unchecked Send
 
 /// The Keychain-backed `SessionKeychainBackend`, shared with the session store.
 struct SystemKeychainBackend: SessionKeychainBackend {
+    // File-based ACL prompts use a process-wide switch. Serialize proxy access
+    // too, so it cannot inherit a session operation's temporary setting.
+    private static let interactionLock = NSLock()
+    let silent: Bool
+    init(silent: Bool = false) { self.silent = silent }
+
+    func perform(get: (UnsafeMutablePointer<DarwinBoolean>) -> OSStatus = { SecKeychainGetUserInteractionAllowed($0) },
+                 set: (Bool) -> OSStatus = { SecKeychainSetUserInteractionAllowed($0) },
+                 _ operation: () -> OSStatus) -> OSStatus {
+        Self.interactionLock.withLock {
+            guard silent else { return operation() }
+            var allowed: DarwinBoolean = false
+            let status = get(&allowed)
+            guard status == errSecSuccess else { return status }
+            guard allowed.boolValue else { return operation() }
+            let disabled = set(false)
+            guard disabled == errSecSuccess else { return disabled }
+            defer { _ = set(true) }
+            return operation()
+        }
+    }
+
     func copy(_ query: [String: Any]) -> (OSStatus, Any?) {
         var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        let status = perform { SecItemCopyMatching(query as CFDictionary, &result) }
         return (status, result)
     }
-    func add(_ attributes: [String: Any]) -> OSStatus { SecItemAdd(attributes as CFDictionary, nil) }
+    func add(_ attributes: [String: Any]) -> OSStatus { perform { SecItemAdd(attributes as CFDictionary, nil) } }
     func update(_ query: [String: Any], values: [String: Any]) -> OSStatus {
         var attributes = values
         if values[kSecAttrGeneric as String] as? Data == SessionKeychain.aclSchema {
@@ -103,9 +135,9 @@ struct SystemKeychainBackend: SessionKeychainBackend {
             guard let access else { return errSecParam }
             attributes[kSecAttrAccess as String] = access
         }
-        return SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        return perform { SecItemUpdate(query as CFDictionary, attributes as CFDictionary) }
     }
-    func delete(_ query: [String: Any]) -> OSStatus { SecItemDelete(query as CFDictionary) }
+    func delete(_ query: [String: Any]) -> OSStatus { perform { SecItemDelete(query as CFDictionary) } }
 }
 
 /// The signed-in accounts a person can switch between, at most `maximum` like Discord.
@@ -195,9 +227,13 @@ public final class AccountRoster: @unchecked Sendable {
             if verified { return }
             // The mark can outlive a removed or replaced item. A read failure
             // must propagate without erasing the mark or overwriting that item.
-            if try tokens.token(for: id) == token {
-                _ = lock.withLock { verifiedIDs.insert(id) }
-                return
+            do {
+                if try tokens.token(for: id) == token {
+                    _ = lock.withLock { verifiedIDs.insert(id) }
+                    return
+                }
+            } catch is PreviousLogin {
+                // A fresh login can populate the new slot even if the old mark matches.
             }
             lock.withLock {
                 var marks = defaults.dictionary(forKey: Self.markKey) as? [String: String] ?? [:]

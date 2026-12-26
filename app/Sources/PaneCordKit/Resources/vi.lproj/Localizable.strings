@@ -2684,7 +2684,7 @@
 "accounts.full" = "Bạn có thể lưu tối đa %lld tài khoản. Xóa một tài khoản để thêm tài khoản khác.";
 "accounts.remove" = "Xóa khỏi máy Mac này";
 "accounts.removeConfirm" = "Xóa %@ khỏi máy Mac này?";
-"accounts.removeDetail" = "Thông tin đăng nhập đã lưu, lựa chọn kênh, bộ nhớ đệm đa phương tiện và lịch sử tải xuống sẽ bị xóa. Bản nháp, lượt nhắc, cài đặt và tệp đã tải xuống vẫn còn trên máy Mac này. Kết thúc phiên từ xa trong Cài đặt → Phiên.";
+"accounts.removeDetail" = "Thông tin đăng nhập đã lưu, lựa chọn kênh, bộ nhớ đệm đa phương tiện và lịch sử tải xuống sẽ bị xóa. Bản nháp, lượt nhắc, cài đặt và tệp đã tải xuống vẫn còn trên máy Mac này. Kết thúc phiên từ xa trong Cài đặt → Phiên. Các mục của phiên bản cũ có thể vẫn còn trong chuỗi khóa.";
 "accounts.cancelAdd" = "Quay lại Tài khoản của tôi";
 "accounts.savedHint" = "Tài khoản trên máy Mac này";
 "connection.reconnectNow" = "Kết nối lại ngay";
@@ -3063,3 +3063,10 @@
 "quests.reward" = "Phần thưởng: %@";
 "quests.orbs" = "%lld Orbs";
 "quests.ends" = "Kết thúc: %@";
+"report.title" = "Báo cáo sự cố";
+"report.open" = "Sao chép và mở GitHub";
+"report.detail" = "Kiểm tra dữ liệu chẩn đoán bên dưới. Không có gì được gửi tự động. Chỉ dán báo cáo vào biểu mẫu công khai trên GitHub nếu bạn muốn chia sẻ.";
+
+"updates.manual" = "Tải phiên bản mới. Nếu đã cài bằng Homebrew, hãy chạy brew upgrade panecord.";
+"session.previousLogin" = "PaneCord không thể dùng thông tin đăng nhập từ phiên bản trước. Hãy đăng nhập lại vào từng tài khoản đã lưu.";
+"session.unlockKeychain" = "Mở khóa chuỗi khóa rồi thử lại. Thông tin đăng nhập của bạn chưa bị xóa.";

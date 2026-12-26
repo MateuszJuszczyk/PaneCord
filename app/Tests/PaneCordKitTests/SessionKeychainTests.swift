@@ -10,6 +10,7 @@ final class FakeKeychain: SessionKeychainBackend, @unchecked Sendable {
     var deleteStatus = errSecSuccess
     var updateStatus = errSecSuccess
     var copyStatus = errSecSuccess
+    var legacyStatus: OSStatus?
     var lastAdd: [String: Any]?
     init(current: Bool = false, exists: Bool = true) {
         if exists {
@@ -19,12 +20,20 @@ final class FakeKeychain: SessionKeychainBackend, @unchecked Sendable {
     }
     func copy(_ query: [String: Any]) -> (OSStatus, Any?) {
         operations.append("copy")
-        #expect(query[kSecReturnAttributes as String] as? Bool == true)
+        if let legacyStatus, let service = query[kSecAttrService as String] as? String,
+           ["app.panecord.session", "app.panecord.account"].contains(service) {
+            #expect(query[kSecReturnData as String] == nil)
+            #expect(query[kSecReturnAttributes as String] as? Bool == true)
+            operations[operations.count - 1] = "legacy attributes"
+            return (legacyStatus, nil)
+        }
+        let attributes = query[kSecReturnAttributes as String] as? Bool == true
         let withData = query[kSecReturnData as String] as? Bool == true
         operations[operations.count - 1] = withData ? "copy" : "attributes"
         if copyStatus != errSecSuccess { return (copyStatus, nil) }
         guard var item else { return (errSecItemNotFound, nil) }
         if !withData { item[kSecValueData as String] = nil }
+        if !attributes { return (errSecSuccess, item[kSecValueData as String]) }
         return (errSecSuccess, item)
     }
     func add(_ attributes: [String: Any]) -> OSStatus {
@@ -175,4 +184,90 @@ final class FakeKeychain: SessionKeychainBackend, @unchecked Sendable {
     try store.remove()
     try store.save("rotated-session")
     #expect(backend.operations == ["copy", "attributes", "update", "delete", "attributes", "add"])
+}
+
+@Test func previousLoginIsExplainedOnceWithoutReadingTheOldSecret() throws {
+    for status in [errSecSuccess, errSecAuthFailed] {
+        let suite = "upgrade.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let backend = FakeKeychain(exists: false)
+        backend.legacyStatus = status
+        let first = SessionKeychain(backend: backend, suffix: ".signed", defaults: defaults)
+        #expect(throws: PreviousLogin.self) { try first.load() }
+        let retry = SessionKeychain(backend: backend, suffix: ".signed", defaults: defaults)
+        #expect(try retry.load() == nil)
+        #expect(backend.operations == ["copy", "legacy attributes", "copy"])
+        try retry.save("new")
+        #expect(backend.lastAdd?[kSecAttrService as String] as? String == "app.panecord.session.signed")
+        let updated = SessionKeychain(backend: backend, suffix: ".signed", defaults: defaults)
+        #expect(try updated.load() == "new")
+        #expect(!backend.operations.contains("delete"))
+    }
+}
+
+@Test func missingAndLockedItemsDoNotConsumeTheUpgradeNotice() throws {
+    let suite = "upgrade.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let backend = FakeKeychain(exists: false)
+    let session = SessionKeychain(backend: backend, suffix: ".signed", defaults: defaults)
+    backend.legacyStatus = errSecItemNotFound
+    #expect(try session.load() == nil)
+    backend.legacyStatus = errSecInteractionNotAllowed
+    #expect(throws: KeychainFailure.self) { try session.load() }
+    backend.legacyStatus = errSecAuthFailed
+    #expect(throws: PreviousLogin.self) { try session.load() }
+    #expect(!backend.operations.contains("delete"))
+}
+
+@Test func savedAccountCanSignInAgainEvenWhenItsOldMarkMatches() throws {
+    let suite = "upgrade.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    try AccountRoster(defaults: defaults, tokens: MemoryAccountTokenStore()).rememberToken("same", for: 42)
+    let backend = FakeKeychain(exists: false)
+    backend.legacyStatus = errSecAuthFailed
+    let tokens = KeychainAccountTokenStore(backend: backend, suffix: ".signed")
+    let roster = AccountRoster(defaults: defaults, tokens: tokens)
+    #expect(throws: PreviousLogin.self) { try tokens.token(for: 42) }
+    try roster.rememberToken("same", for: 42)
+    #expect(backend.lastAdd?[kSecAttrService as String] as? String == "app.panecord.account.signed")
+    #expect(try KeychainAccountTokenStore(backend: backend, suffix: ".signed").token(for: 42) == "same")
+    #expect(!backend.operations.contains("delete"))
+}
+
+@Test func signedKeychainOperationRestoresInteractionEvenAfterFailure() {
+    for initiallyAllowed in [true, false] {
+        var allowed = initiallyAllowed
+        let backend = SystemKeychainBackend(silent: true)
+        let result = backend.perform(get: {
+            $0.pointee = DarwinBoolean(allowed)
+            return errSecSuccess
+        }, set: {
+            allowed = $0
+            return errSecSuccess
+        }) {
+            #expect(!allowed)
+            return errSecInteractionNotAllowed
+        }
+        #expect(result == errSecInteractionNotAllowed)
+        #expect(allowed == initiallyAllowed)
+    }
+    let local = SystemKeychainBackend(silent: false)
+    let result = local.perform(get: { _ in errSecParam }, set: { _ in errSecParam }) { errSecSuccess }
+    #expect(result == errSecSuccess)
+}
+
+@Test func aLockedKeychainIsExplainedWhenSavingToo() {
+    let expected = LocalizedString.string("session.unlockKeychain")
+    #expect(KeychainFailure(status: errSecInteractionNotAllowed).localizedDescription == expected)
+}
+
+@Test func loginBannerPreservesOnlyExactKeychainRecoveryMessages() {
+    for message in [PreviousLogin().localizedDescription,
+                    KeychainFailure(status: errSecInteractionNotAllowed, readingLogin: true).localizedDescription] {
+        #expect(SignInFailureMessage.safeText(message) == message)
+        #expect(!SignInFailureMessage.safeText(message + " synthetic-secret").contains("synthetic-secret"))
+    }
 }

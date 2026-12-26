@@ -2684,7 +2684,7 @@
 "accounts.full" = "最多可儲存 %lld 個帳號。刪除一個即可再新增一個。";
 "accounts.remove" = "從此 Mac 移除";
 "accounts.removeConfirm" = "從此 Mac 移除 %@？";
-"accounts.removeDetail" = "將移除已儲存的登入資訊、頻道選擇、媒體快取和下載記錄。草稿、提及、設定和已下載的檔案會保留在這台 Mac 上。請在「設定 → 工作階段」中結束遠端工作階段。";
+"accounts.removeDetail" = "將移除已儲存的登入資訊、頻道選擇、媒體快取和下載記錄。草稿、提及、設定和已下載的檔案會保留在這台 Mac 上。請在「設定 → 工作階段」中結束遠端工作階段。鑰匙圈中可能仍會保留舊版的項目。";
 "accounts.cancelAdd" = "返回我的帳號";
 "accounts.savedHint" = "此 Mac 上的帳號";
 "connection.reconnectNow" = "立即重新連線";
@@ -3063,3 +3063,10 @@
 "quests.reward" = "獎勵：%@";
 "quests.orbs" = "%lld Orbs";
 "quests.ends" = "結束時間：%@";
+"report.title" = "回報問題";
+"report.open" = "複製並開啟 GitHub";
+"report.detail" = "請檢查下方的診斷資訊。系統不會自動傳送任何內容。只有在你願意分享時，才將報告貼到 GitHub 的公開表單中。";
+
+"updates.manual" = "請下載新版本。若是透過 Homebrew 安裝，請執行 brew upgrade panecord。";
+"session.previousLogin" = "PaneCord 無法使用上一版儲存的登入資訊。請重新登入每個已儲存的帳號。";
+"session.unlockKeychain" = "請解鎖鑰匙圈後再試一次。已儲存的登入資訊並未刪除。";

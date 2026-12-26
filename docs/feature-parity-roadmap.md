@@ -47,7 +47,7 @@ Build each screen with native macOS controls, menus, focus and keyboard shortcut
 
 ## Related documentation
 
-Current detailed contracts: [current voice](voice-oss-integration.md), [DAVE enforcement](songbird-dave-policy.md), [forum](forum-integration.md), [forum tags](forum-tags.md), [reaction users](reaction-users.md), [member onboarding](member-onboarding.md), [thread administration](thread-administration.md), [polls](polls.md), [thread actions](thread-actions.md), [existing plan](next-steps.md).
+Current detailed contracts: [current voice](voice-oss-integration.md), [DAVE enforcement](songbird-dave-policy.md), [forum](forum-integration.md), [forum tags](forum-tags.md), [reaction users](reaction-users.md), [member onboarding](member-onboarding.md), [thread administration](thread-administration.md), [polls](polls.md), [thread actions](thread-actions.md).
 
 ## Active goal and verification gates
 

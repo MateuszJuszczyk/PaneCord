@@ -53,3 +53,16 @@ otool -L "$binary" | awk 'NR > 1 && $1 !~ /^\/(System\/Library|usr\/lib)\// {
 printf 'PaneCord %s (%s) %s revision=%s dirty=%s\n' "$(read_key CFBundleShortVersionString)" \
   "$(read_key CFBundleVersion)" "$(read_key PaneCordBuildConfiguration)" \
   "$(read_key PaneCordGitRevision)" "$(read_key PaneCordGitDirty)"
+if [[ -n "${PANECORD_SIGNING_DIR:-}" ]]; then
+  source "$root/scripts/signing/identity.sh"
+  codesign --verify --deep --strict -R="$requirement" "$app"
+  actual="$(codesign -d -r- "$app" 2>&1 | sed -n 's/^designated => //p')"
+  [[ "$(printf '%s' "$actual" | tr A-F a-f)" == "$(printf '%s' "$requirement" | tr A-F a-f)" ]]
+  [[ "$(read_key PaneCordUpdatesEnabled)" == true ]]
+  python3 - "$binary" "$HOME" <<'PY'
+import os, pathlib, sys
+data = pathlib.Path(sys.argv[1]).read_bytes()
+if any(prefix in data for prefix in (b"/Users/", os.fsencode(sys.argv[2] + "/"))):
+    raise SystemExit("Executable contains a home directory path")
+PY
+fi

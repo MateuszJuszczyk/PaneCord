@@ -42,6 +42,7 @@ def supplemental_notice(package):
     raise SystemExit(f"Review the missing license text for {name} {package['version']}")
 
 
+reviewed = set((notices / "reviewed-licenses.txt").read_text().splitlines())
 texts = {}
 print("PaneCord for macOS. Rust packages resolved for pc-ffi, including procedural macros.")
 print("License expressions come from Cargo metadata. Numbers refer to texts below.")
@@ -49,22 +50,31 @@ print("Supplemental texts come from the upstream projects and the accompanying n
 for package in sorted(packages, key=lambda p: (p["name"], p["version"])):
     if package["id"] in metadata["workspace_members"]:
         continue
+    name, version = package["name"], package["version"]
+    if package["license"] not in reviewed:
+        raise SystemExit(f"Review license for {name} {version}: {package['license']}")
     root = Path(package["manifest_path"]).parent
     files = [p for p in root.iterdir() if p.name.lower().startswith(
         ("license", "licence", "notice", "copying", "copyright")) and p.is_file()]
-    if package["name"] == "btls-sys":
+    if not any(path.name.lower().startswith(("license", "licence", "copying")) for path in files):
+        supplemental = supplemental_notice(package)
+    else:
+        supplemental = None
+    if name == "libopus_sys":
+        files.append(root / "opus/COPYING")
+    if name == "btls-sys":
         files.append(root / "deps/boringssl/LICENSE")
     for path in files:
         if not path.resolve().is_relative_to(root.resolve()):
             raise SystemExit("License path outside package")
-    if not files:
-        files.append(supplemental_notice(package))
+    if supplemental:
+        files.append(supplemental)
     refs = []
     for path in sorted(files):
         text = path.read_text(encoding="utf-8").strip()
-        if text:
-            refs.append(str(texts.setdefault(text, len(texts) + 1)))
-    name, version = package["name"], package["version"]
+        if not text:
+            raise SystemExit(f"Empty license file for {name} {version}: {path.name}")
+        refs.append(str(texts.setdefault(text, len(texts) + 1)))
     url = package["repository"] or f"https://crates.io/crates/{name}/{version}"
     if not refs:
         raise SystemExit(f"Empty license files for {name} {version}")

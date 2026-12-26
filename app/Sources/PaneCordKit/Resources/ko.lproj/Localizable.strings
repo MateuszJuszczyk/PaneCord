@@ -2684,7 +2684,7 @@
 "accounts.full" = "계정은 최대 %lld개까지 저장할 수 있습니다. 하나를 추가하려면 하나를 제거하세요.";
 "accounts.remove" = "이 Mac에서 제거";
 "accounts.removeConfirm" = "%@을(를) 이 Mac에서 제거할까요?";
-"accounts.removeDetail" = "저장된 로그인 정보, 채널 선택, 미디어 캐시 및 다운로드 기록이 삭제됩니다. 초안, 멘션, 설정과 다운로드한 파일은 이 Mac에 남습니다. 원격 세션은 설정 → 세션에서 종료하세요.";
+"accounts.removeDetail" = "저장된 로그인 정보, 채널 선택, 미디어 캐시 및 다운로드 기록이 삭제됩니다. 초안, 멘션, 설정과 다운로드한 파일은 이 Mac에 남습니다. 원격 세션은 설정 → 세션에서 종료하세요. 이전 버전의 항목이 키체인에 남아 있을 수 있습니다.";
 "accounts.cancelAdd" = "내 계정으로 돌아가기";
 "accounts.savedHint" = "이 Mac의 계정";
 "connection.reconnectNow" = "지금 다시 연결";
@@ -3063,3 +3063,10 @@
 "quests.reward" = "보상: %@";
 "quests.orbs" = "%lld Orbs";
 "quests.ends" = "종료: %@";
+"report.title" = "문제 신고";
+"report.open" = "복사하고 GitHub 열기";
+"report.detail" = "아래 진단 정보를 확인하세요. 자동으로 전송되는 내용은 없습니다. 공유하려는 경우에만 GitHub 공개 양식에 보고서를 붙여 넣으세요.";
+
+"updates.manual" = "새 버전을 다운로드하세요. Homebrew로 설치했다면 brew upgrade panecord 명령을 실행하세요.";
+"session.previousLogin" = "이전 버전에서 저장한 로그인 정보를 사용할 수 없습니다. 저장된 각 계정에 다시 로그인하세요.";
+"session.unlockKeychain" = "키체인 잠금을 해제하고 다시 시도하세요. 저장된 로그인 정보는 삭제되지 않았습니다.";

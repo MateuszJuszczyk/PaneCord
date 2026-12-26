@@ -2684,7 +2684,7 @@
 "accounts.full" = "Vous pouvez enregistrer jusqu’à %lld comptes. Retirez-en un pour en ajouter un autre.";
 "accounts.remove" = "Retirer de ce Mac";
 "accounts.removeConfirm" = "Retirer %@ de ce Mac ?";
-"accounts.removeDetail" = "La connexion enregistrée, la sélection du salon, le cache multimédia et l’historique des téléchargements seront supprimés. Les brouillons, mentions, réglages et fichiers téléchargés resteront sur ce Mac. Fermez les sessions à distance dans Réglages → Sessions.";
+"accounts.removeDetail" = "La connexion enregistrée, la sélection du salon, le cache multimédia et l’historique des téléchargements seront supprimés. Les brouillons, mentions, réglages et fichiers téléchargés resteront sur ce Mac. Fermez les sessions à distance dans Réglages → Sessions. Des entrées d’anciennes versions peuvent rester dans le trousseau.";
 "accounts.cancelAdd" = "Retour à Mon compte";
 "accounts.savedHint" = "Comptes sur ce Mac";
 "connection.reconnectNow" = "Reconnecter maintenant";
@@ -3063,3 +3063,10 @@
 "quests.reward" = "Récompense : %@";
 "quests.orbs" = "%lld Orbs";
 "quests.ends" = "Se termine : %@";
+"report.title" = "Signaler un problème";
+"report.open" = "Copier et ouvrir GitHub";
+"report.detail" = "Vérifiez les données de diagnostic. Rien n’est envoyé automatiquement. Collez le rapport dans le formulaire public de GitHub uniquement si vous souhaitez le partager.";
+
+"updates.manual" = "Téléchargez la nouvelle version. Si vous avez utilisé Homebrew, exécutez brew upgrade panecord.";
+"session.previousLogin" = "PaneCord ne peut pas utiliser la connexion enregistrée par la version précédente. Reconnectez-vous à chaque compte enregistré.";
+"session.unlockKeychain" = "Déverrouillez votre trousseau et réessayez. Vos identifiants n’ont pas été supprimés.";
