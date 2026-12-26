@@ -2684,7 +2684,7 @@
 "accounts.full" = "Você pode salvar até %lld contas. Remova uma para adicionar outra.";
 "accounts.remove" = "Remover deste Mac";
 "accounts.removeConfirm" = "Remover %@ deste Mac?";
-"accounts.removeDetail" = "O login salvo, a seleção do canal, o cache de mídia e o histórico de downloads serão removidos. Rascunhos, menções, configurações e arquivos baixados ficarão neste Mac. Encerre as sessões remotas em Configurações → Sessões.";
+"accounts.removeDetail" = "O login salvo, a seleção do canal, o cache de mídia e o histórico de downloads serão removidos. Rascunhos, menções, configurações e arquivos baixados ficarão neste Mac. Encerre as sessões remotas em Configurações → Sessões. Entradas de versões anteriores podem permanecer nas Chaves.";
 "accounts.cancelAdd" = "Voltar para Minha conta";
 "accounts.savedHint" = "Contas neste Mac";
 "connection.reconnectNow" = "Reconectar agora";

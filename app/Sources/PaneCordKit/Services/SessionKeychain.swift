@@ -1,6 +1,5 @@
 import CryptoKit
 import Foundation
-import LocalAuthentication
 import Security
 
 public protocol SessionCredentialStore: Sendable {
@@ -40,18 +39,11 @@ enum CredentialSlot {
         return "." + SHA256.hash(data: SecCertificateCopyData(leaf) as Data).map { String(format: "%02x", $0) }.joined()
     }()
 
-    static func forbidPrompts(_ request: inout [String: Any]) {
-        let context = LAContext()
-        context.interactionNotAllowed = true
-        request[kSecUseAuthenticationContext as String] = context
-    }
-
     static func hasLegacyItem(_ query: [String: Any], service: String, backend: any SessionKeychainBackend) throws -> Bool {
         var request = query
         request[kSecAttrService as String] = service
         request[kSecReturnAttributes as String] = true
         request[kSecMatchLimit as String] = kSecMatchLimitOne
-        forbidPrompts(&request)
         let (status, _) = backend.copy(request)
         switch status {
         case errSecSuccess, errSecAuthFailed: return true
@@ -79,7 +71,7 @@ public final class SessionKeychain: SessionCredentialStore, @unchecked Sendable 
     private let defaults: UserDefaults?
     private var noticeKey: String { "PaneCord.previousLogin" + suffix }
     public convenience init() {
-        self.init(backend: SystemKeychainBackend(), suffix: CredentialSlot.suffix, defaults: .standard)
+        self.init(backend: SystemKeychainBackend(silent: CredentialSlot.suffix != ".local"), suffix: CredentialSlot.suffix, defaults: .standard)
     }
     init(backend: any SessionKeychainBackend, suffix: String = "", defaults: UserDefaults? = nil) {
         self.backend = backend
@@ -98,7 +90,6 @@ public final class SessionKeychain: SessionCredentialStore, @unchecked Sendable 
         request[kSecReturnAttributes as String] = true
         if withData { request[kSecReturnData as String] = true }
         request[kSecMatchLimit as String] = kSecMatchLimitOne
-        CredentialSlot.forbidPrompts(&request)
         let (status, result) = backend.copy(request)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess else { throw KeychainFailure(status: status, readingLogin: withData) }

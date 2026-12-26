@@ -2684,7 +2684,7 @@
 "accounts.full" = "Puoi salvare fino a %lld account. Rimuovine uno per aggiungerne un altro.";
 "accounts.remove" = "Rimuovi da questo Mac";
 "accounts.removeConfirm" = "Rimuovere %@ da questo Mac?";
-"accounts.removeDetail" = "Verranno rimossi l’accesso salvato, la selezione del canale, la cache multimediale e la cronologia dei download. Bozze, menzioni, impostazioni e file scaricati resteranno sul Mac. Chiudi le sessioni remote in Impostazioni → Sessioni.";
+"accounts.removeDetail" = "Verranno rimossi l’accesso salvato, la selezione del canale, la cache multimediale e la cronologia dei download. Bozze, menzioni, impostazioni e file scaricati resteranno sul Mac. Chiudi le sessioni remote in Impostazioni → Sessioni. Nel portachiavi potrebbero rimanere voci di versioni precedenti.";
 "accounts.cancelAdd" = "Torna al mio account";
 "accounts.savedHint" = "Account su questo Mac";
 "connection.reconnectNow" = "Riconnetti ora";
