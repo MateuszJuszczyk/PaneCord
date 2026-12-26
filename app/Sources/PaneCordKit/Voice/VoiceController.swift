@@ -26,13 +26,20 @@ private let voiceControllerLog = Logger(subsystem: "app.panecord", category: "vo
     /// The last device switch failure, cleared by a successful apply.
     var deviceError: String? { get }
     var captureReady: Bool { get }
+    var microphoneRevoked: Bool { get }
     /// Called when macOS signals an audio engine configuration change (BT profile switch, sample-rate change, HAL reset).
     var onConfigurationChange: (@Sendable () -> Void)? { get set }
 }
-extension VoiceAudioEngine: VoiceAudioDevice {}
+extension VoiceAudioEngine: VoiceAudioDevice {
+    var microphoneRevoked: Bool {
+        let status = AVCaptureDevice.authorizationStatus(for: .audio)
+        return status == .denied || status == .restricted
+    }
+}
 extension VoiceAudioDevice {
     func setCaptureAllowed(_ allowed: Bool) {}
     var captureReady: Bool { true }
+    var microphoneRevoked: Bool { false }
     var onConfigurationChange: (@Sendable () -> Void)? {
         get { nil }
         set {}
@@ -42,10 +49,13 @@ extension VoiceAudioDevice {
 }
 
 @MainActor protocol LocalPreviewSource: AnyObject {
+    var cameraRevoked: Bool { get }
     var isRunning: Bool { get }
     func start() async
     func stop()
 }
+
+extension LocalPreviewSource { var cameraRevoked: Bool { false } }
 
 /// Keeps permission requests and capture within the lifetime of the call and its panel.
 @MainActor private final class LocalCallPreview {
@@ -495,6 +505,9 @@ extension VideoDecoder: VideoFrameDecoding {}
     private var voiceGeneration: UInt64?
     @ObservationIgnored private var deviceHotPlug: (any VoiceDeviceObserving)?
     @ObservationIgnored private var hotPlugTask: Task<Void, Never>?
+    private var sleeping = false
+    @ObservationIgnored private var sleepRevision = 0
+    @ObservationIgnored nonisolated(unsafe) private var sleepObserver: NSObjectProtocol?
     @ObservationIgnored nonisolated(unsafe) private var wakeObserver: NSObjectProtocol?
     @ObservationIgnored nonisolated(unsafe) private var callActivityToken: (any NSObjectProtocol)?
     @ObservationIgnored private var callActivityPreventsDisplaySleep = false
@@ -606,12 +619,20 @@ extension VideoDecoder: VideoFrameDecoding {}
                 )
             }
         }
+        let workspace = NSWorkspace.shared.notificationCenter
+        sleepObserver = workspace.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.setSleeping(true) }
+        }
+        wakeObserver = workspace.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.setSleeping(false) }
+        }
     }
 
     deinit {
         if let deviceObserver { NotificationCenter.default.removeObserver(deviceObserver) }
         if let userAudioObserver { NotificationCenter.default.removeObserver(userAudioObserver) }
         if let screenAudioObserver { NotificationCenter.default.removeObserver(screenAudioObserver) }
+        if let sleepObserver { NSWorkspace.shared.notificationCenter.removeObserver(sleepObserver) }
         if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
         if let callActivityToken { ProcessInfo.processInfo.endActivity(callActivityToken) }
     }
@@ -731,15 +752,24 @@ extension VideoDecoder: VideoFrameDecoding {}
                 refreshParticipants()
                 startParticipantsTimer()
                 var activeChannel = channel
-                var audioGeneration: UInt64?
                 var didConnect = false
                 while !Task.isCancelled, ticket == id {
                     keyMonitor.refreshAccess()
                     let queriedControls = controlsRevision
                     let screenRead = nextScreenRead()
+                    let revision = sleepRevision
                     let state = await service.voiceState()
                     guard ticket == id, !Task.isCancelled else { return }
+                    if sleeping || revision != sleepRevision {
+                        try await Task.sleep(for: .milliseconds(200))
+                        continue
+                    }
                     phase = state.phase
+                    if cameraPreview.source?.cameraRevoked == true { cameraPreview.stop() }
+                    if cameraPath.source?.cameraRevoked == true { stopCamera() }
+                    if channelAccess != .listenOnly, audio?.microphoneRevoked == true {
+                        reapplyDeviceSettings()
+                    }
                     if state.access == .denied || state.access == .unknown {
                         endForLostAccess(activeChannel)
                         return
@@ -794,7 +824,7 @@ extension VideoDecoder: VideoFrameDecoding {}
                             DiscordSound.userJoin.play()
                             onConnected?()
                         }
-                        if audioGeneration != state.generation {
+                        if voiceGeneration != state.generation {
                             // A new voice leg cannot carry the old leg's video.
                             stopPreviews()
                             cameraPath.stop()
@@ -829,7 +859,7 @@ extension VideoDecoder: VideoFrameDecoding {}
                             }
                             // The input tap can deliver its first buffer as soon as the engine starts.
                             let currentSettings = VoiceDeviceSettings.load(from: defaults)
-                            device.setCaptureAllowed(Self.allowsCapture(channelAccess, currentSettings))
+                            configureCapture(device, settings: currentSettings)
                             let deviceID = ObjectIdentifier(device)
                             device.onConfigurationChange = { [weak self] in
                                 Task { @MainActor in
@@ -840,7 +870,7 @@ extension VideoDecoder: VideoFrameDecoding {}
                             }
                             applyInputMode(to: device, settings: currentSettings)
                             let previousDeviceError = audio?.deviceError
-                            try device.start(); audio = device; audioGeneration = generation
+                            try device.start(); audio = device
                             refreshCaptureGate()
                             updateDeviceError(device.deviceError, replacing: previousDeviceError)
                             startDeviceHotPlug()
@@ -859,18 +889,7 @@ extension VideoDecoder: VideoFrameDecoding {}
                             }
                         }
                     } else {
-                        stopInputMonitoring()
-                        stopPreviews()
-                        cameraPath.stop()
-                        stopScreenShare()
-                        stopWatchingScreen()
-                        stopVideoReception()
-                        voiceGeneration = nil
-                        audio?.onConfigurationChange = nil
-                        audio?.stop(); audio = nil; audioGeneration = nil
-                        captureContinuation?.finish(); captureContinuation = nil
-                        captureTask?.cancel(); captureTask = nil
-                        playbackTask?.cancel(); playbackTask = nil
+                        stopMedia()
                     }
                     updateScreen(state, read: screenRead)
                     try await Task.sleep(for: .milliseconds(200))
@@ -947,6 +966,14 @@ extension VideoDecoder: VideoFrameDecoding {}
         audio.setCaptureGate(gate)
     }
 
+    private func configureCapture(_ device: any VoiceAudioDevice, settings: VoiceDeviceSettings) {
+        if device.microphoneRevoked && channelAccess != .listenOnly {
+            microphonePermissionDenied = true
+            channelAccess = .listenOnly
+        }
+        device.setCaptureAllowed(Self.allowsCapture(channelAccess, settings))
+    }
+
     private static func allowsCapture(_ access: VoiceAccess, _ settings: VoiceDeviceSettings) -> Bool {
         access == .allowed || (access == .pushToTalk && settings.inputMode == .pushToTalk && settings.pushToTalkShortcut != nil)
     }
@@ -961,9 +988,10 @@ extension VideoDecoder: VideoFrameDecoding {}
     /// Server restrictions belong to this voice leg. They never become self_mute
     /// or self_deaf, and lifting them cannot release a local mute or resume held PTT.
     private func applyServerRestrictions(_ state: VoiceSessionState) {
-        let changed = channelAccess != state.access
+        let access: VoiceAccess = microphonePermissionDenied ? .listenOnly : state.access
+        let changed = channelAccess != access
         guard changed || serverInputBlocked != state.serverInputBlocked || serverOutputBlocked != state.serverOutputBlocked else { return }
-        channelAccess = state.access
+        channelAccess = access
         serverInputBlocked = state.serverInputBlocked
         serverOutputBlocked = state.serverOutputBlocked
         keyMonitor.forceRelease()
@@ -1089,7 +1117,7 @@ extension VideoDecoder: VideoFrameDecoding {}
             audio.setCaptureGate(.closed)
         }
         let previous = audio.deviceError
-        audio.setCaptureAllowed(Self.allowsCapture(channelAccess, settings))
+        configureCapture(audio, settings: settings)
         updateDeviceError(audio.apply(settings), replacing: previous)
         applyInputMode(to: audio, settings: settings)
     }
@@ -1154,6 +1182,27 @@ extension VideoDecoder: VideoFrameDecoding {}
         // A mute/deafen in effect keeps the gate closed whatever the key does.
         refreshCaptureGate()
     }
+    func setSleeping(_ sleeping: Bool) {
+        sleepRevision &+= 1
+        self.sleeping = sleeping
+        if sleeping && isActive { stopMedia() }
+    }
+
+    private func stopMedia() {
+        stopInputMonitoring()
+        stopPreviews()
+        cameraPath.stop()
+        stopScreenShare()
+        stopWatchingScreen()
+        stopVideoReception()
+        voiceGeneration = nil
+        audio?.onConfigurationChange = nil
+        audio?.stop(); audio = nil
+        captureContinuation?.finish(); captureContinuation = nil
+        captureTask?.cancel(); captureTask = nil
+        playbackTask?.cancel(); playbackTask = nil
+    }
+
     /// Ends key monitoring and closes the gate so a held key cannot leak into the next call.
     private func stopInputMonitoring() {
         keyMonitor.stop()
@@ -1165,12 +1214,8 @@ extension VideoDecoder: VideoFrameDecoding {}
         audio?.setCaptureGate(.closed)
         hotPlugTask?.cancel(); hotPlugTask = nil
         deviceHotPlug?.stop(); deviceHotPlug = nil
-        if let wakeObserver {
-            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
-            self.wakeObserver = nil
-        }
     }
-    /// Watches the device list and wake events so a reconnected endpoint or Bluetooth
+    /// Watches the device list so a reconnected endpoint or Bluetooth
     /// profile switch is picked up mid-call.
     private func startDeviceHotPlug() {
         if deviceHotPlug == nil {
@@ -1181,17 +1226,6 @@ extension VideoDecoder: VideoFrameDecoding {}
             }
             observer.start()
             deviceHotPlug = observer
-        }
-        if wakeObserver == nil {
-            wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
-                forName: NSWorkspace.didWakeNotification,
-                object: nil,
-                queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor in
-                    self?.scheduleHotPlugReapply()
-                }
-            }
         }
     }
 
@@ -1237,7 +1271,7 @@ extension VideoDecoder: VideoFrameDecoding {}
         callActivityToken = ProcessInfo.processInfo.beginActivity(options: options, reason: "Active PaneCord voice call")
         callActivityPreventsDisplaySleep = wantsDisplay
     }
-    var canPreview: Bool { phase == "connected" || phase == "ready" }
+    var canPreview: Bool { !sleeping && (phase == "connected" || phase == "ready") }
 
     enum Preview { case camera, screen }
 

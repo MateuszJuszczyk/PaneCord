@@ -182,6 +182,10 @@ final class CameraCapture {
     @ObservationIgnored private var frameSink: CameraFrameSink?
     @ObservationIgnored private var frameOutput: CameraFrameOutput?
     @ObservationIgnored private let requestAccess: @Sendable () async -> Bool
+    var cameraRevoked: Bool {
+        let status = authorization()
+        return status == .denied || status == .restricted
+    }
     @ObservationIgnored private let authorization: @Sendable () -> CameraAuthorization
     @ObservationIgnored private var permissionRequest: Task<Bool, Never>?
     @ObservationIgnored private let inventory: @MainActor () -> (devices: [CameraDevice], defaultID: String?)
