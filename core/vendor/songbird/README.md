@@ -2,7 +2,7 @@
 
 # Songbird
 
-![](songbird.png)
+![](https://raw.githubusercontent.com/serenity-rs/songbird/957e17fcbc687cd88979c90b76bdf79017803b09/songbird.png)
 
 Songbird is an async, cross-library compatible voice system for Discord, written in Rust.
 The library offers:
@@ -73,7 +73,7 @@ Songbird's logo is based upon the copyright-free image ["Black-Capped Chickadee"
 ["Black-Capped Chickadee"]: https://www.oldbookillustrations.com/illustrations/black-capped-chickadee/
 [lavalink]: https://github.com/freyacodes/Lavalink
 [this crate's examples directory]: https://github.com/serenity-rs/songbird/tree/current/examples
-[our contributor guidelines]: CONTRIBUTING.md
+[our contributor guidelines]: https://github.com/serenity-rs/songbird/blob/957e17fcbc687cd88979c90b76bdf79017803b09/CONTRIBUTING.md
 [codecs and formats provided by Symphonia]: https://github.com/pdeljanov/Symphonia#formats-demuxers
 [opus2]: https://github.com/cijiugechu/opus2
 [according to the installation instructions on the main repo]: https://github.com/yt-dlp/yt-dlp#installation

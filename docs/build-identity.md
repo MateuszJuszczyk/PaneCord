@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes **what is implemented in the repository today**. The long-term target design lives in [`plan.md`](plan.md) (Polish); where the two differ, this file describes the code and `plan.md` describes the intent. Current feature coverage is in [`status.md`](status.md).
+This document describes **what is implemented in the repository today**.
 
 Reconciled against committed `main` at `6d9eeb7` (2026-11-18).
 
@@ -105,7 +105,7 @@ What is actually emitted today:
 
 All data crosses the bridge as UniFFI **records** (value types) with IDs as `u64`/`UInt64`; there are no per-message objects. Records in use: `NavigationSnapshot` (`GuildSummary`, `ChannelSummary`), `AccountUser`, `AccountChannel`, `ChatMessage`, `MessageView`, `ChangeBatch`.
 
-Current ownership differs from the "core owns the message window" contract in `plan.md`:
+Swift and Rust share responsibility for the message window.
 
 - **Rust owns:** the gateway session, the REST client (and therefore the token in memory), and `NavigationStore` (current user id, guild names, READY channels).
 - **Rust retains a bounded message merge cache:** history snapshots merge with gateway updates using epoch/mutation tickets and tombstones before projection. Guild channel lists and DM lists are fetched over REST on demand by the committed Swift adapter. Rust also exposes a local guild channel projection; see [B7 bridge](channel-ffi.md).
@@ -132,7 +132,7 @@ The token is passed to Swift once (in `QrLoginEvent.Completed`) so it can be sto
 - `AppSession` (`@MainActor @Observable`) runs sign-in, restore and sign-out, and a long-lived loop over `next_changes()`. It handles Reset/epoch transitions, `Connection`, account/guild invalidations, ordered `Messages` upsert/remove batches for the selected channel, `AuthInvalid` and `SessionInvalid`. It consumes `ChannelsChanged` through scoped projection refreshes and coalesces narrow account deltas; remaining unused variants are ignored.
 - `AppModel` holds navigation state; `CoreDiscordClient` (an actor) adapts `PaneClient` to `DiscordClientService`. Guilds come from the READY snapshot, channels are loaded over REST when a guild is opened in this baseline. Member presentation uses the matching partial projected list; opcode 37 subscribes to the first 100 slots of the selected channel, not a complete guild member list.
 - `ChannelTimeline` pages history 50 messages at a time, coalesces concurrent "load older" requests, refreshes the newest window when a cached channel is reopened, and keeps gateway messages that arrive while a REST page is loading.
-- **Message list:** `MessageListView` is an `NSViewRepresentable` over an **`NSTableView`** with explicit, cached row heights and scroll-anchor restoration when history is prepended. Rows are SwiftUI views in `NSHostingView`. (`plan.md` D8 originally planned `NSCollectionView`.)
+- **Message list:** `MessageListView` is an `NSViewRepresentable` over an **`NSTableView`** with explicit, cached row heights and scroll-anchor restoration when history is prepended. Rows are SwiftUI views in `NSHostingView`.
 - Layout is a SwiftUI `NavigationSplitView` with an inspector for the member list (hidden by default for real sessions). The composer uses SwiftUI `glassEffect`.
 - `MockDiscordClient` provides a deterministic seeded corpus for tests and as `AppModel`'s default service; the shipped app always starts with the real sign-in flow.
 - Message text is rendered by a minimal Swift renderer (`MessageContent.swift`), not by `pc-markdown`. It resolves inline code spans and backslash escapes before the Foundation parse: a run of n backticks opens a span closed by the next run of exactly n backticks, rendered monospaced with every other inline rule suppressed, and an unclosed span stays literal; a backslash before ASCII punctuation renders the character and drops the backslash. Neither rule fires inside a code span or a fenced block.

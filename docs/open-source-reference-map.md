@@ -1,6 +1,6 @@
 # Open-source reference map
 
-Research snapshot: 2026-11-13. All source links below pin a GitHub tree revision, not a moving branch. The last-change dates concern the named files, not a claim that the feature works today. No Discord account or Discord network request was used; source inspection and offline fixtures cannot establish current interoperability. PaneCord's [decision D13](plan.md) forbids copying Swiftcord; do not use Swiftcord code. Its [voice status](status.md) describes an offline coordinator, not a working call, and [member research](research-members.md) records an existing opcode 37 subscription and its correlation limitation.
+Research snapshot: 2026-11-13. All source links below pin a GitHub tree revision, not a moving branch. The last-change dates concern the named files, not a claim that the feature works today. No Discord account or Discord network request was used; source inspection and offline fixtures cannot establish current interoperability. The [contribution rules](../CONTRIBUTING.md) forbid copying Swiftcord code. The [member research](research-members.md) records an existing opcode 37 subscription and its correlation limitation.
 
 ## Boundaries and license decisions
 
