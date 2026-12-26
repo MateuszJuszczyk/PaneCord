@@ -450,12 +450,24 @@ public final class AppSession {
     public func stopAndAwaitShutdown(timeout: Duration = .seconds(1.5)) async {
         stop()
         guard let retiring = retiringClient else { return }
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask { await retiring.value }
-            group.addTask { try? await Task.sleep(for: timeout) }
-            _ = await group.next()
-            group.cancelAll()
+        await Self.waitForShutdown(retiring, timeout: timeout)
+    }
+
+    static func waitForShutdown(_ retiring: Task<Void, Never>, timeout: Duration) async {
+        // A task group would still join the non-cancellable wait on retiring.value.
+        // Either task can finish the stream, leaving the actual cache close tracked.
+        let (completion, signal) = AsyncStream<Void>.makeStream()
+        Task {
+            await retiring.value
+            signal.finish()
         }
+        let timer = Task {
+            try? await Task.sleep(for: timeout)
+            signal.finish()
+        }
+        var iterator = completion.makeAsyncIterator()
+        _ = await iterator.next()
+        timer.cancel()
     }
 
     public func signOut() {
