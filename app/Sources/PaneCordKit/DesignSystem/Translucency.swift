@@ -134,6 +134,49 @@ struct BehindWindowMaterial: NSViewRepresentable {
     }
 }
 
+// MARK: - Composer glass
+
+/// The message field's glass. In dark mode it is clear, so messages scrolling underneath bend
+/// at its edges, with enough black for the typed text to stay readable and a lit rim. How
+/// clear it gets still follows the Liquid Glass setting in System Settings.
+private struct ComposerGlass<S: InsettableShape>: ViewModifier {
+    var shape: S
+    var tint: Color?
+    var rim: Double
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        let clear = scheme == .dark && contrast == .standard && !reduceTransparency
+        // The rim is part of the glass content: an overlay outside it is drawn under the glass.
+        content
+            .background {
+                if clear {
+                    shape.strokeBorder(Self.light, lineWidth: 1)
+                        .opacity(rim)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .glassEffect((clear ? Glass.clear.tint(tint ?? .black.opacity(0.5)) : .regular.tint(tint)).interactive(), in: shape)
+    }
+
+    private static var light: LinearGradient {
+        LinearGradient(stops: [.init(color: .white.opacity(0.5), location: 0),
+                               .init(color: .white.opacity(0.14), location: 0.35),
+                               .init(color: .white.opacity(0.1), location: 0.65),
+                               .init(color: .white.opacity(0.34), location: 1)],
+                       startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+}
+
+extension View {
+    func composerGlass(in shape: some InsettableShape, tint: Color? = nil, rim: Double = 1) -> some View {
+        modifier(ComposerGlass(shape: shape, tint: tint, rim: rim))
+    }
+}
+
 // MARK: - Status banner
 
 /// Inline error with a retry action, floating as Liquid Glass under the toolbar.
