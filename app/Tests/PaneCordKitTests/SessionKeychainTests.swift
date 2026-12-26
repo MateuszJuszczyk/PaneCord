@@ -259,6 +259,11 @@ final class FakeKeychain: SessionKeychainBackend, @unchecked Sendable {
     #expect(result == errSecSuccess)
 }
 
+@Test func aLockedKeychainIsExplainedWhenSavingToo() {
+    let expected = LocalizedString.string("session.unlockKeychain")
+    #expect(KeychainFailure(status: errSecInteractionNotAllowed).localizedDescription == expected)
+}
+
 @Test func loginBannerPreservesOnlyExactKeychainRecoveryMessages() {
     for message in [PreviousLogin().localizedDescription,
                     KeychainFailure(status: errSecInteractionNotAllowed, readingLogin: true).localizedDescription] {

@@ -39,22 +39,26 @@ if [[ -z "$backup_password" ]]; then
   [[ -n "$backup_password" && "$backup_password" == "$repeat" ]] || exit 1
   unset repeat
 fi
-openssl pkcs12 -export -in certificate.pem -inkey "$tmp/key" -out backup.p12 \
+# Keychain Access cannot reliably import files from newer OpenSSL versions.
+/usr/bin/openssl pkcs12 -export -in certificate.pem -inkey "$tmp/key" -out backup.p12 \
   -passout stdin <<< "$backup_password"
 unset backup_password
 # Use a separate, ephemeral import password so the backup password never
-# appears in the process list. Use the system OpenSSL for Keychain compatibility.
+# appears in the process list.
 password="$(openssl rand -hex 32)"
 /usr/bin/openssl pkcs12 -export -in certificate.pem -inkey "$tmp/key" \
   -out "$tmp/import.p12" -passout stdin <<< "$password"
 rm "$tmp/key"
-# create-keychain adds to the search list. Restore its original order immediately.
+# create-keychain adds to the search list. Restore its original order immediately,
+# also when interrupted.
 security list-keychains -d user > "$tmp/list"
 previous=()
 while IFS= read -r line; do
   path="${line#*\"}"
   previous+=("${path%\"*}")
 done < "$tmp/list"
+trap 'security list-keychains -d user -s "${previous[@]}"; rm -rf "$tmp"' EXIT
+trap 'exit 1' HUP INT TERM
 echo "Choose a password for the dedicated signing keychain."
 security create-keychain "${args[@]+"${args[@]}"}" "$keychain"
 security list-keychains -d user -s "${previous[@]}"

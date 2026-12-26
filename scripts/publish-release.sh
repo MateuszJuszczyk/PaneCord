@@ -7,7 +7,7 @@ printf 'Type %s to publish to GitHub: ' "$version" >&2
 IFS= read -r answer
 [[ "$answer" == "$version" ]] || exit 1
 unset PANECORD_SIGNING_DIR
-out="build/releases/$version"
+out="${PANECORD_RELEASE_ROOT:-build/releases}/$version"
 base="PaneCord-$version"
 zip="$base-macOS-arm64.zip"
 source_file="$base-source.tar.gz"
