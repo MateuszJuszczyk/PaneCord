@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Runs the same checks as .github/workflows/ci.yml on this Mac. Run it before every push;
-# GitHub Actions is manual-only (macOS runner minutes are billed 10x).
+# Run before every push. Public GitHub Actions jobs call this same script.
 # Usage: scripts/ci-local.sh            (APP_TEST_TIMEOUT=seconds overrides the 900 s app test limit)
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
