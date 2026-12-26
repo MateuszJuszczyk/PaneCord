@@ -3096,3 +3096,5 @@
 "report.title" = "Report a Problem";
 "report.open" = "Copy and Open GitHub";
 "report.detail" = "Review the diagnostics below. Nothing is sent automatically. Paste the report into the public GitHub form only if you want to share it.";
+
+"updates.manual" = "Download the new version. If you installed with Homebrew, run brew upgrade panecord.";

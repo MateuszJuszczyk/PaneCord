@@ -3066,3 +3066,5 @@
 "report.title" = "回報問題";
 "report.open" = "複製並開啟 GitHub";
 "report.detail" = "請檢查下方的診斷資訊。系統不會自動傳送任何內容。只有在你願意分享時，才將報告貼到 GitHub 的公開表單中。";
+
+"updates.manual" = "請下載新版本。若是透過 Homebrew 安裝，請執行 brew upgrade panecord。";

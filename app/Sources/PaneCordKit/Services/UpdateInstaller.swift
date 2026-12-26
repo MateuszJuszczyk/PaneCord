@@ -35,8 +35,7 @@ public final class UpdateInstaller {
 
     @ObservationIgnored private let app: URL
     @ObservationIgnored private let currentVersion: String?
-    /// The code requirement a downloaded app must satisfy. Nil when this build has no Apple team
-    /// identity, because nothing could then prove an update comes from the same developer.
+    /// Ad hoc signatures have no leaf certificate to pin.
     @ObservationIgnored private let requirement: String?
     @ObservationIgnored private let configuration: URLSessionConfiguration
     @ObservationIgnored private let relaunch: @MainActor (URL) -> Void
@@ -205,8 +204,6 @@ public final class UpdateInstaller {
         }
     }
 
-    /// The same Developer ID requirement `scripts/package-release.sh` enforces, for the team
-    /// that signed the running app. Nil for ad-hoc and self-signed builds.
     nonisolated public static func runningRequirement() -> String? {
         var code: SecCode?
         var staticCode: SecStaticCode?
@@ -214,15 +211,19 @@ public final class UpdateInstaller {
         guard SecCodeCopySelf([], &code) == errSecSuccess, let code,
               SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode,
               SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
-              let team = (info as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String
+              let signing = info as? [String: Any],
+              signing[kSecCodeInfoIdentifier as String] as? String == bundleID,
+              let chain = signing[kSecCodeInfoCertificates as String] as? [SecCertificate],
+              let leaf = chain.first
         else { return nil }
-        return requirement(team: team)
+        return requirement(leaf: leaf)
     }
 
-    nonisolated static func requirement(team: String) -> String? {
-        guard team.count == 10, team.allSatisfy({ $0.isASCII && ($0.isUppercase || $0.isNumber) }) else { return nil }
-        return "anchor apple generic and identifier \"\(bundleID)\" and certificate 1[field.1.2.840.113635.100.6.2.6] exists"
-            + " and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"\(team)\""
+    nonisolated static func requirement(leaf: SecCertificate) -> String {
+        // Apple's certificate requirement syntax uses SHA-1 over DER, as in scripts/signing/identity.sh.
+        let digest = Insecure.SHA1.hash(data: SecCertificateCopyData(leaf) as Data)
+        let hash = digest.map { String(format: "%02x", $0) }.joined()
+        return #"identifier "\#(bundleID)" and certificate leaf = H"\#(hash)""#
     }
 
     /// Opens the new bundle once this process has exited, then quits.
