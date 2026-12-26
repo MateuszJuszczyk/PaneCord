@@ -26,6 +26,8 @@ open build/PaneCord.app
 
 `bundle-app.sh` runs `build-core.sh`, builds the `app` package with `scripts/swiftw`, writes `build/PaneCord.app` (`Info.plist`, bundle id `app.panecord.PaneCord`) and signs it **ad hoc** (`codesign --force -s -`).
 
+The version comes from `PANECORD_VERSION` (for example `PANECORD_VERSION=0.2.0`; a leading `v` is dropped) or, when unset, from the latest git tag. `PANECORD_UPDATES_ENABLED=true` turns on update checks, which are off by default in local builds.
+
 ### Step by step
 
 ```sh
