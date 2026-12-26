@@ -3093,3 +3093,6 @@
 "quests.reward" = "Belohnung: %@";
 "quests.orbs" = "Orbs: %lld";
 "quests.ends" = "Endet: %@";
+"report.title" = "Problem melden";
+"report.open" = "Kopieren und GitHub öffnen";
+"report.detail" = "Prüfe die Diagnosedaten. Nichts wird automatisch gesendet. Füge den Bericht nur in das öffentliche GitHub-Formular ein, wenn du ihn teilen möchtest.";

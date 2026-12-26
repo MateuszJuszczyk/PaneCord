@@ -3063,3 +3063,6 @@
 "quests.reward" = "Recompensa: %@";
 "quests.orbs" = "%lld Orbs";
 "quests.ends" = "Termina: %@";
+"report.title" = "Relatar um problema";
+"report.open" = "Copiar e abrir o GitHub";
+"report.detail" = "Confira os dados de diagnóstico. Nada é enviado automaticamente. Cole o relatório no formulário público do GitHub somente se quiser compartilhá-lo.";

@@ -3063,3 +3063,6 @@
 "quests.reward" = "Phần thưởng: %@";
 "quests.orbs" = "%lld Orbs";
 "quests.ends" = "Kết thúc: %@";
+"report.title" = "Báo cáo sự cố";
+"report.open" = "Sao chép và mở GitHub";
+"report.detail" = "Kiểm tra dữ liệu chẩn đoán bên dưới. Không có gì được gửi tự động. Chỉ dán báo cáo vào biểu mẫu công khai trên GitHub nếu bạn muốn chia sẻ.";

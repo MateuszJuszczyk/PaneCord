@@ -3063,3 +3063,6 @@
 "quests.reward" = "奖励：%@";
 "quests.orbs" = "%lld Orbs";
 "quests.ends" = "结束时间：%@";
+"report.title" = "报告问题";
+"report.open" = "复制并打开 GitHub";
+"report.detail" = "请检查下方的诊断信息。系统不会自动发送任何内容。仅在你愿意分享时，才将报告粘贴到 GitHub 的公开表单中。";
