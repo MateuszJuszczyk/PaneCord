@@ -3066,3 +3066,5 @@
 "report.title" = "Sorun bildir";
 "report.open" = "Kopyala ve GitHub’ı aç";
 "report.detail" = "Tanılama verilerini kontrol edin. Hiçbir şey otomatik olarak gönderilmez. Raporu yalnızca paylaşmak istiyorsanız GitHub’daki herkese açık forma yapıştırın.";
+
+"updates.manual" = "Yeni sürümü indirin. Homebrew ile yüklediyseniz brew upgrade panecord komutunu çalıştırın.";

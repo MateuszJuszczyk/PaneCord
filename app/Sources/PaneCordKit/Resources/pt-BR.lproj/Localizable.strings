@@ -3066,3 +3066,5 @@
 "report.title" = "Relatar um problema";
 "report.open" = "Copiar e abrir o GitHub";
 "report.detail" = "Confira os dados de diagnóstico. Nada é enviado automaticamente. Cole o relatório no formulário público do GitHub somente se quiser compartilhá-lo.";
+
+"updates.manual" = "Baixe a nova versão. Se você instalou pelo Homebrew, execute brew upgrade panecord.";

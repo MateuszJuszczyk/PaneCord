@@ -3066,3 +3066,5 @@
 "report.title" = "問題を報告";
 "report.open" = "コピーしてGitHubを開く";
 "report.detail" = "以下の診断情報をご確認ください。自動送信はされません。共有する場合のみ、GitHubの公開フォームにレポートを貼り付けてください。";
+
+"updates.manual" = "新しいバージョンをダウンロードしてください。Homebrew でインストールした場合は brew upgrade panecord を実行してください。";

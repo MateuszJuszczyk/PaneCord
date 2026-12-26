@@ -7,6 +7,12 @@ import Testing
     #expect(newer("v0.10.0", "0.9.9"))
     #expect(newer("1.0", "0.9"))
     #expect(newer("1.0.0", "1.0.0-beta.1"), "the release is newer than its pre-release")
+    #expect(newer("1.0-beta.10", "1.0-beta.2"))
+    #expect(newer("1.0-rc.1", "1.0-beta.10"))
+    #expect(newer("1.0-beta.1", "1.0-beta"))
+    #expect(newer("1.0-alpha", "1.0-99"))
+    #expect(ReleaseVersion("1.0-beta.1+build") == ReleaseVersion("1.0-beta.1"))
+    #expect(ReleaseVersion("1.0-beta.") == nil)
     #expect(!newer("1.0", "1.0.0"))
     #expect(ReleaseVersion("nightly") == nil)
     #expect(ReleaseVersion("1..2") == nil)
@@ -30,7 +36,7 @@ private func release(_ tag: String, page: String? = nil,
                      asset: String? = nil) -> String {
     let page = page ?? "https://github.com/MateuszJuszczyk/PaneCord/releases/tag/\(tag)"
     let asset = asset ?? "https://github.com/MateuszJuszczyk/PaneCord/releases/download/\(tag)/PaneCord.zip"
-    return #"{"tag_name":"\#(tag)","name":"","body":"- fixes","html_url":"\#(page)","draft":false,"assets":[{"name":"PaneCord.zip","browser_download_url":"\#(asset)"}]}"#
+    return #"[{"tag_name":"\#(tag)","name":"","body":"- fixes","html_url":"\#(page)","draft":false,"assets":[{"name":"PaneCord.zip","browser_download_url":"\#(asset)"}]}]"#
 }
 
 private func scratchDefaults() -> UserDefaults {
@@ -81,9 +87,9 @@ private func scratchDefaults() -> UserDefaults {
 }
 
 @MainActor @Test func onlyGitHubLinksAreEverOffered() {
-    #expect(UpdateChecker.release(from: Data(release("v1.0", page: "https://evil.example/release").utf8)) == nil)
-    #expect(UpdateChecker.release(from: Data(release("v1.0", page: "http://github.com/x").utf8)) == nil)
-    let value = UpdateChecker.release(from: Data(release("v1.0", asset: "https://evil.example/PaneCord.zip").utf8))
+    #expect((try? UpdateChecker.releases(from: Data(release("v1.0", page: "https://evil.example/release").utf8)).first) == nil)
+    #expect((try? UpdateChecker.releases(from: Data(release("v1.0", page: "http://github.com/x").utf8)).first) == nil)
+    let value = (try? UpdateChecker.releases(from: Data(release("v1.0", asset: "https://evil.example/PaneCord.zip").utf8)).first)
     #expect(value?.download == nil)
 }
 
@@ -144,9 +150,9 @@ private func scratchDefaults() -> UserDefaults {
 
 @MainActor @Test func updateLinksMustMatchProjectAndVersion() {
     let other = release("v1.2", page: "https://github.com/other/PaneCord/releases/tag/v1.2")
-    #expect(UpdateChecker.release(from: Data(other.utf8)) == nil)
+    #expect((try? UpdateChecker.releases(from: Data(other.utf8)).first) == nil)
     let stale = release("v1.2", asset: "https://github.com/MateuszJuszczyk/PaneCord/releases/download/v1.0/PaneCord.zip")
-    #expect(UpdateChecker.release(from: Data(stale.utf8))?.download == nil)
+    #expect((try? UpdateChecker.releases(from: Data(stale.utf8)).first)?.download == nil)
 }
 
 @MainActor @Test func failedUpdateCheckRetriesBeforeTomorrow() async {
@@ -159,4 +165,16 @@ private func scratchDefaults() -> UserDefaults {
         await checker.checkIfDue()
     }
     #expect(feed.requests.count == 2)
+}
+
+@MainActor @Test func betaReleasesAreDiscoveredInAnyOrder() async {
+    let tags = ["v0.1.0", "v0.2.0-beta.10", "v0.2.0-beta.2"]
+    let list = tags.map { release($0).dropFirst().dropLast() }.joined(separator: ",")
+    let feed = FakeFeed([("[\(list)]", 200), ("[]", 200)])
+    let checker = UpdateChecker(currentVersion: "0.2.0-beta.1", defaults: scratchDefaults(), fetch: feed.fetch)
+    await checker.check()
+    #expect(feed.requests.first?.url?.path == "/repos/MateuszJuszczyk/PaneCord/releases")
+    #expect(checker.banner?.version == "v0.2.0-beta.10")
+    await checker.check()
+    #expect(checker.state == .noReleases)
 }

@@ -3066,3 +3066,5 @@
 "report.title" = "문제 신고";
 "report.open" = "복사하고 GitHub 열기";
 "report.detail" = "아래 진단 정보를 확인하세요. 자동으로 전송되는 내용은 없습니다. 공유하려는 경우에만 GitHub 공개 양식에 보고서를 붙여 넣으세요.";
+
+"updates.manual" = "새 버전을 다운로드하세요. Homebrew로 설치했다면 brew upgrade panecord 명령을 실행하세요.";
