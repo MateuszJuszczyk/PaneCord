@@ -323,6 +323,19 @@ private actor VoicePermissionGate {
         #expect(replacement.applyCalls > baselineApplies)
     }
 
+    @Test func leavingDuringGatewayRetryCancelsThePendingJoin() async throws {
+        let service = FakeVoiceService(), audio = FakeVoiceAudio()
+        await service.failJoinsUntilGatewayReady(1)
+        let controller = VoiceController(service: service, permission: { true }, makeAudio: { _ in audio })
+        controller.join(guild: 1, channel: 2, name: "General")
+        for _ in 0..<200 where controller.phase != "connecting" { try await Task.sleep(for: .milliseconds(5)) }
+        try #require(controller.phase == "connecting")
+        controller.stop()
+        try await Task.sleep(for: .milliseconds(350))
+        #expect(await service.joins == 0)
+        #expect(!controller.isActive && audio.starts == 0)
+    }
+
     @Test func joinWaitsBrieflyWhenGatewayIsNotYetReady() async throws {
         let service = FakeVoiceService(), audio = FakeVoiceAudio()
         await service.failJoinsUntilGatewayReady(2)
