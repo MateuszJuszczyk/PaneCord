@@ -308,11 +308,27 @@ public final class ChannelTimeline {
         beginSnapshot()
         defer { endSnapshot() }
         let ticket = generation
+        // Keep the historical window isolated until the latest page succeeds.
+        if restrictToLatest {
+            isLoadingContext = true
+            contextMutations.removeAll()
+            contextMutationsOverflowed = false
+        }
+        defer {
+            if restrictToLatest, generation == ticket {
+                isLoadingContext = false
+                contextMutations.removeAll()
+            }
+        }
         let baseline = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
         do {
             let (page, nextBefore) = try await service.historyPage(channel: channelID, before: nil, limit: min(pageSize, messageLimit))
             await prewarm?(page)
             guard ticket == generation else { return }
+            if restrictToLatest, contextMutationsOverflowed {
+                lastError = LocalizedString.string("timeline.error.tooManyUpdates")
+                return
+            }
             let newestKnown = baseline.values.filter { $0.delivery == .sent }.map(\.id).max()
             let lower = nextBefore ?? page.map(\.id).min()
             let gap = page.isEmpty || lower.map { oldest in newestKnown.map { oldest > $0 } ?? true } ?? false
@@ -331,7 +347,11 @@ public final class ChannelTimeline {
                 messages = changed
             }
             hasMoreOlder = fullPage
-            let merged = merge(page: page, baseline: baseline)
+            // Replay live rows first so the older snapshot cannot overwrite edits.
+            let live = restrictToLatest ? contextMutations.values.filter { message in
+                lower.map { message.id >= $0 } ?? true
+            } : []
+            let merged = merge(page: live + page, baseline: baseline)
             if merged == shown, isLoaded {
                 messages = shown
             } else {
@@ -339,7 +359,7 @@ public final class ChannelTimeline {
             }
             isLoaded = true
             unconfirmedCachedIDs.removeAll()
-            if restrictToLatest { contextTarget = nil; contextMutations.removeAll() }
+            if restrictToLatest { contextTarget = nil }
         } catch { if ticket == generation { lastError = ServiceErrorMessage.text(error) } }
     }
     /// Two clients can choose the same nonce. Only the same author's message
@@ -1010,7 +1030,7 @@ public final class ChannelTimeline {
                 updated.remove(at: index)
             }
             // Keep ordering by id; the server copy belongs at the end in practice.
-            let insertAt = updated.lastIndex(where: { $0.id <= sent.id && $0.delivery == .sent }).map { $0 + 1 } ?? updated.count
+            let insertAt = updated.lastIndex(where: { $0.id <= sent.id && $0.delivery == .sent }).map { $0 + 1 } ?? 0
             if !updated.contains(where: { $0.id == sent.id }) {
                 updated.insert(sent, at: min(insertAt, updated.count))
             }
@@ -1043,7 +1063,7 @@ public final class ChannelTimeline {
                 return true
             }
             updated.removeAll { $0.nonce == nonce && $0.delivery != .sent }
-            let insertAt = updated.lastIndex(where: { $0.id <= sent.id && $0.delivery == .sent }).map { $0 + 1 } ?? updated.count
+            let insertAt = updated.lastIndex(where: { $0.id <= sent.id && $0.delivery == .sent }).map { $0 + 1 } ?? 0
             if !updated.contains(where: { $0.id == sent.id }) {
                 updated.insert(sent, at: min(insertAt, updated.count))
             }
