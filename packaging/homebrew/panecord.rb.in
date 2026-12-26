@@ -16,7 +16,9 @@ cask "panecord" do
   zap trash: [
     "~/Library/Application Support/PaneCord",
     "~/Library/Caches/app.panecord.PaneCord",
-    "~/Library/Caches/PaneCord/Sounds",
+    "~/Library/Caches/PaneCord",
+    "~/Library/HTTPStorages/app.panecord.PaneCord",
+    "~/Library/HTTPStorages/app.panecord.PaneCord.binarycookies",
     "~/Library/Preferences/app.panecord.PaneCord.plist",
   ]
 

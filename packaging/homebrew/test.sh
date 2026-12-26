@@ -55,7 +55,9 @@ package() {
   zap trash: [
     "~/Library/Application Support/$token",
     "~/Library/Caches/$id",
-    "~/Library/Caches/$token/Sounds",
+    "~/Library/Caches/$token",
+    "~/Library/HTTPStorages/$id",
+    "~/Library/HTTPStorages/$id.binarycookies",
     "~/Library/Preferences/$id.plist",
   ]
 ZAP
