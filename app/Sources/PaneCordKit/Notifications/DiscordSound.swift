@@ -1,4 +1,3 @@
-import PaneCordCore
 import AppKit
 
 /// One ringtone for all visible windows. A load that finishes after the last
@@ -18,24 +17,23 @@ struct RingtoneRequests {
     }
 }
 
-/// The sounds of Discord's own client. They are Discord's, so none ships with PaneCord: each
-/// is fetched from discord.com once, without credentials, and kept in the caches folder.
+/// macOS alert sounds stay on the system volume.
 @MainActor
 enum DiscordSound: CaseIterable {
     case message, incomingCall, userJoin, userLeave, disconnect, mute, unmute, deafen, undeafen
 
-    /// The file name under `discord.com/assets`, as Discord's web client names it.
+    /// Base name of the system AIFF file.
     var asset: String {
         switch self {
-        case .message: "3ed22d14f3c30bc4"
-        case .incomingCall: "c2a7111bb44b8da0"
-        case .userJoin: "b135ff6c8e091b43"
-        case .userLeave: "7b9a183742515fc2"
-        case .disconnect: "dd0911025fe00b2e"
-        case .mute: "2d3b4ba32c34c862"
-        case .unmute: "e74c4a06134a20e4"
-        case .deafen: "529ff198eac567af"
-        case .undeafen: "b150f03c89944403"
+        case .message: "Ping"
+        case .incomingCall: "Hero"
+        case .userJoin: "Glass"
+        case .userLeave: "Pop"
+        case .disconnect: "Basso"
+        case .mute: "Tink"
+        case .unmute: "Bottle"
+        case .deafen: "Funk"
+        case .undeafen: "Purr"
         }
     }
 
@@ -62,7 +60,7 @@ enum DiscordSound: CaseIterable {
                 sound.stop()
                 sound.play()
             } else if self == .message {
-                // Offline before the first fetch: still say that something arrived.
+                // If the system file cannot be decoded: still say that something arrived.
                 NSSound(named: "Ping")?.play()
             }
         }
@@ -107,39 +105,14 @@ enum DiscordSound: CaseIterable {
         return sound
     }
 
-    private nonisolated static let downloads = BoundedMediaDownload()
-
-    static func retireDownloads() {
-        for task in loading.values { task.cancel() }
-        loading.removeAll()
-        downloads.invalidate()
-    }
-
     static func clearLoadedCacheForTesting() {
         for task in loading.values { task.cancel() }
         loading.removeAll()
         loaded.removeAll()
     }
 
-    /// File checks, download, disk write and reading bytes, all off the main actor.
     private nonisolated static func fetch(_ asset: String) async -> Data? {
-        guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first,
-              let source = URL(string: "https://discord.com/assets/\(asset).mp3") else { return nil }
-        let folder = caches.appending(path: "PaneCord/Sounds")
-        let file = folder.appending(path: "\(asset).mp3")
-        if FileManager.default.fileExists(atPath: file.path) {
-            PrivateCacheFile.tighten(file)
-            return try? Data(contentsOf: file)
-        }
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.urlCredentialStorage = nil
-        configuration.httpShouldSetCookies = false
-        let result = await downloads.fetch(source, limit: 999_999, configuration: configuration,
-                                           allowsURL: { $0 == source })
-        guard case .data(let data) = result, !data.isEmpty, !Task.isCancelled else { return nil }
-        try? PrivateCacheFile.ensureDirectory(folder)
-        try? PrivateCacheFile.write(data, to: file)
-        PrivateCacheFile.tighten(file)
-        return data
+        let file = URL(fileURLWithPath: "/System/Library/Sounds/\(asset).aiff")
+        return try? Data(contentsOf: file)
     }
 }

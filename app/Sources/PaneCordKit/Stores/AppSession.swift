@@ -559,7 +559,6 @@ public final class AppSession {
     /// that finishes signing in under the new settings.
     public func applyProxyChange(_ settings: ProxySettings = ProxySettingsStore.system.load()) {
         guard settings.isComplete else { error = LocalizedString.string("proxy.unavailable"); return }
-        DiscordSound.retireDownloads()
         NetworkProxy.current = settings.proxy
         proxyNeedsKeychain = false
         if isRestoring {

@@ -135,3 +135,10 @@ https://datatracker.ietf.org/ipr/1914/
 Broadcom Corporation:
 https://datatracker.ietf.org/ipr/1526/
 
+
+PaneCord's modified Songbird source is in core/vendor/songbird, including
+PANECORD.patch. Upstream: https://crates.io/crates/songbird/0.6.1
+https://crates.io/crates/davey/0.1.5
+https://crates.io/crates/opus2/0.4.0
+https://crates.io/crates/libopus_sys/0.3.3
+https://opus-codec.org/
