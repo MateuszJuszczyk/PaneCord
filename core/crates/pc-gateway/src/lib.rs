@@ -18,6 +18,7 @@ use tokio::{
 };
 
 const MAX_PAYLOAD: usize = 64 * 1024 * 1024;
+const HANDSHAKE_IDLE: Duration = Duration::from_secs(30);
 const MAX_RESUME_ATTEMPTS: u8 = 3;
 /// Consecutive opcode-9 invalid-session replies after which the loop stops and waits
 /// for an explicit user retry. A local fuse, not a server limit: it counts resume and
@@ -938,6 +939,7 @@ async fn connection(
         CONNECTS.fetch_add(1, Ordering::Relaxed);
     }
     subscription.wake.borrow_and_update();
+    let mut handshake_deadline = tokio::time::Instant::now() + HANDSHAKE_IDLE;
     let mut probe_deadline = None;
     let mut ready = false;
     let mut voice_pacer = VoicePacer::default();
@@ -971,6 +973,7 @@ async fn connection(
                 }
                 return Err(Error::Cancelled);
             }
+            _ = tokio::time::sleep_until(handshake_deadline), if !ready && projection.is_none() => return Err(Error::Reconnect),
             _ = async { tokio::time::sleep_until(probe_deadline.unwrap()).await }, if probe_deadline.is_some() => return Err(Error::Reconnect),
             changed = subscription.wake.changed() => {
                 if changed.is_err() { return Err(Error::Cancelled); }
@@ -1086,6 +1089,11 @@ async fn connection(
         match payload.op {
             0 => {
                 let seq = payload.s.ok_or(Error::Protocol)?;
+                // Only replay progress buys more time. Heartbeat ACKs prove socket
+                // liveness but cannot tell us whether the session will resume.
+                if !fresh && !ready && resume.seq < Some(seq) {
+                    handshake_deadline = tokio::time::Instant::now() + HANDSHAKE_IDLE;
+                }
                 resume.seq = Some(seq);
                 state.lock_recover().seq = Some(seq);
                 if payload.t.as_deref() == Some("VOICE_STATE_UPDATE")
@@ -2785,6 +2793,89 @@ mod tests {
         assert!(!invalid_session_exhausted(2));
         assert!(invalid_session_exhausted(3));
         assert!(invalid_session_exhausted(4));
+    }
+
+    async fn handshake_scenario(replay: bool) {
+        let (conn, tx, mut sent) = fake();
+        let (events, mut received) = mpsc::channel(32);
+        let (stop, receiver) = watch::channel(false);
+        let (_selection, selection_rx) = watch::channel(None);
+        let task = tokio::spawn(run(
+            Arc::new(Connector(conn)),
+            "fixture".into(),
+            json!({}),
+            events,
+            receiver,
+            selection_rx,
+        ));
+        let (auth, mut attempts) = mpsc::unbounded_channel();
+        let inbound = tx.clone();
+        let server = tokio::spawn(async move {
+            while let Some(frame) = sent.recv().await {
+                match frame["op"].as_u64() {
+                    Some(1 | 40) => input(&inbound, json!({"op":11})).await,
+                    Some(2 | 6) => auth.send(frame["op"].clone()).unwrap(),
+                    _ => {}
+                }
+            }
+        });
+        for (i, op) in [2, 2, 6, 6, 6, 2].into_iter().enumerate() {
+            if replay && i == 0 {
+                continue;
+            }
+            assert!(matches!(
+                received.recv().await,
+                Some(Event::Connecting { .. })
+            ));
+            input(&tx, json!({"op":10,"d":{"heartbeat_interval":5000}})).await;
+            assert_eq!(attempts.recv().await.unwrap(), op);
+            if i == 5 {
+                break;
+            }
+            if i == 1 || (i == 2 && replay) {
+                if i == 1 {
+                    input(
+                        &tx,
+                        json!({"op":0,"t":"READY","s":1,"d":{"session_id":"fixture"}}),
+                    )
+                    .await;
+                } else {
+                    for seq in 2..6 {
+                        tokio::time::sleep(Duration::from_secs(20)).await;
+                        input(&tx, json!({"op":0,"t":"MESSAGE_CREATE","s":seq,"d":{}})).await;
+                        assert!(matches!(received.recv().await, Some(Event::Dispatch(_))));
+                    }
+                    input(&tx, json!({"op":0,"t":"RESUMED","s":6,"d":{}})).await;
+                }
+                assert!(matches!(received.recv().await, Some(Event::Ready)));
+                assert!(matches!(received.recv().await, Some(Event::Dispatch(_))));
+                let Some(Event::ProjectionReady(ack)) = received.recv().await else {
+                    panic!()
+                };
+                ack.send(Ok(())).unwrap();
+                if replay && i == 2 {
+                    break;
+                }
+                input(&tx, json!({"op":7})).await;
+            }
+            assert!(matches!(
+                timeout(Duration::from_secs(31), received.recv()).await,
+                Ok(Some(Event::Disconnected))
+            ));
+        }
+        stop.send(true).unwrap();
+        task.await.unwrap().unwrap();
+        server.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn handshake_stalls_despite_acks_retry_then_identify() {
+        handshake_scenario(false).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn handshake_replay_progress_extends_deadline() {
+        handshake_scenario(true).await;
     }
 
     #[tokio::test(start_paused = true)]
