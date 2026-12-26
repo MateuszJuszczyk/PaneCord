@@ -33,8 +33,13 @@ esac
 revision="$(git rev-parse --verify HEAD)"
 source_status_before="$(git status --porcelain --untracked-files=all)"
 scripts/build-core.sh
-scripts/swiftw build -c "$configuration" --package-path app
-bin_dir="$(scripts/swiftw build -c "$configuration" --package-path app --show-bin-path)"
+build_args=(-c "$configuration" --package-path app)
+if [[ -n "${PANECORD_SIGNING_DIR:-}" ]]; then
+  # SwiftPM embeds a fallback resource path in the executable.
+  build_args+=(--scratch-path "$out_dir/swift" -Xswiftc -file-prefix-map -Xswiftc "$HOME=/builder")
+fi
+scripts/swiftw build "${build_args[@]}"
+bin_dir="$(scripts/swiftw build "${build_args[@]}" --show-bin-path)"
 revision_after="$(git rev-parse --verify HEAD)"
 source_status_after="$(git status --porcelain --untracked-files=all)"
 if [[ -n "$source_status_before" || -n "$source_status_after" || "$revision" != "$revision_after" ]]; then
@@ -91,13 +96,16 @@ mv -f "$app/Contents/MacOS/.PaneCord.new" "$app/Contents/MacOS/PaneCord"
 # Copy only the resource bundle declared by the app. A prior build may have
 # left other targets or test fixtures in the same SwiftPM products directory.
 cp -R "$bin_dir/PaneCord_PaneCordKit.bundle" "$app/Contents/Resources/"
-# Keep codesign's default designated requirement. An identifier-only requirement
-# lets unrelated ad-hoc binaries claim the same Keychain identity.
-# Supply an existing certificate identity for stable identity across local builds.
 signing_identity="${PANECORD_CODESIGN_IDENTITY:--}"
 if [[ "$configuration" == release ]]; then
   flags=(--options runtime --entitlements scripts/PaneCord.entitlements)
-  if [[ "$signing_identity" != "-" ]]; then flags+=(--timestamp); fi
+  if [[ -n "${PANECORD_SIGNING_DIR:-}" ]]; then
+    source scripts/signing/identity.sh
+    signing_identity="$leaf"
+    flags+=(--keychain "$keychain" --timestamp=none -r="designated => $requirement")
+  elif [[ "$signing_identity" != "-" ]]; then
+    flags+=(--timestamp)
+  fi
   codesign --force --sign "$signing_identity" "${flags[@]}" "$app"
 else
   codesign --force --sign "$signing_identity" "$app"

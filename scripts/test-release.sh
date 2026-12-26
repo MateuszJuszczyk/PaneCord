@@ -1,30 +1,37 @@
 #!/bin/bash
-# Exercise a real ad hoc release from outside its build tree, without signing in.
 set -euo pipefail
-app="${1:?Usage: test-release.sh build/rc/PaneCord.app}"
-root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$(dirname "$0")/.."
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-ditto "$app" "$work/PaneCord.app"
-cd "$work"
-app="$work/PaneCord.app"
-"$root/scripts/verify-bundle.sh" "$app"
-plist="$app/Contents/Info.plist"
-[[ "$(plutil -extract PaneCordBuildConfiguration raw -o - "$plist")" == release ]]
-export PANECORD_VERSION="$(plutil -extract PaneCordReleaseVersion raw -o - "$plist")"
-export PANECORD_TEAM_ID=TESTTEAM01
-for mode in --prepare --export; do
-  if "$root/scripts/package-release.sh" "$mode" "$app" "$work/export" >gate.log 2>&1 || [[ -e "$work/export" ]]; then
-    echo "Unexpected export of an ad hoc build" >&2
-    exit 1
-  fi
-  grep -F 'Expected a Developer ID Application signature' gate.log || { cat gate.log >&2; exit 1; }
+version=0.2.0-beta.1
+printf '#!/bin/bash\ntouch "$SENT"\n' > "$work/gh"
+chmod +x "$work/gh"
+export SENT="$work/sent" PATH="$work:$PATH"
+for answer in '' wrong; do
+  if scripts/publish-release.sh "$version" <<< "$answer"; then exit 1; fi
+  [[ ! -e "$SENT" ]]
 done
+export PANECORD_SIGNING_DIR="$work/signing"
+scripts/signing/create.sh --disposable "$PANECORD_SIGNING_DIR"
+for n in 1 2; do
+  export PANECORD_RELEASE_ROOT="$work/$n"
+  scripts/release.sh "$version"
+  ditto -x -k "$work/$n/$version/PaneCord-$version-macOS-arm64.zip" "$work/$n"
+  app="$work/$n/PaneCord.app"
+  codesign -d -r- "$app" 2>&1 | grep '^designated =>' > "$work/$n/dr"
+done
+cmp "$work/1/dr" "$work/2/dr"
+cd "$work"
 "$app/Contents/MacOS/PaneCord" --check-bundle > launch.png
 sips -g pixelWidth -g pixelHeight launch.png | awk '/pixelWidth:|pixelHeight:/ && $2 >= 640 {ok++} END {exit ok != 2}'
-echo "changed" >> "$app/Contents/Resources/THIRD_PARTY_RUST_NOTICES.txt"
-if "$root/scripts/verify-bundle.sh" "$app" >tamper.log 2>&1; then
-  echo "Unexpected acceptance of a modified resource" >&2
-  exit 1
-fi
-echo "PASS: offline launch, ad hoc distribution rejection and modified-resource rejection"
+cd - >/dev/null
+mkdir "$work/wrong"
+openssl req -new -x509 -newkey rsa:2048 -nodes -subj /CN=Wrong \
+  -keyout "$work/wrong/key" -out "$work/wrong/certificate.pem"
+if PANECORD_SIGNING_DIR="$work/wrong" scripts/verify-bundle.sh "$app"; then exit 1; fi
+echo changed >> "$app/Contents/Resources/THIRD_PARTY_RUST_NOTICES.txt"
+if scripts/verify-bundle.sh "$app"; then exit 1; fi
+app="$work/1/PaneCord.app"
+codesign --force --sign - --options runtime --entitlements scripts/PaneCord.entitlements "$app"
+if scripts/verify-bundle.sh "$app"; then exit 1; fi
+echo "PASS: confirmation, stable requirement, offline launch, wrong leaf, tamper and ad hoc rejection"
