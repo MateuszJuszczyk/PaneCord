@@ -32,3 +32,13 @@ After acceptance, ensure the reviewed commit is on GitHub and the version tag is
 - Use an isolated, authorized test environment. Check Keychain migration and denied access, launch after switching accounts, notification routing across windows, a deep link at cold start and forgotten-account behavior after restart. Never include a token or message text in the release evidence.
 - Check microphone and camera permission denial, mute and push-to-talk across sleep, unplugging a camera, screen capture with audio, losing a share source and stopping a call. Confirm the receiving end stops hearing audio immediately on mute. Check proxy changes, interrupted connections and explicit recovery after a rate limit.
 - Block release on any missing approval, failed check, privacy regression or unexplained account restriction. Keep the previous verified archive and matching source. On a regression stop distribution, record affected builds and verify data compatibility before recommending a downgrade.
+
+## Login and privacy checks after an update
+
+Run `scripts/test-keychain-upgrade.sh` from a clean commit on macOS. It builds two versions in a temporary clone with a test-only entry point. The first saves synthetic session and account values in the disposable signing keychain. The second must read both with system interaction disabled. The script restores the keychain search list and default on exit.
+
+Check these separately by hand in a disposable macOS user with test accounts.
+
+- Update between releases signed with the same certificate. Relaunch and switch between accounts without a password prompt. Lock the keychain, retry after unlocking and confirm that all accounts remain.
+- Upgrade from ad hoc 0.1.0. Expect one explanation on the login screen. Sign in again for each saved account and relaunch. The old secrets stay in the keychain under their original names. Removing a new login does not revoke those old sessions. Revoke them in Discord’s session settings if needed.
+- Grant microphone, camera and screen recording access before each upgrade. Test a call, camera preview and screen sharing afterwards. macOS normally recognizes a stable signing requirement, but a change from ad hoc signing may require fresh consent. Check System Settings → Privacy & Security for each permission and restart PaneCord if macOS asks. Screen sharing can still require choosing a window or display each time. The keychain check cannot verify consent dialogs or actual capture.

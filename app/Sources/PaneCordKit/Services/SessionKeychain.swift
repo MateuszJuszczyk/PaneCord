@@ -1,4 +1,6 @@
+import CryptoKit
 import Foundation
+import LocalAuthentication
 import Security
 
 public protocol SessionCredentialStore: Sendable {
@@ -22,6 +24,47 @@ protocol SessionKeychainBackend: Sendable {
     func delete(_ query: [String: Any]) -> OSStatus
 }
 
+// A changed ad-hoc signature cannot authorize an old secret. Signed releases
+// share a slot per leaf certificate, independent of version, path and code hash.
+// Probe only the public attributes of 0.1.0 items, never their password or ACL.
+enum CredentialSlot {
+    static let suffix: String = {
+        var code: SecCode?
+        var file: SecStaticCode?
+        var info: CFDictionary?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code,
+              SecCodeCopyStaticCode(code, [], &file) == errSecSuccess, let file,
+              SecCodeCopySigningInformation(file, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+              let chain = (info as? [String: Any])?[kSecCodeInfoCertificates as String] as? [SecCertificate],
+              let leaf = chain.first else { return ".local" }
+        return "." + SHA256.hash(data: SecCertificateCopyData(leaf) as Data).map { String(format: "%02x", $0) }.joined()
+    }()
+
+    static func forbidPrompts(_ request: inout [String: Any]) {
+        let context = LAContext()
+        context.interactionNotAllowed = true
+        request[kSecUseAuthenticationContext as String] = context
+    }
+
+    static func hasLegacyItem(_ query: [String: Any], service: String, backend: any SessionKeychainBackend) throws -> Bool {
+        var request = query
+        request[kSecAttrService as String] = service
+        request[kSecReturnAttributes as String] = true
+        request[kSecMatchLimit as String] = kSecMatchLimitOne
+        forbidPrompts(&request)
+        let (status, _) = backend.copy(request)
+        switch status {
+        case errSecSuccess, errSecAuthFailed: return true
+        case errSecItemNotFound: return false
+        default: throw KeychainFailure(status: status, readingLogin: true)
+        }
+    }
+}
+
+struct PreviousLogin: LocalizedError {
+    var errorDescription: String? { LocalizedString.string("session.previousLogin") }
+}
+
 public final class SessionKeychain: SessionCredentialStore, @unchecked Sendable {
     // All state and backend operations are serialized, including in-place migration.
     private let lock = NSLock()
@@ -32,13 +75,22 @@ public final class SessionKeychain: SessionCredentialStore, @unchecked Sendable 
     private var persistedToken: String?
     private var persistenceFailed = false
     static let aclSchema = Data("acl-v2".utf8)
-    public convenience init() { self.init(backend: SystemKeychainBackend()) }
-    init(backend: any SessionKeychainBackend) { self.backend = backend }
+    private let suffix: String
+    private let defaults: UserDefaults?
+    private var noticeKey: String { "PaneCord.previousLogin" + suffix }
+    public convenience init() {
+        self.init(backend: SystemKeychainBackend(), suffix: CredentialSlot.suffix, defaults: .standard)
+    }
+    init(backend: any SessionKeychainBackend, suffix: String = "", defaults: UserDefaults? = nil) {
+        self.backend = backend
+        self.suffix = suffix
+        self.defaults = defaults
+    }
     var usesSystemKeychain: Bool { backend is SystemKeychainBackend }
     public var requiresLoginAfterRestart: Bool { lock.withLock { persistenceFailed } }
     private var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: "app.panecord.session", kSecAttrAccount as String: "discord"]
+         kSecAttrService as String: "app.panecord.session" + suffix, kSecAttrAccount as String: "discord"]
     }
     /// Attributes alone never need the item's ACL, so only `load` asks for the secret.
     private func item(withData: Bool) throws -> [String: Any]? {
@@ -46,9 +98,10 @@ public final class SessionKeychain: SessionCredentialStore, @unchecked Sendable 
         request[kSecReturnAttributes as String] = true
         if withData { request[kSecReturnData as String] = true }
         request[kSecMatchLimit as String] = kSecMatchLimitOne
+        CredentialSlot.forbidPrompts(&request)
         let (status, result) = backend.copy(request)
         if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess else { throw KeychainFailure(status: status) }
+        guard status == errSecSuccess else { throw KeychainFailure(status: status, readingLogin: withData) }
         guard let attributes = result as? [String: Any] else { throw KeychainFailure(status: errSecDecode) }
         return attributes
     }
@@ -84,7 +137,14 @@ public final class SessionKeychain: SessionCredentialStore, @unchecked Sendable 
     public func load() throws -> String? {
         try lock.withLock {
             if persistenceFailed, let memoryToken { return memoryToken }
-            guard let attributes = try item(withData: true) else { return nil }
+            guard let attributes = try item(withData: true) else {
+                if let defaults, !defaults.bool(forKey: noticeKey),
+                   try CredentialSlot.hasLegacyItem(query, service: "app.panecord.session", backend: backend) {
+                    defaults.set(true, forKey: noticeKey)
+                    throw PreviousLogin()
+                }
+                return nil
+            }
             guard let data = attributes[kSecValueData as String] as? Data,
                   let token = String(data: data, encoding: .utf8) else { throw KeychainFailure(status: errSecDecode) }
             memoryToken = token
@@ -120,6 +180,7 @@ public final class SessionKeychain: SessionCredentialStore, @unchecked Sendable 
                     if status == errSecItemNotFound { try add(token) }
                     else { try check(status) }
                 } else { try add(token) }
+                defaults?.set(true, forKey: noticeKey)
                 persistenceFailed = false
                 persistedToken = token
             } catch { persistenceFailed = true; persistedToken = nil; throw error }
@@ -138,5 +199,14 @@ public final class SessionKeychain: SessionCredentialStore, @unchecked Sendable 
 
 public struct KeychainFailure: Error, LocalizedError {
     public let status: OSStatus
-    public var errorDescription: String? { "Nie udało się uzyskać dostępu do pęku kluczy (\(status))." }
+    private let readingLogin: Bool
+    init(status: OSStatus, readingLogin: Bool = false) {
+        self.status = status
+        self.readingLogin = readingLogin
+    }
+    public var errorDescription: String? {
+        if readingLogin && status == errSecAuthFailed { return PreviousLogin().errorDescription }
+        if readingLogin && status == errSecInteractionNotAllowed { return LocalizedString.string("session.unlockKeychain") }
+        return "Nie udało się uzyskać dostępu do pęku kluczy (\(status))."
+    }
 }

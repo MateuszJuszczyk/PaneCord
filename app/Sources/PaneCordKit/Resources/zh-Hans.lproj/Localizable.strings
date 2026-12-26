@@ -3066,3 +3066,6 @@
 "report.title" = "报告问题";
 "report.open" = "复制并打开 GitHub";
 "report.detail" = "请检查下方的诊断信息。系统不会自动发送任何内容。仅在你愿意分享时，才将报告粘贴到 GitHub 的公开表单中。";
+
+"session.previousLogin" = "PaneCord 无法使用上一版本保存的登录信息。请重新登录每个已保存的账号。";
+"session.unlockKeychain" = "请解锁钥匙串后重试。已保存的登录信息未被删除。";

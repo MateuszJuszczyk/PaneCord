@@ -3066,3 +3066,6 @@
 "report.title" = "Relatar um problema";
 "report.open" = "Copiar e abrir o GitHub";
 "report.detail" = "Confira os dados de diagnóstico. Nada é enviado automaticamente. Cole o relatório no formulário público do GitHub somente se quiser compartilhá-lo.";
+
+"session.previousLogin" = "O PaneCord não pode usar o login salvo pela versão anterior. Entre novamente em cada conta salva.";
+"session.unlockKeychain" = "Desbloqueie as Chaves e tente novamente. Seus dados de login não foram apagados.";

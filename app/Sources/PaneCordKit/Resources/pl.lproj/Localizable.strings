@@ -3093,3 +3093,6 @@
 "report.title" = "Zgłoś problem";
 "report.open" = "Kopiuj i otwórz GitHub";
 "report.detail" = "Sprawdź dane diagnostyczne poniżej. Nic nie wyśle się automatycznie. Wklej raport do publicznego formularza na GitHubie tylko wtedy, gdy chcesz go udostępnić.";
+
+"session.previousLogin" = "PaneCord nie może użyć danych logowania z poprzedniej wersji. Zaloguj się ponownie na każde zapisane konto.";
+"session.unlockKeychain" = "Odblokuj pęk kluczy i spróbuj ponownie. Zapisane dane logowania nie zostały usunięte.";

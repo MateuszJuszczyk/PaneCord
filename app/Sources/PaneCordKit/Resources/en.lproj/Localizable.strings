@@ -3096,3 +3096,6 @@
 "report.title" = "Report a Problem";
 "report.open" = "Copy and Open GitHub";
 "report.detail" = "Review the diagnostics below. Nothing is sent automatically. Paste the report into the public GitHub form only if you want to share it.";
+
+"session.previousLogin" = "PaneCord can’t use the login saved by the previous version. Sign in again for each saved account.";
+"session.unlockKeychain" = "Unlock your keychain and try again. Your saved login hasn’t been removed.";

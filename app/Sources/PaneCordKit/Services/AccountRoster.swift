@@ -39,12 +39,16 @@ public final class MemoryAccountTokenStore: AccountTokenStore, @unchecked Sendab
 public final class KeychainAccountTokenStore: AccountTokenStore, @unchecked Sendable {
     private let backend: any SessionKeychainBackend
     private let lock = NSLock()
-    public convenience init() { self.init(backend: SystemKeychainBackend()) }
-    init(backend: any SessionKeychainBackend) { self.backend = backend }
+    private let suffix: String
+    public convenience init() { self.init(backend: SystemKeychainBackend(), suffix: CredentialSlot.suffix) }
+    init(backend: any SessionKeychainBackend, suffix: String = "") {
+        self.backend = backend
+        self.suffix = suffix
+    }
 
     private func query(_ account: Snowflake) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: "app.panecord.account", kSecAttrAccount as String: String(account)]
+         kSecAttrService as String: "app.panecord.account" + suffix, kSecAttrAccount as String: String(account)]
     }
 
     public func token(for account: Snowflake) throws -> String? {
@@ -52,8 +56,15 @@ public final class KeychainAccountTokenStore: AccountTokenStore, @unchecked Send
             var request = query(account)
             request[kSecReturnData as String] = true
             request[kSecMatchLimit as String] = kSecMatchLimitOne
+            CredentialSlot.forbidPrompts(&request)
             let (status, result) = backend.copy(request)
-            if status == errSecItemNotFound { return nil }
+            if status == errSecItemNotFound {
+                if !suffix.isEmpty,
+                   try CredentialSlot.hasLegacyItem(query(account), service: "app.panecord.account", backend: backend) {
+                    throw PreviousLogin()
+                }
+                return nil
+            }
             guard status == errSecSuccess else { throw KeychainFailure(status: status) }
             guard let data = result as? Data, let token = String(data: data, encoding: .utf8) else {
                 throw KeychainFailure(status: errSecDecode)
@@ -195,9 +206,13 @@ public final class AccountRoster: @unchecked Sendable {
             if verified { return }
             // The mark can outlive a removed or replaced item. A read failure
             // must propagate without erasing the mark or overwriting that item.
-            if try tokens.token(for: id) == token {
-                _ = lock.withLock { verifiedIDs.insert(id) }
-                return
+            do {
+                if try tokens.token(for: id) == token {
+                    _ = lock.withLock { verifiedIDs.insert(id) }
+                    return
+                }
+            } catch is PreviousLogin {
+                // A fresh login can populate the new slot even if the old mark matches.
             }
             lock.withLock {
                 var marks = defaults.dictionary(forKey: Self.markKey) as? [String: String] ?? [:]

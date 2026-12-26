@@ -3066,3 +3066,6 @@
 "report.title" = "Nahlásit problém";
 "report.open" = "Zkopírovat a otevřít GitHub";
 "report.detail" = "Zkontrolujte diagnostické údaje. Nic se neodešle automaticky. Zprávu vložte do veřejného formuláře na GitHubu, jen pokud ji chcete sdílet.";
+
+"session.previousLogin" = "PaneCord nemůže použít přihlášení z předchozí verze. Přihlaste se znovu ke každému uloženému účtu.";
+"session.unlockKeychain" = "Odemkněte klíčenku a zkuste to znovu. Přihlašovací údaje nebyly odstraněny.";

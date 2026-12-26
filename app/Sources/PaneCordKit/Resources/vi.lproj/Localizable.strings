@@ -3066,3 +3066,6 @@
 "report.title" = "Báo cáo sự cố";
 "report.open" = "Sao chép và mở GitHub";
 "report.detail" = "Kiểm tra dữ liệu chẩn đoán bên dưới. Không có gì được gửi tự động. Chỉ dán báo cáo vào biểu mẫu công khai trên GitHub nếu bạn muốn chia sẻ.";
+
+"session.previousLogin" = "PaneCord không thể dùng thông tin đăng nhập từ phiên bản trước. Hãy đăng nhập lại vào từng tài khoản đã lưu.";
+"session.unlockKeychain" = "Mở khóa chuỗi khóa rồi thử lại. Thông tin đăng nhập của bạn chưa bị xóa.";
