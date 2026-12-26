@@ -49,10 +49,25 @@ extension AppModel {
         let generation = selectionGeneration
         let loaded = timelines[channel]?.messages ?? []
         let cursor = Self.unreadCursor(for: message, in: loaded)
-        let state = readStates.states[channel]
-        let count = Self.unreadMentionCount(after: cursor, loaded: loaded, isPrivate: privateChannels.contains { $0.id == channel },
-                                            me: currentUser?.id, currentCount: Int(clamping: state?.projectedMentionCount ?? 0),
-                                            acknowledgedID: state?.acknowledgedID ?? cursor)
+        guard let state = readStates.states[channel], let acknowledged = state.acknowledgedID else { return }
+        let dm = privateChannels.first { $0.id == channel }
+        let sent = loaded.filter { $0.delivery == .sent }
+        let newest = sent.last?.id ?? 0
+        var history = loaded
+        if let dm {
+            if timelines[channel]?.contextTarget != nil || max(dm.latestMessageID ?? 0, acknowledged) > newest {
+                guard let tail = await unreadHistory(channel: channel, after: newest, through: nil) else { return }
+                history += tail
+            }
+        } else if acknowledged > newest || (acknowledged < cursor && acknowledged < (sent.first?.id ?? cursor)) {
+            let lower = acknowledged > newest ? newest : acknowledged
+            guard let missing = await unreadHistory(channel: channel, after: lower, through: max(cursor, acknowledged)) else { return }
+            history = acknowledged > newest ? loaded + missing : missing
+        }
+        guard selectionGeneration == generation, readStates.states[channel] == state, !Task.isCancelled else { return }
+        let count = Self.unreadMentionCount(after: cursor, loaded: history, isPrivate: dm != nil,
+                                            me: currentUser?.id, currentCount: Int(clamping: state.projectedMentionCount ?? 0),
+                                            acknowledgedID: acknowledged)
         manualUnreadChannels.insert(channel)
         do {
             try await service.markUnread(channel: channel, cursor: cursor, mentionCount: count)
@@ -61,5 +76,23 @@ extension AppModel {
             return
         }
         await refreshReadStates(ids: [channel])
+    }
+
+    /// Read missing pages without moving the visible window. Never submit a partial count.
+    private func unreadHistory(channel: Snowflake, after start: Snowflake, through end: Snowflake?) async -> [Message]? {
+        var result: [Message] = []
+        var after = start
+        let limit = 100
+        for _ in 0..<10 {
+            guard !Task.isCancelled,
+                  let page = try? await service.messages(channel: channel, after: after, limit: limit) else { return nil }
+            let newer = page.filter { $0.channelID == channel && $0.id > after }
+            result += newer
+            if page.count < limit { return result }
+            guard let next = newer.map(\.id).max() else { return nil }
+            if let end, next >= end { return result }
+            after = next
+        }
+        return nil
     }
 }
