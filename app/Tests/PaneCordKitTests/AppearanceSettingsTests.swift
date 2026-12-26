@@ -53,3 +53,15 @@ import Testing
                 == level.veilOpacity(reduceTransparency: false, contrast: .increased, scheme: .dark))
     }
 }
+
+@Test func darkWindowIsNearBlackButStillTranslucent() {
+    func veil(_ level: SurfaceLevel, themed: Bool = false) -> Double {
+        level.veilOpacity(reduceTransparency: false, contrast: .standard, scheme: .dark, themed: themed)
+    }
+    // The sidebar shows the most wallpaper, the chat the least, and neither hides it.
+    #expect(veil(.sidebar) > 0)
+    #expect(veil(.sidebar) < veil(.content))
+    #expect(veil(.content) < 0.9)
+    // Themes bring their own surface colours and keep the sidebar unveiled.
+    #expect(veil(.sidebar, themed: true) == 0)
+}

@@ -198,7 +198,7 @@ public struct RootView: View {
         .overlay(alignment: .bottom) { ToastStack() }
         .themedText(ThemeTextColors(palette))
         .environment(\.font, Typography.shared.style.textFont.map { _ in Typography.shared.style.text(size: 13) })
-        .sheet(isPresented: $model.isQuickSwitcherPresented) { QuickSwitcher() }
+        .overlay { QuickSwitcherHost() }
         .sheet(item: Binding(
             get: { model.screeningPromptGuild.map(ScreeningPromptTarget.init) },
             set: { if $0 == nil { model.dismissScreeningPrompt() } }

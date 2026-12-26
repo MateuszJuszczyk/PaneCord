@@ -37,7 +37,8 @@ final class QuickSwitcherIndex {
     func build(service: any DiscordClientService, guilds: [Guild], cached: [Snowflake: [Channel]], privateChannels: [PrivateChannel]) async {
         generation += 1
         let current = generation
-        isLoading = true
+        // A list from the last build stays up while this one replaces it.
+        isLoading = entries.isEmpty
         var result: [Entry] = []
         var seen: Set<Snowflake> = []
         var partial = false

@@ -71,3 +71,19 @@ private actor SwitcherService: DiscordClientService {
     #expect(index.entries.isEmpty)
     #expect(index.isPartial)
 }
+
+@Test @MainActor func quickSwitcherKeepsItsListWhileRebuilding() async {
+    let channel = Channel(id: 101, guildID: 100, name: "general", kind: .text, position: 0)
+    let guild = Guild(id: 100, name: "Guild", iconHue: 0)
+    let service = SwitcherService(ChannelNavigationListing(received: true, channels: [channel], knownIDs: [101]))
+    let index = QuickSwitcherIndex()
+    await index.build(service: service, guilds: [guild], cached: [:], privateChannels: [])
+    await service.pause()
+    let rebuild = Task { await index.build(service: service, guilds: [guild], cached: [:], privateChannels: []) }
+    await service.waitForBuild()
+    #expect(index.entries.map(\.id) == [101])
+    #expect(!index.isLoading)
+    await service.release()
+    await rebuild.value
+    #expect(index.entries.map(\.id) == [101])
+}

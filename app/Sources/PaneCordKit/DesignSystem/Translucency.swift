@@ -6,8 +6,8 @@ import SwiftUI
 /// How much of the desktop shows through a region of the window. The window itself is a
 /// behind-window material; each column adds (or doesn't add) a neutral veil on top of it.
 ///
-/// - `sidebar`: no veil. Only the window material, so it is the
-///   most translucent part of the window.
+/// - `sidebar`: no veil in light mode, a thin near-black one in dark mode. The most
+///   translucent part of the window.
 /// - `panel`: a light veil (member list inspector).
 /// - `content`: the reading surface for chat. A light neutral veil preserves legibility
 ///   while letting the desktop tint the entire column.
@@ -26,15 +26,24 @@ enum SurfaceLevel {
         return ThemePalette.surface(rgb, for: scheme)
     }
 
+    /// Dark surfaces are near-black, not the system's mid grey, so text and Liquid Glass stand out.
+    func neutralColor(for scheme: ColorScheme) -> Color {
+        if scheme == .dark { return Color(white: self == .content ? 0 : 0.03) }
+        return Color(nsColor: self == .content ? .textBackgroundColor : .windowBackgroundColor)
+    }
+
     func veilOpacity(reduceTransparency: Bool, contrast: ColorSchemeContrast, scheme: ColorScheme, background: BackgroundStyle = .system,
-                     transparency: Double = 0.5) -> Double {
+                     transparency: Double = 0.5, themed: Bool = false) -> Double {
         if reduceTransparency || background == .opaque { return 1 }
         let increased = contrast == .increased
+        // Without a theme the dark window is near-black: a black veil over the wallpaper, thinnest
+        // in the sidebar. Themes bring their own surface colours and keep their own balance.
+        let nearBlack = scheme == .dark && !themed
         let base: Double
         switch self {
-        case .sidebar: base = increased ? 0.50 : 0
-        case .panel: base = increased ? 0.96 : (scheme == .dark ? 0.88 : 0.90)
-        case .content: base = increased ? 0.99 : (scheme == .dark ? 0.94 : 0.95)
+        case .sidebar: base = increased ? (nearBlack ? 0.90 : 0.50) : (nearBlack ? 0.42 : 0)
+        case .panel: base = increased ? 0.96 : (nearBlack ? 0.30 : (scheme == .dark ? 0.88 : 0.90))
+        case .content: base = increased ? 0.99 : (nearBlack ? 0.68 : (scheme == .dark ? 0.94 : 0.95))
         }
         // Increase Contrast keeps its thick veils whatever the user's preference.
         guard !increased else { return base }
@@ -55,13 +64,13 @@ struct SurfaceVeil: View {
     @Environment(\.communityThemePalette) private var palette
 
     var body: some View {
-        let opacity = level.veilOpacity(reduceTransparency: reduceTransparency, contrast: contrast, scheme: scheme, background: backgroundStyle,
-                                         transparency: transparency)
         let themeColor = level.themeColor(in: palette, scheme: scheme)
+        let opacity = level.veilOpacity(reduceTransparency: reduceTransparency, contrast: contrast, scheme: scheme, background: backgroundStyle,
+                                         transparency: transparency, themed: themeColor != nil)
         // Give the palette a visible tint even in the sidebar while keeping the glass
         // and the difference in translucency between the columns.
         let fill = themeColor?.opacity(0.66 + 0.34 * opacity)
-            ?? Color(nsColor: level == .content ? .textBackgroundColor : .windowBackgroundColor).opacity(opacity)
+            ?? level.neutralColor(for: scheme).opacity(opacity)
         Rectangle()
             .fill(fill)
             .allowsHitTesting(false)
@@ -98,24 +107,23 @@ extension View {
 // MARK: - Behind-window material
 
 /// Real behind-window translucency: an `NSVisualEffectView` blending with the desktop and
-/// windows behind PaneCord. The system makes it opaque when Reduce Transparency is on and
-/// dims it when the window is inactive, exactly like Finder's or Mail's window chrome.
+/// windows behind PaneCord. The system makes it opaque when Reduce Transparency is on.
 struct BehindWindowMaterial: NSViewRepresentable {
     var material: NSVisualEffectView.Material = .sidebar
 
-    /// The window material for an appearance. Measured over a vivid backdrop (saturation that
-    /// survives, 0 = opaque): light `.sidebar` 0.05 (practically opaque), `.popover` 0.21,
-    /// `.hudWindow` 0.29; dark `.sidebar` 0.40. Light mode therefore uses `.hudWindow` so the
-    /// desktop tints the window as much as `.sidebar` does in dark mode.
+    /// The window material for an appearance. Light mode uses `.hudWindow`: light `.sidebar`
+    /// and `.popover` are practically opaque.
     static func window(for scheme: ColorScheme) -> NSVisualEffectView.Material {
-        // Dark `.sidebar` reads as a light grey slab; `.hudWindow` is darker and more see-through.
-        .hudWindow
+        // Dark mode darkens the material itself with a near-black veil, so it can start from
+        // `.fullScreenUI`, which lets the most wallpaper colour through.
+        scheme == .dark ? .fullScreenUI : .hudWindow
     }
 
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = TransparentWindowEffectView()
         view.blendingMode = .behindWindow
-        view.state = .followsWindowActiveState
+        // Keep the wallpaper visible while another app is in front.
+        view.state = .active
         view.material = material
         view.isEmphasized = false
         return view

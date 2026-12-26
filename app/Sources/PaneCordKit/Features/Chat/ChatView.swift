@@ -1587,19 +1587,65 @@ struct TypingIndicator: View {
     }
 }
 
-private struct TypingDots: View {
+/// Three pulsing dots. Core Animation runs the pulse, so a busy channel costs no redraws.
+private struct TypingDots: NSViewRepresentable {
     var active: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion || !active)) { context in
-            let t = context.date.timeIntervalSinceReferenceDate
-            HStack(spacing: 2.5) {
-                ForEach(0..<3) { i in
-                    Circle().frame(width: 4.5, height: 4.5)
-                        .opacity(reduceMotion ? 0.7 : 0.35 + 0.65 * max(0, sin((t * 5) - Double(i) * 0.9)))
-                }
+
+    func makeNSView(context: Context) -> DotsView { DotsView() }
+    func updateNSView(_ view: DotsView, context: Context) { view.pulses = active && !reduceMotion }
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: DotsView, context: Context) -> CGSize? { DotsView.size }
+
+    final class DotsView: NSView {
+        static let size = CGSize(width: 18.5, height: 4.5)
+        private let dots = (0..<3).map { _ in CALayer() }
+        var pulses = false { didSet { if pulses != oldValue { updatePulse() } } }
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            for (index, dot) in dots.enumerated() {
+                dot.frame = CGRect(x: CGFloat(index) * 7, y: 0, width: 4.5, height: 4.5)
+                dot.cornerRadius = 2.25
+                dot.opacity = 0.7
+                layer?.addSublayer(dot)
             }
-            .foregroundStyle(.secondary)
+        }
+
+        @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override var wantsUpdateLayer: Bool { true }
+
+        override func updateLayer() {
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                for dot in dots { dot.backgroundColor = NSColor.secondaryLabelColor.cgColor }
+            }
+        }
+
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance()
+            needsDisplay = true
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            // Layers drop their animations when they leave a window.
+            updatePulse()
+        }
+
+        private func updatePulse() {
+            for (index, dot) in dots.enumerated() {
+                dot.removeAnimation(forKey: "pulse")
+                guard pulses, window != nil else { continue }
+                let pulse = CAKeyframeAnimation(keyPath: "opacity")
+                pulse.values = [0.35, 1, 0.35, 0.35]
+                pulse.keyTimes = [0, 0.25, 0.5, 1]
+                pulse.duration = 1.25
+                pulse.timeOffset = 1.25 - Double(index) * 0.18
+                pulse.repeatCount = .infinity
+                pulse.isRemovedOnCompletion = false
+                dot.add(pulse, forKey: "pulse")
+            }
         }
     }
 }
