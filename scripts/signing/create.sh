@@ -57,7 +57,7 @@ while IFS= read -r line; do
   path="${line#*\"}"
   previous+=("${path%\"*}")
 done < "$tmp/list"
-trap 'security list-keychains -d user -s "${previous[@]}"; rm -rf "$tmp"' EXIT
+trap 'rm -rf "$tmp"; security list-keychains -d user -s ${previous[@]+"${previous[@]}"}' EXIT
 trap 'exit 1' HUP INT TERM
 echo "Choose a password for the dedicated signing keychain."
 security create-keychain "${args[@]+"${args[@]}"}" "$keychain"
