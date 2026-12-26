@@ -203,25 +203,8 @@ private struct DiagnosticsSection: View {
 
     private func preparePreview() async {
         defer { preparing = false }
-        let attempt = session?.navigationAttempt
-        let usage: StorageUsage? = if let root = StorageUsage.cacheRoot {
-            await Task.detached(priority: .utility) { StorageUsage.measure(in: root) }.value
-        } else {
-            nil
-        }
-        guard !Task.isCancelled, attempt == session?.navigationAttempt else { return }
-        let report = Diagnostics(
-            build: BuildInfo(bundle: .main).displayString,
-            client: ClientIdentity(clientIdentity()).machineString,
-            system: Diagnostics.systemDescription,
-            language: LocalizationStore.shared.language ?? Locale.current.identifier,
-            signedIn: session?.model != nil,
-            gateway: session?.gatewayState ?? "demo",
-            proxy: ProxySettingsStore.system.storedMode,
-            usage: usage,
-            activity: activityCounters()
-        ).report
-        preview = ([report] + (session?.takeDiagnosticEvents() ?? [])).joined(separator: "\n")
+        guard let report = await Diagnostics.preview(session: session) else { return }
+        preview = report
         copied = false
         showingPreview = true
     }

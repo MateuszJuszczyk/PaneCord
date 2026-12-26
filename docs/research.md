@@ -74,7 +74,7 @@ Main source: [docs.discord.food](https://docs.discord.food), the unofficial user
 - **[?] Attachment upload** (cloud upload: `POST /channels/{id}/attachments`, then PUT, then the message): to be confirmed in `/topics/cloud-uploads`.
 
 ### Account risk
-The documentation explicitly warns that suspicious sessions may be blocked. Abaddon and Legcord confirm that third-party clients can trigger the anti-spam filter. Mitigations are described in `plan.md`, the "Account security" section.
+The documentation explicitly warns that suspicious sessions may be blocked. Abaddon and Legcord confirm that third-party clients can trigger the anti-spam filter. See [client identity and account risk](client-identity.md).
 
 ---
 

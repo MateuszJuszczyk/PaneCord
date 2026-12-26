@@ -2496,7 +2496,7 @@
 "accounts.full" = "Du kannst bis zu %lld Konten speichern. Entferne eins, um ein weiteres hinzuzufügen.";
 "accounts.remove" = "Von diesem Mac entfernen";
 "accounts.removeConfirm" = "%@ von diesem Mac entfernen?";
-"accounts.removeDetail" = "Die gespeicherte Anmeldung, Kanalauswahl, der Mediencache und der Downloadverlauf werden gelöscht. Entwürfe, Erwähnungen, Einstellungen und heruntergeladene Dateien bleiben auf diesem Mac. Andere Sitzungen beendest du unter Einstellungen → Sitzungen.";
+"accounts.removeDetail" = "Die gespeicherte Anmeldung, Kanalauswahl, der Mediencache und der Downloadverlauf werden gelöscht. Entwürfe, Erwähnungen, Einstellungen und heruntergeladene Dateien bleiben auf diesem Mac. Andere Sitzungen beendest du unter Einstellungen → Sitzungen. Schlüsselbundeinträge älterer Versionen können erhalten bleiben.";
 "accounts.cancelAdd" = "Zurück zu meinem Konto";
 "accounts.savedHint" = "Konten auf diesem Mac";
 "connection.reconnectNow" = "Jetzt neu verbinden";
@@ -3093,3 +3093,10 @@
 "quests.reward" = "Belohnung: %@";
 "quests.orbs" = "Orbs: %lld";
 "quests.ends" = "Endet: %@";
+"report.title" = "Problem melden";
+"report.open" = "Kopieren und GitHub öffnen";
+"report.detail" = "Prüfe die Diagnosedaten. Nichts wird automatisch gesendet. Füge den Bericht nur in das öffentliche GitHub-Formular ein, wenn du ihn teilen möchtest.";
+
+"updates.manual" = "Lade die neue Version herunter. Wenn du Homebrew verwendest, führe brew upgrade panecord aus.";
+"session.previousLogin" = "PaneCord kann die Anmeldung aus der vorherigen Version nicht verwenden. Melde dich für jedes gespeicherte Konto erneut an.";
+"session.unlockKeychain" = "Entsperre deinen Schlüsselbund und versuche es erneut. Deine Anmeldedaten wurden nicht gelöscht.";

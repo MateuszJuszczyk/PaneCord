@@ -4,7 +4,7 @@ Thanks for helping. PaneCord is an early-stage project, so small, focused change
 
 ## Before you start
 
-- Read [`docs/status.md`](docs/status.md) to see what exists, and [`docs/architecture.md`](docs/architecture.md) for how it fits together. [`docs/plan.md`](docs/plan.md) is the long-term plan, not a description of the current code.
+- Read [the architecture guide](docs/architecture.md) and the [development guide](docs/development.md).
 - For larger changes (new protocol features, changes to the UniFFI API or session handling), open an issue first so the approach can be discussed.
 - Set up the toolchain as described in [`docs/development.md`](docs/development.md).
 
@@ -44,7 +44,7 @@ Run what CI runs, from the repository root:
 ## Pull requests
 
 - Describe **what changed and how you verified it**, accurately. Say which checks you ran and which you did not. Do not claim a feature works on a live account unless you actually tested it there.
-- Keep the docs in sync: update `docs/status.md` and `docs/architecture.md` when behaviour, scope or the bridge API changes, and mark placeholders as placeholders.
+- Keep the docs in sync: update the relevant feature guide and `docs/architecture.md` when behaviour, scope or the bridge API changes, and mark placeholders as placeholders.
 - Do not describe visible-but-unimplemented UI as a working feature.
 - One topic per PR. Unrelated refactors make review harder.
 
@@ -54,4 +54,4 @@ Third-party clients violate Discord's Terms of Service. Changes must not add aut
 
 ## License
 
-PaneCord is licensed under [GPL-3.0](LICENSE). By contributing, you agree that your contribution is licensed under the same terms. Do not copy code from projects with incompatible licenses. Code from GPL-3.0 projects such as Abaddon or discordo may be adapted with attribution; Swiftcord code must not be used (see `docs/plan.md`, D13).
+PaneCord is licensed under [GPL-3.0](LICENSE). By contributing, you agree that your contribution is licensed under the same terms. Do not copy code from projects with incompatible licenses. Code from GPL-3.0 projects such as Abaddon or discordo may be adapted with attribution; Swiftcord code must not be used.

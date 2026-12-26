@@ -2684,7 +2684,7 @@
 "accounts.full" = "Puedes guardar hasta %lld cuentas. Elimina una para añadir otra.";
 "accounts.remove" = "Quitar de este Mac";
 "accounts.removeConfirm" = "¿Quitar %@ de este Mac?";
-"accounts.removeDetail" = "Se eliminarán el inicio de sesión guardado, la selección de canal, la caché multimedia y el historial de descargas. Los borradores, las menciones, los ajustes y los archivos descargados se conservarán en este Mac. Cierra las sesiones remotas en Ajustes → Sesiones.";
+"accounts.removeDetail" = "Se eliminarán el inicio de sesión guardado, la selección de canal, la caché multimedia y el historial de descargas. Los borradores, las menciones, los ajustes y los archivos descargados se conservarán en este Mac. Cierra las sesiones remotas en Ajustes → Sesiones. Pueden quedar entradas de versiones anteriores en el llavero.";
 "accounts.cancelAdd" = "Volver a Mi cuenta";
 "accounts.savedHint" = "Cuentas en este Mac";
 "connection.reconnectNow" = "Reconectar ahora";
@@ -3063,3 +3063,10 @@
 "quests.reward" = "Recompensa: %@";
 "quests.orbs" = "%lld Orbs";
 "quests.ends" = "Termina: %@";
+"report.title" = "Informar de un problema";
+"report.open" = "Copiar y abrir GitHub";
+"report.detail" = "Revisa los datos de diagnóstico. No se envía nada automáticamente. Pega el informe en el formulario público de GitHub solo si quieres compartirlo.";
+
+"updates.manual" = "Descarga la nueva versión. Si usaste Homebrew, ejecuta brew upgrade panecord.";
+"session.previousLogin" = "PaneCord no puede usar el inicio de sesión de la versión anterior. Vuelve a iniciar sesión en cada cuenta guardada.";
+"session.unlockKeychain" = "Desbloquea el llavero y vuelve a intentarlo. No se han eliminado tus datos de acceso.";

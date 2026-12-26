@@ -79,6 +79,9 @@ private actor VideoSendService: VoiceClientService {
 }
 
 @MainActor private final class VideoSendAudio: VoiceAudioDevice {
+    var microphoneRevoked = false
+    var captureAllowed = false
+    func setCaptureAllowed(_ allowed: Bool) { captureAllowed = allowed }
     var starts = 0
     var stops = 0
     var deviceError: String?
@@ -92,6 +95,7 @@ private actor VideoSendService: VoiceClientService {
 
 /// A camera that delivers frames on demand, the way the capture queue would.
 @MainActor private final class FakeCamera: VideoFrameSource {
+    var cameraRevoked = false
     var isRunning = false
     var preset: AVCaptureSession.Preset = .high
     var onFrame: (@Sendable (CVPixelBuffer, CMTime) -> Void)?
@@ -189,6 +193,70 @@ private final class FakeVideoEncoder: VideoFrameEncoding, @unchecked Sendable {
         }
         #expect(audio.starts == 1)
         return controller
+    }
+
+    @Test func sleepStopsBothDevicesAndWakeOnlyRestartsCallAudio() async throws {
+        let service = VideoSendService(), audio = VideoSendAudio(), camera = FakeCamera()
+        let controller = try await connected(service: service, audio: audio, encoder: FakeVideoEncoder())
+        defer { controller.stop() }
+        await controller.setCameraEnabled(true, camera: camera)
+        try #require(camera.isRunning && audio.captureAllowed)
+        controller.setSleeping(true)
+        #expect(!camera.isRunning && audio.stops == 1)
+        #expect(!controller.canPreview && controller.videoAccess == nil)
+        try await Task.sleep(for: .milliseconds(450))
+        #expect(audio.starts == 1)
+        controller.setSleeping(false)
+        for _ in 0..<400 where audio.starts == 1 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(audio.starts == 2 && controller.isActive)
+        #expect(!camera.isRunning && camera.starts == 1)
+    }
+
+    @Test(arguments: [true, false])
+    func revokedSystemPermissionsStopCaptureAndKeepPlayback(preview: Bool) async throws {
+        let service = VideoSendService(), audio = VideoSendAudio(), camera = FakeCamera()
+        let controller = try await connected(service: service, audio: audio, encoder: FakeVideoEncoder())
+        defer { controller.stop() }
+        if preview {
+            controller.togglePreview(camera, for: .camera)
+            for _ in 0..<200 where !camera.isRunning { try await Task.sleep(for: .milliseconds(5)) }
+        } else {
+            await controller.setCameraEnabled(true, camera: camera)
+        }
+        try #require(camera.isRunning && audio.captureAllowed)
+        camera.cameraRevoked = true
+        audio.microphoneRevoked = true
+        for _ in 0..<400 where camera.isRunning || audio.captureAllowed {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(!camera.isRunning && !controller.isSendingCamera)
+        #expect(!audio.captureAllowed && controller.microphonePermissionDenied)
+        #expect(controller.isActive && !controller.canToggleMute && audio.stops == 0)
+        audio.microphoneRevoked = false
+        controller.reapplyDeviceSettings(hotPlug: true)
+        #expect(!audio.captureAllowed)
+    }
+
+    @Test func cameraStartupFailureReleasesTheSourceAndEncoder() async throws {
+        let audio = VideoSendAudio(), camera = FakeCamera(), encoder = FakeVideoEncoder()
+        let controller = try await connected(service: VideoSendService(), audio: audio, encoder: encoder)
+        defer { controller.stop() }
+        camera.startsCapture = false
+        await controller.setCameraEnabled(true, camera: camera)
+        #expect(camera.starts == 1 && camera.stops == 1 && camera.onFrame == nil)
+        #expect(!encoder.isRunning && !controller.isSendingCamera)
+        #expect(controller.isActive && audio.stops == 0)
+    }
+
+    @Test func remoteDisconnectStopsBothDevices() async throws {
+        let service = VideoSendService(), audio = VideoSendAudio(), camera = FakeCamera()
+        let controller = try await connected(service: service, audio: audio, encoder: FakeVideoEncoder())
+        defer { controller.stop() }
+        await controller.setCameraEnabled(true, camera: camera)
+        try #require(camera.isRunning)
+        await service.leaveVoice()
+        for _ in 0..<400 where controller.isActive { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(!controller.isActive && audio.stops == 1 && !camera.isRunning)
     }
 
     @Test func disconnectedPublishingCameraNeverFallsBackDuringStartupOrAfterFirstFrame() {

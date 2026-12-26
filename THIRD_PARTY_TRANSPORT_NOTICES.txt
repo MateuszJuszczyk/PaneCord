@@ -20,3 +20,12 @@ https://github.com/google/boringssl
 
 The full license texts ship with each component (LICENSE / LICENSE-MIT in their
 source trees, and boringssl's LICENSE in btls-sys/deps/boringssl).
+
+THIRD_PARTY_RUST_NOTICES.txt includes the BoringSSL license under btls-sys,
+the native Zstandard notices under zstd-sys, and the root certificate data
+terms under webpki-roots. The versioned MPL-2.0 packages listed there are
+available in source form at https://crates.io/crates/<name>/<version>.
+
+The Swift package PaneCordCore is part of PaneCord (GPL-3.0-only).
+SQLite (https://sqlite.org/copyright.html, public domain), the C++ runtime
+and Apple frameworks are linked from macOS.

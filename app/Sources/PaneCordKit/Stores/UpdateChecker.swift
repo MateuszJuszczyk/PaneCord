@@ -20,7 +20,7 @@ public struct AppRelease: Equatable, Sendable {
 /// sorts before the same numbers without one.
 struct ReleaseVersion: Comparable, Equatable {
     let numbers: [Int]
-    let prerelease: Bool
+    let prerelease: [Substring]
 
     init?(_ text: String) {
         var value = text.trimmingCharacters(in: .whitespaces)
@@ -30,7 +30,12 @@ struct ReleaseVersion: Comparable, Equatable {
         let numbers = parts.compactMap { Int($0) }
         guard !parts.isEmpty, numbers.count == parts.count, numbers.allSatisfy({ $0 >= 0 }) else { return nil }
         self.numbers = numbers
-        self.prerelease = value.dropFirst(core.count).first == "-"
+        let suffix = value.dropFirst(core.count).prefix { $0 != "+" }
+        prerelease = suffix.isEmpty ? [] : suffix.dropFirst().split(separator: ".", omittingEmptySubsequences: false)
+        guard suffix.isEmpty || prerelease.allSatisfy({ part in
+            !part.isEmpty && part.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+                && !(part.count > 1 && part.first == "0" && part.allSatisfy(\.isNumber))
+        }) else { return nil }
     }
 
     static func < (lhs: ReleaseVersion, rhs: ReleaseVersion) -> Bool {
@@ -39,7 +44,14 @@ struct ReleaseVersion: Comparable, Equatable {
             let right = index < rhs.numbers.count ? rhs.numbers[index] : 0
             if left != right { return left < right }
         }
-        return lhs.prerelease && !rhs.prerelease
+        if lhs.prerelease.isEmpty || rhs.prerelease.isEmpty { return rhs.prerelease.isEmpty && !lhs.prerelease.isEmpty }
+        for (left, right) in zip(lhs.prerelease, rhs.prerelease) where left != right {
+            let numeric = left.allSatisfy(\.isNumber)
+            if numeric != right.allSatisfy(\.isNumber) { return numeric }
+            if numeric && left.count != right.count { return left.count < right.count }
+            return left < right
+        }
+        return lhs.prerelease.count < rhs.prerelease.count
     }
 
     static func == (lhs: ReleaseVersion, rhs: ReleaseVersion) -> Bool {
@@ -48,7 +60,7 @@ struct ReleaseVersion: Comparable, Equatable {
 }
 
 /// Checks GitHub for a newer PaneCord release. It reads one public endpoint and sends no
-/// account data. `UpdateInstaller` does any installing, only for Developer ID builds.
+/// account data. `UpdateInstaller` does any installing, only for builds with a signing certificate.
 @MainActor @Observable
 public final class UpdateChecker {
     public enum State: Equatable {
@@ -73,7 +85,7 @@ public final class UpdateChecker {
     private static let attemptKey = "PaneCordUpdateAttempt"
     private static let lastCheckKey = "PaneCordLastUpdateCheck"
     private static let dismissedKey = "PaneCordDismissedUpdate"
-    static let endpoint = URL(string: "https://api.github.com/repos/MateuszJuszczyk/PaneCord/releases/latest")!
+    static let endpoint = URL(string: "https://api.github.com/repos/MateuszJuszczyk/PaneCord/releases?per_page=30")!
     static let interval: TimeInterval = 24 * 60 * 60
 
     public static let shared = UpdateChecker()
@@ -147,12 +159,14 @@ public final class UpdateChecker {
         request.timeoutInterval = 15
         do {
             let (data, status) = try await fetch(request)
-            if status == 404 {
+            guard status == 404 || status == 200, data.count < 1 << 20 else { state = .failed; return }
+            let feed = status == 404 ? [] : try Self.releases(from: data)
+            if feed.isEmpty {
                 defaults.set(now().timeIntervalSince1970, forKey: Self.lastCheckKey)
                 state = .noReleases
                 return
             }
-            guard status == 200, let release = Self.release(from: data),
+            guard let release = feed.max(by: { ReleaseVersion($0.version)! < ReleaseVersion($1.version)! }),
                   let latest = ReleaseVersion(release.version) else { state = .failed; return }
             defaults.set(now().timeIntervalSince1970, forKey: Self.lastCheckKey)
             // An unbundled development run has no version to compare against: show what is
@@ -164,19 +178,24 @@ public final class UpdateChecker {
         }
     }
 
-    /// Reads the release JSON. Only GitHub's own HTTPS links are ever offered.
-    static func release(from data: Data) -> AppRelease? {
-        struct Payload: Decodable {
-            struct Asset: Decodable { let name: String; let browser_download_url: URL }
-            let tag_name: String
-            let name: String?
-            let body: String?
-            let html_url: URL
-            let draft: Bool?
-            let assets: [Asset]?
-        }
-        guard data.count < 1 << 20, let payload = try? JSONDecoder().decode(Payload.self, from: data),
-              payload.draft != true, isGitHub(payload.html_url),
+    private struct Payload: Decodable {
+        struct Asset: Decodable { let name: String; let browser_download_url: URL }
+        let tag_name: String
+        let name: String?
+        let body: String?
+        let html_url: URL
+        let draft: Bool?
+        let assets: [Asset]?
+    }
+
+    /// Include prereleases and compare tags independently of publication order.
+    static func releases(from data: Data) throws -> [AppRelease] {
+        let feed = try JSONDecoder().decode([Payload].self, from: data)
+        return feed.compactMap { release(from: $0) }
+    }
+
+    private static func release(from payload: Payload) -> AppRelease? {
+        guard payload.draft != true, isGitHub(payload.html_url),
               ReleaseVersion(payload.tag_name) != nil,
               payload.html_url.path == "/MateuszJuszczyk/PaneCord/releases/tag/\(payload.tag_name)" else { return nil }
         let assets = (payload.assets ?? []).filter {

@@ -1,54 +1,29 @@
 name: CI
 
-# Manual only: macOS runners bill 10x and the account's Actions minutes ran out.
-# CI runs locally before every push with scripts/ci-local.sh.
 on:
+  pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  core:
-    # Use the latest macOS runner until macos-26 is available.
-    runs-on: macos-latest
-    timeout-minutes: 20
+  test:
+    # Gate the whole job before GitHub assigns a macOS runner.
+    if: github.event.repository.visibility == 'public'
+    runs-on: macos-26
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - run: brew install opus pkg-config
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: core
-      - run: cargo fmt --check
-        working-directory: core
-      - run: cargo clippy --all-targets --all-features -- -D warnings
-        working-directory: core
-      - run: cargo test --all-features
-        working-directory: core
-      - run: scripts/swiftw --version
-      - run: ./scripts/build-core.sh
-      - run: ../../scripts/swiftw build
-        working-directory: app/PaneCordCore
-      - run: ../../scripts/swiftw test
-        working-directory: app/PaneCordCore
-
-  app:
-    runs-on: macos-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - run: brew install opus pkg-config
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: core
-      - run: scripts/swiftw --version
-      - run: ./scripts/build-core.sh
-      - run: scripts/swiftw build --package-path app
-        if: hashFiles('app/Package.swift') != ''
-      - run: scripts/swiftw test --package-path app
-        if: hashFiles('app/Package.swift') != ''
+          persist-credentials: false
+      - run: brew install opus pkg-config cmake
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - run: rustup default stable
+      - run: ./scripts/ci-local.sh

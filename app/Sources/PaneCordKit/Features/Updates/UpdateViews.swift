@@ -62,8 +62,12 @@ struct UpdateSheet: View {
             }
             .frame(height: 220)
             .animation(reduceMotion ? nil : .paneStandard, value: checker.state)
-            if case .available(let release) = checker.state, installer.canInstall(release) {
-                progress(installer.phase(for: release))
+            if case .available(let release) = checker.state {
+                if installer.canInstall(release) {
+                    progress(installer.phase(for: release))
+                } else {
+                    Text(LocalizedString.string("updates.manual")).font(.callout).textSelection(.enabled)
+                }
             }
             HStack {
                 Spacer()

@@ -1,10 +1,11 @@
 import Foundation
+import Security
 import Testing
 @testable import PaneCordKit
 
 private let base = "https://github.com/MateuszJuszczyk/PaneCord/releases/download/v2.0.0/"
 private let archiveName = "PaneCord-2.0.0-macOS-arm64.zip"
-/// Ad-hoc test bundles have no Developer ID, so most tests require only the identifier.
+/// Ad-hoc test bundles have no leaf certificate, so most tests require only the identifier.
 private let identifierOnly = #"identifier "app.panecord.PaneCord""#
 
 /// Serves release assets from memory, so nothing leaves the machine. Each test's session adds
@@ -66,9 +67,9 @@ private struct Fixture {
     var app: URL { folder.appendingPathComponent("installed/PaneCord.app") }
     let zip: Data
 
-    init(version: String = "2.0.0", signing: Signing = .adHoc) throws {
+    init(version: String = "2.0.0", signing: Signing = .adHoc, identifier: String = "app.panecord.PaneCord") throws {
         let new = folder.appendingPathComponent("new/PaneCord.app")
-        try Self.bundle(at: new, version: version)
+        try Self.bundle(at: new, version: version, identifier: identifier)
         if signing != .none { try shell("/usr/bin/codesign", ["--force", "--sign", "-", new.path]) }
         if signing == .tampered {
             try Data("changed".utf8).write(to: new.appendingPathComponent("Contents/Resources/data.txt"))
@@ -79,14 +80,14 @@ private struct Fixture {
         try Self.bundle(at: folder.appendingPathComponent("installed/PaneCord.app"), version: "1.0.0")
     }
 
-    private static func bundle(at app: URL, version: String) throws {
+    private static func bundle(at app: URL, version: String, identifier: String = "app.panecord.PaneCord") throws {
         let files = FileManager.default
         try files.createDirectory(at: app.appendingPathComponent("Contents/MacOS"), withIntermediateDirectories: true)
         try files.createDirectory(at: app.appendingPathComponent("Contents/Resources"), withIntermediateDirectories: true)
         try files.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"),
                            to: app.appendingPathComponent("Contents/MacOS/PaneCord"))
         try Data("original".utf8).write(to: app.appendingPathComponent("Contents/Resources/data.txt"))
-        let info: NSDictionary = ["CFBundleIdentifier": "app.panecord.PaneCord", "CFBundleExecutable": "PaneCord",
+        let info: NSDictionary = ["CFBundleIdentifier": identifier, "CFBundleExecutable": "PaneCord",
                                   "CFBundlePackageType": "APPL", "PaneCordReleaseVersion": version]
         try info.write(to: app.appendingPathComponent("Contents/Info.plist"))
     }
@@ -160,9 +161,30 @@ private let release = AppRelease(
 @MainActor @Test func aBadOrMissingUpdateSignatureIsRefused() async throws {
     await expectRejected(.signature, try Fixture(signing: .none))
     await expectRejected(.signature, try Fixture(signing: .tampered))
-    // Validly signed, but not by the developer whose app is running.
-    await expectRejected(.signature, try Fixture(),
-                         requirement: UpdateInstaller.requirement(team: "ABCDE12345"))
+    await expectRejected(.signature, try Fixture(identifier: "app.panecord.Other"), requirement: "always")
+}
+
+@MainActor @Test func aLeafPinDistinguishesSameNameCertificatesAndRejectsAdHoc() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    func disposableLeaf() throws -> SecCertificate {
+        let file = folder.appendingPathComponent("leaf.der")
+        try shell("/usr/bin/openssl", ["req", "-new", "-x509", "-newkey", "rsa:2048", "-nodes",
+                                      "-subj", "/CN=PaneCord Test", "-keyout", "/dev/null",
+                                      "-outform", "DER", "-out", file.path])
+        let data = try Data(contentsOf: file)
+        return try #require(SecCertificateCreateWithData(nil, data as CFData))
+    }
+    let first = try disposableLeaf()
+    let other = try disposableLeaf()
+    #expect(SecCertificateCopySubjectSummary(first) as String? == SecCertificateCopySubjectSummary(other) as String?)
+    let pin = UpdateInstaller.requirement(leaf: first)
+    var parsed: SecRequirement?
+    let status = SecRequirementCreateWithString(pin as CFString, [], &parsed)
+    #expect(status == errSecSuccess)
+    #expect(pin != UpdateInstaller.requirement(leaf: other))
+    await expectRejected(.signature, try Fixture(), requirement: pin)
 }
 
 @MainActor @Test func anOlderBuildUnderANewerUpdateTagIsRefused() async throws {
@@ -238,21 +260,20 @@ private let release = AppRelease(
     #expect(!ReleaseTransfer.allowsRedirect(URL(string: "http://objects.githubusercontent.com/x")!))
 }
 
-@MainActor @Test func aBuildWithoutATeamIdentityCannotUpdateInPlace() throws {
+@MainActor @Test func aBuildWithoutACertificateCannotUpdateInPlace() throws {
     let fixture = try Fixture()
     defer { fixture.remove() }
     let installer = fixture.installer([:], requirement: nil)
     #expect(!installer.canInstall(release))
     installer.download(release)
     #expect(installer.phase == .idle)
-    #expect(UpdateInstaller.requirement(team: #"x" or anchor"#) == nil)
 }
 
 @MainActor @Test func theUpdateArchiveAndChecksumsComeFromTheSameRelease() throws {
     func asset(_ name: String) -> String { #"{"name":"\#(name)","browser_download_url":"\#(base)\#(name)"}"# }
     let assets = ["PaneCord-2.0.0-source.tar.gz", "SHA256SUMS", archiveName].map(asset).joined(separator: ",")
     let json = #"{"tag_name":"v2.0.0","html_url":"https://github.com/MateuszJuszczyk/PaneCord/releases/tag/v2.0.0","assets":[\#(assets)]}"#
-    let found = try #require(UpdateChecker.release(from: Data(json.utf8)))
+    let found = try #require(UpdateChecker.releases(from: Data("[\(json)]".utf8)).first)
     #expect(found.archive?.lastPathComponent == archiveName)
     #expect(found.checksums?.lastPathComponent == "SHA256SUMS")
 }
