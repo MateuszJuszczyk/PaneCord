@@ -6,3 +6,21 @@ https://creativecommons.org/licenses/by/4.0/
 
 PaneCord packs the 72 px PNG files into Twemoji.pack for local rendering.
 The packing script is scripts/build-twemoji-pack.py in the source distribution.
+
+Version 15.1.0, https://github.com/jdecked/twemoji/tree/15.1.0/assets/72x72
+The PNG images are unchanged. PaneCord adds an index and container only.
+The authors do not endorse PaneCord. The graphics are provided without warranty.
+
+PaneCord app icon
+The source layers in app/Icon/PaneCord.icon and compiled AppIcon.icns are
+PaneCord artwork distributed under GPL-3.0-only (see LICENSE).
+
+System resources
+macOS supplies system fonts, symbols and alert sounds at runtime. PaneCord
+does not redistribute those files. The synthetic tone in the Songbird source
+tree is a PaneCord test fixture (see resources/README.panecord).
+
+Discord is a trademark of Discord Inc. PaneCord is an independent client.
+FakeNitro and FakeProfileThemes are native implementations inspired by
+Vencord (GPL v3), https://github.com/Vendicated/Vencord/tree/d07030c0968e31e41caa0c35fda0ef8ae63a079e/src/plugins
+See docs/open-source-reference-map.md for protocol and design references.
