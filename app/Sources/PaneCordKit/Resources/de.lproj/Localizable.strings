@@ -2496,7 +2496,7 @@
 "accounts.full" = "Du kannst bis zu %lld Konten speichern. Entferne eins, um ein weiteres hinzuzufügen.";
 "accounts.remove" = "Von diesem Mac entfernen";
 "accounts.removeConfirm" = "%@ von diesem Mac entfernen?";
-"accounts.removeDetail" = "Die gespeicherte Anmeldung, Kanalauswahl, der Mediencache und der Downloadverlauf werden gelöscht. Entwürfe, Erwähnungen, Einstellungen und heruntergeladene Dateien bleiben auf diesem Mac. Andere Sitzungen beendest du unter Einstellungen → Sitzungen.";
+"accounts.removeDetail" = "Die gespeicherte Anmeldung, Kanalauswahl, der Mediencache und der Downloadverlauf werden gelöscht. Entwürfe, Erwähnungen, Einstellungen und heruntergeladene Dateien bleiben auf diesem Mac. Andere Sitzungen beendest du unter Einstellungen → Sitzungen. Schlüsselbundeinträge älterer Versionen können erhalten bleiben.";
 "accounts.cancelAdd" = "Zurück zu meinem Konto";
 "accounts.savedHint" = "Konten auf diesem Mac";
 "connection.reconnectNow" = "Jetzt neu verbinden";

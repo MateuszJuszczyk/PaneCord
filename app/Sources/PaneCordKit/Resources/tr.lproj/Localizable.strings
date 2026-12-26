@@ -2684,7 +2684,7 @@
 "accounts.full" = "En fazla %lld hesap kaydedebilirsin. Başka bir tane eklemek için birini kaldır.";
 "accounts.remove" = "Bu Mac'ten Kaldır";
 "accounts.removeConfirm" = "%@ bu Mac'ten kaldırılsın mı?";
-"accounts.removeDetail" = "Kayıtlı giriş, kanal seçimi, medya önbelleği ve indirme geçmişi silinir. Taslaklar, bahsetmeler, ayarlar ve indirilen dosyalar bu Mac’te kalır. Uzak oturumları Ayarlar → Oturumlar bölümünden sonlandırabilirsin.";
+"accounts.removeDetail" = "Kayıtlı giriş, kanal seçimi, medya önbelleği ve indirme geçmişi silinir. Taslaklar, bahsetmeler, ayarlar ve indirilen dosyalar bu Mac’te kalır. Uzak oturumları Ayarlar → Oturumlar bölümünden sonlandırabilirsin. Eski sürümlerin anahtar zinciri kayıtları kalabilir.";
 "accounts.cancelAdd" = "Hesabıma Dön";
 "accounts.savedHint" = "Bu Mac'teki Hesaplar";
 "connection.reconnectNow" = "Şimdi Yeniden Bağlan";

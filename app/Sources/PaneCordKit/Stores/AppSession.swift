@@ -1,3 +1,4 @@
+import Security
 import AppKit
 import CryptoKit
 import CoreImage.CIFilterBuiltins
@@ -640,6 +641,20 @@ public final class AppSession {
                 return
             }
             token = stored
+        } catch is PreviousLogin {
+            // Reauthenticate an existing entry even when all five slots are taken.
+            if model != nil {
+                guard loginAllowed() else { return }
+                if let current = activeAccountID, let token = preferredToken { fallbackAccount = (current, token) }
+                usePasswordSignIn()
+                isAddingAccount = true
+            }
+            error = PreviousLogin().localizedDescription
+            return
+        } catch let failure as KeychainFailure where failure.status == errSecInteractionNotAllowed {
+            if model == nil { error = failure.localizedDescription }
+            else { toasts.show(failure.localizedDescription, kind: .error) }
+            return
         } catch {
             toasts.show(LocalizedString.string("accounts.switchFailed", target.displayName), kind: .error)
             return
@@ -731,6 +746,11 @@ public final class AppSession {
         beginLoading(account: account, token: back.token)
     }
 
+    private func currentSlotToken(for id: Snowflake) throws -> String? {
+        do { return try accounts.tokens.token(for: id) }
+        catch is PreviousLogin { return nil } // Only the untouched old service has an item.
+    }
+
     /// Forget a saved account on this Mac. The running account signs out; any other is only
     /// removed locally, so its sessions stay listed under Settings → Sessions until revoked.
     public func removeAccount(_ id: Snowflake) {
@@ -739,7 +759,7 @@ public final class AppSession {
             // The active slot should contain only the current session. A stale
             // value may also predate rotation of the forgotten roster token.
             if let stored = try credentials.persistedCredential(),
-               try stored == accounts.tokens.token(for: id) ||
+               try stored == currentSlotToken(for: id) ||
                    (sessionToken != nil && stored != sessionToken && stored != rotatedToken) {
                 try credentials.remove()
                 if let replacement = preferredToken, replacement != stored {

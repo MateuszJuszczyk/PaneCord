@@ -166,7 +166,7 @@ enum SignInFailureMessage {
         ]
         if let known = failures.lazy.map(text).first(where: { $0 == message }) { return known }
 
-        let sessionKeys = ["captcha.cancelled", "session.status.qrFailed", "session.load.gateway", "session.connection.rateLimited", "session.load.authInvalid", "session.load.generic"]
+        let sessionKeys = ["session.previousLogin", "session.unlockKeychain", "captcha.cancelled", "session.status.qrFailed", "session.load.gateway", "session.connection.rateLimited", "session.load.authInvalid", "session.load.generic"]
         if let known = sessionKeys.lazy.map({ LocalizedString.string($0) }).first(where: { $0 == message }) { return known }
 
         for key in ["signIn.failure.rateLimited", "session.load.rateLimited"] {

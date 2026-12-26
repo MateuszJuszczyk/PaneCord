@@ -2684,7 +2684,7 @@
 "accounts.full" = "Vous pouvez enregistrer jusqu’à %lld comptes. Retirez-en un pour en ajouter un autre.";
 "accounts.remove" = "Retirer de ce Mac";
 "accounts.removeConfirm" = "Retirer %@ de ce Mac ?";
-"accounts.removeDetail" = "La connexion enregistrée, la sélection du salon, le cache multimédia et l’historique des téléchargements seront supprimés. Les brouillons, mentions, réglages et fichiers téléchargés resteront sur ce Mac. Fermez les sessions à distance dans Réglages → Sessions.";
+"accounts.removeDetail" = "La connexion enregistrée, la sélection du salon, le cache multimédia et l’historique des téléchargements seront supprimés. Les brouillons, mentions, réglages et fichiers téléchargés resteront sur ce Mac. Fermez les sessions à distance dans Réglages → Sessions. Des entrées d’anciennes versions peuvent rester dans le trousseau.";
 "accounts.cancelAdd" = "Retour à Mon compte";
 "accounts.savedHint" = "Comptes sur ce Mac";
 "connection.reconnectNow" = "Reconnecter maintenant";

@@ -2684,7 +2684,7 @@
 "accounts.full" = "Bạn có thể lưu tối đa %lld tài khoản. Xóa một tài khoản để thêm tài khoản khác.";
 "accounts.remove" = "Xóa khỏi máy Mac này";
 "accounts.removeConfirm" = "Xóa %@ khỏi máy Mac này?";
-"accounts.removeDetail" = "Thông tin đăng nhập đã lưu, lựa chọn kênh, bộ nhớ đệm đa phương tiện và lịch sử tải xuống sẽ bị xóa. Bản nháp, lượt nhắc, cài đặt và tệp đã tải xuống vẫn còn trên máy Mac này. Kết thúc phiên từ xa trong Cài đặt → Phiên.";
+"accounts.removeDetail" = "Thông tin đăng nhập đã lưu, lựa chọn kênh, bộ nhớ đệm đa phương tiện và lịch sử tải xuống sẽ bị xóa. Bản nháp, lượt nhắc, cài đặt và tệp đã tải xuống vẫn còn trên máy Mac này. Kết thúc phiên từ xa trong Cài đặt → Phiên. Các mục của phiên bản cũ có thể vẫn còn trong chuỗi khóa.";
 "accounts.cancelAdd" = "Quay lại Tài khoản của tôi";
 "accounts.savedHint" = "Tài khoản trên máy Mac này";
 "connection.reconnectNow" = "Kết nối lại ngay";

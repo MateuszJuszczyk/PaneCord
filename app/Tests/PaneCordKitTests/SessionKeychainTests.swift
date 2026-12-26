@@ -236,3 +236,33 @@ final class FakeKeychain: SessionKeychainBackend, @unchecked Sendable {
     #expect(try KeychainAccountTokenStore(backend: backend, suffix: ".signed").token(for: 42) == "same")
     #expect(!backend.operations.contains("delete"))
 }
+
+@Test func signedKeychainOperationRestoresInteractionEvenAfterFailure() {
+    for initiallyAllowed in [true, false] {
+        var allowed = initiallyAllowed
+        let backend = SystemKeychainBackend(silent: true)
+        let result = backend.perform(get: {
+            $0.pointee = DarwinBoolean(allowed)
+            return errSecSuccess
+        }, set: {
+            allowed = $0
+            return errSecSuccess
+        }) {
+            #expect(!allowed)
+            return errSecInteractionNotAllowed
+        }
+        #expect(result == errSecInteractionNotAllowed)
+        #expect(allowed == initiallyAllowed)
+    }
+    let local = SystemKeychainBackend(silent: false)
+    let result = local.perform(get: { _ in errSecParam }, set: { _ in errSecParam }) { errSecSuccess }
+    #expect(result == errSecSuccess)
+}
+
+@Test func loginBannerPreservesOnlyExactKeychainRecoveryMessages() {
+    for message in [PreviousLogin().localizedDescription,
+                    KeychainFailure(status: errSecInteractionNotAllowed, readingLogin: true).localizedDescription] {
+        #expect(SignInFailureMessage.safeText(message) == message)
+        #expect(!SignInFailureMessage.safeText(message + " synthetic-secret").contains("synthetic-secret"))
+    }
+}

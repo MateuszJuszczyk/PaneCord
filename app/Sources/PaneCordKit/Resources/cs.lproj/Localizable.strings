@@ -2684,7 +2684,7 @@
 "accounts.full" = "Můžeš uložit až %lld účtů. Přidej další odebráním jednoho.";
 "accounts.remove" = "Odebrat z tohoto Macu";
 "accounts.removeConfirm" = "Odebrat %@ z tohoto Macu?";
-"accounts.removeDetail" = "Smaže se uložené přihlášení, výběr kanálu, mezipaměť médií a historie stahování. Koncepty, zmínky, nastavení a stažené soubory na tomto Macu zůstanou. Vzdálené relace ukončíte v Nastavení → Relace.";
+"accounts.removeDetail" = "Smaže se uložené přihlášení, výběr kanálu, mezipaměť médií a historie stahování. Koncepty, zmínky, nastavení a stažené soubory na tomto Macu zůstanou. Vzdálené relace ukončíte v Nastavení → Relace. V klíčence mohou zůstat položky ze starších verzí.";
 "accounts.cancelAdd" = "Zpět k mému účtu";
 "accounts.savedHint" = "Účty na tomto Macu";
 "connection.reconnectNow" = "Připojit znovu hned";

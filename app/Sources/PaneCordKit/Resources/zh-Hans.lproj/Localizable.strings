@@ -2684,7 +2684,7 @@
 "accounts.full" = "最多可保存 %lld 个帐户。删除一个可再添加一个。";
 "accounts.remove" = "从此 Mac 移除";
 "accounts.removeConfirm" = "从此 Mac 移除 %@？";
-"accounts.removeDetail" = "将移除已保存的登录信息、频道选择、媒体缓存和下载历史记录。草稿、提及、设置和已下载的文件将保留在这台 Mac 上。请在“设置 → 会话”中结束远程会话。";
+"accounts.removeDetail" = "将移除已保存的登录信息、频道选择、媒体缓存和下载历史记录。草稿、提及、设置和已下载的文件将保留在这台 Mac 上。请在“设置 → 会话”中结束远程会话。钥匙串中可能仍会保留旧版本的条目。";
 "accounts.cancelAdd" = "返回我的帐户";
 "accounts.savedHint" = "此 Mac 上的帐户";
 "connection.reconnectNow" = "立即重新连接";

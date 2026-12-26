@@ -2496,7 +2496,7 @@
 "accounts.full" = "You can save up to %lld accounts. Remove one to add another.";
 "accounts.remove" = "Remove from This Mac";
 "accounts.removeConfirm" = "Remove %@ from this Mac?";
-"accounts.removeDetail" = "Removes the saved sign-in, channel selection, media cache and download history. Drafts, mentions, settings and downloaded files stay on this Mac. End remote sessions under Settings → Sessions.";
+"accounts.removeDetail" = "Removes the saved sign-in, channel selection, media cache and download history. Drafts, mentions, settings and downloaded files stay on this Mac. End remote sessions under Settings → Sessions. Older versions’ keychain entries may remain.";
 "accounts.cancelAdd" = "Back to My Account";
 "accounts.savedHint" = "Accounts on this Mac";
 "connection.reconnectNow" = "Reconnect Now";

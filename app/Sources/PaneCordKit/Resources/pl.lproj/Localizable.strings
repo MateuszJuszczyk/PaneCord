@@ -2493,7 +2493,7 @@
 "accounts.full" = "Możesz zapisać maksymalnie %lld kont. Usuń jedno, aby dodać kolejne.";
 "accounts.remove" = "Usuń z tego Maca";
 "accounts.removeConfirm" = "Usunąć %@ z tego Maca?";
-"accounts.removeDetail" = "Usuniemy zapisane logowanie, wybór kanału, pamięć podręczną multimediów i historię pobrań. Szkice, wzmianki, ustawienia i pobrane pliki zostaną na tym Macu. Zdalne sesje możesz zakończyć w Ustawieniach → Sesje.";
+"accounts.removeDetail" = "Usuniemy zapisane logowanie, wybór kanału, pamięć podręczną multimediów i historię pobrań. Szkice, wzmianki, ustawienia i pobrane pliki zostaną na tym Macu. Zdalne sesje możesz zakończyć w Ustawieniach → Sesje. W pęku kluczy mogą pozostać wpisy ze starszych wersji.";
 "accounts.cancelAdd" = "Wróć do mojego konta";
 "accounts.savedHint" = "Konta na tym Macu";
 "connection.reconnectNow" = "Połącz ponownie teraz";
