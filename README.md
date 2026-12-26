@@ -1,181 +1,95 @@
-# PaneCord
+<p align="center">
+  <img src="docs/icon.png" width="112" alt="">
+</p>
 
-PaneCord is a free, open-source Discord app for Mac. You can chat in servers, send direct messages, join voice calls and share your screen.
+<h1 align="center">PaneCord</h1>
+
+<p align="center">
+  <strong>Discord as a real Mac app.</strong><br>
+  Native, fast and 48 MB. Swift on the outside, Rust on the inside.
+</p>
+
+<p align="center">
+  <a href="https://github.com/MateuszJuszczyk/PaneCord/releases"><strong>Download</strong></a> ·
+  <a href="https://panecord.app">Website</a> ·
+  <a href="https://github.com/MateuszJuszczyk/PaneCord/issues/new/choose">Report a problem</a>
+</p>
+
+![PaneCord in dark mode: servers and channels on the left, a conversation in the middle, members on the right](docs/screenshots/panecord.png)
+
+<p align="center"><sub>Demo mode. The people and messages are made up.</sub></p>
 
 > [!WARNING]
-> **Discord may block your account for using PaneCord.** This unofficial app [identifies itself as Discord Desktop](docs/client-identity.md). Discord does not endorse it. Read [Discord’s policy](https://discord.com/safety/platform-manipulation-policy-explainer-oct-2023) before signing in.
->
-> The optional [FakeNitro plugin](docs/plugins.md) adds risk. It can send restricted emoji and stickers as links or uploads. This can violate Discord’s terms. It does not give you Nitro.
+> **Discord does not allow third-party apps and may block your account.** PaneCord is unofficial and [identifies itself to Discord as the desktop app](docs/client-identity.md). Try it with a spare account first.
 
-![PaneCord demo showing a channel, its messages and the member list](docs/screenshots/phase0-light.png)
+## Install
 
-*An earlier demo build with fictional people and messages.*
-
-## Install the beta
-
-You need an Apple Silicon Mac running macOS 26 or later and [Homebrew](https://brew.sh/). The command below will work only once the release and Homebrew tap are public.
+You need a Mac with Apple silicon, macOS 26 or later and [Homebrew](https://brew.sh).
 
 ```sh
 brew install --cask mateuszjuszczyk/tap/panecord
 ```
 
-Open PaneCord from Applications. If macOS blocks it, go to **System Settings → Privacy & Security**. Find PaneCord, click **Open Anyway** and confirm only if you trust the download.
+You can also download the ZIP from [Releases](https://github.com/MateuszJuszczyk/PaneCord/releases) and move PaneCord to Applications.
 
-The project signs releases with its own certificate. It does not pay for Apple Developer Program membership, so Apple has not notarized the app.
+**The first time you open it,** macOS will probably block it, because PaneCord is not notarized by Apple. Go to **System Settings → Privacy & Security**, find PaneCord and click **Open Anyway**. The app is signed with the project's own certificate.
 
-## Update
+Then sign in with a QR code from your phone, or with your email and password.
 
-Quit PaneCord, then run these commands. The `--greedy` flag includes apps with a built-in updater.
+## What you can do
+
+- **Chat.** Replies, reactions, threads, forums, polls, slash commands, GIFs, stickers, files and voice messages.
+- **Talk.** Voice channels, direct calls and stages, with end-to-end encryption, camera, screen sharing with sound and a soundboard.
+- **Get around fast.** Press <kbd>⌘</kbd><kbd>K</kbd> to jump anywhere. Search messages, see your mentions in one place and set your own shortcuts.
+- **Run your server.** Roles, bans, AutoMod, audit log, invites, webhooks and events.
+- **Use several accounts.** Switch between them without signing in again.
+- **Make it yours.** Light and dark mode, Liquid Glass, themes, accent colours and message density. Available in 15 languages.
+
+There are no ads, no paywall and no telemetry. Your login stays in the macOS Keychain.
+
+## It's a beta
+
+Expect rough edges. If something breaks, choose **Help → Report a Problem** in PaneCord and [open an issue](https://github.com/MateuszJuszczyk/PaneCord/issues/new/choose). Issues are public, so leave out messages, tokens and account details. Report security problems [privately](SECURITY.md).
+
+The optional [FakeNitro plugin](docs/plugins.md) is off by default. Turning it on breaks Discord's terms and adds risk to your account.
+
+## Update or uninstall
+
+Choose **Check for Updates…** in PaneCord, or use Homebrew:
 
 ```sh
-brew update
-brew upgrade --cask --greedy panecord
+brew update && brew upgrade --cask --greedy panecord
 ```
 
-You can also use **Check for Updates…** in releases with updates enabled. The in-app installer requires the same signing certificate. If you are upgrading from 0.1.0, expect to sign in again for each account.
-
-## Uninstall
-
-To remove saved logins from Keychain, forget each account in PaneCord before quitting. Old 0.1.0 entries can remain. You can revoke old sessions in Discord.
-
-Run `brew uninstall --cask panecord` to remove the app. To also move its settings, caches and local app data to the Trash, use this command instead. **It leaves Keychain logins intact.**
+To uninstall, first forget your accounts in PaneCord so their logins leave the Keychain. Then run:
 
 ```sh
 brew uninstall --cask --zap panecord
 ```
 
-## What still needs testing
+`--zap` also moves settings, caches and local data to the Trash.
 
-- Live Discord sign-in, messaging, notifications, calls, camera and screen sharing.
-- Homebrew installation, first launch, upgrades and removal on a clean macOS 26 system.
-- Updates between two real releases signed with the same certificate. We still need to check that both update methods preserve sign-in, launch approval and device permissions.
+## Build it yourself
 
-See the [release checklist](docs/releasing.md) for the full set of checks.
-
-## Build from source
-
-In addition to the Mac requirements above, install the following tools.
-
-- Swift 6.2 or later (Xcode or Command Line Tools)
-- Rust stable toolchain via [rustup](https://rustup.rs) (1.88+, Rust 2024 edition) with `rustfmt` and `clippy`
-- Python 3.9+ for the license inventory, CMake and pkg-config for native dependencies
-
-All commands run from the repository root.
-
-### Build the `.app` bundle
+You need Swift 6.2+, Rust 1.88+, Python 3.9+, CMake and pkg-config.
 
 ```sh
+git clone https://github.com/MateuszJuszczyk/PaneCord.git
+cd PaneCord
 ./scripts/bundle-app.sh release build/release
 open build/release/PaneCord.app
 ```
 
-`scripts/bundle-app.sh [debug|release] [output-dir]` (defaults: `release` and `build`) builds the static Opus library and Rust core (`scripts/build-core.sh`), regenerates the UniFFI Swift bindings, compiles the app with `scripts/swiftw`, packages `PaneCord.app`, and applies a local ad-hoc code signature. To sign with an existing local certificate instead of ad-hoc signing, set `PANECORD_CODESIGN_IDENTITY`.
-
-Use [the release checklist](docs/releasing.md) for signing, verification and source archives. Local ad hoc builds are for testing. The release configuration excludes the embedded web sign-in observer. QR sign-in and the native password form remain available. The session goes into Keychain and recent messages and drafts can remain on disk. Forgetting an account does not erase every local file.
-
-The bundle version comes from `PANECORD_VERSION` (for example `PANECORD_VERSION=0.2.0 ./scripts/bundle-app.sh`; a leading `v` is dropped) or, when unset, from the git tag on `HEAD` or the latest tag before it (`0.0.0` if the repository has no tags). It never gets a `-dev` suffix: the update check sorts that before the tagged release and would offer the release you already have. `scripts/test-resolve-version.sh` tests the resolution.
-
-`PANECORD_UPDATES_ENABLED` (`true` or `false`) sets `PaneCordUpdatesEnabled` in `Info.plist`. It defaults to `false` while the repository is private, because GitHub answers the app's unauthenticated release lookup with 404 and no token is ever embedded. Such builds make no update requests and say so under **Check for Updates…**. Once releases are public, build with `PANECORD_UPDATES_ENABLED=true`; the app reads the key at runtime and treats a missing key as enabled.
-
-### Step-by-step build
-
-```sh
-./scripts/build-core.sh
-./scripts/swiftw build --package-path app
-./scripts/swiftw run --package-path app PaneCord
-```
-
-`scripts/swiftw` wraps `swift build|test|run` to handle SDK and Swift Testing macro-plugin paths on machines that have only the Command Line Tools installed (without full Xcode). Re-run `./scripts/build-core.sh` whenever Rust code exposed via `pc-ffi` changes.
-
-### Mock mode (no account)
-
-Run the UI against `MockDiscordClient` with no network traffic, no Keychain access, and no persisted appearance changes:
+To look around without a Discord account, start it in demo mode:
 
 ```sh
 PANECORD_MOCK=1 build/release/PaneCord.app/Contents/MacOS/PaneCord
 ```
 
-You can also pass `-PaneCordMock YES` to the app binary or run `PANECORD_MOCK=1 ./scripts/swiftw run --package-path app PaneCord`.
-
-## Running tests
-
-Before every push, run the local checks.
-
-```sh
-./scripts/ci-local.sh
-```
-
-It runs the Rust checks, builds the core and bindings, then builds and tests both Swift
-packages, killing the app test step if it runs past 15 minutes (`APP_TEST_TIMEOUT` overrides).
-Put its result (pass/fail and time) in the PR description.
-
-To run pieces by hand:
-
-Build the Rust core and generated Swift bindings once before running Swift tests:
-
-```sh
-./scripts/build-core.sh
-./scripts/swiftw test --package-path app
-./scripts/swiftw test --package-path app/PaneCordCore
-```
-
-Run Rust formatting, lint, and unit test checks:
-
-```sh
-(cd core && cargo fmt --check && cargo clippy --all-targets --all-features -- -D warnings && cargo test --all-features)
-```
-
-All default Swift and Rust test suites run offline using mock/fake transports and require no Discord account or token. See [`docs/development.md`](docs/development.md) for opt-in network checks and performance baseline tests.
-
-## Project structure
-
-```text
-.
-├── app/
-│   ├── Package.swift                 # Swift 6.2 package (macOS 26+): PaneCord + PaneCordKit
-│   ├── Icon/                         # AppIcon.icns and source .icon bundle
-│   ├── PaneCordCore/                 # Swift package wrapping generated UniFFI bindings and libpc_ffi.a
-│   ├── Sources/
-│   │   ├── PaneCord/                 # App entry point, menus, settings scene, keyboard shortcuts window
-│   │   └── PaneCordKit/              # UI features, DesignSystem, Models, Notifications, Services, Stores, Voice, Resources (en/pl/de)
-│   └── Tests/PaneCordKitTests/       # Swift Testing unit and UI-model tests
-├── core/
-│   ├── Cargo.toml                    # Rust 2024 workspace (unsafe_code forbidden)
-│   ├── crates/
-│   │   ├── pc-account/               # Account, presence, folder, and DM order projections
-│   │   ├── pc-auth/                  # QR remote auth and password/MFA login
-│   │   ├── pc-cache/                 # Bounded SQLite offline cache
-│   │   ├── pc-cli/                   # Developer protocol probe CLI
-│   │   ├── pc-ffi/                   # UniFFI surface and Tokio runtime
-│   │   ├── pc-gateway/               # Gateway WebSocket, zstd-stream, heartbeat, resume
-│   │   ├── pc-http/                  # REST client and per-bucket/global rate limiting
-│   │   ├── pc-identity/              # Client identity metadata
-│   │   ├── pc-markdown/              # Bounded Discord markdown parser
-│   │   ├── pc-model/                 # Protocol models and dispatch parsing
-│   │   ├── pc-store/                 # Change stream and navigation state
-│   │   ├── pc-transport/             # Transport traits, socket pump, and the Chromium transport
-│   │   ├── pc-voice/                 # Voice/video session, RTCP/NACK, AEAD, DAVE integration
-│   │   └── uniffi-bindgen/           # Swift binding generator
-│   └── vendor/songbird/              # Vendored Songbird voice crate
-├── native/
-│   ├── PaneCordAudio/                # Native Opus Swift package
-│   ├── PaneCordDave/                 # Native DAVE C/Swift wrapper package
-│   └── DaveSupportedBuild/           # DAVE build support files
-├── scripts/                          # Build, icon, Opus/DAVE, bundling, and Swift wrapper scripts
-└── docs/                             # Architecture, development, feature specs, and icon assets
-```
-
-## Contributing
-
-Contributions are welcome. Read [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`docs/development.md`](docs/development.md) before opening a pull request, and run the Rust and Swift test suites locally. Never commit or share Discord tokens, passwords, Keychain data, or raw gateway/HTTP captures from a real account.
-
-Additional documentation:
-
-- [`docs/development.md`](docs/development.md) — toolchain setup, signing, testing, and troubleshooting
-- [`docs/architecture.md`](docs/architecture.md) — crate responsibilities, UniFFI bridge, transport, and session lifecycle
+The interface is SwiftUI and AppKit. The Discord protocol, voice and offline cache live in a Rust core. Start with the [architecture](docs/architecture.md) and [development](docs/development.md) guides, and read [CONTRIBUTING.md](CONTRIBUTING.md) before you open a pull request.
 
 ## License
 
-PaneCord is licensed under the [GNU General Public License v3.0](LICENSE). Third-party library notices are in [`THIRD_PARTY_VOICE_NOTICES.txt`](THIRD_PARTY_VOICE_NOTICES.txt) and [`THIRD_PARTY_TRANSPORT_NOTICES.txt`](THIRD_PARTY_TRANSPORT_NOTICES.txt).
+PaneCord is free software under the [GNU GPL v3.0](LICENSE). It uses [Twemoji](https://github.com/jdecked/twemoji) artwork ([CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/)) and other [voice](THIRD_PARTY_VOICE_NOTICES.txt), [network](THIRD_PARTY_TRANSPORT_NOTICES.txt) and [artwork](THIRD_PARTY_ARTWORK_NOTICES.txt) components.
 
-Emoji artwork is [Twemoji](https://github.com/jdecked/twemoji) by Twitter, Inc. and other contributors, licensed under [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/). `scripts/build-twemoji-pack.py` builds `Twemoji.pack` from it.
+Discord is a trademark of Discord Inc. PaneCord is not affiliated with or endorsed by Discord.
