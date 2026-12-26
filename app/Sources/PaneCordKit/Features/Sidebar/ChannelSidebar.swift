@@ -537,7 +537,6 @@ private struct MessageRequestSection: View {
 /// subtle fill instead of a second glass layer (HIG: no glass on glass).
 struct UserPanel: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.openSettings) private var openSettings
     @Environment(\.accountSession) private var accountSession
     @State private var showingStatusEditor = false
     @State private var showingStatusMenu = false
@@ -589,7 +588,7 @@ struct UserPanel: View {
                             help: controls.headphones.label) { model.toggleDeafen() }
                     .disabled(!model.isInVoice)
                     .accessibilityValue(controls.headphones.value)
-                PanelButton(symbol: "gearshape.fill", active: false, help: LocalizedString.string("sidebar.panel.settings")) { openSettings() }
+                PanelButton(symbol: "gearshape.fill", active: false, help: LocalizedString.string("sidebar.panel.settings")) { SettingsWindow.shared.show() }
             }
             .fixedSize()
         }

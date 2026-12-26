@@ -77,7 +77,7 @@ struct PaneCordApp: App {
     @Environment(\.openWindow) private var openWindow
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var session: AppSession
-    @State private var shortcuts = NavigationShortcuts()
+    @State private var shortcuts: NavigationShortcuts
     @AppStorage(MenuBarItem.key) private var showsMenuBarItem = false
     /// Demo/screenshot mode: `-PaneCordMock YES` or `PANECORD_MOCK=1` runs the UI on
     /// `MockDiscordClient` and never touches the Keychain session or the account.
@@ -115,6 +115,11 @@ struct PaneCordApp: App {
         }
         _session = State(initialValue: session)
         _mockModel = State(initialValue: mock)
+        let shortcuts = NavigationShortcuts()
+        _shortcuts = State(initialValue: shortcuts)
+        SettingsWindow.shared.configure {
+            SettingsRoot(session: session, mockModel: mock, shortcuts: shortcuts)
+        }
         // Installed plugins load from RootView's launch task, off the main actor and after
         // the window is up; the built-ins are registered on first use.
         LaunchWarmup.start()
@@ -136,6 +141,7 @@ struct PaneCordApp: App {
         let menuShortcuts = shortcuts.menuShortcuts
         WindowGroup("PaneCord", id: MenuBarItem.mainWindow) {
             MainWindowRoot(session: session, mockModel: mockModel, language: localization.language)
+                .environment(shortcuts)
                 .onAppear {
                     guard mockModel == nil else { return }
                     session.installNotificationFallback { [openWindow] in MenuBarItem.showMainWindow(openWindow) }
@@ -149,6 +155,10 @@ struct PaneCordApp: App {
                     openWindow(id: MenuBarItem.mainWindow)
                 }
                 .keyboardShortcut("n", modifiers: .command)
+            }
+            CommandGroup(replacing: .appSettings) {
+                Button(LocalizedString.string("sidebar.panel.settings") + "…") { SettingsWindow.shared.show() }
+                    .keyboardShortcut(",", modifiers: .command)
             }
             CommandGroup(after: .appInfo) {
                 Button(LocalizedString.string("updates.menu")) {
@@ -254,11 +264,6 @@ struct PaneCordApp: App {
         }
         .windowResizability(.contentSize)
         .defaultLaunchBehavior(.suppressed)
-        Settings {
-            SettingsView(shortcuts: shortcuts).environment(activeModel)
-                .environment(\.accountSession, mockModel == nil ? session : nil)
-                .id(localization.language)
-        }
     }
 }
 
@@ -351,6 +356,11 @@ private struct MainWindowRoot: View {
         .updateSheet()
         .id(language)
         .task { if mockModel == nil { session.restore() } }
+        .task {
+            // After the first screen has settled, so launch pays nothing for it.
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled { SettingsWindow.shared.prepare() }
+        }
         .task(id: primaryModel.map(ObjectIdentifier.init)) { resolveModel() }
         .onChange(of: readyAccount) { deliverLink() }
         .onOpenURL { url in
@@ -380,6 +390,20 @@ private struct MainWindowRoot: View {
         windowModel = WindowModelRegistry.shared.model(for: windowID, primary: primaryModel)
         resolvedPrimary = ObjectIdentifier(primaryModel)
         deliverLink()
+    }
+}
+
+/// Settings content, following the active session and the interface language.
+private struct SettingsRoot: View {
+    let session: AppSession
+    let mockModel: AppModel?
+    let shortcuts: NavigationShortcuts
+    @State private var localization = LocalizationStore.shared
+
+    var body: some View {
+        SettingsView(shortcuts: shortcuts).environment(mockModel ?? session.model)
+            .environment(\.accountSession, mockModel == nil ? session : nil)
+            .id(localization.language)
     }
 }
 

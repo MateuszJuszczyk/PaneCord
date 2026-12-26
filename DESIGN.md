@@ -4,13 +4,13 @@ Preserve the existing native system visual language. SwiftUI navigation and cont
 
 ## Window translucency
 
-The window is lightly translucent: its background is a real behind-window material (`NSVisualEffectView`, `.behindWindow`, `.underWindowBackground`), so the desktop tints the whole window. Each column adds a neutral veil from `SurfaceLevel` (DesignSystem/Translucency.swift):
+The window is lightly translucent: its background is a real behind-window material (`NSVisualEffectView`, `.behindWindow`; `.hudWindow` in light mode, `.fullScreenUI` in dark mode), so the desktop tints the whole window. Each column adds a neutral veil from `SurfaceLevel` (DesignSystem/Translucency.swift):
 
-- Sidebar (guild rail, channels/DMs, user panel): no veil. System sidebar glass over the window material. The most translucent region.
+- Sidebar (guild rail, channels/DMs, user panel): no veil in light mode, a thin near-black veil in dark mode. System sidebar glass over the window material. The most translucent region.
 - Member list inspector: light veil (window background color, about 35%).
 - Chat: reading veil (text background color, about 70%). Translucent, but clearly less than the sidebar, so message text stays readable. The AppKit message list draws no fills of its own.
 
-Only system colors are used for veils (white/near-black per appearance). No gradients, no tinted glass except the accent send button. Reduce Transparency makes the veils opaque (the system material also goes opaque); Increase Contrast thickens them to about 90%. Presence dots are true cut-outs so they read on any surface.
+Veils are neutral: system colors in light mode, near-black in dark mode (chat 68% black, sidebar 42%), so text contrast is high and Liquid Glass stands out while the wallpaper still tints the window, also when it is inactive. No gradients, no tinted glass except the accent send button. Reduce Transparency makes the veils opaque (the system material also goes opaque); Increase Contrast thickens them to about 90%. Presence dots are true cut-outs so they read on any surface.
 
 ## Sidebar header and finder
 
@@ -43,6 +43,10 @@ Sign-in extends this world: centered app name and sign-in title, a high-contrast
 ## Pinned messages
 
 The pin toolbar button opens a channel-scoped popover with loading, retry and empty states. Pins are read-only; jumping to a message and pin management are not yet available.
+
+## Opening speed
+
+⌘K and ⌘, answer on the next frame. The quick switcher is an overlay inside the window, drawn ahead of time and only revealed by the shortcut. The settings window is prepared shortly after launch, loads account data only once it is on screen, always opens in front of the main window, and leaves the screen before its content is torn down. Neither uses an opening animation.
 
 ## Channel notification settings
 

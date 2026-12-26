@@ -68,9 +68,10 @@ private actor MultiStreamService: VoiceClientService {
         return queuedFrames
     }
 
-    func setPCM(_ samples: [Int16], forUser user: Snowflake) {
-        guard let watcher = state.screenWatchers.first(where: { $0.userId == user }) else { return }
-        queuedPCM[watcher.watchSerial] = samples
+    func setPCM(_ frames: [Snowflake: [Int16]]) {
+        for watcher in state.screenWatchers {
+            queuedPCM[watcher.watchSerial] = frames[watcher.userId]
+        }
     }
 
     func receiveScreenPCM(generation: UInt64, watchSerial: UInt64) async -> [Int16] {
@@ -266,12 +267,17 @@ private final class DecoderCounter: @unchecked Sendable {
         await controller.watchScreen(22)
         let frame11 = Array(repeating: Int16(1000), count: VoiceFrameAssembler.samplesPerFrame)
         let frame22 = Array(repeating: Int16(2000), count: VoiceFrameAssembler.samplesPerFrame)
-        await service.setPCM(frame11, forUser: 11)
-        await service.setPCM(frame22, forUser: 22)
-        for _ in 0..<200 where audio.screenSamples.count < VoiceFrameAssembler.samplesPerFrame {
-            try await Task.sleep(for: .milliseconds(5))
+        // The receive loop reads each stream separately, so one pass can pick up only one of
+        // the two frames on a busy machine. Offer the pair again until one pass gets both.
+        let mixed = Array(repeating: Int16(3000), count: VoiceFrameAssembler.samplesPerFrame)
+        for _ in 0..<20 where audio.screenSamples != mixed {
+            audio.screenSamples = []
+            await service.setPCM([11: frame11, 22: frame22])
+            for _ in 0..<200 where audio.screenSamples.count < mixed.count {
+                try await Task.sleep(for: .milliseconds(5))
+            }
         }
-        #expect(audio.screenSamples.prefix(VoiceFrameAssembler.samplesPerFrame).allSatisfy { $0 == 3000 })
+        #expect(audio.screenSamples == mixed)
     }
 
     @Test func allFifteenLocalesContainMultiStreamKeys() throws {

@@ -1,10 +1,12 @@
 import SwiftUI
 
-/// ⌘K: jump to any channel or DM.
+/// ⌘K: jump to any channel or DM. Stays in the window while closed, drawn but transparent, so
+/// opening it only has to reveal it.
 struct QuickSwitcher: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-    @State private var index = QuickSwitcherIndex()
+    let index: QuickSwitcherIndex
+    let isPresented: Bool
+    let onClose: () -> Void
     @State private var query = ""
     @State private var openTask: Task<Void, Never>?
     @State private var openGeneration = 0
@@ -21,10 +23,12 @@ struct QuickSwitcher: View {
                     .textFieldStyle(.plain)
                     .font(.title2.weight(.medium))
                     .focused($focused)
+                    // Out of the Tab order while closed.
+                    .disabled(!isPresented)
                     .onSubmit { open(entries) }
                     .onKeyPress(.downArrow) { highlighted = min(highlighted + 1, max(entries.count - 1, 0)); return .handled }
                     .onKeyPress(.upArrow) { highlighted = max(highlighted - 1, 0); return .handled }
-                    .onKeyPress(.escape) { dismiss(); return .handled }
+                    .onKeyPress(.escape) { onClose(); return .handled }
             }
             .padding(18)
             Divider()
@@ -87,11 +91,29 @@ struct QuickSwitcher: View {
         }
         .frame(width: 560)
         .onChange(of: query) { highlighted = 0 }
-        .onAppear { focused = true }
-        .task {
+        .onChange(of: isPresented, initial: true) { _, presented in
+            if presented {
+                // The field is enabled in this update; it can take focus in the next one.
+                Task { @MainActor in focused = true }
+            } else {
+                reset()
+            }
+        }
+        .task(id: isPresented) {
+            guard isPresented else { return }
             await index.build(service: model.service, guilds: model.allGuilds, cached: model.channelsByGuild, privateChannels: model.privateChannels)
         }
-        .onDisappear { index.cancel(); openGeneration += 1; openTask?.cancel() }
+        .onDisappear { reset() }
+    }
+
+    private func reset() {
+        index.cancel()
+        openGeneration += 1
+        openTask?.cancel()
+        openError = nil
+        query = ""
+        highlighted = 0
+        focused = false
     }
 
     private func open(_ entries: [QuickSwitcherIndex.Entry]) {
@@ -106,7 +128,7 @@ struct QuickSwitcher: View {
             let result = await QuickSwitcherNavigation.open(entry, model: model, intent: intent)
             guard !Task.isCancelled, generation == openGeneration, model.navigationIntent == intent else { return }
             switch result {
-            case .opened: dismiss()
+            case .opened: onClose()
             case .unavailable: openError = LocalizedString.string("switcher.unavailable")
             case .superseded: break
             }

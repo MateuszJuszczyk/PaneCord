@@ -104,6 +104,7 @@ enum AvatarUpload {
 /// Profile and account preferences for the signed-in user.
 struct MyAccountPane: View {
     @Environment(AppModel.self) private var model
+    @Environment(SettingsWindow.Visibility.self) private var window: SettingsWindow.Visibility?
     @State private var username = ""
     @State private var displayName = ""
     @State private var status: AccountStatus = .online
@@ -299,7 +300,7 @@ struct MyAccountPane: View {
         }
         .task(id: model.currentUser?.id) { load() }
         .task(id: model.userSettings) { loadPreferences() }
-        .task { await model.loadConnections() }
+        .task(id: isOnScreen) { if isOnScreen { await model.loadConnections() } }
         // The provider flow finishes in the browser on a discord.com callback page, so
         // the connection appears server-side while the user is away. Returning to
         // PaneCord refreshes the list (and clears the pending note once it shows).
@@ -307,7 +308,17 @@ struct MyAccountPane: View {
             guard model.pendingConnectionKind != nil else { return }
             Task { await model.refreshConnectionsAfterAuthorization() }
         }
-        .task(id: model.currentUser?.id) { await model.loadBadgeSettings() }
+        .task(id: BadgeLoad(user: model.currentUser?.id, isOnScreen: isOnScreen)) {
+            if isOnScreen { await model.loadBadgeSettings() }
+        }
+    }
+
+    /// The settings window is built before it is opened; only an open one asks the server.
+    private var isOnScreen: Bool { window?.isVisible ?? true }
+
+    private struct BadgeLoad: Equatable {
+        let user: Snowflake?
+        let isOnScreen: Bool
     }
 
     /// One badge in the display settings: its name and rarity, a hide toggle, and the two
