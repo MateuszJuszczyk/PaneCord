@@ -16,6 +16,7 @@ trap 'rm -rf "$stage"' EXIT
 revision="$(git rev-parse HEAD)"
 cp "$out/$zip" "$out/$source_file" "$out/SHA256SUMS" "$stage/"
 (cd "$stage" && shasum -a 256 "$zip" "$source_file" | cmp - SHA256SUMS)
+packaging/homebrew/render.sh "$version" "$stage/$zip" | cmp - "$out/panecord.rb"
 ditto -x -k "$stage/$zip" "$stage/unpacked"
 scripts/package-release.sh "$stage/unpacked/PaneCord.app" "$stage/check"
 cmp "$stage/$source_file" "$stage/check/$source_file"

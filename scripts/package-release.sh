@@ -38,5 +38,6 @@ ditto -x -k "$stage/files/$archive" "$stage/check"
 verify_release "$stage/check/PaneCord.app"
 git -C "$root" archive --format=tar.gz --prefix="$base/" -o "$stage/files/$base-source.tar.gz" "$revision"
 (cd "$stage/files" && shasum -a 256 "$archive" "$base-source.tar.gz" > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
+"$root/packaging/homebrew/render.sh" "$version" "$stage/files/$archive" > "$stage/files/panecord.rb"
 mv "$stage/files" "$out"
 printf 'Verified %s/%s at %s\n' "$out" "$archive" "$revision"
