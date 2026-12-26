@@ -748,7 +748,9 @@ fn rejected(answer: &Answer) -> Result<(), LoginError> {
         Some("ACCOUNT_LOGIN_VERIFICATION_EMAIL") => LoginError::NewLocation,
         Some("ACCOUNT_COMPROMISED_RESET_PASSWORD") => LoginError::PasswordReset,
         Some("INVALID_TOTP_CODE" | "INVALID_CODE") => LoginError::InvalidCode,
-        _ => LoginError::InvalidLogin,
+        Some("INVALID_LOGIN") => LoginError::InvalidLogin,
+        // Any other refusal says nothing about the password.
+        _ => LoginError::Rejected(answer.status),
     })
 }
 
@@ -1079,7 +1081,15 @@ mod tests {
                 json!({"errors": {"login": {"_errors": [{"code": "INVALID_LOGIN"}]}}}),
                 LoginError::InvalidLogin,
             ),
-            (json!({}), LoginError::InvalidLogin),
+            (json!({}), LoginError::Rejected(400)),
+            (
+                json!({"captcha_key": ["captcha-required"]}),
+                LoginError::Rejected(400),
+            ),
+            (
+                json!({"errors": {"login": {"_errors": [{"code": "SOMETHING_NEW"}]}}}),
+                LoginError::Rejected(400),
+            ),
         ];
         for (body, expected) in cases {
             let (client, _) = fixture(vec![answer(400, body)]);
