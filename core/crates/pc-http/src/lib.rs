@@ -7317,10 +7317,11 @@ impl HttpClient {
             .await
             .check(method, &path, std::time::Instant::now())?;
         let route_gate = self.rates.lock().await.gate(&route)?;
+        // Keep our place on this route across cooldowns and retries. Otherwise a
+        // later send can wake first and overtake a message that received a 429.
+        let _gate = route_gate.lock().await;
         for attempt in 0..=3 {
-            // Only requests for the same route queue behind one another.
-            let _gate = loop {
-                let gate = route_gate.lock().await;
+            loop {
                 let mut rates = self.rates.lock().await;
                 rates.check_invalid()?;
                 let deadline = rates.deadline(&route);
@@ -7332,12 +7333,11 @@ impl HttpClient {
                         if delay > Duration::from_secs(10) {
                             return Err(rate_error(delay, global));
                         }
-                        drop(gate);
                         tokio::time::sleep_until(deadline).await;
                     }
-                    None => break gate,
+                    None => break,
                 }
-            };
+            }
             let headers = match identity {
                 RequestIdentity::Anonymous => Vec::new(),
                 RequestIdentity::Account(context) => self
@@ -11420,6 +11420,39 @@ mod protection_tests {
         assert!(rates.deadlines.is_empty());
         assert_eq!(major_resource("/users/@me/guilds/5/settings"), "/guilds/5");
         assert_eq!(major_resource("/channels/5/messages/6"), "/channels/5");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn same_channel_send_keeps_its_place_after_429() {
+        let success = |id: &str| {
+            response(
+                200,
+                json!({"id":id,"channel_id":"5","author":{"id":"2"},
+                    "timestamp":"2026-01-01T00:00:00Z","content":"hi"}),
+                &[],
+            )
+        };
+        let (client, fake) = client(vec![
+            response(429, json!({"retry_after": 1}), &[]),
+            success("10"),
+            success("11"),
+        ]);
+        let (first, second) = tokio::join!(
+            client.send_message(5, "first".into(), "1".into(), None, false, false),
+            client.send_message(5, "second".into(), "2".into(), None, false, false),
+        );
+        first.unwrap();
+        second.unwrap();
+        let requests = fake.requests.lock().unwrap();
+        let nonces: Vec<_> = requests
+            .iter()
+            .map(|(_, request)| {
+                let body: serde_json::Value =
+                    serde_json::from_slice(request.body.as_deref().unwrap()).unwrap();
+                body["nonce"].clone()
+            })
+            .collect();
+        assert_eq!(nonces, ["1", "1", "2"]);
     }
 
     #[tokio::test(start_paused = true)]
