@@ -13,7 +13,7 @@ PaneCord is a free, open-source Discord app for Mac. You can chat in servers, se
 
 ## Install the beta
 
-You need an Apple Silicon Mac running macOS 26 or later and [Homebrew](https://brew.sh/). The command below will work only once the release and Homebrew tap are public.
+You need an Apple Silicon Mac running macOS 26 or later and [Homebrew](https://brew.sh/).
 
 ```sh
 brew install --cask mateuszjuszczyk/tap/panecord
@@ -47,7 +47,7 @@ brew uninstall --cask --zap panecord
 ## What still needs testing
 
 - Live Discord sign-in, messaging, notifications, calls, camera and screen sharing.
-- Homebrew installation, first launch, upgrades and removal on a clean macOS 26 system.
+- First launch, upgrades and removal on a clean macOS 26 system.
 - Updates between two real releases signed with the same certificate. We still need to check that both update methods preserve sign-in, launch approval and device permissions.
 
 See the [release checklist](docs/releasing.md) for the full set of checks.
