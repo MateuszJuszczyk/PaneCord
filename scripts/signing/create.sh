@@ -3,12 +3,15 @@ set -euo pipefail
 umask 077
 dir="$HOME/Library/PaneCordSigning"
 args=()
+unlock=()
 backup_password=""
 case "${1:-}" in
   '') ;;
   --disposable)
     dir="${2:?Provide a new temporary directory}"
-    args=(-p "$(openssl rand -hex 32)")
+    chain_password="$(openssl rand -hex 32)"
+    args=(-p "$chain_password")
+    unlock=(-k "$chain_password")
     backup_password="$(openssl rand -hex 32)" ;;
   *) exit 2 ;;
 esac
@@ -63,4 +66,8 @@ echo "Choose a password for the dedicated signing keychain."
 security create-keychain "${args[@]+"${args[@]}"}" "$keychain"
 security list-keychains -d user -s "${previous[@]}"
 security import "$tmp/import.p12" -k "$keychain" -f pkcs12 -P "$password" -T /usr/bin/codesign
+# Let codesign use the key without a dialog. Asks for the keychain password once more.
+security set-key-partition-list -S apple-tool:,apple: -s "${unlock[@]+"${unlock[@]}"}" "$keychain" >/dev/null
+# The default five minute lock is shorter than a clean release build.
+security set-keychain-settings -l -u -t 3600 "$keychain"
 openssl x509 -in certificate.pem -noout -fingerprint -sha256

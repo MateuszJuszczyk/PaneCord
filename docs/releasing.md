@@ -18,7 +18,7 @@ Keep the same identity across versions. To recover, import the backup into a ded
 
 Run `scripts/test-release.sh` from a clean checkout on macOS. It uses a disposable keychain, builds twice, compares the identifier and certificate requirement, and checks rejection and offline launch. Signing may prompt for Keychain access. Do not select the owner's keychain during rehearsal.
 
-Unlock the owner's signing keychain in Keychain Access. Run `scripts/release.sh 0.2.0-beta.1`. Inspect the arm64 ZIP, source tarball and SHA256SUMS in `build/releases/0.2.0-beta.1/`. The command enables update checks and verifies the unpacked signature and metadata against the local certificate and HEAD. It refuses to overwrite an existing output. Keep local builds ad hoc with `scripts/bundle-app.sh release`.
+Unlock the owner's signing keychain in Keychain Access. It locks again after an hour or when the Mac sleeps, so unlock it right before the build. Run `scripts/release.sh 0.2.0-beta.1`. Inspect the arm64 ZIP, source tarball and SHA256SUMS in `build/releases/0.2.0-beta.1/`. The command enables update checks and verifies the unpacked signature and metadata against the local certificate and HEAD. It refuses to overwrite an existing output. Keep local builds ad hoc with `scripts/bundle-app.sh release`.
 
 Compare extracted contents across rehearsals. ZIP timestamps, signing time, signature data, SwiftPM's temporary resource fallback path and the linked executable UUID can vary. Investigate other differences before publishing. The source archive comes from the same commit.
 
