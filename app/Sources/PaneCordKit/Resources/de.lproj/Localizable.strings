@@ -3098,3 +3098,5 @@
 "report.detail" = "Prüfe die Diagnosedaten. Nichts wird automatisch gesendet. Füge den Bericht nur in das öffentliche GitHub-Formular ein, wenn du ihn teilen möchtest.";
 
 "updates.manual" = "Lade die neue Version herunter. Wenn du Homebrew verwendest, führe brew upgrade panecord aus.";
+"session.previousLogin" = "PaneCord kann die Anmeldung aus der vorherigen Version nicht verwenden. Melde dich für jedes gespeicherte Konto erneut an.";
+"session.unlockKeychain" = "Entsperre deinen Schlüsselbund und versuche es erneut. Deine Anmeldedaten wurden nicht gelöscht.";
