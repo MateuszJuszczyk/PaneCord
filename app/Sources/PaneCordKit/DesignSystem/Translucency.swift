@@ -163,10 +163,10 @@ private struct ComposerGlass<S: InsettableShape>: ViewModifier {
     }
 
     private static var light: LinearGradient {
-        LinearGradient(stops: [.init(color: .white.opacity(0.5), location: 0),
-                               .init(color: .white.opacity(0.14), location: 0.35),
-                               .init(color: .white.opacity(0.1), location: 0.65),
-                               .init(color: .white.opacity(0.34), location: 1)],
+        LinearGradient(stops: [.init(color: .white.opacity(0.26), location: 0),
+                               .init(color: .white.opacity(0.05), location: 0.35),
+                               .init(color: .white.opacity(0.04), location: 0.65),
+                               .init(color: .white.opacity(0.16), location: 1)],
                        startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 }
