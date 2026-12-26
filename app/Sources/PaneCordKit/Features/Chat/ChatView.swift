@@ -531,7 +531,7 @@ struct Composer: View {
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.tint(tint).interactive(), in: .capsule)
+        .composerGlass(in: Capsule(), tint: tint, rim: shape.content)
         .frame(width: SendDrop.diameter, height: SendDrop.diameter)
         .allowsHitTesting(shape.content > 0.9)
         .disabled(!canSend)
@@ -677,7 +677,7 @@ struct Composer: View {
             .padding(.vertical, 8)
             .frame(minHeight: LayoutMetrics.bottomBarHeight)
             // Interactive glass lenses what scrolls underneath and stretches at the edges.
-            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: LayoutMetrics.bottomBarHeight / 2))
+            .composerGlass(in: RoundedRectangle(cornerRadius: LayoutMetrics.bottomBarHeight / 2))
             Color.clear.frame(width: shape.slot, height: 1)
         }
         .overlay(alignment: .bottomTrailing) {
