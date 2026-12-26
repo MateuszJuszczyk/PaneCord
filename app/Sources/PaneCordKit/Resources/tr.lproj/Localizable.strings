@@ -3063,3 +3063,6 @@
 "quests.reward" = "Ödül: %@";
 "quests.orbs" = "%lld Orbs";
 "quests.ends" = "Bitiş: %@";
+"report.title" = "Sorun bildir";
+"report.open" = "Kopyala ve GitHub’ı aç";
+"report.detail" = "Tanılama verilerini kontrol edin. Hiçbir şey otomatik olarak gönderilmez. Raporu yalnızca paylaşmak istiyorsanız GitHub’daki herkese açık forma yapıştırın.";

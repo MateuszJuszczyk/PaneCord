@@ -3063,3 +3063,6 @@
 "quests.reward" = "Odměna: %@";
 "quests.orbs" = "%lld Orbs";
 "quests.ends" = "Končí: %@";
+"report.title" = "Nahlásit problém";
+"report.open" = "Zkopírovat a otevřít GitHub";
+"report.detail" = "Zkontrolujte diagnostické údaje. Nic se neodešle automaticky. Zprávu vložte do veřejného formuláře na GitHubu, jen pokud ji chcete sdílet.";
