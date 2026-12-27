@@ -59,8 +59,11 @@ public struct NetworkProxy: Equatable, Sendable {
         components.host = host.contains(":") ? "[\(endpointHost)]" : host
         components.port = Int(port)
         if let username, !username.isEmpty {
-            components.user = username
-            components.password = password ?? ""
+            // Encoded here because macOS versions disagree on which characters, such as ":",
+            // the plain setters escape.
+            let unreserved = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
+            components.percentEncodedUser = username.addingPercentEncoding(withAllowedCharacters: unreserved)
+            components.percentEncodedPassword = (password ?? "").addingPercentEncoding(withAllowedCharacters: unreserved)
         }
         return components.url?.absoluteString
     }
