@@ -14,7 +14,7 @@ func firstJoinAfterImmediateSwitchKeepsLocalControls(deafen: Bool) async throws 
     gateway.deliver(#"{"op":10,"d":{"heartbeat_interval":41250}}"#)
     gateway.deliver(#"{"op":0,"s":1,"t":"READY","d":{"session_id":"fixture","user":{"id":"1","username":"u"},"guilds":[{"id":"2","name":"local","owner_id":"9","roles":[{"id":"2","permissions":"36701184"}],"members":[{"user_id":"1","roles":[]}],"channels":[{"id":"3","type":2,"name":"one","permission_overwrites":[]},{"id":"4","type":2,"name":"two","permission_overwrites":[]}]}]}}"#)
     try core.start(token: "fixture")
-    let deadline = ContinuousClock.now + .seconds(15)
+    let deadline = ContinuousClock.now + .seconds(60)
     let watchdog = Task {
         do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
         await core.shutdown(logout: false)
@@ -56,7 +56,7 @@ func firstJoinAfterImmediateSwitchKeepsLocalControls(deafen: Bool) async throws 
     gateway.deliver(#"{"op":0,"s":1,"t":"READY","d":{"session_id":"fixture","user":{"id":"1","username":"u"},"guilds":[{"id":"2","name":"local","owner_id":"9","roles":[{"id":"2","permissions":"36701184"}],"members":[{"user_id":"1","roles":[]}],"channels":[{"id":"3","type":2,"name":"one","permission_overwrites":[]},{"id":"4","type":2,"name":"two","permission_overwrites":[]}]}]}}"#)
     try core.start(token: "fixture")
     let deadline = Task {
-        do { try await Task.sleep(for: .seconds(15)) } catch { return }
+        do { try await Task.sleep(for: .seconds(60)) } catch { return }
         await core.shutdown(logout: false)
     }
     defer { deadline.cancel() }

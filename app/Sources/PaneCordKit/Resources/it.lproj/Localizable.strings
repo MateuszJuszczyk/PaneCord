@@ -2375,7 +2375,7 @@
 "fonts.chooseFor" = "Scegli un carattere per %@";
 "fonts.reset" = "Ripristina";
 "fonts.resetFor" = "Reimposta il carattere per %@";
-"fonts.note" = "File TrueType e OpenType. Vengono copiati in PaneCord e non installati sul tuo Mac.";
+"fonts.note" = "Scegli un carattere installato o aggiungi un file TrueType o OpenType. I file aggiunti vengono copiati in PaneCord e non installati sul tuo Mac.";
 "fonts.error.type" = "Scegli un file .ttf o .otf.";
 "fonts.error.size" = "Il file del carattere è più grande di 20 MB.";
 "fonts.error.unreadable" = "Impossibile caricare quel carattere.";

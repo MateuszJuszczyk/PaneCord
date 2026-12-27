@@ -2816,7 +2816,7 @@
 "fonts.chooseFor" = "Schrift für %@ wählen";
 "fonts.reset" = "Zurücksetzen";
 "fonts.resetFor" = "Schrift für %@ zurücksetzen";
-"fonts.note" = "TrueType- und OpenType-Dateien. Sie werden in PaneCord kopiert und nicht auf deinem Mac installiert.";
+"fonts.note" = "Wähle eine installierte Schrift oder füge eine TrueType- oder OpenType-Datei hinzu. Hinzugefügte Dateien werden in PaneCord kopiert und nicht auf deinem Mac installiert.";
 "fonts.error.type" = "Wähle eine .ttf- oder .otf-Datei.";
 "fonts.error.size" = "Die Schriftdatei ist größer als 20 MB.";
 "fonts.error.unreadable" = "Diese Schrift konnte nicht geladen werden.";

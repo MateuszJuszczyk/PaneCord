@@ -2375,7 +2375,7 @@
 "fonts.chooseFor" = "Chọn phông chữ cho %@";
 "fonts.reset" = "Đặt lại";
 "fonts.resetFor" = "Đặt lại phông chữ cho %@";
-"fonts.note" = "Các tệp TrueType và OpenType. Chúng được sao chép vào PaneCord và chưa được cài đặt trên máy Mac của bạn.";
+"fonts.note" = "Chọn phông chữ đã cài đặt hoặc thêm tệp TrueType hay OpenType. Tệp được thêm sẽ được sao chép vào PaneCord và không được cài đặt trên máy Mac của bạn.";
 "fonts.error.type" = "Chọn tệp .ttf hoặc .otf.";
 "fonts.error.size" = "Tệp phông chữ đó lớn hơn 20 MB.";
 "fonts.error.unreadable" = "Không thể tải được phông chữ đó.";

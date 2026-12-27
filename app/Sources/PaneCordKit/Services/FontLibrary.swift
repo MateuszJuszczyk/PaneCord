@@ -2,8 +2,8 @@ import AppKit
 import CoreText
 import Observation
 
-/// Fonts the person imported, copied into the app's own folder and registered for this process
-/// only, so nothing is installed system-wide.
+/// The fonts the person chose: ones already installed on the Mac, or files copied into the app's
+/// own folder and registered for this process only, so nothing is installed system-wide.
 @MainActor @Observable
 public final class FontLibrary {
     /// Registers saved fonts on a background task so CoreText work never blocks launch;
@@ -16,7 +16,8 @@ public final class FontLibrary {
     }
 
     public struct Face: Codable, Hashable, Sendable {
-        public var file: String
+        /// The copied file's name, or nil for a font installed on the Mac.
+        public var file: String?
         public var postScriptName: String
         public var displayName: String
     }
@@ -53,14 +54,14 @@ public final class FontLibrary {
         guard !saved.isEmpty else { return }
         let folder = self.directory
         guard registersInBackground else {
-            for (role, face) in saved where Self.register(folder.appending(path: face.file)).contains(face.postScriptName) { faces[role] = face }
+            for (role, face) in saved where Self.isAvailable(face, in: folder) { faces[role] = face }
             publish()
             return
         }
         let pending = saved
         Task { [weak self] in
             let registered = await Task.detached(priority: .userInitiated) {
-                pending.filter { Self.register(folder.appending(path: $0.1.file)).contains($0.1.postScriptName) }
+                pending.filter { Self.isAvailable($0.1, in: folder) }
             }.value
             guard let self else { return }
             // A face imported or removed meanwhile wins over the launch registration.
@@ -91,8 +92,37 @@ public final class FontLibrary {
             throw Failure.unreadable
         }
         let display = CTFontCopyDisplayName(CTFontCreateWithName(name as CFString, 12, nil)) as String
+        select(Face(file: file, postScriptName: name, displayName: display), for: role)
+    }
+
+    /// Font families installed on the Mac. Imported files are left out: they are listed as
+    /// imports, and choosing one here would delete the copy it needs.
+    public func installedFamilies() -> [String] {
+        let imported = Set(faces.values.filter { $0.file != nil }
+            .compactMap { NSFont(name: $0.postScriptName, size: 12)?.familyName })
+        let folder = directory.standardizedFileURL.path + "/"
+        return NSFontManager.shared.availableFontFamilies.filter { family in
+            guard !family.hasPrefix(".") else { return false }
+            guard imported.contains(family), let font = Self.regularFont(family) else { return true }
+            let url = CTFontCopyAttribute(font, kCTFontURLAttribute) as? URL
+            return url?.standardizedFileURL.path.hasPrefix(folder) != true
+        }
+    }
+
+    /// Selects a font family installed on the Mac.
+    public func selectInstalled(family: String, for role: Role) throws {
+        guard let font = Self.regularFont(family) else { throw Failure.unreadable }
+        select(Face(file: nil, postScriptName: font.fontName, displayName: family), for: role)
+    }
+
+    private static func regularFont(_ family: String) -> NSFont? {
+        let font = NSFont(descriptor: NSFontDescriptor(fontAttributes: [.family: family]), size: 12)
+        // An unknown family falls back to another font instead of failing.
+        return font?.familyName == family ? font : nil
+    }
+
+    private func select(_ face: Face, for role: Role) {
         remove(role)
-        let face = Face(file: file, postScriptName: name, displayName: display)
         faces[role] = face
         if let data = try? JSONEncoder().encode(face) { defaults.set(data, forKey: Self.key(role)) }
         publish()
@@ -102,10 +132,18 @@ public final class FontLibrary {
     public func remove(_ role: Role) {
         guard let face = faces.removeValue(forKey: role) else { return }
         defaults.removeObject(forKey: Self.key(role))
-        let url = directory.appending(path: face.file)
-        CTFontManagerUnregisterFontsForURL(url as CFURL, .process, nil)
-        try? FileManager.default.removeItem(at: url)
+        if let file = face.file {
+            let url = directory.appending(path: file)
+            CTFontManagerUnregisterFontsForURL(url as CFURL, .process, nil)
+            try? FileManager.default.removeItem(at: url)
+        }
         publish()
+    }
+
+    /// Whether a saved face can be used: its copied file registers, or it is still installed.
+    nonisolated private static func isAvailable(_ face: Face, in folder: URL) -> Bool {
+        guard let file = face.file else { return NSFont(name: face.postScriptName, size: 12) != nil }
+        return register(folder.appending(path: file)).contains(face.postScriptName)
     }
 
     /// Registers a file and returns the PostScript names of the faces in it.

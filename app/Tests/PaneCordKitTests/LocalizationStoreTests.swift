@@ -70,13 +70,22 @@ struct LocalizationStoreTests {
         #expect(LocalizationStore.supported.map(\.code).starts(with: ["en", "pl", "de"]))
         #expect(Set(LocalizationStore.supported.map(\.name)).count == LocalizationStore.supported.count)
         for language in LocalizationStore.supported {
-            #expect(LocalizedString.bundle.path(forResource: language.code, ofType: "lproj") != nil,
+            #expect(LocalizedString.catalogPath(language.code) != nil,
                     "\(language.code) has no catalog")
             #expect(LocalizationStore.isSupported(language.code))
             #expect(LocalizationStore.name(of: language.code) == language.name)
         }
         #expect(!LocalizationStore.isSupported("nl"))
         #expect(LocalizationStore.name(of: "nl") == "nl")
+    }
+
+    @Test func catalogsWithLowercasedNamesAreFound() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "Catalogs-\(UUID().uuidString).bundle")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root.appending(path: "zh-hans.lproj"), withIntermediateDirectories: true)
+        let bundle = try #require(Bundle(url: root))
+        #expect(LocalizedString.catalogPath("zh-Hans", in: bundle) != nil)
+        #expect(LocalizedString.catalogPath("zh-Hant", in: bundle) == nil)
     }
 
     @Test func aKeyResolvesInTheLanguageAskedFor() {

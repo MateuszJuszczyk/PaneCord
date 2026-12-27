@@ -47,11 +47,16 @@ step "PaneCordCore: build + test"
 
 step "app: build"
 "$swiftw" build --package-path "$root/app"
+"$swiftw" build --package-path "$root/app" --build-tests
 step "app: test"
 pcm_dir="$(mktemp -d)"
 trap 'rm -rf "$pcm_dir"' EXIT
 export PANECORD_TEST_PCM_DIR="$pcm_dir"
-with_timeout "${APP_TEST_TIMEOUT:-900}" "$swiftw" test --package-path "$root/app"
+# GitHub's small runners cannot keep up with every suite at once, and tests that wait on real
+# time then fail at random. Run them one at a time there.
+parallel=--parallel
+if [[ -n "${CI:-}" ]]; then parallel=--no-parallel; fi
+with_timeout "${APP_TEST_TIMEOUT:-900}" "$swiftw" test --package-path "$root/app" "$parallel"
 
 step "Swift capture to Songbird: four PCM formats"
 for rate in 44100 48000; do

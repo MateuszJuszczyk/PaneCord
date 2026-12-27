@@ -32,10 +32,39 @@ public struct RootView: View {
         { [model] link in Task { await model.open(link: link) } }
     }
 
+    // The modifiers are split over several properties because Swift 6.3 and older give up
+    // type-checking them as one expression.
     public var body: some View {
-        @Bindable var model = model
-        @Bindable var search = model.search
         let palette = model.appearance.communityTheme?.palette(for: scheme, contrast: contrast)
+        decoratedColumns(palette: palette)
+            .overlay(alignment: .bottom) { ToastStack() }
+            .themedText(ThemeTextColors(palette))
+            .environment(\.font, Typography.shared.style.textFont.map { _ in Typography.shared.style.text(size: 13) })
+            .overlay { QuickSwitcherHost() }
+            .sheet(item: Binding(
+                get: { model.screeningPromptGuild.map(ScreeningPromptTarget.init) },
+                set: { if $0 == nil { model.dismissScreeningPrompt() } }
+            )) { target in
+                MembershipScreeningPrompt(guild: target.id)
+            }
+            .tint(model.appearance.accent.tint(palette: palette, scheme: scheme))
+            .task(priority: .utility) {
+                // User plugins scan and parse off the main actor once the window is up.
+                await PluginHost.shared.loadUserPluginsIfNeeded()
+            }
+            .task {
+                await model.bootstrap()
+                // Screenshot hook: `-PaneCordDebugSearch "query"` runs a message search after launch.
+                if MockDebugHooks.enabled, let query = UserDefaults.standard.string(forKey: "PaneCordDebugSearch") {
+                    try? await Task.sleep(for: .seconds(1))
+                    model.search.text = query
+                    runSearch()
+                }
+            }
+            .frame(minWidth: 940, minHeight: 600)
+    }
+
+    private var columns: some View {
         NavigationSplitView(columnVisibility: $splitVisibility) {
             SidebarView()
                 // Keep column min/max heights constant so macOS's SplitViewChildController
@@ -61,165 +90,155 @@ public struct RootView: View {
             // reported minSize stops SizeConstraints.update <-> ToolbarBridge display-cycle loops.
             .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
             .toolbar {
-                ToolbarItemGroup(placement: .primaryAction) {
-                    if let dm = model.selectedPrivateChannel, !model.isMessageRequest(dm.id) {
-                        ConversationCallButton(channel: dm)
-                    }
-                    ChannelActionsMenu(
-                        canShowThreads: model.canShowThreads,
-                        onShowThreads: { showingThreads = true },
-                        onShowNotifications: { showingNotifications = true }
-                    )
-                    .popover(isPresented: $showingThreads, arrowEdge: .bottom) {
-                        if let channel = model.selectedChannel {
-                            ThreadsView(guild: channel.guildID, parent: channel.id, service: model.service, isPresented: $showingThreads).id(channel.id)
-                        }
-                    }
-                    .popover(isPresented: $showingNotifications, arrowEdge: .bottom) {
-                        if let channel = model.selectedChannel {
-                            ChannelNotificationsView(guild: channel.guildID, channel: channel.id, service: model.service)
-                                .id(channel.id)
-                        }
-                    }
-                    Button(LocalizedString.string("chat.pins.title"), systemImage: "pin") { showingPins = true }
-                        .help(LocalizedString.string("chat.pins.title"))
-                        .disabled(!model.canShowPins)
-                        .popover(isPresented: $showingPins, arrowEdge: .bottom) {
-                            if let channel = model.selectedChannelID {
-                                PinnedMessagesView(channel: channel)
-                                    .id(channel)
-                            }
-                        }
-                    Button {
-                        showingInbox = true
-                    } label: {
-                        Image(systemName: "tray")
-                            .overlay(alignment: .topTrailing) {
-                                if model.inbox.unreadCount > 0 {
-                                    MentionBadge(count: model.inbox.unreadCount)
-                                        .scaleEffect(0.85, anchor: .topTrailing)
-                                        .offset(x: 6, y: -5)
-                                        .allowsHitTesting(false)
-                                        .transition(.paneBadge)
-                                }
-                            }
-                            .accessibilityLabel(LocalizedString.string("chat.inbox.title"))
-                    }
-                    .help(model.inbox.unreadCount > 0 ? LocalizedString.string("root.inboxUnread", model.inbox.unreadCount) : LocalizedString.string("chat.inbox.title"))
-                    .paneMotion(value: model.inbox.unreadCount, duration: 0.15)
-                    .popover(isPresented: $showingInbox, arrowEdge: .bottom) { MentionInboxView() }
-                }
-                ToolbarSpacer(.fixed, placement: .primaryAction)
-                ToolbarItemGroup(placement: .primaryAction) {
-                    Button(LocalizedString.string("root.memberList"), systemImage: "person.2") {
-                        model.toggleMemberList()
-                    }
-                    .disabled(model.showingFriends || model.showingPulse)
-                    .help(LocalizedString.string("root.showMemberList"))
-                    channelSearchToolbarItem
-                }
+                toolbarItems
             }
         }
-        .environment(\.backgroundStylePreference, model.appearance.background)
-        .environment(\.windowTransparencyPreference, model.appearance.transparency)
-        .environment(\.openURL, ExternalURLRouter.shared.action(inApp: followLink))
-        .environment(\.openDiscordLink, followLink)
-        .voiceSwitchConfirmation(model.voice)
-        .onChange(of: search.text) { _, text in
-            if text.isEmpty {
+    }
+
+    @ToolbarContentBuilder private var toolbarItems: some ToolbarContent {
+        ToolbarItemGroup(placement: .primaryAction) {
+            if let dm = model.selectedPrivateChannel, !model.isMessageRequest(dm.id) {
+                ConversationCallButton(channel: dm)
+            }
+            ChannelActionsMenu(
+                canShowThreads: model.canShowThreads,
+                onShowThreads: { showingThreads = true },
+                onShowNotifications: { showingNotifications = true }
+            )
+            .popover(isPresented: $showingThreads, arrowEdge: .bottom) {
+                if let channel = model.selectedChannel {
+                    ThreadsView(guild: channel.guildID, parent: channel.id, service: model.service, isPresented: $showingThreads).id(channel.id)
+                }
+            }
+            .popover(isPresented: $showingNotifications, arrowEdge: .bottom) {
+                if let channel = model.selectedChannel {
+                    ChannelNotificationsView(guild: channel.guildID, channel: channel.id, service: model.service)
+                        .id(channel.id)
+                }
+            }
+            Button(LocalizedString.string("chat.pins.title"), systemImage: "pin") { showingPins = true }
+                .help(LocalizedString.string("chat.pins.title"))
+                .disabled(!model.canShowPins)
+                .popover(isPresented: $showingPins, arrowEdge: .bottom) {
+                    if let channel = model.selectedChannelID {
+                        PinnedMessagesView(channel: channel)
+                            .id(channel)
+                    }
+                }
+            Button {
+                showingInbox = true
+            } label: {
+                Image(systemName: "tray")
+                    .overlay(alignment: .topTrailing) {
+                        if model.inbox.unreadCount > 0 {
+                            MentionBadge(count: model.inbox.unreadCount)
+                                .scaleEffect(0.85, anchor: .topTrailing)
+                                .offset(x: 6, y: -5)
+                                .allowsHitTesting(false)
+                                .transition(.paneBadge)
+                        }
+                    }
+                    .accessibilityLabel(LocalizedString.string("chat.inbox.title"))
+            }
+            .help(model.inbox.unreadCount > 0 ? LocalizedString.string("root.inboxUnread", model.inbox.unreadCount) : LocalizedString.string("chat.inbox.title"))
+            .paneMotion(value: model.inbox.unreadCount, duration: 0.15)
+            .popover(isPresented: $showingInbox, arrowEdge: .bottom) { MentionInboxView() }
+        }
+        ToolbarSpacer(.fixed, placement: .primaryAction)
+        ToolbarItemGroup(placement: .primaryAction) {
+            Button(LocalizedString.string("root.memberList"), systemImage: "person.2") {
+                model.toggleMemberList()
+            }
+            .disabled(model.showingFriends || model.showingPulse)
+            .help(LocalizedString.string("root.showMemberList"))
+            channelSearchToolbarItem
+        }
+    }
+
+    /// The columns with their environment, search and notification handling.
+    private var connectedColumns: some View {
+        let search = model.search
+        return columns
+            .environment(\.backgroundStylePreference, model.appearance.background)
+            .environment(\.windowTransparencyPreference, model.appearance.transparency)
+            .environment(\.openURL, ExternalURLRouter.shared.action(inApp: followLink))
+            .environment(\.openDiscordLink, followLink)
+            .voiceSwitchConfirmation(model.voice)
+            .onChange(of: search.text) { _, text in
+                if text.isEmpty {
+                    if search.isPanelVisible { search.close() }
+                    if isSearchExpanded { collapseSearch() }
+                }
+            }
+            .onChange(of: search.isPanelVisible) { _, visible in
+                if !visible && !isSearchFocused { withAnimation(searchAnimation) { isSearchExpanded = false } }
+            }
+            .onChange(of: model.messageSearchScope) { _, _ in
                 if search.isPanelVisible { search.close() }
-                if isSearchExpanded { collapseSearch() }
             }
-        }
-        .onChange(of: search.isPanelVisible) { _, visible in
-            if !visible && !isSearchFocused { withAnimation(searchAnimation) { isSearchExpanded = false } }
-        }
-        .onChange(of: model.messageSearchScope) { _, _ in
-            if search.isPanelVisible { search.close() }
-        }
-        .onExitCommand {
-            if isSearchExpanded || search.isPanelVisible { collapseSearch() }
-        }
-        .task {
-            // Per-window registration: closing this window removes only its own handler,
-            // and the service falls back to the next live window instead of going deaf.
-            NotificationService.shared.registerActionHandler(id: ObjectIdentifier(model)) { intent, account in
-                Task { @MainActor in await model.performNotificationAction(intent, account: account) }
+            .onExitCommand {
+                if isSearchExpanded || search.isPanelVisible { collapseSearch() }
             }
-        }
-        .onDisappear { NotificationService.shared.unregisterActionHandler(id: ObjectIdentifier(model)) }
-        .onChange(of: search.focusRequest) { expandSearch() }
-        .onChange(of: isSearchFocused) { _, focused in
-            // Keep the query and results when focus moves to the conversation.
-            if !focused && !(search.isPanelVisible && !search.text.isEmpty) {
-                withAnimation(searchAnimation) { isSearchExpanded = false }
-            }
-        }
-        .overlay(alignment: .topTrailing) {
-            IncomingCallOverlay()
-        }
-        .modifier(MenuPresenter())
-        .navigationTitle(title)
-        .navigationSubtitle(subtitle)
-        // Behind-window material for the whole window (sidebar shows it through its glass).
-        .background { WindowBackground(style: model.appearance.background) }
-        .background {
-            // The glass background already configures the native titlebar while attaching.
-            if model.appearance.background == .opaque {
-                FullSizeTitlebarHost()
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-        }
-        .onChange(of: model.requestedPopover) { _, request in
-            switch request {
-            case .mentionInbox: showingInbox = true
-            case .pinnedMessages: showingPins = model.canShowPins
-            case .threads: showingThreads = model.canShowThreads
-            case nil: return
-            }
-            model.requestedPopover = nil
-        }
-        .environment(\.communityThemePalette, palette)
-        // Until bootstrap delivers the account there is nothing to show but an empty
-        // split; cover it with one neutral surface that fades away instead of flashing
-        // empty rail and list columns. A failed bootstrap falls through to the banner.
-        .overlay {
-            if showsBootstrapSurface {
-                ZStack {
-                    Color(nsColor: .windowBackgroundColor)
-                    ProgressView().controlSize(.large)
+            .task {
+                // Per-window registration: closing this window removes only its own handler,
+                // and the service falls back to the next live window instead of going deaf.
+                NotificationService.shared.registerActionHandler(id: ObjectIdentifier(model)) { intent, account in
+                    Task { @MainActor in await model.performNotificationAction(intent, account: account) }
                 }
-                .transition(.opacity)
-                .allowsHitTesting(false)
             }
-        }
-        .paneMotion(value: showsBootstrapSurface, duration: 0.2)
-        .overlay(alignment: .bottom) { ToastStack() }
-        .themedText(ThemeTextColors(palette))
-        .environment(\.font, Typography.shared.style.textFont.map { _ in Typography.shared.style.text(size: 13) })
-        .overlay { QuickSwitcherHost() }
-        .sheet(item: Binding(
-            get: { model.screeningPromptGuild.map(ScreeningPromptTarget.init) },
-            set: { if $0 == nil { model.dismissScreeningPrompt() } }
-        )) { target in
-            MembershipScreeningPrompt(guild: target.id)
-        }
-        .tint(model.appearance.accent.tint(palette: palette, scheme: scheme))
-        .task(priority: .utility) {
-            // User plugins scan and parse off the main actor once the window is up.
-            await PluginHost.shared.loadUserPluginsIfNeeded()
-        }
-        .task {
-            await model.bootstrap()
-            // Screenshot hook: `-PaneCordDebugSearch "query"` runs a message search after launch.
-            if MockDebugHooks.enabled, let query = UserDefaults.standard.string(forKey: "PaneCordDebugSearch") {
-                try? await Task.sleep(for: .seconds(1))
-                model.search.text = query
-                runSearch()
+            .onDisappear { NotificationService.shared.unregisterActionHandler(id: ObjectIdentifier(model)) }
+            .onChange(of: search.focusRequest) { expandSearch() }
+            .onChange(of: isSearchFocused) { _, focused in
+                // Keep the query and results when focus moves to the conversation.
+                if !focused && !(search.isPanelVisible && !search.text.isEmpty) {
+                    withAnimation(searchAnimation) { isSearchExpanded = false }
+                }
             }
-        }
-        .frame(minWidth: 940, minHeight: 600)
+    }
+
+    /// The connected columns with the window's title, background and covers.
+    private func decoratedColumns(palette: ThemePalette?) -> some View {
+        connectedColumns
+            .overlay(alignment: .topTrailing) {
+                IncomingCallOverlay()
+            }
+            .modifier(MenuPresenter())
+            .navigationTitle(title)
+            .navigationSubtitle(subtitle)
+            // Behind-window material for the whole window (sidebar shows it through its glass).
+            .background { WindowBackground(style: model.appearance.background) }
+            .background {
+                // The glass background already configures the native titlebar while attaching.
+                if model.appearance.background == .opaque {
+                    FullSizeTitlebarHost()
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .onChange(of: model.requestedPopover) { _, request in
+                switch request {
+                case .mentionInbox: showingInbox = true
+                case .pinnedMessages: showingPins = model.canShowPins
+                case .threads: showingThreads = model.canShowThreads
+                case nil: return
+                }
+                model.requestedPopover = nil
+            }
+            .environment(\.communityThemePalette, palette)
+            // Until bootstrap delivers the account there is nothing to show but an empty
+            // split; cover it with one neutral surface that fades away instead of flashing
+            // empty rail and list columns. A failed bootstrap falls through to the banner.
+            .overlay {
+                if showsBootstrapSurface {
+                    ZStack {
+                        Color(nsColor: .windowBackgroundColor)
+                        ProgressView().controlSize(.large)
+                    }
+                    .transition(.opacity)
+                    .allowsHitTesting(false)
+                }
+            }
+            .paneMotion(value: showsBootstrapSurface, duration: 0.2)
     }
 
     @ViewBuilder private var connectionBanners: some View {

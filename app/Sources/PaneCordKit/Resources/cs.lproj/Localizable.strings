@@ -2375,7 +2375,7 @@
 "fonts.chooseFor" = "Vyberte písmo pro %@";
 "fonts.reset" = "Resetovat";
 "fonts.resetFor" = "Resetovat písmo pro %@";
-"fonts.note" = "Soubory TrueType a OpenType. Jsou zkopírovány do PaneCord a nejsou nainstalovány na vašem Macu.";
+"fonts.note" = "Vyberte nainstalované písmo nebo přidejte soubor TrueType či OpenType. Přidané soubory se zkopírují do PaneCord a na váš Mac se neinstalují.";
 "fonts.error.type" = "Vyberte soubor .ttf nebo .otf.";
 "fonts.error.size" = "Tento soubor písma je větší než 20 MB.";
 "fonts.error.unreadable" = "Toto písmo se nepodařilo načíst.";
