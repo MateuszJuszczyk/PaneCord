@@ -2375,7 +2375,7 @@
 "fonts.chooseFor" = "为%@选择字体";
 "fonts.reset" = "重置";
 "fonts.resetFor" = "重置%@的字体";
-"fonts.note" = "TrueType 和 OpenType 文件。它们被复制到 PaneCord 中，而不是安装在您的 Mac 上。";
+"fonts.note" = "选择已安装的字体，或添加 TrueType 或 OpenType 文件。添加的文件会复制到 PaneCord 中，不会安装在您的 Mac 上。";
 "fonts.error.type" = "选择 .ttf 或 .otf 文件。";
 "fonts.error.size" = "该字体文件大于 20 MB。";
 "fonts.error.unreadable" = "该字体无法加载。";

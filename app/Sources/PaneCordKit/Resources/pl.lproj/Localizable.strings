@@ -2813,7 +2813,7 @@
 "fonts.chooseFor" = "Wybierz czcionkę: %@";
 "fonts.reset" = "Przywróć";
 "fonts.resetFor" = "Przywróć czcionkę: %@";
-"fonts.note" = "Pliki TrueType i OpenType. Są kopiowane do PaneCord i nie są instalowane na Macu.";
+"fonts.note" = "Wybierz zainstalowaną czcionkę albo dodaj plik TrueType lub OpenType. Dodane pliki są kopiowane do PaneCord i nie są instalowane na Macu.";
 "fonts.error.type" = "Wybierz plik .ttf lub .otf.";
 "fonts.error.size" = "Plik czcionki jest większy niż 20 MB.";
 "fonts.error.unreadable" = "Nie udało się wczytać tej czcionki.";

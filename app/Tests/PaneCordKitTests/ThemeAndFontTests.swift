@@ -83,6 +83,35 @@ struct ThemeAndFontTests {
         #expect(typography.style.codeFont == nil)
         #expect(try FileManager.default.contentsOfDirectory(atPath: directory.appending(path: "Fonts").path).isEmpty)
     }
+
+    @Test func installedFontsAreListedPersistAndReplaceImports() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let folder = directory.appending(path: "Fonts")
+        let defaults = try #require(UserDefaults(suiteName: "ThemeAndFontTests.\(UUID().uuidString)"))
+        let typography = Typography()
+        let library = FontLibrary(directory: folder, defaults: defaults, typography: typography)
+        #expect(library.installedFamilies().contains("Menlo"))
+        #expect(!library.installedFamilies().contains { $0.hasPrefix(".") })
+
+        try library.importFont(from: URL(fileURLWithPath: "/System/Library/Fonts/Supplemental/Courier New.ttf"), for: .code)
+        try library.selectInstalled(family: "Menlo", for: .code)
+        #expect(typography.style.codeFont == "Menlo-Regular")
+        #expect(library.faces[.code]?.file == nil)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
+
+        #expect(throws: FontLibrary.Failure.unreadable) {
+            try library.selectInstalled(family: "No Such Family", for: .code)
+        }
+        #expect(typography.style.codeFont == "Menlo-Regular")
+
+        let restored = Typography()
+        _ = FontLibrary(directory: folder, defaults: defaults, typography: restored)
+        #expect(restored.style.codeFont == "Menlo-Regular")
+
+        library.remove(.code)
+        #expect(typography.style.codeFont == nil)
+    }
 }
 
 @MainActor

@@ -2375,7 +2375,7 @@
 "fonts.chooseFor" = "Choisir la police pour %@";
 "fonts.reset" = "Réinitialiser";
 "fonts.resetFor" = "Réinitialiser la police de %@";
-"fonts.note" = "Fichiers TrueType et OpenType. Ils sont copiés dans PaneCord et ne sont pas installés sur le Mac.";
+"fonts.note" = "Choisissez une police installée ou ajoutez un fichier TrueType ou OpenType. Les fichiers ajoutés sont copiés dans PaneCord et ne sont pas installés sur le Mac.";
 "fonts.error.type" = "Choisissez un fichier .ttf ou .otf.";
 "fonts.error.size" = "Le fichier de police dépasse 20 Mo.";
 "fonts.error.unreadable" = "Impossible de charger cette police.";
