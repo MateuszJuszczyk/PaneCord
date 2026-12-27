@@ -143,8 +143,15 @@ private actor GrowingRosterVoiceService: VoiceClientService {
         #expect(controller.participants.isEmpty)
 
         // A refresh already in flight when the call ended may still land, so settle before counting.
-        try await Task.sleep(for: .milliseconds(100))
-        let afterStop = await service.readCount()
+        let settleDeadline = ContinuousClock.now + .seconds(60)
+        var afterStop = await service.readCount()
+        while true {
+            try await Task.sleep(for: .milliseconds(500))
+            let count = await service.readCount()
+            if count == afterStop { break }
+            afterStop = count
+            try #require(ContinuousClock.now < settleDeadline, "The refresh timer kept reading after stop")
+        }
         try await Task.sleep(for: .milliseconds(1300))
         #expect(await service.readCount() == afterStop)
         #expect(controller.participants.isEmpty)

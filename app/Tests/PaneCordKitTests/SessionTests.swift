@@ -78,7 +78,7 @@ private final class AccountConnection: WsConnection, @unchecked Sendable {
     session.mediaPipeline = MediaPipeline(diskCache: false)
     session.restore()
     // Other AppKit suites can occupy the main actor during a concurrent CI run.
-    let deadline = ContinuousClock.now + .seconds(15)
+    let deadline = ContinuousClock.now + .seconds(60)
     while session.model == nil && session.error == nil && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
     let model = try #require(session.model)
     await model.bootstrap()
@@ -104,7 +104,7 @@ private final class AccountConnection: WsConnection, @unchecked Sendable {
     session.mediaPipeline = MediaPipeline(diskCache: false)
     session.restore()
     // Other AppKit suites can occupy the main actor during a concurrent CI run.
-    let deadline = ContinuousClock.now + .seconds(15)
+    let deadline = ContinuousClock.now + .seconds(60)
     while session.model == nil && session.error == nil && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
     #expect(session.model != nil)
     #expect(session.error == nil)
@@ -122,11 +122,11 @@ private final class AccountConnection: WsConnection, @unchecked Sendable {
     // Generous deadlines: restore and the revoke round-trip run through the core and the
     // main actor, both of which parallel CI load can delay by seconds. The expects below
     // still assert the end states.
-    var deadline = Date().addingTimeInterval(30)
+    var deadline = Date().addingTimeInterval(60)
     while session.model == nil && session.error == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
     #expect(session.model != nil)
     connection.revoke()
-    deadline = Date().addingTimeInterval(30)
+    deadline = Date().addingTimeInterval(60)
     while session.model != nil && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
     #expect(session.model == nil)
     #expect(session.error != nil)
@@ -174,7 +174,7 @@ private final class AlwaysFailingWs: WsTransport, @unchecked Sendable {
     })
     session.mediaPipeline = MediaPipeline(diskCache: false)
     session.restore()
-    let deadline = Date().addingTimeInterval(15)
+    let deadline = Date().addingTimeInterval(60)
     while session.model == nil && session.error == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
     #expect(session.model != nil)
     #expect(session.error == nil)
@@ -194,12 +194,12 @@ private final class AlwaysFailingWs: WsTransport, @unchecked Sendable {
     session.restore()
     // The offline error arrives after the Gateway's reconnect backoff, which stretches
     // well past the usual window when the suite runs under load (ci-local).
-    var deadline = Date().addingTimeInterval(15)
+    var deadline = Date().addingTimeInterval(60)
     while session.error == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
     #expect(session.error != nil)
     #expect(try credentials.load() != nil)
     session.retry()
-    deadline = Date().addingTimeInterval(15)
+    deadline = Date().addingTimeInterval(60)
     while session.model == nil && session.error == nil && Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
     #expect(session.model != nil)
     #expect(session.qrCode == nil)
@@ -220,7 +220,7 @@ private final class AlwaysFailingWs: WsTransport, @unchecked Sendable {
     defer { session.signOut() }
     session.restore()
     // Other AppKit suites can occupy the main actor during a concurrent CI run.
-    let deadline = ContinuousClock.now + .seconds(15)
+    let deadline = ContinuousClock.now + .seconds(60)
     while (try? credentials.load()) != nil && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
     #expect(try credentials.load() == nil)
     #expect(session.model == nil)
@@ -261,7 +261,7 @@ private final class AlwaysFailingWs: WsTransport, @unchecked Sendable {
     session.mediaPipeline = MediaPipeline(diskCache: false)
     session.restore()
     // Other AppKit suites can occupy the main actor during a concurrent CI run.
-    let deadline = ContinuousClock.now + .seconds(15)
+    let deadline = ContinuousClock.now + .seconds(60)
     while session.model == nil && session.error == nil && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
     #expect(session.model != nil)
     #expect(session.error == nil)
@@ -327,7 +327,7 @@ private final class AlwaysFailingWs: WsTransport, @unchecked Sendable {
     session.consume(ChangeBatch(epoch: 1, seq: 1, changes: [.messages(channel: channel.id, ops: [.upsert(message: message), .windowReplaced])]), model: model)
     // The partial op is not applied; the window is re-read from the service instead.
     #expect(!timeline.messages.contains { $0.id == 424_242 })
-    let deadline = ContinuousClock.now + .seconds(15)
+    let deadline = ContinuousClock.now + .seconds(60)
     while timeline.messages.map(\.id) != served && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
     #expect(timeline.messages.map(\.id) == served)
 }
@@ -360,7 +360,7 @@ private actor GIFFavoritesTransport: HttpTransport {
     let service = CoreDiscordClient(client: core)
     try core.start(token: "fixture-session")
     do {
-        let deadline = ContinuousClock.now + .seconds(15)
+        let deadline = ContinuousClock.now + .seconds(60)
         while core.navigationSnapshot().userId == nil && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
         try #require(core.navigationSnapshot().userId == 1)
         let store = AccountGIFFavoriteStore(service: service)
@@ -476,7 +476,7 @@ private actor ActiveForumTransport: HttpTransport {
         }
     }
     func waitFor(_ condition: () async -> Bool) async throws {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(15))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(60))
         while !(await condition()), ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -526,7 +526,7 @@ private actor ActiveForumTransport: HttpTransport {
     let service = CoreDiscordClient(client: core)
     try core.start(token: "fixture-session")
     do {
-        let deadline = ContinuousClock.now + .seconds(15)
+        let deadline = ContinuousClock.now + .seconds(60)
         while core.navigationSnapshot().userId == nil && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -606,7 +606,7 @@ private actor MessageRequestTransport: HttpTransport {
     let service = CoreDiscordClient(client: core)
     try core.start(token: "fixture-session")
     do {
-        let deadline = ContinuousClock.now + .seconds(15)
+        let deadline = ContinuousClock.now + .seconds(60)
         while core.projectedPrivateChannels().count < 3 && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -646,7 +646,7 @@ private actor MessageRequestTransport: HttpTransport {
     })
     session.mediaPipeline = MediaPipeline(diskCache: false)
     session.restore()
-    let deadline = Date().addingTimeInterval(15)
+    let deadline = Date().addingTimeInterval(60)
     while session.model == nil && session.error == nil && Date() < deadline {
         try await Task.sleep(for: .milliseconds(10))
     }

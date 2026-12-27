@@ -128,7 +128,8 @@ final class ClientSequence: @unchecked Sendable {
     }
 }
 
-@MainActor private func waitUntil(_ timeout: TimeInterval = 10, _ condition: @MainActor () -> Bool) async throws {
+/// The limit only stops a hang: a small machine running every suite at once is slow.
+@MainActor private func waitUntil(_ timeout: TimeInterval = 60, _ condition: @MainActor () -> Bool) async throws {
     let deadline = ContinuousClock.now + .seconds(timeout)
     while !condition() && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
     try #require(condition(), "The expected session transition did not arrive before the deadline")
@@ -501,7 +502,7 @@ func nextAccountWaitsForLocalDatabaseAndLogout(status: UInt16) async throws {
     gate.answer(status)
     // Sharing a real SQLite cache deliberately preserves the ten-second
     // minimum between Gateway starts, even across a logout.
-    try await waitUntil(20) { session.model != nil }
+    try await waitUntil { session.model != nil }
     #expect(clients.made == 2)
     #expect(session.activeAccountID == 2)
     #expect(try slot.load() == "token-two")
@@ -559,7 +560,7 @@ private actor RecoverySockets: WsTransport {
     let acknowledged = first.heartbeats
     core.systemEvent(event: .didWake)
     try await waitUntil { first.heartbeats > acknowledged }
-    try await waitUntil(15) { session.connectionStatus != nil && !model.voice.isActive }
+    try await waitUntil { session.connectionStatus != nil && !model.voice.isActive }
     #expect(core.voiceSnapshot().generation != generation)
     try await waitUntil { resumed.resumes == 1 }
     resumed.deliver(#"{"op":0,"s":3,"t":"RESUMED","d":{}}"#)

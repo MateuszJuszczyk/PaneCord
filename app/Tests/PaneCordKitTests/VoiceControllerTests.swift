@@ -639,7 +639,7 @@ private actor VoicePermissionGate {
         let service = FakeVoiceService(), audio = FakeVoiceAudio()
         let controller = VoiceController(service: service, permission: { true }, makeAudio: { _ in audio })
         defer { controller.stop() }
-        let deadline = ContinuousClock.now + .seconds(10)
+        let deadline = ContinuousClock.now + .seconds(60)
         controller.join(guild: 1, channel: 2, name: "test")
         while audio.starts == 0 && .now < deadline { await Task.yield() }
         try #require(audio.starts == 1)
