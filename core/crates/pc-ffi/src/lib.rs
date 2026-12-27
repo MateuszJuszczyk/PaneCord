@@ -2524,22 +2524,24 @@ impl PaneClient {
                 .collect()
         }))
     }
-    /// Server success does not mutate the projection; gateway updates remain authoritative.
     /// Acknowledge several channels in one go, so "mark all as read" reaches Discord instead
     /// of only clearing the local badge. Returns how many channels were acknowledged; a
     /// failure part-way leaves the earlier chunks applied.
     pub async fn acknowledge_bulk(&self, states: Vec<ReadStateInput>) -> Result<u32, CoreError> {
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
+        let account = self.account.clone();
         let pairs: Vec<(u64, u64)> = states
             .into_iter()
             .map(|state| (state.channel_id, state.message_id))
             .collect();
         rt().spawn(async move {
-            rest.acknowledge_bulk(&pairs)
+            let count = rest
+                .acknowledge_bulk(&pairs)
                 .await
-                .map(|count| count as u32)
-                .map_err(|e| rest_error(e, &changes))
+                .map_err(|e| rest_error(e, &changes))?;
+            publish_acknowledged(&account, &changes, &pairs);
+            Ok(count as u32)
         })
         .await
         .map_err(|_| CoreError::Cancelled)?
@@ -2564,10 +2566,13 @@ impl PaneClient {
     pub async fn acknowledge_message(&self, channel: u64, message: u64) -> Result<(), CoreError> {
         let rest = self.rest_client()?;
         let changes = self.hub.clone();
+        let account = self.account.clone();
         rt().spawn(async move {
             rest.acknowledge_message(channel, message)
                 .await
-                .map_err(|e| rest_error(e, &changes))
+                .map_err(|e| rest_error(e, &changes))?;
+            publish_acknowledged(&account, &changes, &[(channel, message)]);
+            Ok(())
         })
         .await
         .map_err(|_| CoreError::Cancelled)?
@@ -8216,6 +8221,21 @@ fn ready_supplemental_represented(v: &serde_json::Value, changes: &[pc_store::Ch
             .any(|c| matches!(c, pc_store::Change::PrivateChannelsChanged));
     !voice && users && private
 }
+/// Shows an accepted acknowledgement at once. Discord sends no event when its own marker was
+/// already there, so waiting for one could leave the channel unread until the next launch.
+fn publish_acknowledged(
+    account: &pc_account::AccountState,
+    changes: &pc_store::ChangeHub,
+    acknowledged: &[(u64, u64)],
+) {
+    for (channel, message) in acknowledged {
+        account.acknowledge(*channel, *message);
+    }
+    changes.push(pc_store::Change::ReadStatesChanged {
+        ids: acknowledged.iter().map(|(channel, _)| *channel).collect(),
+        all: false,
+    });
+}
 // Classification uses the pre-mutation projection for sparse private channel events.
 fn account_delta(
     account: &pc_account::AccountState,
@@ -8249,6 +8269,18 @@ fn account_delta(
         changes.push(pc_store::Change::ReadStatesChanged {
             ids: vec![],
             all: true,
+        });
+    }
+    if kind == "MESSAGE_CREATE"
+        && account.message_reads_channel(v)
+        && let Some(id) = v
+            .get("channel_id")
+            .and_then(|id| id.as_str())
+            .and_then(|id| id.parse().ok())
+    {
+        changes.push(pc_store::Change::ReadStatesChanged {
+            ids: vec![id],
+            all: false,
         });
     }
     let user_id = match kind {
@@ -11443,7 +11475,12 @@ mod tests {
         }
         release.send(b"{}".to_vec()).unwrap();
         assert!(request.await.unwrap().is_ok());
-        assert!(!client.channel_read_states(vec![3]).unwrap()[0].known);
+        // The accepted acknowledgement shows without waiting for a gateway event.
+        let state = &client.channel_read_states(vec![3]).unwrap()[0];
+        assert_eq!(
+            (state.last_message_id, state.mention_count),
+            (Some(10), Some(0))
+        );
         assert!(client.channel_read_states(vec![1; 257]).is_err());
         let (client, http, _release) = gated_client();
         let request_client = client.clone();
@@ -13895,6 +13932,26 @@ mod tests {
     }
 
     #[test]
+    fn own_messages_announce_a_read_state_change() {
+        use serde_json::json;
+        let account = pc_account::AccountState::default();
+        account.apply_ready(json!({"user":{"id":"1"}})).unwrap();
+        let announced = |author: &str| {
+            account_delta(
+                &account,
+                "MESSAGE_CREATE",
+                &json!({"id":"5","channel_id":"10","guild_id":"7","author":{"id":author}}),
+            )
+            .contains(&pc_store::Change::ReadStatesChanged {
+                ids: vec![10],
+                all: false,
+            })
+        };
+        assert!(announced("1"));
+        assert!(!announced("2"));
+    }
+
+    #[test]
     fn narrow_reads_preserve_partial_metadata_and_missing_users() {
         use serde_json::json;
         let account = pc_account::AccountState::default();
@@ -15910,6 +15967,13 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(acked, 2);
+        let markers: Vec<_> = client
+            .channel_read_states(vec![10, 11])
+            .unwrap()
+            .iter()
+            .map(|state| state.last_message_id)
+            .collect();
+        assert_eq!(markers, [Some(100), Some(101)]);
         let requests = http.requests.lock_recover();
         assert_eq!(
             requests[0].url,
