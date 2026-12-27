@@ -2816,7 +2816,7 @@
 "fonts.chooseFor" = "Choose a font for %@";
 "fonts.reset" = "Reset";
 "fonts.resetFor" = "Reset the font for %@";
-"fonts.note" = "TrueType and OpenType files. They’re copied into PaneCord and not installed on your Mac.";
+"fonts.note" = "Choose an installed font, or add a TrueType or OpenType file. Added files are copied into PaneCord and not installed on your Mac.";
 "fonts.error.type" = "Choose a .ttf or .otf file.";
 "fonts.error.size" = "That font file is larger than 20 MB.";
 "fonts.error.unreadable" = "That font couldn’t be loaded.";

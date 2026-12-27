@@ -44,13 +44,20 @@ public enum LocalizedString {
     static func catalog(for languages: [String] = Locale.preferredLanguages) -> Bundle {
         for language in languages {
             for name in catalogNames(for: language) {
-                if let path = bundle.path(forResource: name, ofType: "lproj"),
+                if let path = catalogPath(name),
                    let catalog = Bundle(path: path) {
                     return catalog
                 }
             }
         }
         return sourceCatalog
+    }
+
+    /// Where a catalog's `.lproj` directory is. SwiftPM before 6.4 writes the names in lower
+    /// case (`zh-hans.lproj`), and bundle lookups are case-sensitive.
+    static func catalogPath(_ name: String, in bundle: Bundle = bundle) -> String? {
+        bundle.path(forResource: name, ofType: "lproj")
+            ?? bundle.path(forResource: name.lowercased(), ofType: "lproj")
     }
 
     /// The `.lproj` names that can serve `language`, best first. Chinese is split by script, so

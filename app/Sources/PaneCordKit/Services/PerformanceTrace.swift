@@ -27,15 +27,16 @@ enum PerformanceTrace {
     @MainActor final class Recorder {
         var counts: [Operation: Int]?
     }
-    @TaskLocal nonisolated static var recorder: Recorder?
+    // Not `@TaskLocal`: Swift 6.3 and older isolate what it generates to the main actor.
+    nonisolated static let recorder = TaskLocal<Recorder?>(wrappedValue: nil)
     static var counts: [Operation: Int]? {
-        get { recorder?.counts }
-        set { recorder?.counts = newValue }
+        get { recorder.get()?.counts }
+        set { recorder.get()?.counts = newValue }
     }
     #endif
     static func begin(_ operation: Operation) -> OSSignpostID {
         #if DEBUG
-        recorder?.counts?[operation, default: 0] += 1
+        recorder.get()?.counts?[operation, default: 0] += 1
         #endif
         guard log.signpostsEnabled else { return .invalid }
         let id = OSSignpostID(log: log)

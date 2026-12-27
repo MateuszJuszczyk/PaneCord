@@ -1312,11 +1312,18 @@ mod tests {
     where
         S: tokio::io::AsyncWrite + Unpin,
     {
+        try_write_frame(stream, opcode, value).await.unwrap();
+    }
+
+    async fn try_write_frame<S>(stream: &mut S, opcode: u32, value: &Value) -> std::io::Result<()>
+    where
+        S: tokio::io::AsyncWrite + Unpin,
+    {
         let payload = value.to_string();
         let mut frame = opcode.to_le_bytes().to_vec();
         frame.extend_from_slice(&(payload.len() as u32).to_le_bytes());
         frame.extend_from_slice(payload.as_bytes());
-        stream.write_all(&frame).await.unwrap();
+        stream.write_all(&frame).await
     }
 
     #[test]
@@ -1904,16 +1911,20 @@ mod tests {
         let mut accepted = false;
         for _ in 0..20 {
             let mut replacement = tokio::net::UnixStream::connect(&path).await.unwrap();
-            write_frame(
+            // Until the slot is free the server hangs up, which can also fail this write.
+            let sent = try_write_frame(
                 &mut replacement,
                 OPCODE_HANDSHAKE,
                 &json!({"v": 1, "client_id": "42"}),
             )
             .await;
             let mut header = [0_u8; 8];
-            if let Ok(Ok(8)) =
-                tokio::time::timeout(Duration::from_secs(2), replacement.read_exact(&mut header))
-                    .await
+            if sent.is_ok()
+                && let Ok(Ok(8)) = tokio::time::timeout(
+                    Duration::from_secs(2),
+                    replacement.read_exact(&mut header),
+                )
+                .await
             {
                 accepted = true;
                 break;

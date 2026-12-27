@@ -2375,7 +2375,7 @@
 "fonts.chooseFor" = "%@ için yazı tipi seç";
 "fonts.reset" = "Sıfırla";
 "fonts.resetFor" = "%@ yazı tipini sıfırla";
-"fonts.note" = "TrueType ve OpenType dosyaları. PaneCord’a kopyalanır, Mac’e yüklenmez.";
+"fonts.note" = "Yüklü bir yazı tipi seçin veya TrueType ya da OpenType dosyası ekleyin. Eklenen dosyalar PaneCord’a kopyalanır, Mac’e yüklenmez.";
 "fonts.error.type" = ".ttf veya .otf dosyası seçin.";
 "fonts.error.size" = "Yazı tipi dosyası 20 MB’tan büyük.";
 "fonts.error.unreadable" = "Bu yazı tipi yüklenemedi.";
