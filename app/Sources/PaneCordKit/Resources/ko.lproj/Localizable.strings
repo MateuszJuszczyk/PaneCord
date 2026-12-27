@@ -2375,7 +2375,7 @@
 "fonts.chooseFor" = "%@ 글꼴 선택";
 "fonts.reset" = "재설정";
 "fonts.resetFor" = "%@ 글꼴 재설정";
-"fonts.note" = "TrueType 및 OpenType 파일. PaneCord에 복사되며 Mac에는 설치되지 않습니다.";
+"fonts.note" = "설치된 글꼴을 선택하거나 TrueType 또는 OpenType 파일을 추가하세요. 추가한 파일은 PaneCord에 복사되며 Mac에는 설치되지 않습니다.";
 "fonts.error.type" = ".ttf 또는 .otf 파일을 선택하세요.";
 "fonts.error.size" = "글꼴 파일이 20MB를 넘습니다.";
 "fonts.error.unreadable" = "그 글꼴을 불러올 수 없습니다.";

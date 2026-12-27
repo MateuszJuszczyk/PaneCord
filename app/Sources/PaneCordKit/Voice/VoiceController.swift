@@ -1407,10 +1407,10 @@ extension VideoDecoder: VideoFrameDecoding {}
             await operation.value
             guard shareRequest == request else { return }
             await screenCaptureTask?.value
-        } onCancel: { [weak self] in
+        } onCancel: {
             operation.cancel()
             Task { @MainActor in
-                guard let self, self.shareRequest == request else { return }
+                guard self.shareRequest == request else { return }
                 self.stopScreenShare()
             }
         }

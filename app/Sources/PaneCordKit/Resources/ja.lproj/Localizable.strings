@@ -2375,7 +2375,7 @@
 "fonts.chooseFor" = "%@のフォントを選択";
 "fonts.reset" = "リセット";
 "fonts.resetFor" = "%@のフォントをリセット";
-"fonts.note" = "TrueTypeとOpenTypeのファイル。PaneCord内にコピーされ、Macにはインストールされません。";
+"fonts.note" = "インストール済みのフォントを選ぶか、TrueTypeまたはOpenTypeのファイルを追加します。追加したファイルはPaneCord内にコピーされ、Macにはインストールされません。";
 "fonts.error.type" = ".ttfか.otfのファイルを選んでください。";
 "fonts.error.size" = "フォントファイルが20 MBを超えています。";
 "fonts.error.unreadable" = "そのフォントを読み込めませんでした。";

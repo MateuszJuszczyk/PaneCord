@@ -2375,7 +2375,7 @@
 "fonts.chooseFor" = "Выбрать шрифт: %@";
 "fonts.reset" = "Сбросить";
 "fonts.resetFor" = "Сбросить шрифт: %@";
-"fonts.note" = "Файлы TrueType и OpenType. Они копируются в PaneCord и не устанавливаются на Mac.";
+"fonts.note" = "Выберите установленный шрифт или добавьте файл TrueType или OpenType. Добавленные файлы копируются в PaneCord и не устанавливаются на Mac.";
 "fonts.error.type" = "Выберите файл .ttf или .otf.";
 "fonts.error.size" = "Файл шрифта больше 20 МБ.";
 "fonts.error.unreadable" = "Не удалось загрузить этот шрифт.";

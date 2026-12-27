@@ -347,7 +347,13 @@ final class ScreenCapture {
         permission.adopt(preflightGranted: preflight())
         if permission.beginRequest() {
             let request = requestAccess
-            permissionRequest = Task.detached { request() }
+            // The system call can block while its prompt is up. Swift's shared threads are few,
+            // so waiting on one of them could stall unrelated work.
+            permissionRequest = Task.detached {
+                await withCheckedContinuation { continuation in
+                    DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: request()) }
+                }
+            }
         }
         // Reopening the picker can join an outstanding prompt. Its old caller
         // must never proceed from a late grant to enumerating window titles.

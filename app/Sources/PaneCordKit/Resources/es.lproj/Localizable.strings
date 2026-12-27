@@ -2375,7 +2375,7 @@
 "fonts.chooseFor" = "Elegir tipo de letra para %@";
 "fonts.reset" = "Restablecer";
 "fonts.resetFor" = "Restablecer el tipo de letra de %@";
-"fonts.note" = "Archivos TrueType y OpenType. Se copian en PaneCord y no se instalan en el Mac.";
+"fonts.note" = "Elige un tipo de letra instalado o añade un archivo TrueType u OpenType. Los archivos añadidos se copian en PaneCord y no se instalan en el Mac.";
 "fonts.error.type" = "Elige un archivo .ttf u .otf.";
 "fonts.error.size" = "El archivo del tipo de letra supera los 20 MB.";
 "fonts.error.unreadable" = "No se ha podido cargar ese tipo de letra.";
