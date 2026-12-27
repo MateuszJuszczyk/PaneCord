@@ -2,10 +2,12 @@
 
 Thanks for helping. PaneCord is an early-stage project, so small, focused changes with tests are the easiest to review and merge.
 
+**Pull requests are preferred over issues.** If you can fix it, skip the issue and open a PR. For larger changes, open a draft PR early so we can agree on the approach.
+
 ## Before you start
 
 - Read [the architecture guide](docs/architecture.md) and the [development guide](docs/development.md).
-- For larger changes (new protocol features, changes to the UniFFI API or session handling), open an issue first so the approach can be discussed.
+- Larger changes are new protocol features and changes to the UniFFI API or session handling. Start those as a draft PR.
 - Set up the toolchain as described in [`docs/development.md`](docs/development.md).
 
 ## Checks to run

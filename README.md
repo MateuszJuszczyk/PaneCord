@@ -12,7 +12,8 @@
 <p align="center">
   <a href="https://github.com/MateuszJuszczyk/PaneCord/releases"><strong>Download</strong></a> ·
   <a href="https://panecord.app">Website</a> ·
-  <a href="https://github.com/MateuszJuszczyk/PaneCord/issues/new/choose">Report a problem</a>
+  <a href="https://github.com/MateuszJuszczyk/PaneCord/issues/new/choose">Report a problem</a> ·
+  <a href="CONTRIBUTING.md">Contribute a fix</a>
 </p>
 
 ![PaneCord in dark mode: servers and channels on the left, a conversation in the middle, members on the right](docs/screenshots/panecord.png)
