@@ -9,7 +9,7 @@ struct IsolatedPerformanceTrace: SuiteTrait, TestScoping {
     func provideScope(for test: Test, testCase: Test.Case?, performing function: @Sendable () async throws -> Void) async throws {
         #if DEBUG
         let recorder = await MainActor.run { PerformanceTrace.Recorder() }
-        try await PerformanceTrace.$recorder.withValue(recorder) { try await function() }
+        try await PerformanceTrace.recorder.withValue(recorder) { try await function() }
         #else
         try await function()
         #endif
