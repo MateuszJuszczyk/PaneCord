@@ -1022,6 +1022,35 @@ fn project_relationship(s: &mut AccountSnapshot, v: &Value) {
 /// Maximum number of channel read states retained per READY generation.
 pub const MAX_CHANNEL_READ_STATES: usize = 100_000;
 
+/// Poll results are posted under the poll author's name but do not mark the channel read.
+const POLL_RESULT_MESSAGE: u64 = 46;
+
+fn own_message_read(me: Option<&str>, message: &Value) -> bool {
+    me.is_some()
+        && message
+            .get("author")
+            .and_then(|author| field(author, "id"))
+            .as_deref()
+            == me
+        && message.get("type").and_then(Value::as_u64) != Some(POLL_RESULT_MESSAGE)
+}
+
+/// Moves the marker forward to `message` and clears the pings; never moves it back.
+fn advance_read_state(
+    states: &mut BTreeMap<String, ChannelReadState>,
+    channel: String,
+    message: u64,
+) {
+    let passed = states
+        .get(&channel)
+        .and_then(|state| state.last_message_id.as_ref()?.parse::<u64>().ok())
+        .is_some_and(|marker| marker > message);
+    if !passed {
+        let ack = serde_json::json!({"message_id": message.to_string()});
+        update_read_state(states, channel, &ack, true);
+    }
+}
+
 /// Server-provided channel read state. Missing fields are unknown, not zero or read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ChannelReadState {
@@ -1043,6 +1072,19 @@ fn update_read_state(
         return;
     }
     let state = states.entry(id).or_default();
+    // Reading up to or past the marker clears the pings, and Discord sends no count for it.
+    // Only a manual acknowledge (mark as unread) keeps the count it does not mention.
+    if ack
+        && v.get("manual").and_then(Value::as_bool) != Some(true)
+        && let Some(message) = field(v, "message_id").and_then(|id| id.parse::<u64>().ok())
+        && state
+            .last_message_id
+            .as_ref()
+            .and_then(|id| id.parse::<u64>().ok())
+            .is_none_or(|marker| message >= marker)
+    {
+        state.mention_count = Some(0);
+    }
     if let Some(value) = field(v, if ack { "message_id" } else { "last_message_id" }) {
         state.last_message_id = Some(value);
     }
@@ -2925,6 +2967,15 @@ impl AccountState {
                 {
                     c.last_message_id = Some(message);
                 }
+                // Discord marks the channel read when this account posts, without an event.
+                if own_message_read(s.current_user_id.as_deref(), v)
+                    && let (Some(channel), Some(message)) = (
+                        field(v, "channel_id"),
+                        field(v, "id").and_then(|id| id.parse().ok()),
+                    )
+                {
+                    advance_read_state(&mut s.read_states, channel, message);
+                }
             }
             "GUILD_CREATE" | "GUILD_UPDATE" => {
                 if let Some(id) = field(v, "id") {
@@ -3146,6 +3197,20 @@ impl AccountState {
             category,
             own_roles,
         })
+    }
+    /// Whether a new message moves this account's own read marker: Discord reads the channel
+    /// for its author without sending an event.
+    pub fn message_reads_channel(&self, message: &Value) -> bool {
+        own_message_read(
+            self.inner.read_recover().current_user_id.as_deref(),
+            message,
+        )
+    }
+    /// Applies an acknowledgement Discord accepted. A marker already past `message`, from a
+    /// newer event, is kept.
+    pub fn acknowledge(&self, channel: u64, message: u64) {
+        let mut s = self.inner.write_recover();
+        advance_read_state(&mut s.read_states, channel.to_string(), message);
     }
     /// Reads one channel's projected state without cloning the account snapshot.
     pub fn channel_read_state(&self, channel_id: &str) -> Option<ChannelReadState> {
@@ -5840,6 +5905,51 @@ mod read_state_projection_tests {
         );
         state.apply_ready(json!({})).unwrap();
         assert_eq!(state.channel_read_state("a"), None);
+    }
+
+    #[test]
+    fn reading_clears_pings_and_manual_unread_keeps_its_count() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"read_state":{"entries":[
+                {"id":"a","last_message_id":"100","mention_count":3}
+            ]}}))
+            .unwrap();
+        let read = |id: &str| {
+            let s = state.channel_read_state(id).unwrap();
+            (s.last_message_id.unwrap(), s.mention_count)
+        };
+        let ack = |v| state.apply_dispatch("MESSAGE_ACK", v).unwrap();
+        ack(json!({"channel_id":"a","message_id":"200","mention_count":null}));
+        assert_eq!(read("a"), ("200".into(), Some(0)));
+        ack(json!({"channel_id":"a","message_id":"150","manual":true,"mention_count":2}));
+        assert_eq!(read("a"), ("150".into(), Some(2)));
+        // Pings left on a channel whose marker is already at its newest message.
+        state.acknowledge(1, 5);
+        ack(json!({"channel_id":"a","message_id":"150"}));
+        assert_eq!(read("a"), ("150".into(), Some(0)));
+        // A late acknowledgement never undoes a newer one.
+        state.acknowledge(1, 4);
+        assert_eq!(read("1"), ("5".into(), Some(0)));
+    }
+
+    #[test]
+    fn own_messages_mark_the_channel_read() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"user":{"id":"1"},"read_state":{"entries":[
+                {"id":"a","last_message_id":"100","mention_count":3}
+            ]}}))
+            .unwrap();
+        let post = |v| state.apply_dispatch("MESSAGE_CREATE", v).unwrap();
+        let marker = || state.channel_read_state("a").unwrap();
+        post(json!({"channel_id":"a","id":"101","author":{"id":"2"}}));
+        post(json!({"channel_id":"a","id":"102","type":46,"author":{"id":"1"}}));
+        assert_eq!(marker().last_message_id.as_deref(), Some("100"));
+        assert_eq!(marker().mention_count, Some(3));
+        post(json!({"channel_id":"a","id":"103","type":0,"author":{"id":"1"}}));
+        assert_eq!(marker().last_message_id.as_deref(), Some("103"));
+        assert_eq!(marker().mention_count, Some(0));
     }
 
     #[test]
