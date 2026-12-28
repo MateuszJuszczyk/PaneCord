@@ -56,6 +56,6 @@ public struct SignInNotice: View {
         .frame(maxWidth: 430)
         .padding(40)
         .frame(minWidth: 580, maxWidth: .infinity, minHeight: 600, maxHeight: .infinity)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .translucentWindow(level: .content)
     }
 }

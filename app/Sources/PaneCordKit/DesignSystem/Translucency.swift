@@ -13,7 +13,7 @@ import SwiftUI
 ///   while letting the desktop tint the entire column.
 ///
 /// Reduce Transparency makes every veil fully opaque; Increase Contrast thickens them.
-enum SurfaceLevel {
+public enum SurfaceLevel {
     case sidebar, panel, content
 
     func themeColor(in palette: ThemePalette?, scheme: ColorScheme) -> Color? {
@@ -41,7 +41,7 @@ enum SurfaceLevel {
         let nearBlack = scheme == .dark && !themed
         let base: Double
         switch self {
-        case .sidebar: base = increased ? (nearBlack ? 0.90 : 0.50) : (nearBlack ? 0.42 : 0)
+        case .sidebar: base = increased ? (nearBlack ? 0.90 : 0.50) : (nearBlack ? 0.24 : 0)
         case .panel: base = increased ? 0.96 : (nearBlack ? 0.30 : (scheme == .dark ? 0.88 : 0.90))
         case .content: base = increased ? 0.99 : (nearBlack ? 0.68 : (scheme == .dark ? 0.94 : 0.95))
         }
@@ -106,17 +106,43 @@ extension View {
 
 // MARK: - Behind-window material
 
+/// One place that chooses the native material for each vibrancy context, so windows and panes
+/// stay consistent instead of scattering raw materials through the views.
+///
+/// The whole window shares one behind-window effect view. Reading veils (`SurfaceLevel`) sit on
+/// top of it, and floating controls use Liquid Glass (`.glassEffect`) rather than a second
+/// material, so the app never blurs the same region twice.
+enum VibrancyMaterial {
+    /// The whole window's behind-window material.
+    case window
+    /// A narrow pane drawn over the window material (member list, secondary window chrome).
+    case panel
+    /// Floating chrome that needs a material fallback when Liquid Glass is not used.
+    case overlay
+
+    func material(for scheme: ColorScheme) -> NSVisualEffectView.Material {
+        switch self {
+        case .window:
+            // Light mode: light `.sidebar` and `.popover` are practically opaque. Dark mode
+            // starts from `.fullScreenUI` (the most wallpaper colour through) and darkens it
+            // with a near-black veil.
+            scheme == .dark ? .fullScreenUI : .hudWindow
+        case .panel:
+            .sidebar
+        case .overlay:
+            .hudWindow
+        }
+    }
+}
+
 /// Real behind-window translucency: an `NSVisualEffectView` blending with the desktop and
 /// windows behind PaneCord. The system makes it opaque when Reduce Transparency is on.
 struct BehindWindowMaterial: NSViewRepresentable {
-    var material: NSVisualEffectView.Material = .sidebar
+    var material: NSVisualEffectView.Material = VibrancyMaterial.panel.material(for: .light)
 
-    /// The window material for an appearance. Light mode uses `.hudWindow`: light `.sidebar`
-    /// and `.popover` are practically opaque.
+    /// The window material for an appearance.
     static func window(for scheme: ColorScheme) -> NSVisualEffectView.Material {
-        // Dark mode darkens the material itself with a near-black veil, so it can start from
-        // `.fullScreenUI`, which lets the most wallpaper colour through.
-        scheme == .dark ? .fullScreenUI : .hudWindow
+        VibrancyMaterial.window.material(for: scheme)
     }
 
     func makeNSView(context: Context) -> NSVisualEffectView {
@@ -131,6 +157,32 @@ struct BehindWindowMaterial: NSViewRepresentable {
 
     func updateNSView(_ view: NSVisualEffectView, context: Context) {
         if view.material != material { view.material = material }
+    }
+}
+
+// MARK: - Shared window chrome
+
+/// Shared vibrancy for any top-level window: one behind-window material plus a neutral reading
+/// veil. Every window uses this, so secondary windows match the main window and respect Reduce
+/// Transparency, Increase Contrast, the Glass/Opaque preference and theme palettes.
+struct TranslucentBackdrop: View {
+    var level: SurfaceLevel
+    var style: BackgroundStyle = .system
+
+    var body: some View {
+        ZStack {
+            // Material at the back, reading veil on top.
+            WindowBackground(style: style)
+            SurfaceVeil(level: level)
+        }
+        .ignoresSafeArea()
+    }
+}
+
+public extension View {
+    /// Places the shared behind-window vibrancy and reading veil behind a top-level window.
+    func translucentWindow(level: SurfaceLevel = .content, style: BackgroundStyle = .system) -> some View {
+        background { TranslucentBackdrop(level: level, style: style) }
     }
 }
 

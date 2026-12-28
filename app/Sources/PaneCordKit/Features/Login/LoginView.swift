@@ -90,7 +90,7 @@ public struct LoginView: View {
         }
         .onChange(of: qrCode) { if qrCode != nil { hasShownQr = true } }
         .padding(48).frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .translucentWindow(level: .content)
         .paneMotion(value: error != nil, duration: 0.2)
         .frame(minWidth: 580, minHeight: 680)
     }

@@ -16,15 +16,16 @@ struct GuildRail: View {
                          mentions: model.privateChannels.reduce(0) { $0 + $1.mentionCount }, id: "home",
                          help: LocalizedString.string("sidebar.title.directMessages")) {
                     Task { await model.select(scope: .home) }
-                } icon: { _ in
-                    // Two separate glass layers (no shared container, so they don't merge):
-                    // a rounded-square slab, and the glass mark floating on it.
+                } icon: { selected in
+                    // One glass slab with a filled mark. A second colorless glass glyph made
+                    // the Direct Messages button almost invisible in light appearance.
                     Color.clear
-                        .glassEffect(.regular, in: .rect(cornerRadius: LayoutMetrics.railIcon * 0.32, style: .continuous))
+                        .glassEffect(.regular.tint(selected ? model.appearance.accent.color.opacity(0.35) : nil).interactive(),
+                                     in: .rect(cornerRadius: LayoutMetrics.railIcon * 0.32, style: .continuous))
                         .overlay {
-                            Color.clear
-                                .glassEffect(.regular.interactive(), in: PaneCordGlyph())
-                                .padding(10)
+                            PaneCordGlyph()
+                                .fill(.primary.opacity(0.88))
+                                .padding(11)
                         }
                         .accessibilityHidden(true)
                 }

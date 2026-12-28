@@ -200,7 +200,14 @@ public struct WindowBackground: View {
     public var body: some View {
         ZStack {
             switch style {
-            case .system: BehindWindowMaterial(material: BehindWindowMaterial.window(for: scheme))
+            case .system:
+                // Solid fallback when Reduce Transparency is on, instead of relying on the
+                // system to stop the material from showing the desktop.
+                if reduceTransparency {
+                    Color(nsColor: .windowBackgroundColor)
+                } else {
+                    BehindWindowMaterial(material: BehindWindowMaterial.window(for: scheme))
+                }
             case .opaque: Color(nsColor: .windowBackgroundColor)
             }
             if let base = palette?.windowColor(for: scheme, background: style, reduceTransparency: reduceTransparency) {
