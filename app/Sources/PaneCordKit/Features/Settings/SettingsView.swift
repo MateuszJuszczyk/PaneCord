@@ -295,6 +295,7 @@ private struct AppearancePane: View {
             CustomThemeSection()
             FontSettingsSection()
             CosmeticSettingsSection()
+            LocalCosmeticsSettingsSection()
             Section {
                 Button(LocalizedString.string("settings.appearance.reset")) { model.appearance = AppearanceSettings() }
             }

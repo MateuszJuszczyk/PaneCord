@@ -296,7 +296,7 @@ struct AvatarView: View {
     }
 }
 
-private struct AvatarDecorationArtwork: View {
+struct AvatarDecorationArtwork: View {
     let decoration: AvatarDecoration
     let size: CGFloat
     let animates: Bool
@@ -308,7 +308,7 @@ private struct AvatarDecorationArtwork: View {
         let playsAnimation = decoration.isAnimated && animates && !reduceMotion
             && model?.userSettings?.gifAutoPlay != false
         // The CDN's PNG endpoint serves the animation without converting it in passthrough mode.
-        let url = playsAnimation
+        let url = playsAnimation && decoration.url.scheme != MediaPipeline.localCosmeticScheme
             ? decoration.url.appending(queryItems: [URLQueryItem(name: "passthrough", value: "true")])
             : decoration.url
         RemoteImage(request: MediaRequest(url: url, maxPixel: min(512, max(16, Int(size * scale))),
@@ -378,9 +378,12 @@ struct StyledName: View {
 
 /// A profile effect drawn behind a card: every layer scaled from the authored 450 x 880 canvas
 /// onto the card, painted back to front. The layers are animated artwork, but only their first
-/// frame is drawn, so the effect is a still backdrop rather than a playing animation.
+/// frame is drawn, so the effect is a still backdrop rather than a playing animation. An image the
+/// person picked on this Mac does play: it is one loop, not a layer of a timed sequence.
 struct ProfileEffectBackdrop: View {
     var effect: ProfileEffect
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(AppModel.self) private var model: AppModel?
     /// When the card appeared, so the timeline starts at the effect's first frame rather than
     /// at an arbitrary point in its loop.
     @State private var started = Date()
@@ -410,11 +413,14 @@ struct ProfileEffectBackdrop: View {
                 ForEach(Array(effect.layers.enumerated()), id: \.offset) { index, layer in
                     let width = CGFloat(layer.width ?? Int(ProfileEffect.canvas.width)) * scale
                     let height = CGFloat(layer.height ?? Int(ProfileEffect.canvas.height)) * scale
+                    let plays = layer.url.scheme == MediaPipeline.localCosmeticScheme && !reduceMotion
+                        && model?.userSettings?.gifAutoPlay != false
                     RemoteImage(
                         request: MediaRequest(
                             url: layer.url,
-                            maxPixel: min(1024, max(64, Int(max(width, height) * mediaScale))),
-                            animated: false),
+                            // Smaller frames leave room in the frame budget for a smooth loop.
+                            maxPixel: min(plays ? 512 : 1024, max(64, Int(max(width, height) * mediaScale))),
+                            animated: plays),
                         fill: true, placeholder: .clear)
                         .frame(width: width, height: height)
                         .offset(x: CGFloat(layer.x) * scale, y: CGFloat(layer.y) * scale)

@@ -104,6 +104,9 @@ one keeps the spacing it had. The artwork is wider than a short row: the backdro
 keeps the row's width and clips it. In the profile card the name takes the card's
 width when a nameplate is present, so the artwork has room beside a short name.
 
+A nameplate can also be picked for a user on this Mac only. See
+[local cosmetics](local-cosmetics.md).
+
 ## Not covered
 
 - The animated artwork is projected but never played: the backdrop requests the
