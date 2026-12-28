@@ -4,7 +4,7 @@ import Testing
 @testable import PaneCordKit
 
 private let base = "https://github.com/MateuszJuszczyk/PaneCord/releases/download/v2.0.0/"
-private let archiveName = "PaneCord-2.0.0-macOS-arm64.zip"
+private let archiveName = "PaneCord-2.0.0-macOS-universal.zip"
 /// Ad-hoc test bundles have no leaf certificate, so most tests require only the identifier.
 private let identifierOnly = #"identifier "app.panecord.PaneCord""#
 

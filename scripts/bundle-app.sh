@@ -33,13 +33,21 @@ esac
 revision="$(git rev-parse --verify HEAD)"
 source_status_before="$(git status --porcelain --untracked-files=all)"
 scripts/build-core.sh
+# SwiftPM has no Xcode project settings. `--arch` needs Xcode's xcbuild, which
+# Command Line Tools-only machines lack, so build each deployment-targeted
+# slice with `--triple` and combine the executables with lipo below.
 build_args=(-c "$configuration" --package-path app)
 if [[ -n "${PANECORD_SIGNING_DIR:-}" ]]; then
   # SwiftPM embeds a fallback resource path in the executable.
   build_args+=(--scratch-path "$out_dir/swift" -Xswiftc -file-prefix-map -Xswiftc "$HOME=/builder")
 fi
-scripts/swiftw build "${build_args[@]}"
-bin_dir="$(scripts/swiftw build "${build_args[@]}" --show-bin-path)"
+bin_dirs=()
+for arch in arm64 x86_64; do
+  slice_args=("${build_args[@]}" --triple "$arch-apple-macosx26.0")
+  scripts/swiftw build "${slice_args[@]}"
+  bin_dirs+=("$(scripts/swiftw build "${slice_args[@]}" --show-bin-path)")
+done
+bin_dir="${bin_dirs[0]}"
 revision_after="$(git rev-parse --verify HEAD)"
 source_status_after="$(git status --porcelain --untracked-files=all)"
 if [[ -n "$source_status_before" || -n "$source_status_after" || "$revision" != "$revision_after" ]]; then
@@ -88,7 +96,14 @@ python3 scripts/collect-notices.py > "$app/Contents/Resources/THIRD_PARTY_RUST_N
 # Rendered from app/Icon/PaneCord.icon by scripts/build-icon.sh.
 cp app/Icon/AppIcon.icns "$app/Contents/Resources/"
 # Replace the executable atomically (new inode), so a running copy is never modified in place.
-cp "$bin_dir/PaneCord" "$app/Contents/MacOS/.PaneCord.new"
+slices=()
+for dir in "${bin_dirs[@]}"; do slices+=("$dir/PaneCord"); done
+if (( ${#slices[@]} > 1 )); then
+  xcrun lipo -create "${slices[@]}" -output "$app/Contents/MacOS/.PaneCord.new"
+  chmod 755 "$app/Contents/MacOS/.PaneCord.new"
+else
+  cp "${slices[0]}" "$app/Contents/MacOS/.PaneCord.new"
+fi
 if [[ "$configuration" == "release" ]]; then
   strip -x "$app/Contents/MacOS/.PaneCord.new"
 fi

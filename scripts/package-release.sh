@@ -31,7 +31,7 @@ verify_release "$app"
 stage="$(mktemp -d "$(cd "$(dirname "$out")" && pwd)/.panecord-export.XXXXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 base="PaneCord-$version"
-archive="$base-macOS-arm64.zip"
+archive="$base-macOS-universal.zip"
 mkdir "$stage/files" "$stage/check"
 ditto -c -k --keepParent "$app" "$stage/files/$archive"
 ditto -x -k "$stage/files/$archive" "$stage/check"

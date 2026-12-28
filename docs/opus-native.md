@@ -7,9 +7,9 @@ The release tarball SHA-256 is
 Its BSD license, copyright and patent notice are retained in
 [`OPUS-LICENSE.txt`](../native/PaneCordAudio/OPUS-LICENSE.txt); include those
 notices when distributing the binary. The build fetches and verifies that exact
-archive, builds a static arm64 macOS library under ignored `build/opus-native`,
-and does not install system packages. It needs the macOS 26.5 command line SDK,
-make, curl and the Apple toolchain. Run from the repository root:
+archive, builds universal static `arm64` + `x86_64` slices with `lipo` under
+ignored `build/opus-native`, and does not install system packages. It needs
+the macOS 26.5 command line SDK, make, curl and the Apple toolchain. Run from the repository root:
 
 ```sh
 ./scripts/build-opus.sh

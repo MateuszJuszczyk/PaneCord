@@ -29,7 +29,7 @@ public enum AppIcon {
     /// so unbundled runs and Dock refreshes show the current artwork.
     public static func image() -> NSImage? {
         let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns")
-            ?? Bundle.module.url(forResource: "AppIcon", withExtension: "icns")
+            ?? PaneCordResourceBundle.bundle.url(forResource: "AppIcon", withExtension: "icns")
         return url.flatMap { NSImage(contentsOf: $0) }
     }
 }

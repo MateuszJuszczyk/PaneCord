@@ -4,13 +4,12 @@ cask "panecord" do
   version "@VERSION@"
   sha256 "@SHA256@"
 
-  url "https://github.com/MateuszJuszczyk/PaneCord/releases/download/v#{version}/PaneCord-#{version}-macOS-arm64.zip"
+  url "https://github.com/MateuszJuszczyk/PaneCord/releases/download/v#{version}/PaneCord-#{version}-macOS-universal.zip"
   name "PaneCord"
   desc "Unofficial Discord client"
   homepage "https://github.com/MateuszJuszczyk/PaneCord"
 
   auto_updates true
-  depends_on arch: :arm64
   depends_on macos: :tahoe
 
   app "PaneCord.app"

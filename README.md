@@ -25,7 +25,7 @@
 
 ## Install
 
-You need a Mac with Apple silicon, macOS 26 or later and [Homebrew](https://brew.sh).
+You need a Mac with Apple silicon or Intel, macOS 26 or later and [Homebrew](https://brew.sh).
 
 ```sh
 brew install --cask mateuszjuszczyk/tap/panecord
@@ -72,7 +72,7 @@ brew uninstall --cask --zap panecord
 
 ## Build it yourself
 
-You need Swift 6.2+, Rust 1.88+, Python 3.9+, CMake and pkg-config.
+You need Swift 6.2+, Rust 1.88+ with the `aarch64-apple-darwin` and `x86_64-apple-darwin` targets (`rustup target add aarch64-apple-darwin x86_64-apple-darwin`), Python 3.9+, CMake and pkg-config.
 
 ```sh
 git clone https://github.com/MateuszJuszczyk/PaneCord.git

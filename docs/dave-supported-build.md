@@ -1,6 +1,6 @@
 # Isolated supported libdave build
 
-`scripts/build-dave-supported.sh` builds only under `build/dave-supported` on macOS arm64 with Command Line Tools SDK 26.5 and deployment target 13.0. It does not replace `build/dave-native` or change the Swift package. Run from the repository root:
+`scripts/build-dave-supported.sh` builds only under `build/dave-supported` on macOS (Apple silicon or Intel) with Command Line Tools SDK 26.5 and deployment target 13.0. It builds both `arm64` and `x86_64` static slices and combines them with `lipo` into a universal archive; upstream tests and the smoke executable run for the host slice. It does not replace `build/dave-native` or change the Swift package. Run from the repository root:
 
 ```sh
 SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk ./scripts/build-dave-supported.sh

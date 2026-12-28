@@ -6,10 +6,10 @@ How to build, run and test PaneCord from a fresh checkout. For the code layout a
 
 | Requirement | Why |
 |---|---|
-| Mac with **Apple Silicon** | The core is built only for the host (`aarch64-apple-darwin`); Intel Macs are not a supported target. |
+| Mac with **Apple Silicon or Intel** | The core builds universal `arm64` and `x86_64` slices (`aarch64-apple-darwin` and `x86_64-apple-darwin`) on either host. |
 | **macOS 26 or later** | Both Swift packages declare `.macOS(.v26)` and the app bundle sets `LSMinimumSystemVersion` 26.0. Liquid Glass APIs require it. |
 | **Swift 6.2 or later** | `swift-tools-version: 6.2` in `app/Package.swift` and `app/PaneCordCore/Package.swift`. Either full **Xcode** or the **Command Line Tools** (CLT) is enough; there is no Xcode project, everything builds with SwiftPM. |
-| **Rust (stable, via rustup)** with `rustfmt` and `clippy` | The workspace uses edition 2024 and let-chains, so use a recent stable toolchain (1.88 or newer). There is no `rust-toolchain` file; CI uses the latest stable. |
+| **Rust (stable, via rustup)** with `rustfmt`, `clippy`, and both Apple targets | The workspace uses edition 2024 and let-chains, so use a recent stable toolchain (1.88 or newer). There is no `rust-toolchain` file; CI uses the latest stable. Install the targets with `rustup target add aarch64-apple-darwin x86_64-apple-darwin`. |
 
 Install CMake and pkg-config for native dependencies and Python 3.9+ for bundle notices. Cargo fetches the locked Rust dependencies. The first build also downloads and verifies the pinned Opus archive. Both Swift packages use local dependencies.
 
@@ -24,7 +24,7 @@ All commands below run from the repository root.
 open build/PaneCord.app
 ```
 
-`bundle-app.sh` runs `build-core.sh`, builds the `app` package with `scripts/swiftw`, writes `build/PaneCord.app` (`Info.plist`, bundle id `app.panecord.PaneCord`) and signs it **ad hoc** (`codesign --force -s -`).
+`bundle-app.sh` runs `build-core.sh`, builds the `app` package for `arm64` and `x86_64` separately with `scripts/swiftw` (`--triple arm64-apple-macosx26.0` and `--triple x86_64-apple-macosx26.0`, because SwiftPM's multi-arch `--arch` option requires Xcode's xcbuild, which Command Line Tools-only machines lack), combines the two executables with `xcrun lipo -create`, writes `build/PaneCord.app` (`Info.plist`, bundle id `app.panecord.PaneCord`) and signs the finished universal bundle **ad hoc** (`codesign --force -s -`).
 
 The version comes from `PANECORD_VERSION` (for example `PANECORD_VERSION=0.2.0`; a leading `v` is dropped) or, when unset, from the latest git tag. `PANECORD_UPDATES_ENABLED=true` turns on update checks, which are off by default in local builds.
 
@@ -36,11 +36,11 @@ The version comes from `PANECORD_VERSION` (for example `PANECORD_VERSION=0.2.0`;
 ./scripts/swiftw run --package-path app PaneCord # optional: run the bare executable
 ```
 
-`build-core.sh` sets `MACOSX_DEPLOYMENT_TARGET=26.0` (unless already set), runs `cargo rustc --locked -p pc-ffi --release --lib --crate-type=staticlib`, runs the `uniffi-bindgen` crate and copies its output into `app/PaneCordCore`:
+`build-core.sh` sets `MACOSX_DEPLOYMENT_TARGET=26.0` (unless already set), builds `pc-ffi` with `cargo rustc --locked -p pc-ffi --release --target <triple> --lib --crate-type=staticlib` for `aarch64-apple-darwin` and `x86_64-apple-darwin`, runs the `uniffi-bindgen` crate once on the host slice, combines the two static libraries with `xcrun lipo -create` and copies the output into `app/PaneCordCore`:
 
-- `lib/libpc_ffi.a`
-- `Sources/PaneCordFFI/include/pc_ffiFFI.h` and `module.modulemap`
-- `Sources/PaneCordCore/Generated/pc_ffi.swift` (module renamed to `PaneCordFFI`)
+- `lib/libpc_ffi.a` (universal `arm64` + `x86_64`)
+- `Sources/PaneCordFFI/include/pc_ffiFFI.h` and `module.modulemap` (architecture-independent UniFFI output)
+- `Sources/PaneCordCore/Generated/pc_ffi.swift` (module renamed to `PaneCordFFI`, architecture-independent)
 
 These files are generated and git-ignored. **Re-run `build-core.sh` after every change to Rust code that the app links**, especially to the `pc-ffi` API, or Swift will build against stale bindings. The `PaneCordCore` target compiles in Swift 5 language mode because generated UniFFI code is not Swift 6 clean yet; the rest of the app uses Swift 6.
 
@@ -142,10 +142,11 @@ Live-account behaviour (QR approval, real servers and messages) is verified manu
 
 ### CI
 
-`.github/workflows/ci.yml` runs on `macos-latest` for pushes to `main` and pull requests:
+`.github/workflows/ci.yml` runs on `macos-26` for pushes to `main`, pull requests and manual dispatch when the repository is public, and calls `scripts/ci-local.sh`. It installs both Rust targets and builds a universal `arm64` + `x86_64` app bundle with `bundle-app.sh`, then verifies both slices. `ci-local.sh` runs:
 
 - **core:** `cargo fmt --check`, Clippy with `-D warnings`, `cargo test --all-features`, `build-core.sh`, then `swiftw build` and `swiftw test` in `app/PaneCordCore`;
-- **app:** `build-core.sh`, then `swiftw build` and `swiftw test` with `--package-path app`.
+- **app:** `build-core.sh`, then `swiftw build` and `swiftw test` with `--package-path app`;
+- **bundle:** `bundle-app.sh debug` into a scratch directory and `lipo -verify_arch` for both `arm64` and `x86_64`.
 
 Network tests are not enabled in CI.
 

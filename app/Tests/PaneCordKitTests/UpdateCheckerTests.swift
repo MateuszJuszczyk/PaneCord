@@ -155,6 +155,24 @@ private func scratchDefaults() -> UserDefaults {
     #expect((try? UpdateChecker.releases(from: Data(stale.utf8)).first)?.download == nil)
 }
 
+@MainActor @Test func universalArchiveIsPreferredWithAnArm64Fallback() {
+    let tag = "v2.0.0"
+    let base = "https://github.com/MateuszJuszczyk/PaneCord/releases/download/\(tag)/"
+    func feed(_ names: [String]) -> Data {
+        let assets = names.map {
+            #"{"name":"\#($0)","browser_download_url":"\#(base)\#($0)"}"#
+        }.joined(separator: ",")
+        let json = #"[{"tag_name":"\#(tag)","name":"","body":"","html_url":"https://github.com/MateuszJuszczyk/PaneCord/releases/tag/\#(tag)","draft":false,"assets":[\#(assets)]}]"#
+        return Data(json.utf8)
+    }
+    let both = feed(["PaneCord-2.0.0-macOS-arm64.zip", "PaneCord-2.0.0-macOS-universal.zip"])
+    #expect((try? UpdateChecker.releases(from: both).first)?.archive?.lastPathComponent == "PaneCord-2.0.0-macOS-universal.zip")
+    let arm64 = feed(["PaneCord-2.0.0-macOS-arm64.zip"])
+    #expect((try? UpdateChecker.releases(from: arm64).first)?.archive?.lastPathComponent == "PaneCord-2.0.0-macOS-arm64.zip")
+    let generic = feed(["PaneCord.zip"])
+    #expect((try? UpdateChecker.releases(from: generic).first)?.archive?.lastPathComponent == "PaneCord.zip")
+}
+
 @MainActor @Test func failedUpdateCheckRetriesBeforeTomorrow() async {
     let defaults = scratchDefaults()
     let feed = FakeFeed([("", 500), (release("v2.0"), 200)])

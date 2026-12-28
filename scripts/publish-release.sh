@@ -9,7 +9,7 @@ IFS= read -r answer
 unset PANECORD_SIGNING_DIR
 out="${PANECORD_RELEASE_ROOT:-build/releases}/$version"
 base="PaneCord-$version"
-zip="$base-macOS-arm64.zip"
+zip="$base-macOS-universal.zip"
 source_file="$base-source.tar.gz"
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
