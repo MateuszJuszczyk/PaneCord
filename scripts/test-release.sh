@@ -16,7 +16,7 @@ scripts/signing/create.sh --disposable "$PANECORD_SIGNING_DIR"
 for n in 1 2; do
   export PANECORD_RELEASE_ROOT="$work/$n"
   scripts/release.sh "$version"
-  ditto -x -k "$work/$n/$version/PaneCord-$version-macOS-arm64.zip" "$work/$n"
+  ditto -x -k "$work/$n/$version/PaneCord-$version-macOS-universal.zip" "$work/$n"
   app="$work/$n/PaneCord.app"
   codesign -d -r- "$app" 2>&1 | grep '^designated =>' > "$work/$n/dr"
 done

@@ -13,7 +13,7 @@ enum Twemoji {
     }
 
     private static let pack: Pack? = {
-        guard let url = Bundle.module.url(forResource: "Twemoji", withExtension: "pack"),
+        guard let url = PaneCordResourceBundle.bundle.url(forResource: "Twemoji", withExtension: "pack"),
               let data = try? Data(contentsOf: url, options: .alwaysMapped), data.count > 4 else { return nil }
         let length = data.prefix(4).enumerated().reduce(0) { $0 | Int($1.element) << (8 * $1.offset) }
         guard data.count >= 4 + length,

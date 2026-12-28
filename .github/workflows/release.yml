@@ -1,0 +1,128 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to build and release, for example 0.2.0 or 0.2.0-beta.1 (optional when run on a tag)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    # Gate the whole job before GitHub assigns a macOS runner.
+    if: github.event.repository.visibility == 'public'
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve version
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="${INPUT_VERSION:-}"
+          if [[ -z "$version" && "$REF_TYPE" == "tag" ]]; then version="$REF_NAME"; fi
+          if [[ -z "$version" ]]; then
+            echo "::error::Set the version input, for example 0.2.0 or 0.2.0-beta.1." >&2
+            exit 1
+          fi
+          version="$(PANECORD_VERSION="$version" ./scripts/resolve-version.sh)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ "$version" == *-* ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - run: brew install opus pkg-config cmake
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - run: rustup default stable
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Build universal app
+        env:
+          PANECORD_VERSION: ${{ steps.version.outputs.version }}
+          PANECORD_UPDATES_ENABLED: 'true'
+          PANECORD_REGISTER_APP: '0'
+        run: |
+          set -euo pipefail
+          ./scripts/bundle-app.sh release build
+          xcrun lipo -verify_arch arm64 x86_64 build/PaneCord.app/Contents/MacOS/PaneCord
+
+      - name: Package DMG and app ZIP
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          name="PaneCord-$VERSION-macOS-universal"
+          stage="$(mktemp -d)"
+          cp -R build/PaneCord.app "$stage/PaneCord.app"
+          ln -s /Applications "$stage/Applications"
+          hdiutil create -volname "PaneCord" -srcfolder "$stage" -ov -format UDZO "build/$name.dmg"
+          ditto -c -k --keepParent build/PaneCord.app "build/$name.zip"
+          rm -rf "$stage"
+          (
+            cd build
+            shasum -a 256 "$name.dmg" "$name.zip" > SHA256SUMS
+            shasum -a 256 -c SHA256SUMS
+          )
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+        id: package
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ steps.package.outputs.name }}
+          path: |
+            build/${{ steps.package.outputs.name }}.dmg
+            build/${{ steps.package.outputs.name }}.zip
+            build/SHA256SUMS
+          if-no-files-found: error
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+          REPO: ${{ github.repository }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          name="PaneCord-$VERSION-macOS-universal"
+          tag="v$VERSION"
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            tag_commit="$(git rev-parse "$tag^{commit}")"
+            if [[ "$tag_commit" != "$COMMIT" ]]; then
+              echo "::error::Tag $tag points to $tag_commit, not $COMMIT. Run on that tag or choose a new version." >&2
+              exit 1
+            fi
+          fi
+          if gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$tag" --repo "$REPO" --clobber \
+              "build/$name.dmg" "build/$name.zip" build/SHA256SUMS
+          else
+            flags=(--repo "$REPO" --title "PaneCord $VERSION" --generate-notes)
+            if [[ "$PRERELEASE" == "true" ]]; then flags+=(--prerelease); fi
+            if ! git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+              flags+=(--target "$COMMIT")
+            fi
+            gh release create "$tag" "${flags[@]}" \
+              "build/$name.dmg" "build/$name.zip" build/SHA256SUMS
+          fi

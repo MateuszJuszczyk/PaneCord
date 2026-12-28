@@ -50,7 +50,8 @@ step "app: build"
 "$swiftw" build --package-path "$root/app" --build-tests
 step "app: test"
 pcm_dir="$(mktemp -d)"
-trap 'rm -rf "$pcm_dir"' EXIT
+bundle_dir="$(mktemp -d)"
+trap 'rm -rf "$pcm_dir" "$bundle_dir"' EXIT
 export PANECORD_TEST_PCM_DIR="$pcm_dir"
 # GitHub's small runners cannot keep up with every suite at once, and tests that wait on real
 # time then fail at random. Run them one at a time there.
@@ -68,5 +69,9 @@ done
 
 step "VideoToolbox to DAVE and back: two H.264 resolutions"
 with_timeout 180 "$root/scripts/test-video-roundtrip.sh" --skip-build
+
+step "app: universal bundle"
+PANECORD_REGISTER_APP=0 "$root/scripts/bundle-app.sh" debug "$bundle_dir"
+lipo "$bundle_dir/PaneCord.app/Contents/MacOS/PaneCord" -verify_arch arm64 x86_64
 
 printf '\nci-local: PASS in %ss\n' "$((SECONDS - start))"

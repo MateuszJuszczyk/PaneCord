@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Swift wrapper for Command Line Tools-only machines (no full Xcode).
 # - Builds against the macOS 26 SDK: the macOS 27 SDK's SwiftUI macro plugin (@State) is missing from CLT.
-# - `test` explicitly loads the Swift Testing macro plugin, which the default build system doesn't find in CLT.
+# - Tests load the Swift Testing macro plugin and add CLT's Testing framework and interop library rpaths.
 # Usage: scripts/swiftw <build|test|run> [args...]   (run inside a package dir, or pass --package-path)
 set -euo pipefail
 CLT=/Library/Developer/CommandLineTools
@@ -11,7 +11,20 @@ fi
 cmd="${1:?usage: swiftw <build|test|run> [args]}"; shift
 extra=()
 plugin="$CLT/usr/lib/swift/host/plugins/testing/libTestingMacros.dylib"
-if [[ "$cmd" == "test" && -f "$plugin" && ! -d /Applications/Xcode.app ]]; then
-  extra=(-Xswiftc -load-plugin-library -Xswiftc "$plugin")
+frameworks="$CLT/Library/Developer/Frameworks"
+interop="$CLT/Library/Developer/usr/lib"
+testing=false
+if [[ "$cmd" == "test" || " $* " == *" --build-tests "* ]]; then testing=true; fi
+if [[ "$testing" == true && ! -d /Applications/Xcode.app ]]; then
+  if [[ -d "$frameworks/Testing.framework" ]]; then
+    extra+=(-Xswiftc -F -Xswiftc "$frameworks")
+    extra+=(-Xlinker -rpath -Xlinker "$frameworks")
+    if [[ -f "$interop/lib_TestingInterop.dylib" ]]; then
+      extra+=(-Xlinker -rpath -Xlinker "$interop")
+    fi
+  fi
+  if [[ "$cmd" == "test" && -f "$plugin" ]]; then
+    extra+=(-Xswiftc -load-plugin-library -Xswiftc "$plugin")
+  fi
 fi
 exec swift "$cmd" "${extra[@]+"${extra[@]}"}" "$@"

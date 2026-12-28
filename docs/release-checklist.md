@@ -19,7 +19,8 @@ Evidence for 0.2.0-beta.1. Every row needs a result, date and commit before publ
 | In-app update from version 1 to 2 | Two signed builds | Open | | |
 | Homebrew install, upgrade, zap, kept approval | `packaging/homebrew/test.sh` | Open | | |
 | Cask rules | `brew style` and `brew audit` on the generated cask | Open | | |
-| Clean macOS 26: install, block, Open Anyway, demo, login screen, both updates, removal | Virtual machine, a screenshot of each step | Open | | |
+| Clean macOS 26 on Apple silicon and Intel: install, block, Open Anyway, demo, login screen, both updates, removal | Virtual machine or hardware of each architecture, a screenshot of each step | Open | | |
+| Microphone, camera, video encode/decode, screen share with audio and DAVE on Intel | Intel Mac test call, local diagnostics | Open | | |
 | Microphone, camera and screen permission after an update | Virtual machine or the owner | Open | | |
 | Nothing private becomes public | `python3 scripts/public-audit/audit.py` exits 0 | Open, clean-up needed | | |
 

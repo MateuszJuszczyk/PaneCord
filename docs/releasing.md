@@ -1,4 +1,4 @@
-# Releasing PaneCord for Apple silicon
+# Releasing PaneCord for Apple silicon and Intel
 
 A local build and a public download have different acceptance criteria. Only the separate publication command writes to GitHub. Keep release archives out of the repository.
 
@@ -18,7 +18,7 @@ Keep the same identity across versions. To recover, import the backup into a ded
 
 Run `scripts/test-release.sh` from a clean checkout on macOS. It uses a disposable keychain, builds twice, compares the identifier and certificate requirement, and checks rejection and offline launch. Signing may prompt for Keychain access. Do not select the owner's keychain during rehearsal.
 
-Unlock the owner's signing keychain in Keychain Access. It locks again after an hour or when the Mac sleeps, so unlock it right before the build. Run `scripts/release.sh 0.2.0-beta.1`. Inspect the arm64 ZIP, source tarball and SHA256SUMS in `build/releases/0.2.0-beta.1/`. The command enables update checks and verifies the unpacked signature and metadata against the local certificate and HEAD. It refuses to overwrite an existing output. Keep local builds ad hoc with `scripts/bundle-app.sh release`.
+Unlock the owner's signing keychain in Keychain Access. It locks again after an hour or when the Mac sleeps, so unlock it right before the build. Run `scripts/release.sh 0.2.0-beta.1`. Inspect the universal ZIP (`-macOS-universal.zip`), source tarball and SHA256SUMS in `build/releases/0.2.0-beta.1/`. The command enables update checks and verifies the unpacked signature and metadata against the local certificate and HEAD. It refuses to overwrite an existing output. Keep local builds ad hoc with `scripts/bundle-app.sh release`.
 
 Compare extracted contents across rehearsals. ZIP timestamps, signing time, signature data, SwiftPM's temporary resource fallback path and the linked executable UUID can vary. Investigate other differences before publishing. The source archive comes from the same commit.
 
@@ -28,7 +28,8 @@ After acceptance, ensure the reviewed commit is on GitHub and the version tag is
 
 ## Final acceptance on another Mac
 
-- Download the final ZIP through a quarantining client on a clean macOS 26 machine. This self-signed build has no Apple notarization. After the first blocked launch use System Settings → Privacy & Security → Open Anyway. Keep quarantine intact. Verify the next signed version retains approval and login. Expect a one-time sign-in after the ad hoc 0.1.0 release. Compare About and the binary UUID with the recorded version and dSYM. Confirm the icon, Twemoji, translated warning and keyboard navigation. Quitting at the warning must leave sign-in idle.
+- Download the final ZIP through a quarantining client on clean macOS 26 machines, one Apple Silicon and one Intel. This self-signed build has no Apple notarization. After the first blocked launch use System Settings → Privacy & Security → Open Anyway. Keep quarantine intact. Verify the next signed version retains approval and login. Expect a one-time sign-in after the ad hoc 0.1.0 release. Compare About and the binary UUID with the recorded version and dSYM. Confirm the icon, Twemoji, translated warning and keyboard navigation. Quitting at the warning must leave sign-in idle.
+- On Intel specifically, exercise real voice (microphone, Opus, mute, DAVE encryption), camera video, screen sharing with audio, video encode/decode through VideoToolbox and the standalone DAVE/Opus paths before calling it supported; CI only proves the x86_64 slices compile, link, sign and launch.
 - Use an isolated, authorized test environment. Check Keychain migration and denied access, launch after switching accounts, notification routing across windows, a deep link at cold start and forgotten-account behavior after restart. Never include a token or message text in the release evidence.
 - Check microphone and camera permission denial, mute and push-to-talk across sleep, unplugging a camera, screen capture with audio, losing a share source and stopping a call. Confirm the receiving end stops hearing audio immediately on mute. Check proxy changes, interrupted connections and explicit recovery after a rate limit.
 - Block release on any missing approval, failed check, privacy regression or unexplained account restriction. Keep the previous verified archive and matching source. On a regression stop distribution, record affected builds and verify data compatibility before recommending a downgrade.

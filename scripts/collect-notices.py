@@ -5,19 +5,26 @@ import json
 import subprocess
 
 core = Path(__file__).resolve().parents[1] / "core"
-target = "aarch64-apple-darwin"
+targets = ("aarch64-apple-darwin", "x86_64-apple-darwin")
 
 
 def cargo(*args):
     return subprocess.check_output(["cargo", *args, "--locked", "--offline"], cwd=core, text=True)
 
 
-tree = cargo("tree", "-p", "pc-ffi", "--target", target, "-e", "normal", "--prefix", "none")
-dependencies = {(name, version[1:]) for name, version, *_ in map(str.split, tree.splitlines())}
-metadata = json.loads(cargo("metadata", "--filter-platform", target, "--format-version", "1"))
-packages = [pkg for pkg in metadata["packages"] if (pkg["name"], pkg["version"]) in dependencies]
-if {(pkg["name"], pkg["version"]) for pkg in packages} != dependencies:
-    raise SystemExit("Incomplete Cargo metadata for the app dependency graph")
+packages_by_key = {}
+workspace_members = set()
+for target in targets:
+    tree = cargo("tree", "-p", "pc-ffi", "--target", target, "-e", "normal", "--prefix", "none")
+    dependencies = {(name, version[1:]) for name, version, *_ in map(str.split, tree.splitlines())}
+    metadata = json.loads(cargo("metadata", "--filter-platform", target, "--format-version", "1"))
+    packages = [pkg for pkg in metadata["packages"] if (pkg["name"], pkg["version"]) in dependencies]
+    if {(pkg["name"], pkg["version"]) for pkg in packages} != dependencies:
+        raise SystemExit("Incomplete Cargo metadata for the app dependency graph")
+    workspace_members.update(metadata["workspace_members"])
+    for pkg in packages:
+        packages_by_key[(pkg["name"], pkg["version"])] = pkg
+packages = list(packages_by_key.values())
 
 notices = Path(__file__).resolve().parent / "notices"
 
@@ -48,7 +55,7 @@ print("PaneCord for macOS. Rust packages resolved for pc-ffi, including procedur
 print("License expressions come from Cargo metadata. Numbers refer to texts below.")
 print("Supplemental texts come from the upstream projects and the accompanying notices.\n")
 for package in sorted(packages, key=lambda p: (p["name"], p["version"])):
-    if package["id"] in metadata["workspace_members"]:
+    if package["id"] in workspace_members:
         continue
     name, version = package["name"], package["version"]
     if package["license"] not in reviewed:

@@ -26,7 +26,13 @@ public final class SettingsWindow: NSObject, NSWindowDelegate {
         guard window == nil, let content else { return }
         let host = NSHostingController(rootView: makeRoot(content))
         let window = PanelWindow(contentViewController: host)
-        window.styleMask = [.titled, .closable, .miniaturizable]
+        // Keep full-size content so the sidebar material runs under the traffic lights.
+        window.styleMask = [.titled, .closable, .miniaturizable, .fullSizeContentView]
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.titlebarSeparatorStyle = .none
         window.isReleasedWhenClosed = false
         window.animationBehavior = .none
         window.collectionBehavior.insert(.fullScreenAuxiliary)

@@ -4,7 +4,7 @@ import Foundation
 /// `LocalizedStringKey` overloads look in the main bundle, which does not carry
 /// this target's catalog, so every user-facing string goes through here instead.
 public enum LocalizedString {
-    static let bundle = Bundle.module
+    static let bundle = PaneCordResourceBundle.bundle
 
     /// The languages the app ships a catalog for, in the order the picker lists them. The
     /// names are endonyms, so they are never translated.

@@ -25,8 +25,10 @@ struct KeyboardShortcutsView: View {
             }
         }
         .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
         .frame(width: 420)
         .fixedSize(horizontal: false, vertical: true)
+        .translucentWindow(level: .content)
     }
 
     private func shortcut(_ label: String, _ keys: String) -> some View {

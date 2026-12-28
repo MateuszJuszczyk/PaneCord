@@ -5,7 +5,8 @@ app="${1:?Usage: verify-bundle.sh /path/to/PaneCord.app}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 plist="$app/Contents/Info.plist"
 resources="$app/Contents/Resources"
-kit="$resources/PaneCord_PaneCordKit.bundle/Contents/Resources"
+kit="$resources/PaneCord_PaneCordKit.bundle"
+if [[ -d "$kit/Contents/Resources" ]]; then kit="$kit/Contents/Resources"; fi
 binary="$app/Contents/MacOS/PaneCord"
 read_key() { plutil -extract "$1" raw -o - "$plist"; }
 codesign --verify --strict "$app"
@@ -19,7 +20,7 @@ codesign --verify --strict "$app"
 [[ "$(read_key CFBundleShortVersionString)" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 [[ -n "$(read_key PaneCordReleaseVersion)" ]]
 [[ "$(read_key LSMinimumSystemVersion)" == 26.0 ]]
-lipo -verify_arch arm64 "$binary"
+lipo "$binary" -verify_arch arm64 x86_64
 if [[ "$(read_key PaneCordBuildConfiguration)" == release ]]; then
   signature="$(codesign -dv --verbose=4 "$app" 2>&1)"
   [[ "$signature" == *"runtime)"* ]]
@@ -47,9 +48,11 @@ for language in "$root"/app/Sources/PaneCordKit/Resources/*.lproj; do
   plutil -lint "$strings" >/dev/null
 done
 # This build statically links the core and its codecs. All other libraries are system ones.
-otool -L "$binary" | awk 'NR > 1 && $1 !~ /^\/(System\/Library|usr\/lib)\// {
-  print "Unexpected dynamic dependency: " $1 > "/dev/stderr"; failed=1
-} END {exit failed}'
+for arch in arm64 x86_64; do
+  otool -arch "$arch" -L "$binary" | awk 'NR > 1 && $1 !~ /^\/(System\/Library|usr\/lib)\// {
+    print "Unexpected dynamic dependency: " $1 > "/dev/stderr"; failed=1
+  } END {exit failed}'
+done
 printf 'PaneCord %s (%s) %s revision=%s dirty=%s\n' "$(read_key CFBundleShortVersionString)" \
   "$(read_key CFBundleVersion)" "$(read_key PaneCordBuildConfiguration)" \
   "$(read_key PaneCordGitRevision)" "$(read_key PaneCordGitDirty)"

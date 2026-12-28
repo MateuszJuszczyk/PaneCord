@@ -207,7 +207,10 @@ public final class UpdateChecker {
             return name.hasSuffix(".dmg") || name.hasSuffix(".zip")
         }?.browser_download_url
         let zips = assets.filter { $0.name.lowercased().hasSuffix(".zip") }
-        let archive = (zips.first { $0.name.hasSuffix("-macOS-arm64.zip") } ?? zips.first)?.browser_download_url
+        let preferred = zips.first { $0.name.hasSuffix("-macOS-universal.zip") }
+            ?? zips.first { $0.name.hasSuffix("-macOS-arm64.zip") }
+            ?? zips.first
+        let archive = preferred?.browser_download_url
         let checksums = assets.first { $0.name == "SHA256SUMS" }?.browser_download_url
         let title = payload.name?.trimmingCharacters(in: .whitespacesAndNewlines)
         return AppRelease(version: payload.tag_name, name: title?.isEmpty == false ? title! : payload.tag_name,

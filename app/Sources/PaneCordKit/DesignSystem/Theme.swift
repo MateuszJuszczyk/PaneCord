@@ -29,7 +29,7 @@ public enum AppIcon {
     /// so unbundled runs and Dock refreshes show the current artwork.
     public static func image() -> NSImage? {
         let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns")
-            ?? Bundle.module.url(forResource: "AppIcon", withExtension: "icns")
+            ?? PaneCordResourceBundle.bundle.url(forResource: "AppIcon", withExtension: "icns")
         return url.flatMap { NSImage(contentsOf: $0) }
     }
 }
@@ -200,7 +200,14 @@ public struct WindowBackground: View {
     public var body: some View {
         ZStack {
             switch style {
-            case .system: BehindWindowMaterial(material: BehindWindowMaterial.window(for: scheme))
+            case .system:
+                // Solid fallback when Reduce Transparency is on, instead of relying on the
+                // system to stop the material from showing the desktop.
+                if reduceTransparency {
+                    Color(nsColor: .windowBackgroundColor)
+                } else {
+                    BehindWindowMaterial(material: BehindWindowMaterial.window(for: scheme))
+                }
             case .opaque: Color(nsColor: .windowBackgroundColor)
             }
             if let base = palette?.windowColor(for: scheme, background: style, reduceTransparency: reduceTransparency) {

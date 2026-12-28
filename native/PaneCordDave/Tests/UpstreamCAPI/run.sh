@@ -12,7 +12,7 @@ sdk=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk
 git -C "$src" diff --quiet HEAD -- cpp/test/external_sender.cpp cpp/test/external_sender.h cpp/test/capi cpp/includes/dave/dave.h || { echo 'Upstream test sources have local modifications' >&2; exit 1; }
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/panecord-capi.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
-include="$build/cmake/vcpkg_installed/arm64-osx/include"
+include="$build/include"
 common=(-DDAVE_STATIC -I "$src/cpp/includes")
 cpp=("${common[@]}" -DWITH_OPENSSL3 -std=c++17 -I "$src/cpp/src" -I "$include" -I "$include/mlspp")
 clang++ "${cpp[@]}" -c "$src/cpp/test/external_sender.cpp" -o "$tmp/external_sender.o"

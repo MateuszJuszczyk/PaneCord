@@ -14,7 +14,7 @@ let package = Package(
                 swiftSettings: [.unsafeFlags(["-I", build.appendingPathComponent("include").path])],
                 linkerSettings: [.unsafeFlags(["-L", build.appendingPathComponent("lib").path]), .linkedLibrary("PaneCordDaveDependencies"), .linkedLibrary("c++")]),
         .target(name: "DaveFixture", path: "Tests/DaveFixture", publicHeadersPath: "include",
-                cxxSettings: [.headerSearchPath("."), .unsafeFlags(["-DDAVE_STATIC", "-DWITH_OPENSSL3", "-I", build.appendingPathComponent("include").path, "-I", build.appendingPathComponent("source/cpp/includes").path, "-I", build.appendingPathComponent("source/cpp/src").path, "-I", build.appendingPathComponent("cmake/vcpkg_installed/arm64-osx/include").path, "-I", build.appendingPathComponent("cmake/vcpkg_installed/arm64-osx/include/mlspp").path])]),
+                cxxSettings: [.headerSearchPath("."), .unsafeFlags(["-DDAVE_STATIC", "-DWITH_OPENSSL3", "-I", build.appendingPathComponent("include").path, "-I", build.appendingPathComponent("source/cpp/includes").path, "-I", build.appendingPathComponent("source/cpp/src").path, "-I", build.appendingPathComponent("include/mlspp").path])]),
         .testTarget(name: "PaneCordDaveTests", dependencies: ["PaneCordDave", "DaveFixture"])
     ],
     cxxLanguageStandard: .cxx17

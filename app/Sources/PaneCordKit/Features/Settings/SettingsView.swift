@@ -17,15 +17,25 @@ public struct SettingsView: View {
     public var body: some View {
         let palette = model?.appearance.communityTheme?.palette(for: scheme, contrast: contrast)
         let accent = model?.appearance.accent ?? .monochrome
+        let background = model?.appearance.background ?? .system
+        let transparency = model?.appearance.transparency ?? 0.5
         HStack(spacing: 0) {
-            sidebar.frame(width: 218)
+            sidebar
+                .frame(width: 218)
+                .surface(.sidebar)
 
             Divider()
 
             detail(for: currentPane)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .surface(.content)
+                .scrollContentBackground(.hidden)
         }
         .frame(width: 780, height: 540)
+        .background { WindowBackground(style: background) }
+        .environment(\.backgroundStylePreference, background)
+        .environment(\.windowTransparencyPreference, transparency)
+        .environment(\.communityThemePalette, palette)
         .tint(accent.tint(palette: palette, scheme: scheme))
         .onChange(of: availablePanes) { _, panes in
             if !panes.contains(selection) { selection = .account }
@@ -49,6 +59,7 @@ public struct SettingsView: View {
                 }
             }
             .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
             .accessibilityLabel(LocalizedString.string("sidebar.panel.settings"))
             .overlay(alignment: .top) {
                 if visibleGroups.isEmpty {

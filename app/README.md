@@ -12,7 +12,7 @@ Swift side of PaneCord. Two SwiftPM packages, both requiring macOS 26 and Swift 
 | `Sources/PaneCordKit/DesignSystem` | Theme, appearance and translucency (the Liquid Glass frontend is in progress) |
 | `PaneCordCore/` | Generated UniFFI bindings, `PaneCordFFI` C module, `URLSessionHttpTransport` / `URLSessionWsTransport` and the static `libpc_ffi.a` |
 
-Files under `PaneCordCore/lib`, `PaneCordCore/Sources/PaneCordFFI/include/*.h`, `module.modulemap` and `PaneCordCore/Sources/PaneCordCore/Generated` are produced by `scripts/build-core.sh` and are not committed.
+Files under `PaneCordCore/lib`, `PaneCordCore/Sources/PaneCordFFI/include/*.h`, `module.modulemap` and `PaneCordCore/Sources/PaneCordCore/Generated` are produced by `scripts/build-core.sh` and are not committed. The generated static library and the app built by `scripts/bundle-app.sh` contain both `arm64` and `x86_64` slices.
 
 ## Build, run, test
 
