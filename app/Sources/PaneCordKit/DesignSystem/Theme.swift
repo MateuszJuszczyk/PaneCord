@@ -476,7 +476,8 @@ struct NameplateBackdrop: View {
             }
             .frame(width: width, height: height)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+        // Without a minimum of 0 the frame would grow to the artwork, which is wider than a short row.
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .trailing)
         // Track height only: horizontal sidebar resizing never changes row height and must not
         // re-evaluate every nameplate row on each drag pixel.
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in

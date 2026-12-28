@@ -259,6 +259,8 @@ struct UserProfileView: View {
                 .textSelection(.enabled)
                 .padding(.horizontal, activeNameplate == nil ? 0 : 8)
                 .padding(.vertical, activeNameplate == nil ? 0 : 2)
+                // The artwork sits at the trailing edge, so it needs the card's width beside a short name.
+                .frame(maxWidth: activeNameplate == nil ? nil : .infinity, alignment: .leading)
                 .background {
                     if let nameplate = activeNameplate { NameplateBackdrop(nameplate: nameplate) }
                 }
