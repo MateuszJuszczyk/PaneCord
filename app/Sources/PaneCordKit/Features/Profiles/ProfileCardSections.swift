@@ -88,7 +88,7 @@ struct ProfileBoardsView: View {
                     }
                     if board.games.count > Self.visible {
                         Text(LocalizedString.string("profile.board.more", board.games.count - Self.visible))
-                            .font(.caption).foregroundStyle(.tertiary)
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                 }
             }
@@ -116,7 +116,7 @@ struct ProfileBoardsView: View {
                 }
                 if !entry.tags.isEmpty {
                     Text(entry.tags.map { $0.replacingOccurrences(of: "_", with: " ") }.joined(separator: " · "))
-                        .font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
+                        .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
             Spacer(minLength: 0)

@@ -65,9 +65,9 @@ struct BrowseChannelsSheet: View {
                 List {
                     ForEach(sections, id: \.category?.id) { section in
                         Section {
-                            ForEach(section.channels) { channel in row(channel) }
+                            ForEach(section.channels) { channel in row(channel).listRowSeparator(.hidden) }
                         } header: {
-                            if let category = section.category { row(category, isHeader: true) }
+                            if let category = section.category { row(category, isHeader: true).listRowSeparator(.hidden) }
                         }
                     }
                 }

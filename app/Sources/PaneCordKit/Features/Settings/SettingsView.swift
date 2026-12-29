@@ -208,7 +208,7 @@ public struct SettingsView: View {
             case .appearance: ("settings.tab.appearance", "paintpalette")
             case .notifications: ("settings.tab.notifications", "bell")
             case .voiceVideo: ("settings.tab.voiceVideo", "waveform")
-            case .activity: ("settings.tab.activity", "sparkles")
+            case .activity: ("settings.tab.activity", "dot.radiowaves.left.and.right")
             case .games: ("settings.tab.games", "gamecontroller")
             case .shortcuts: ("settings.tab.shortcuts", "keyboard")
             case .language: ("settings.tab.language", "globe")
@@ -336,7 +336,7 @@ private struct AboutPane: View {
             Text(LocalizedString.string("settings.about.tagline")).multilineTextAlignment(.center).foregroundStyle(.secondary)
             Text(LocalizedString.string("settings.about.clientIdentity", ClientIdentity(clientIdentity()).machineString))
                 .font(.caption)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
                 .textSelection(.enabled)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -39,7 +39,26 @@ public extension AccentChoice {
     var color: Color {
         switch self {
         case .monochrome: .primary
-        case .custom(let rgb): Color(rgb: rgb & 0xFF_FF_FF)
+        case .custom(let rgb): Self.readable(rgb & 0xFF_FF_FF)
+        }
+    }
+
+    nonisolated(unsafe) private static var readableColors: [UInt32: Color] = [:]
+    private static let readableLock = NSLock()
+    /// The accent, darkened in light mode until it reads on white at 4.6:1.
+    static func readable(_ rgb: UInt32) -> Color {
+        readableLock.withLock {
+            if let known = readableColors[rgb] { return known }
+            var parts = [16, 8, 0].map { Double((rgb >> UInt32($0)) & 0xFF) }
+            func value() -> UInt32 { parts.reduce(0) { $0 << 8 | UInt32($1) } }
+            while 1.05 / ((ThemePalette.luminance(value()) ?? 0) + 0.05) < 4.6 { parts = parts.map { $0 * 0.98 } }
+            func color(_ rgb: UInt32) -> NSColor {
+                NSColor(srgbRed: CGFloat((rgb >> 16) & 0xFF) / 255, green: CGFloat((rgb >> 8) & 0xFF) / 255, blue: CGFloat(rgb & 0xFF) / 255, alpha: 1)
+            }
+            let light = color(value()), dark = color(rgb)
+            let result = Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light })
+            readableColors[rgb] = result
+            return result
         }
     }
 
@@ -55,7 +74,8 @@ public extension AccentChoice {
     var contrastingForeground: Color {
         guard case .custom(let rgb) = self else { return .primary }
         let luminance = ThemePalette.luminance(rgb & 0xFF_FF_FF) ?? 0
-        return luminance > 0.42 ? .black : .white
+        // In light mode a bright accent is drawn darker, so what stands on it is white.
+        return luminance > 0.42 ? Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .black : .white }) : .white
     }
 
     /// Neutral graphite tint for system controls (toggles, prominent buttons) when monochrome is active.

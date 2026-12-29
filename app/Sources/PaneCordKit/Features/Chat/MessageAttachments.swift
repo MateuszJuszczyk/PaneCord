@@ -675,7 +675,7 @@ struct ForwardedView: View {
                     EmbedsView(embeds: forward.embeds, sourceContent: forward.content, mentions: mentions, emoji: emoji, accent: accent)
                 }
                 if let timestamp = forward.timestamp {
-                    Text(timestamp.formatted(date: .abbreviated, time: .shortened)).font(.system(size: 11)).foregroundStyle(.tertiary)
+                    Text(timestamp.formatted(date: .abbreviated, time: .shortened)).font(.system(size: 11)).foregroundStyle(.secondary)
                 }
             }
         }

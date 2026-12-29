@@ -78,7 +78,6 @@ struct SoundboardManagementView: View {
                 Button(uploading
                        ? LocalizedString.string("members.soundboard.uploading")
                        : LocalizedString.string("members.soundboard.upload"), systemImage: "plus") { chooseFile() }
-                    .controlSize(.small)
                     .disabled(loading || uploading || busy != nil)
                 Button(LocalizedString.string("members.soundboard.done")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
