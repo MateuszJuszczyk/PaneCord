@@ -126,7 +126,7 @@ struct AppearanceAccentPicker: View {
     private var pickerColor: Binding<Color> {
         let palette = communityTheme?.palette(for: scheme, contrast: contrast)
         return Binding(
-            get: { selection.tint(palette: palette, scheme: scheme) },
+            get: { selection.picked(palette: palette, scheme: scheme) },
             set: { value in
                 guard let rgb = AccentChoice.rgb(from: value) else { return }
                 selection = .custom(rgb)

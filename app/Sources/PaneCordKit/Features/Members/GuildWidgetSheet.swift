@@ -90,7 +90,7 @@ struct GuildWidgetSheet: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     if let invite = widget.instantInvite {
-                        Text(invite.absoluteString).font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
+                        Text(invite.absoluteString).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

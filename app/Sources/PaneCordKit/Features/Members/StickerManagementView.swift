@@ -114,7 +114,6 @@ struct StickerManagementView: View {
                 Button(uploading
                        ? LocalizedString.string("members.stickers.uploading")
                        : LocalizedString.string("members.stickers.upload"), systemImage: "plus") { chooseFile() }
-                    .controlSize(.small)
                     .disabled(loading || uploading || busy != nil)
                 Button(LocalizedString.string("members.stickers.done")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
@@ -183,7 +182,7 @@ struct StickerManagementView: View {
                     if !sticker.tags.isEmpty {
                         Text(sticker.tags)
                             .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
                 }

@@ -1214,6 +1214,7 @@
 "members.invites.done" = "Готово";
 "members.invites.loading" = "Загрузка приглашений…";
 "members.invites.empty" = "Приглашений пока нет.";
+"members.invites.emptyHint" = "Выберите срок действия, создайте приглашение и отправьте ссылку.";
 "members.invites.tryAgain" = "Повторить";
 "members.invites.copy" = "Копировать";
 "members.invites.copied" = "Скопировано";

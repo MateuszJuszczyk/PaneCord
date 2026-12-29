@@ -550,7 +550,7 @@ private struct EmbedCard: View {
     private func link(_ text: String, _ url: URL?, font: Font, color: Color) -> some View {
         Group {
             if let url { Button { ExternalURLRouter.shared.open(url, labels: [text], inApp: openDiscordLink) } label: { Text(text).multilineTextAlignment(.leading) }
-                .buttonStyle(.plain).foregroundStyle(color) }
+                .buttonStyle(.plain).foregroundStyle(color).pointerStyle(.link) }
             else { Text(text).foregroundStyle(color) }
         }
         .font(font)
@@ -690,7 +690,7 @@ struct ForwardedView: View {
                     EmbedsView(embeds: forward.embeds, playsGIFs: display.playsGIFs, sourceContent: forward.content, mentions: mentions, emoji: emoji, accent: accent)
                 }
                 if let timestamp = forward.timestamp {
-                    Text(timestamp.formatted(date: .abbreviated, time: .shortened)).font(.system(size: 11)).foregroundStyle(.tertiary)
+                    Text(timestamp.formatted(date: .abbreviated, time: .shortened)).font(.system(size: 11)).foregroundStyle(.secondary)
                 }
             }
         }

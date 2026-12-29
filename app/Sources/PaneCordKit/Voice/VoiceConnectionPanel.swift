@@ -87,6 +87,7 @@ extension AppModel {
 
 struct VoiceConnectionPanel: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.colorScheme) private var colorScheme
     @State private var camera = CameraCapture()
     @State private var screen = ScreenCapture()
     @State private var showsActivities = false
@@ -112,12 +113,15 @@ struct VoiceConnectionPanel: View {
                 // roster. Keep the header and media controls outside the scroll.
                 ScrollView {
                     panelContent(voice)
+                        // Room for the speaking ring, which the scroll view would cut off.
+                        .padding(.horizontal, 4)
                         .onGeometryChange(for: CGFloat.self) { min(280, $0.size.height.rounded(.up)) } action: { next in
                             if panelContentHeight != next { panelContentHeight = next }
                         }
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .frame(height: panelContentHeight)
+                .padding(.horizontal, -4)
 
                 if voice.isActive { actionBar(voice) }
             }
@@ -133,13 +137,13 @@ struct VoiceConnectionPanel: View {
             .voiceMotion(value: screen.isRunning)
             .voiceMotion(value: camera.state.panelNote?.text)
             .voiceMotion(value: screen.state.panelNote(sharing: voice.isSharingScreen)?.text)
-            .padding(10)
+            .padding(12)
             .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .fill(.primary.opacity(0.07))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
             )
             .overlay(alignment: .topTrailing) {
@@ -221,7 +225,7 @@ struct VoiceConnectionPanel: View {
                                     showsScreenControls: false
                                 )
                                 .frame(height: 128)
-                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .clipShape(RoundedRectangle(cornerRadius: LayoutMetrics.rowRadius, style: .continuous))
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -281,7 +285,6 @@ struct VoiceConnectionPanel: View {
     private func header(_ voice: VoiceController) -> some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) {
-                phaseDot(voice)
                 VStack(alignment: .leading, spacing: 1) {
                     title(voice)
                     statusLine(voice)
@@ -291,34 +294,32 @@ struct VoiceConnectionPanel: View {
             }
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 8) {
-                    phaseDot(voice)
                     title(voice)
                     Spacer(minLength: 4)
                     headerButtons(voice)
                 }
                 statusLine(voice)
-                    .padding(.leading, 16)
             }
         }
     }
 
-    private func phaseDot(_ voice: VoiceController) -> some View {
-        Circle()
-            .fill(phaseColor(voice))
-            .frame(width: 8, height: 8)
-            .voiceMotion(value: voice.phase, duration: 0.2)
-            .accessibilityHidden(true)
-    }
-
     private func title(_ voice: VoiceController) -> some View {
         Text(voice.isActive ? voice.channelName : LocalizedString.string("voice.panel.disconnected"))
-            .font(.system(size: 12.5, weight: .semibold))
+            .font(.system(size: 13, weight: .semibold))
             .foregroundStyle(.primary)
             .lineLimit(1)
     }
 
-    /// The timer never truncates; the region gives way first, then the status.
+    /// The region shows only where all of it fits; the connection info has it too. The timer never
+    /// truncates, so in a very narrow sidebar the status does.
     private func statusLine(_ voice: VoiceController) -> some View {
+        ViewThatFits(in: .horizontal) {
+            statusLine(voice, region: voice.region)
+            statusLine(voice, region: nil)
+        }
+    }
+
+    private func statusLine(_ voice: VoiceController, region: String?) -> some View {
         HStack(spacing: 4) {
             Text(status(voice.phase))
                 .font(.system(size: 11, weight: .medium))
@@ -340,7 +341,7 @@ struct VoiceConnectionPanel: View {
                         .accessibilityLabel(LocalizedString.string("voice.callDuration", clock))
                 }
             }
-            if voice.isActive, let region = voice.region {
+            if voice.isActive, let region {
                 Text("·")
                     .font(.system(size: 11))
                     .foregroundStyle(.tertiary)
@@ -348,8 +349,10 @@ struct VoiceConnectionPanel: View {
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                    .layoutPriority(-1)
                     .help(LocalizedString.string("voice.region", region))
+            }
+            if voice.isActive, voice.phase == "connected" || voice.phase == "ready" {
+                VoiceConnectionInfoButton(details: voice.connection, region: voice.region)
             }
         }
     }
@@ -357,10 +360,7 @@ struct VoiceConnectionPanel: View {
     @ViewBuilder
     private func headerButtons(_ voice: VoiceController) -> some View {
         if voice.isActive {
-            HStack(spacing: 5) {
-                if voice.phase == "connected" || voice.phase == "ready" {
-                    VoiceConnectionInfoButton(details: voice.connection, region: voice.region)
-                }
+            HStack(spacing: 4) {
                 if let channel = voice.channel {
                     VoiceHeaderIconButton(
                         symbol: "bubble.left.fill",
@@ -384,6 +384,7 @@ struct VoiceConnectionPanel: View {
                 ) {
                     model.disconnectVoice()
                 }
+                .padding(.leading, 4)
             }
         }
     }
@@ -396,7 +397,7 @@ struct VoiceConnectionPanel: View {
                 .foregroundStyle(.secondary)
                 .padding(.vertical, 2)
         } else {
-            LazyVStack(alignment: .leading, spacing: 3) {
+            LazyVStack(alignment: .leading, spacing: 4) {
                 ForEach(voice.participants) { participant in
                     VoiceParticipantRow(
                         participant: participant,
@@ -414,7 +415,7 @@ struct VoiceConnectionPanel: View {
 
     @ViewBuilder
     private func actionBar(_ voice: VoiceController) -> some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 4) {
             CameraControlGroup(camera: camera, voice: voice, run: performMediaAction)
             ScreenControlGroup(screen: screen, voice: voice, run: performMediaAction)
             VoiceEffectPicker()
@@ -450,7 +451,7 @@ struct VoiceConnectionPanel: View {
                 CameraPreview(session: session)
                     .frame(maxWidth: .infinity)
                     .frame(height: 108)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: LayoutMetrics.rowRadius, style: .continuous))
                     .accessibilityLabel(LocalizedString.string("voice.panel.cameraPreview"))
                 PreviewStatusBadge(
                     text: LocalizedString.string(voice.hasCameraFrames ? "voice.camera.sharing"
@@ -472,7 +473,7 @@ struct VoiceConnectionPanel: View {
                 ScreenPreview(frames: screen.frames)
                     .frame(maxWidth: .infinity)
                     .frame(height: 108)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: LayoutMetrics.rowRadius, style: .continuous))
                     .accessibilityLabel(LocalizedString.string("voice.panel.screenPreview"))
                 PreviewStatusBadge(
                     text: LocalizedString.string(voice.hasScreenFrames ? "voice.screen.sharing"
@@ -490,13 +491,16 @@ struct VoiceConnectionPanel: View {
         }
     }
 
+    /// The bright system colours are too pale for small text on a light card.
     private func phaseColor(_ voice: VoiceController) -> Color {
-        if !voice.isActive || voice.error != nil { return .red }
-        switch voice.phase {
-        case "ready", "connected": return .green
-        case "idle": return .red
-        default: return .orange
+        let color: Color = if !voice.isActive || voice.error != nil { .red } else {
+            switch voice.phase {
+            case "ready", "connected": .green
+            case "idle": .red
+            default: .orange
+            }
         }
+        return colorScheme == .light ? color.mix(with: .black, by: 0.4) : color
     }
 
     private func performMediaAction(_ action: @escaping @MainActor () async -> Void) {
@@ -742,7 +746,7 @@ private struct CameraControlGroup: View {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8.5, weight: .semibold))
                     .foregroundStyle(camera.isRunning && !voice.isSendingCamera ? Color.accentColor : Color.secondary)
-                    .frame(width: 18, height: 30)
+                    .frame(width: 20, height: 30)
                     .background(
                         UnevenRoundedRectangle(topLeadingRadius: 2, bottomLeadingRadius: 2,
                                                bottomTrailingRadius: 8, topTrailingRadius: 8,
@@ -750,7 +754,9 @@ private struct CameraControlGroup: View {
                             .fill(.primary.opacity(hoveringMenu ? 0.16 : 0.10))
                     )
             }
-            .menuStyle(.borderlessButton)
+            // A borderless menu draws only the symbol, in the accent, and drops the button around it.
+            .menuStyle(.button)
+            .buttonStyle(.plain)
             .menuIndicator(.hidden)
             .fixedSize()
             .onHover { hoveringMenu = $0 }
@@ -788,7 +794,7 @@ private struct ScreenControlGroup: View {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8.5, weight: .semibold))
                     .foregroundStyle(screen.isRunning && !voice.isSharingScreen ? Color.accentColor : Color.secondary)
-                    .frame(width: 18, height: 30)
+                    .frame(width: 20, height: 30)
                     .background(
                         UnevenRoundedRectangle(topLeadingRadius: 2, bottomLeadingRadius: 2,
                                                bottomTrailingRadius: 8, topTrailingRadius: 8,
@@ -850,7 +856,7 @@ private struct VideoTileRow: View {
                 ForEach(tiles) { tile in
                     VideoTile(name: name(tile.user), buffer: tile.buffer)
                         .frame(width: 152, height: 100)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: LayoutMetrics.rowRadius, style: .continuous))
                         .transition(.opacity)
                 }
             }
@@ -1200,7 +1206,7 @@ private struct CallWorkspaceButton: View {
                 .foregroundStyle(tint != nil ? Color.white : Color.primary)
                 .frame(width: 44, height: 34)
                 .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: LayoutMetrics.rowRadius, style: .continuous)
                         .fill(backgroundColor)
                 )
                 .opacity(disabled ? 0.38 : 1)
@@ -1234,13 +1240,17 @@ private struct VoiceParticipantRow: View {
     @State private var showsAudio = false
     @State private var hovering = false
 
+    /// Nobody hears themselves in a call, so the own row sets the microphone instead.
+    private var isMe: Bool { participant.user == model.currentUser?.id }
+    private var mutedForYou: Bool { !isMe && settings.isMuted(participant.user) }
+
     var body: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: 8) {
             avatar
                 .accessibilityHidden(true)
 
             Text(name)
-                .font(.system(size: 12, weight: participant.speaking ? .semibold : .medium))
+                .font(.system(size: 13, weight: participant.speaking ? .semibold : .medium))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
                 .accessibilityHidden(true)
@@ -1281,39 +1291,42 @@ private struct VoiceParticipantRow: View {
             if participant.deafened { flag("speaker.slash.fill", LocalizedString.string("a11y.voice.serverDeafened"), color: .red) }
             if participant.selfMuted { flag("mic.slash.fill", LocalizedString.string("a11y.voice.muted"), color: .red) }
             if participant.selfDeafened { flag("speaker.slash.fill", LocalizedString.string("a11y.voice.deafened"), color: .red) }
-            if settings.isMuted(participant.user) { flag("speaker.slash.circle.fill", LocalizedString.string("a11y.voice.mutedForYou"), color: .orange) }
+            if mutedForYou { flag("speaker.slash.circle.fill", LocalizedString.string("a11y.voice.mutedForYou"), color: .orange) }
 
             Button { showsAudio.toggle() } label: {
                 Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(showsAudio ? Color.primary : Color.secondary)
-                    .frame(width: 20, height: 20)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(showsAudio || hovering ? Color.primary : Color.secondary)
+                    .frame(width: 24, height: 24)
                     .background(
                         Circle()
                             .fill(.primary.opacity(showsAudio ? 0.14 : (hovering ? 0.10 : 0)))
                     )
             }
             .buttonStyle(.plain)
-            .opacity(hovering || showsAudio || settings.isMuted(participant.user) ? 1 : 0.45)
-            .help(LocalizedString.string("voice.panel.volumeHint", name))
-            .accessibilityLabel(LocalizedString.string("voice.panel.audioSettings", name))
-            .popover(isPresented: $showsAudio, arrowEdge: .bottom) { audioControls }
+            .help(isMe ? LocalizedString.string("settings.voice.inputVolume") : LocalizedString.string("voice.panel.volumeHint", name))
+            .accessibilityLabel(isMe ? LocalizedString.string("settings.voice.inputVolume") : LocalizedString.string("voice.panel.audioSettings", name))
+            .popover(isPresented: $showsAudio, arrowEdge: .bottom) {
+                if isMe { VoiceInputVolumeControl() } else { audioControls }
+            }
         }
-        .padding(.horizontal, 4)
-        .padding(.vertical, 3)
+        .padding(.vertical, 2)
         .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            // Reaches past the row, so the row itself stays in line with the rest of the card.
+            RoundedRectangle(cornerRadius: LayoutMetrics.rowRadius, style: .continuous)
                 .fill(.primary.opacity(hovering ? 0.06 : 0))
+                .padding(.horizontal, -4)
         )
         .onHover { hovering = $0 }
+        .onReceive(NotificationCenter.default.publisher(for: .voiceUserAudioChanged)) { _ in settings = .load() }
         .contextMenu {
-            if let user, user.id != model.currentUser?.id {
+            if isMe {
+                Button(LocalizedString.string("settings.voice.inputVolume"), systemImage: "slider.horizontal.3") { showsAudio = true }
+                Divider()
+            } else if user != nil {
                 Toggle(LocalizedString.string("menu.voice.muteForMe"), isOn: Binding(
                     get: { settings.isMuted(participant.user) },
-                    set: { muted in
-                        settings.setMuted(muted, for: participant.user)
-                        settings.save()
-                    }))
+                    set: { muted in settings = .change { $0.setMuted(muted, for: participant.user) } }))
                 Button(LocalizedString.string("menu.voice.volume"), systemImage: "slider.horizontal.3") { showsAudio = true }
                 Divider()
             }
@@ -1345,7 +1358,7 @@ private struct VoiceParticipantRow: View {
 
     private var announcement: String {
         VoiceParticipantAnnouncement.text(name: name, participant: participant,
-                                          mutedForYou: settings.isMuted(participant.user))
+                                          mutedForYou: mutedForYou)
     }
 
     /// Writes through the persisted settings, which a connected call picks up on its next tick.
@@ -1354,20 +1367,14 @@ private struct VoiceParticipantRow: View {
             Text(name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
             Toggle(LocalizedString.string("menu.voice.muteForMe"), isOn: Binding(
                 get: { settings.isMuted(participant.user) },
-                set: { muted in
-                    settings.setMuted(muted, for: participant.user)
-                    settings.save()
-                }))
+                set: { muted in settings = .change { $0.setMuted(muted, for: participant.user) } }))
             .accessibilityLabel(LocalizedString.string("voice.panel.muteForMe", name))
             HStack(spacing: 8) {
                 Image(systemName: "speaker.fill").font(.system(size: 10)).foregroundStyle(.secondary)
                     .accessibilityHidden(true)
                 Slider(value: Binding(
                     get: { settings.volume(for: participant.user) },
-                    set: { volume in
-                        settings.setVolume(volume, for: participant.user)
-                        settings.save()
-                    }), in: 0...VoiceUserAudioSettings.maximumVolume)
+                    set: { volume in settings = .change { $0.setVolume(volume, for: participant.user) } }), in: 0...VoiceUserAudioSettings.maximumVolume)
                 .accessibilityLabel(LocalizedString.string("voice.panel.volumeFor", name))
                 Text(settings.volume(for: participant.user), format: .percent.precision(.fractionLength(0)))
                     .monospacedDigit().frame(width: 40, alignment: .trailing)
@@ -1392,5 +1399,40 @@ private struct VoiceParticipantRow: View {
             .foregroundStyle(color)
             .help(label)
             .accessibilityHidden(true)
+    }
+}
+
+/// The volume of the own microphone, the same setting as in Voice & Video. A running call follows it.
+struct VoiceInputVolumeControl: View {
+    var defaults = UserDefaults.standard
+    @State private var volume = 1.0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(LocalizedString.string("settings.voice.inputVolume")).font(.system(size: 12, weight: .semibold))
+            HStack(spacing: 8) {
+                Image(systemName: "mic.fill").font(.system(size: 10)).foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                Slider(value: Binding(get: { volume }, set: { volume = $0; Self.set($0, in: defaults) }),
+                       in: 0...VoiceDeviceSettings.maximumLevel)
+                    .accessibilityLabel(LocalizedString.string("settings.voice.inputVolume"))
+                Text(volume, format: .percent.precision(.fractionLength(0)))
+                    .monospacedDigit().frame(width: 40, alignment: .trailing)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(12).frame(width: 220)
+        .onAppear { load() }
+        // Follows the slider in Voice & Video while both are open.
+        .onReceive(NotificationCenter.default.publisher(for: .voiceDeviceSettingsChanged)) { _ in load() }
+    }
+
+    private func load() { volume = VoiceDeviceSettings.load(from: defaults).inputVolume }
+
+    /// Changes only the volume, whatever else was set since the call began.
+    static func set(_ volume: Double, in defaults: UserDefaults) {
+        var settings = VoiceDeviceSettings.load(from: defaults)
+        settings.inputVolume = volume
+        settings.save(to: defaults)
     }
 }

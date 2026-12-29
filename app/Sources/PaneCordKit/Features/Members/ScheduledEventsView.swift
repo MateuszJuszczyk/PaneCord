@@ -42,7 +42,6 @@ struct ScheduledEventsView: View {
                 Text(LocalizedString.string("members.events.title")).font(.headline)
                 Spacer()
                 Button(LocalizedString.string("members.events.newEvent"), systemImage: "plus") { startCreating() }
-                    .controlSize(.small)
                     .disabled(loading || editor != nil)
                 Button(LocalizedString.string("members.events.done")) { dismiss() }.keyboardShortcut(.cancelAction)
             }

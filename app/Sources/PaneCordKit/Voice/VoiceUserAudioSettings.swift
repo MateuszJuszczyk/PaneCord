@@ -57,6 +57,14 @@ public struct VoiceUserAudioSettings: Equatable, Sendable {
         }
         return value
     }
+    /// Changes the stored settings and returns them. Every row of a call holds a copy, and saving
+    /// an old one would undo what another row has changed since.
+    static func change(in defaults: UserDefaults = .standard, _ edit: (inout VoiceUserAudioSettings) -> Void) -> VoiceUserAudioSettings {
+        var settings = load(from: defaults)
+        edit(&settings)
+        settings.save(to: defaults)
+        return settings
+    }
     public func save(to defaults: UserDefaults = .standard) {
         save(to: defaults, forKey: Self.defaultsKey, notification: .voiceUserAudioChanged)
     }
