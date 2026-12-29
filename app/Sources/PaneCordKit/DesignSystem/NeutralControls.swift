@@ -54,7 +54,8 @@ struct MainActionButtonStyle: PrimitiveButtonStyle {
         if isEnabled {
             Button(configuration).buttonStyle(.borderedProminent)
         } else {
-            Button(configuration).buttonStyle(.bordered).tint(.primary)
+            // The window fills its default button even while that is disabled.
+            Button(configuration).buttonStyle(.bordered).tint(.primary).keyboardShortcut(nil)
         }
     }
 }

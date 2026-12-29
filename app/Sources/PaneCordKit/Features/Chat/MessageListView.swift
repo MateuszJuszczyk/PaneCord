@@ -250,6 +250,15 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             self?.queueVisibilityReport()
             self?.joinKeyViewLoop()
             self?.scheduleResultFocus()
+            guard let self else { return }
+            if scrollView.window != nil, !isDismantled { wheel.install() } else { wheel.uninstall() }
+        }
+        wheel.view = tableView
+        wheel.actions = { [weak self] in self?.quickActions(at: $0) ?? [] }
+        wheel.isSuspended = { [weak self] in self?.actions.talksWithShift() == true }
+        wheel.willOpen = { [weak self] in
+            guard let self else { return }
+            hideHoverBar()
         }
 
         NotificationCenter.default.addObserver(self, selector: #selector(boundsChanged), name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
@@ -300,6 +309,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         tableView.onShowActions = nil
         tableView.onFocusChange = nil
         tableView.onLeave = nil
+        wheel.uninstall()
         onNearTop = {}
         onVisibleNewest = { _, _ in }
         actions = RowActions()
@@ -348,6 +358,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         // Before the spoiler table is pruned to the next channel, so revealed rows are known.
         if let channelID, channelID != newChannel { saveHeights(channel: channelID) }
         rowContext = newContext
+        wheel.accent = newContext.accent
         defer {
             // The hovered message may have changed or gone, or another one be under the pointer.
             refreshHoverBar()
@@ -371,6 +382,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             }))
         }
         if channelID != newChannel {
+            wheel.close()
             channelID = newChannel
             revision = newRevision
             items = newItems
@@ -1012,6 +1024,18 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         clip.scroll(to: NSPoint(x: 0, y: min(max(CGFloat(y), minOriginY), max(maxY, minOriginY))))
         scrollView.reflectScrolledClipView(clip)
         return true
+    }
+
+    // MARK: Action wheel
+
+    let wheel = MessageActionWheel()
+
+    /// The actions of the message at a point of the window, unless something floats above it.
+    private func quickActions(at location: NSPoint) -> [MessageQuickAction] {
+        guard let rowContext, !isDismantled, let message = message(at: tableView.convert(location, from: nil)),
+              let content = tableView.window?.contentView,
+              content.hitTest(content.superview?.convert(location, from: nil) ?? location)?.isDescendant(of: tableView) == true else { return [] }
+        return MessageQuickAction.available(for: message, context: rowContext, actions: actions)
     }
 
     // MARK: Floating action bar

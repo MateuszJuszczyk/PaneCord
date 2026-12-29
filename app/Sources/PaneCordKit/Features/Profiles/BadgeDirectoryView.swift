@@ -96,7 +96,7 @@ private struct BadgeDirectoryRow: View {
                 if let info = badge.infoLabel {
                     Text(info).font(.caption).foregroundStyle(.secondary)
                 }
-                Text(status).font(.caption2).foregroundStyle(.tertiary)
+                Text(status).font(.caption2).foregroundStyle(.secondary)
                 if isOwn, let progress = badge.progress {
                     ProgressView(value: progress.fraction)
                         .accessibilityLabel(progress.label ?? badge.title)

@@ -9,7 +9,7 @@
 "settings.tab.account" = "Moj račun";
 "settings.sidebar.search" = "Išči nastavitve";
 "settings.sidebar.clearSearch" = "Počisti iskanje";
-"settings.sidebar.noResults" = "Ni ujemajočih se nastavitev";
+"settings.sidebar.noResults" = "Ni zadetkov";
 "settings.sidebar.group.account" = "Nastavitve računa";
 "settings.sidebar.group.app" = "Nastavitve aplikacije";
 "settings.tab.privacy" = "Zasebnost in varnost";
@@ -20,11 +20,11 @@
 "settings.tab.language" = "Jezik";
 "app.menu.account" = "Račun";
 "chat.emoji.frequent" = "Pogosto uporabljeno";
-"chat.emoji.frequentEmpty" = "Nič še ni uporabljeno";
-"chat.emoji.frequentEmptyHint" = "Tukaj se bodo pojavili emojiji, ki jih uporabiš.";
-"app.menu.signOut" = "Odjavi se";
+"chat.emoji.frequentEmpty" = "Še nič uporabljenega";
+"chat.emoji.frequentEmptyHint" = "Tukaj bodo emojiji, ki jih uporabljaš.";
+"app.menu.signOut" = "Odjava";
 "app.menu.go" = "Pojdi";
-"shortcuts.title" = "Tipkovne bližnjice";
+"shortcuts.title" = "Bližnjice na tipkovnici";
 "shortcuts.help" = "Pomoč";
 "shortcuts.composer" = "Polje za sporočilo";
 "shortcuts.send" = "Pošlji sporočilo";
@@ -32,9 +32,9 @@
 "shortcuts.deleteSelected" = "Izbriši izbrano sporočilo…";
 "shortcuts.messageActions" = "Dejanja za izbrano sporočilo";
 "shortcuts.markServerRead" = "Označi strežnik kot prebran";
-"shortcuts.editLast" = "Uredi svoje zadnje sporočilo v praznem polju za sporočilo";
+"shortcuts.editLast" = "Uredi svoje zadnje sporočilo (ko je polje prazno)";
 "shortcuts.acceptSuggestion" = "Sprejmi predlog";
-"shortcuts.cancel" = "Opusti predloge, odgovor ali urejanje";
+"shortcuts.cancel" = "Zapri predloge, odgovor ali urejanje";
 "app.menu.quickSwitcher" = "Hitri preklopnik…";
 "app.menu.searchMessages" = "Išči sporočila…";
 "app.menu.memberList" = "Seznam članov";
@@ -43,8 +43,8 @@
 "app.settings.signInRequired" = "Prijavi se, da odpreš nastavitve računa.";
 "settings.language.section" = "Jezik vmesnika";
 "settings.language.picker" = "Jezik";
-"settings.language.system" = "Sistemsko privzeto";
-"settings.language.note" = "To spremeni samo vmesnik aplikacije; zažene se v angleščini. Jezik, ki ga Discord uporablja za svoja sporočila, nastaviš v razdelku Moj račun.";
+"settings.language.system" = "Sistemski";
+"settings.language.note" = "Spremeni le jezik vmesnika aplikacije, ki se sprva zažene v angleščini. Jezik Discordovih sporočil nastaviš v razdelku Moj račun.";
 "settings.tab.about" = "O aplikaciji";
 
 /* Keyboard shortcut settings */
@@ -55,27 +55,27 @@
 "settings.shortcuts.resetAction" = "Ponastavi bližnjico za: %@";
 "settings.shortcuts.resetAll" = "Obnovi privzete bližnjice";
 "settings.shortcuts.unsupported" = "Uporabi črko, številko ali ločilo s tipko Command.";
-"settings.shortcuts.requiresCommand" = "Med pritiskom tipke drži tipko Command.";
-"settings.shortcuts.reserved" = "Ta bližnjica je rezervirana za macOS ali standardni ukaz.";
+"settings.shortcuts.requiresCommand" = "Ob pritisku tipke drži Command.";
+"settings.shortcuts.reserved" = "Ta bližnjica je rezervirana za macOS ali običajen ukaz.";
 "settings.shortcuts.conflict" = "Že dodeljeno: %@";
 
 /* Notifications pane */
 "settings.notifications.section" = "Namizna obvestila";
-"settings.notifications.enable" = "Prikaži obvestila za omembe in neposredna sporočila";
-"settings.notifications.detail" = "Obvestila za kanal, ki ga trenutno bereš, so utišana, dokler je PaneCord aktiven. Aplikacija ob prvem zagonu zaprosi macOS za dovoljenje.";
+"settings.notifications.enable" = "Prikaži obvestila za omembe in zasebna sporočila";
+"settings.notifications.detail" = "Ko je PaneCord aktiven, ne dobiš obvestil za kanal, ki ga bereš. Ob prvem zagonu te macOS vpraša za dovoljenje.";
 "settings.notifications.gatesSection" = "Zasebnost obvestil";
 "settings.notifications.mentions" = "Omembe";
-"settings.notifications.directMessages" = "Neposredna sporočila";
+"settings.notifications.directMessages" = "Zasebna sporočila";
 "settings.notifications.guildMessages" = "Druga sporočila na strežnikih";
-"settings.notifications.whileDoNotDisturb" = "Obvesti tudi med načinom Ne moti";
+"settings.notifications.whileDoNotDisturb" = "Obveščaj tudi v načinu Ne moti";
 "settings.notifications.sound" = "Predvajaj zvok";
-"settings.notifications.badge" = "Prikaži značko za neprebrano na ikoni aplikacije";
+"settings.notifications.badge" = "Na ikoni aplikacije prikaži značko za neprebrano";
 
 /* Appearance pane */
 "settings.appearance.section" = "Videz";
 "settings.appearance.mode" = "Videz";
 "settings.appearance.accent" = "Poudarna barva";
-"settings.appearance.accentMonochrome" = "Enobarvno";
+"settings.appearance.accentMonochrome" = "Enobarvna";
 "settings.appearance.background" = "Ozadje";
 "settings.appearance.transparency" = "Prosojnost";
 "settings.appearance.transparencyLess" = "Manj prosojno";
@@ -90,36 +90,36 @@
 "settings.themes.browse" = "Prebrskaj teme PaneCord…";
 "settings.themes.restore" = "Obnovi vgrajeno temo";
 "settings.themes.automaticAccent" = "Samodejno";
-"settings.themes.scope" = "Palete, priložene aplikaciji PaneCord, spremenijo barve površin in samodejni odtenek kontrolnikov. Slike, prelivi, barve besedila in nastavitve postavitve niso podprti.";
+"settings.themes.scope" = "Palete, priložene PaneCordu, spremenijo barve površin in samodejni odtenek kontrolnikov. Slike, prelivi, barve besedila in nastavitve postavitve niso podprti.";
 "settings.themes.apply" = "Uporabi temo";
 "settings.themes.choose" = "Izberi temo za predogled.";
 "settings.themes.previewMode" = "Predogled videza";
-"settings.themes.increasedContrast" = "Nastavitev Povečaj kontrast uporablja vgrajene barve aplikacije PaneCord.";
+"settings.themes.increasedContrast" = "Pri nastavitvi Povečaj kontrast uporablja PaneCord vgrajene barve.";
 "settings.themes.missingVariant" = "PaneCord za ta videz uporablja vgrajene barve.";
 "settings.themes.sampleMessage" = "Vzorčno sporočilo";
 
 /* About pane */
 "settings.about.version" = "Različica %@";
-"settings.about.developmentBuild" = "Razvojna gradnja";
+"settings.about.developmentBuild" = "Razvojna različica";
 "settings.about.revisionUnknown" = "%@ · revizija neznana";
 "settings.about.modified" = "spremenjeno";
-"settings.about.tagline" = "Brezplačen, odprtokoden, domoroden odjemalec Discord za macOS.\nGPL-3.0 · brez telemetrije";
-"settings.about.clientIdentity" = "Discordu se predstavlja kot %@";
+"settings.about.tagline" = "Brezplačen, odprtokoden, nativni odjemalec za Discord za macOS.\nGPL-3.0 · brez telemetrije";
+"settings.about.clientIdentity" = "Discord te vidi kot %@";
 
 /* Sessions pane: signed-in devices and authorized applications */
 "sessions.tab" = "Seje";
 "sessions.devicesSection" = "Tvoje naprave";
-"sessions.devicesEmpty" = "Nobena druga naprava ni prijavljena.";
+"sessions.devicesEmpty" = "Prijavljen nisi v nobeni drugi napravi.";
 "sessions.appsSection" = "Pooblaščene aplikacije";
-"sessions.appsEmpty" = "Nobena aplikacija ni pooblaščena.";
+"sessions.appsEmpty" = "Ni pooblaščenih aplikacij.";
 "sessions.currentBadge" = "TA NAPRAVA";
 "sessions.botBadge" = "BOT";
 "sessions.unknownClient" = "Neznan odjemalec";
 "sessions.scopes" = "Dostop: %@";
 "sessions.revoke" = "Odvzemi";
 "sessions.cancel" = "Prekliči";
-"sessions.revokeTitle" = "Odvzameš dostop za %@?";
-"sessions.revokeTitleFallback" = "Odvzameš dostop?";
+"sessions.revokeTitle" = "Želiš odvzeti dostop za %@?";
+"sessions.revokeTitleFallback" = "Želiš odvzeti dostop?";
 "sessions.revokeDetail" = "Naprava ali aplikacija takoj izgubi dostop. Tega dejanja ni mogoče razveljaviti.";
 
 /* My Account pane: profile */
@@ -135,24 +135,24 @@
 "settings.account.displayNameLengthError" = "Prikazno ime mora imeti od 1 do 32 znakov.";
 "settings.account.avatarUnsupportedType" = "Izberi sliko PNG, JPEG ali GIF.";
 "settings.account.avatarTooLarge" = "Ta slika je večja od 8 MB.";
-"settings.account.avatarUnreadable" = "Te datoteke ni bilo mogoče prebrati.";
+"settings.account.avatarUnreadable" = "Datoteke ni bilo mogoče prebrati.";
 
 /* My Account pane: status */
-"settings.account.statusSection" = "Stanje";
-"settings.account.statusField" = "Stanje";
-"settings.account.customStatusField" = "Stanje po meri";
+"settings.account.statusSection" = "Status";
+"settings.account.statusField" = "Status";
+"settings.account.customStatusField" = "Status po meri";
 "settings.account.customStatusEmojiField" = "Emoji";
-"settings.account.customStatusCounter" = "Št. znakov: %1$lld/%2$lld.";
-"settings.account.saveStatus" = "Shrani stanje";
-"settings.account.clearCustomStatus" = "Počisti stanje po meri";
+"settings.account.customStatusCounter" = "Znaki: %1$lld/%2$lld";
+"settings.account.saveStatus" = "Shrani status";
+"settings.account.clearCustomStatus" = "Počisti status po meri";
 
 /* My Account pane: preferences */
 "settings.account.preferencesSection" = "Nastavitve";
 "settings.account.connectionsSection" = "Povezave";
 "settings.account.connectionsEmpty" = "Ni povezanih računov.";
 "settings.account.badgesSection" = "Značke";
-"settings.account.badgesEmpty" = "Ni še značk za prikaz.";
-"settings.account.badgesFixed" = "Značka osebja je pripeta na prvo mesto. Značka zvestobe Nitro ostane vidna.";
+"settings.account.badgesEmpty" = "Zaenkrat ni značk.";
+"settings.account.badgesFixed" = "Značka ekipe Discorda je vedno prva. Značka za čas z Nitrom ostane vidna.";
 "settings.account.badgeMoveUp" = "Premakni %@ navzgor";
 "settings.account.badgeMoveDown" = "Premakni %@ navzdol";
 "settings.account.badgeShow" = "Prikaži %@";
@@ -161,43 +161,43 @@
 "settings.account.connectionVerified" = "Preverjeno";
 "settings.account.connectionRevoked" = "Preklicano";
 "settings.account.connectionHidden" = "Skrito";
-"settings.account.connectionActivity" = "Prikaže se kot dejavnost";
+"settings.account.connectionActivity" = "Prikazano kot dejavnost";
 "settings.account.themeField" = "Tema";
 "settings.account.themeDark" = "Temna";
 "settings.account.themeLight" = "Svetla";
 "settings.account.localeField" = "Jezik in regija";
 "settings.account.compactMessages" = "Strnjena sporočila";
-"settings.account.inlineAttachmentMedia" = "Prikaži predstavnost prilog v sporočilu";
-"settings.account.showEmbeds" = "Prikaži vdelave";
+"settings.account.inlineAttachmentMedia" = "Prikaži medije iz prilog v sporočilih";
+"settings.account.showEmbeds" = "Prikaži predoglede";
 "settings.account.autoplayGIFs" = "Samodejno predvajaj GIF-e";
 "settings.account.animateEmoji" = "Animiraj emojije";
 "settings.account.savePreferences" = "Shrani nastavitve";
 
 /* Privacy & Safety pane */
 "settings.privacy.section" = "Zasebnost";
-"settings.privacy.explicitFilter" = "Filter eksplicitnih slik";
-"settings.privacy.explicitFilterDisabled" = "Ne pregleduj";
-"settings.privacy.explicitFilterNoRoles" = "Pregleduj sporočila članov brez vlog";
-"settings.privacy.explicitFilterAll" = "Pregleduj vsa sporočila";
-"settings.privacy.allowAccessibilityDetection" = "Dovoli aplikacijam, da zaznajo, ali je bralnik zaslona aktiven";
-"settings.privacy.detectPlatformAccounts" = "Dovoli aplikacijam, da zaznajo, katero platformo uporabljaš";
+"settings.privacy.explicitFilter" = "Filter neprimernih slik";
+"settings.privacy.explicitFilterDisabled" = "Ne preverjaj";
+"settings.privacy.explicitFilterNoRoles" = "Preverjaj sporočila članov brez vlog";
+"settings.privacy.explicitFilterAll" = "Preverjaj vsa sporočila";
+"settings.privacy.allowAccessibilityDetection" = "Dovoli aplikacijam zaznati, ali uporabljaš bralnik zaslona";
+"settings.privacy.detectPlatformAccounts" = "Dovoli aplikacijam zaznati, katero platformo uporabljaš";
 "settings.privacy.contactSync" = "Sinhroniziraj stike iz te naprave";
-"settings.privacy.activityJoining" = "Dovoli prijateljem, da se pridružijo tvoji dejavnosti";
-"settings.privacy.passwordless" = "Prijavi se brez gesla";
-"settings.privacy.dmSection" = "Neposredna sporočila";
+"settings.privacy.activityJoining" = "Dovoli, da se prijatelji pridružijo tvoji dejavnosti";
+"settings.privacy.passwordless" = "Prijava brez gesla";
+"settings.privacy.dmSection" = "Zasebna sporočila";
 "settings.privacy.dmAll" = "Vsi";
 "settings.privacy.dmMutualGuilds" = "Člani strežnikov, na katerih si";
 "settings.privacy.dmMutualFriends" = "Prijatelji prijateljev";
 "settings.privacy.dmNote" = "Če so vse tri možnosti izklopljene, ti lahko pišejo samo prijatelji.";
-"settings.privacy.restrictedSection" = "Neposredna sporočila s strežnikov";
-"settings.privacy.defaultGuildsRestricted" = "Blokiraj neposredna sporočila članov novih strežnikov";
+"settings.privacy.restrictedSection" = "Zasebna sporočila s strežnikov";
+"settings.privacy.defaultGuildsRestricted" = "Blokiraj zasebna sporočila članov novih strežnikov";
 "settings.privacy.restrictedEmpty" = "Pridruži se strežniku, da lahko blokiraš njegove člane.";
 "settings.privacy.restrictedCount" = "Blokiranih strežnikov: %1$lld od %2$lld";
-"settings.privacy.requestsSection" = "Prošnje za sporočila";
-"settings.privacy.filterRequests" = "Filtriraj prošnje neznancev";
-"settings.privacy.unfilteredGuilds" = "Strežniki, katerih prošnje niso filtrirane";
-"settings.privacy.requestsNote" = "Ti dve nastavitvi sta shranjeni v nastavitvah Discorda, zato se shranjujeta ločeno od preostanka tega podokna.";
-"settings.privacy.saveRequests" = "Shrani prošnje za sporočila";
+"settings.privacy.requestsSection" = "Zahteve za sporočila";
+"settings.privacy.filterRequests" = "Filtriraj zahteve neznancev";
+"settings.privacy.unfilteredGuilds" = "Strežniki, katerih zahtev ne filtriraš";
+"settings.privacy.requestsNote" = "Ti dve nastavitvi hrani Discord, zato se shranita posebej, ločeno od ostalih nastavitev na tej strani.";
+"settings.privacy.saveRequests" = "Shrani zahteve za sporočila";
 "settings.common.on" = "Vklopljeno";
 "settings.common.off" = "Izklopljeno";
 "settings.privacy.contentSection" = "Vsebina";
@@ -209,7 +209,7 @@
 "settings.privacy.enableTtsCommand" = "Dovoli /tts";
 "settings.privacy.streamNotifications" = "Obvestila o prenosih v živo";
 "settings.privacy.localGameDetection" = "Zaznaj igre na tem Macu";
-"settings.privacy.localGameNote" = "Ko je deljenje dejavnosti v Discordu vklopljeno, deli naslove iger, ki jih navaja Discord ali ki so v kategoriji Igre za Mac.";
+"settings.privacy.localGameNote" = "Ko deliš dejavnost v Discordu, se delijo naslovi iger, ki so na Discordovem seznamu ali v Macovi kategoriji Igre.";
 "settings.privacy.showCurrentGame" = "Prikaži igro, ki jo igraš";
 "settings.privacy.save" = "Shrani nastavitve zasebnosti";
 
@@ -218,9 +218,9 @@
 "settings.voice.inputDevice" = "Vhodna naprava";
 "settings.voice.outputDevice" = "Izhodna naprava";
 "settings.voice.systemDefault" = "Sistemsko privzeto";
-"settings.voice.noDevices" = "Sistem ni zaznal nobene zvočne naprave. Uporablja se sistemsko privzeta.";
+"settings.voice.noDevices" = "Sistem ni našel nobene zvočne naprave. Uporablja se sistemsko privzeta.";
 "settings.voice.missingDevice" = "Izbrana naprava ni povezana. Dokler se ne poveže znova, se uporablja sistemsko privzeta.";
-"settings.voice.switchingNote" = "Preklop naprave začne veljati takoj med povezavo, sicer pa ob naslednji povezavi.";
+"settings.voice.switchingNote" = "Če si povezan/a, se naprava preklopi takoj, sicer ob naslednji povezavi.";
 "settings.voice.volumeSection" = "Glasnost";
 "settings.voice.inputVolume" = "Vhodna glasnost";
 "settings.voice.micTest.section" = "Preizkus mikrofona";
@@ -231,15 +231,15 @@
 "settings.voice.micTest.unavailable" = "Izbrani mikrofon ni na voljo.";
 "settings.voice.micTest.inCall" = "Zapusti klic, da preizkusiš mikrofon.";
 "settings.voice.outputVolume" = "Izhodna glasnost";
-"settings.voice.inputModeSection" = "Način vnosa";
+"settings.voice.inputModeSection" = "Način mikrofona";
 "settings.voice.mode" = "Način";
-"settings.voice.pushToTalkKey" = "Tipka za Pritisni za govor";
+"settings.voice.pushToTalkKey" = "Tipka za govor na pritisk";
 "settings.voice.reset" = "Ponastavi na privzeto";
-"settings.voice.idleSection" = "Časovna omejitev nedejavnosti";
+"settings.voice.idleSection" = "Čas nedejavnosti";
 "settings.voice.idleTimeout" = "Prekini povezavo po";
 "settings.voice.idleMinutes" = "%d min";
-"settings.voice.idleNote" = "Discord po tolikšni nedejavnosti prekine glasovno povezavo računa. To velja za vse naprave.";
-"settings.voice.idleSave" = "Shrani časovno omejitev";
+"settings.voice.idleNote" = "Po tolikšnem času nedejavnosti Discord prekine glasovno povezavo tvojega računa. Velja za vse naprave.";
+"settings.voice.idleSave" = "Shrani čas nedejavnosti";
 
 /* Voice call panel */
 "voice.video.decodeFailed" = "Videa drugega udeleženca ni bilo mogoče dekodirati.";
@@ -255,18 +255,18 @@
 "chat.common.retry" = "Poskusi znova";
 "chat.notifications.unknownLevel" = "Neznana raven obvestil: %@";
 "chat.notifications.muteChannel" = "Utišaj kanal";
-"chat.notifications.muteUnavailable" = "Stanje utišanja ni na voljo.";
-"chat.notifications.usingServerMute" = "Uporablja se nastavitev utišanja strežnika.";
+"chat.notifications.muteUnavailable" = "Ni podatka o utišanju.";
+"chat.notifications.usingServerMute" = "Velja nastavitev utišanja strežnika.";
 "chat.notifications.muteDuration" = "Trajanje utišanja";
-"chat.notifications.useServerDefault" = "Uporabi privzeto nastavitev strežnika";
+"chat.notifications.useServerDefault" = "Kot na strežniku";
 "chat.notifications.suppressEveryone" = "Prezri @everyone";
 "chat.notifications.suppressRoles" = "Prezri omembe vlog";
 "chat.notifications.unknownSettings" = "Nastavitve obvestil niso znane.";
-"chat.notifications.mutedUntilOn" = "Utišano, dokler znova ne vklopiš.";
+"chat.notifications.mutedUntilOn" = "Utišano, dokler ne vklopiš nazaj.";
 "chat.notifications.mutedFor" = "Utišano za %@.";
 "chat.notifications.mutedUntil" = "Utišano za %@, do %@.";
 "chat.notifications.seconds" = "%lld s";
-"chat.notifications.duration.forever" = "Dokler znova ne vklopim";
+"chat.notifications.duration.forever" = "Dokler ne vklopim nazaj";
 "chat.notifications.duration.15minutes" = "15 minut";
 "chat.notifications.duration.1hour" = "1 ura";
 "chat.notifications.duration.8hours" = "8 ur";
@@ -278,15 +278,15 @@
 /* Chat: message timeline */
 "chat.timeline.deleteOwnMessageTitle" = "Izbrišeš to sporočilo?";
 "chat.timeline.deleteOtherMessageTitle" = "Izbrišeš sporočilo uporabnika %@?";
-"chat.timeline.contextBanner" = "Kontekst sporočila — za pošiljanje se vrni na najnovejša";
+"chat.timeline.contextBanner" = "Ogledaš si starejša sporočila – za pošiljanje se vrni na najnovejša";
 "chat.timeline.returnToLatest" = "Vrni se na najnovejša";
-"chat.timeline.historyLimit" = "Dosežena je omejitev zgodovine (št. sporočil: %lld). Ponovno odpri kanal, da se vrneš na nedavna sporočila.";
-"chat.timeline.updatingReactions" = "Posodabljanje odzivov…";
-"chat.timeline.noChannelTitle" = "Noben kanal ni izbran";
+"chat.timeline.historyLimit" = "Dosežena je omejitev zgodovine (sporočila: %lld). Za novejša sporočila znova odpri kanal.";
+"chat.timeline.updatingReactions" = "Posodabljanje reakcij…";
+"chat.timeline.noChannelTitle" = "Ni izbranega kanala";
 "chat.start.title" = "Dobrodošli v %@";
 "chat.start.channel" = "To je začetek kanala %@.";
 "chat.start.thread" = "To je začetek niti.";
-"chat.start.direct" = "To je začetek tvojih neposrednih sporočil z uporabnikom %@.";
+"chat.start.direct" = "To je začetek zasebnega pogovora z uporabnikom %@.";
 "chat.start.group" = "To je začetek skupine %@.";
 "chat.timeline.noChannelDetail" = "Izberi kanal v stranski vrstici.";
 "chat.timeline.messagesLabelChannel" = "Sporočila v #%@";
@@ -298,12 +298,12 @@
 "chat.composer.placeholderDirect" = "Sporočilo za %@";
 "chat.composer.placeholder" = "Sporočilo";
 "chat.composer.editing" = "Urejanje sporočila";
-"chat.composer.replyingTo" = "Odgovarjaš uporabniku %@";
+"chat.composer.replyingTo" = "Odgovor uporabniku %@";
 "chat.composer.attachmentPreview" = "Priloga";
 "chat.composer.cancelReply" = "Prekliči odgovor";
-"chat.composer.attachHelp" = "Priloži datoteke (do 8 MiB vsaka, skupaj do 9 MiB)";
+"chat.composer.attachHelp" = "Priloži datoteke (vsaka do 8 MiB, skupaj do 9 MiB)";
 "chat.composer.attachLabel" = "Priloži datoteke";
-"chat.composer.attachHint" = "Odpre izbirnik datotek za do 10 datotek";
+"chat.composer.attachHint" = "Odpre izbiro datotek (največ 10)";
 "chat.composer.attachPrompt" = "Priloži";
 "chat.composer.createPoll" = "Ustvari anketo";
 "chat.composer.fieldHint" = "Return pošlje, Shift-Return doda vrstico";
@@ -318,19 +318,19 @@
 "chat.favoriteGIF.localRemove" = "Odstrani %@ s tega Maca";
 "chat.favoriteGIF.unavailable" = "Priljubljeni GIF-i v Discordu niso na voljo. Za lokalne priljubljene odpri zavihek Na tem Macu.";
 "chat.favoriteGIF.discordEmpty" = "Ni priljubljenih GIF-ov v Discordu.";
-"chat.favoriteGIF.saveFailed" = "Priljubljenega GIF-a v Discordu ni bilo mogoče potrditi. Osveži, da vidiš trenutni seznam.";
+"chat.favoriteGIF.saveFailed" = "Ni potrditve, da je Discord shranil priljubljeni GIF. Osveži seznam.";
 "chat.favoriteGIF.title" = "Priljubljeni GIF-i";
 "chat.favoriteGIF.pickerTitle" = "GIF-i";
 "chat.favoriteGIF.trending" = "V trendu";
 "chat.favoriteGIF.searchPlaceholder" = "Išči GIF-e";
 "chat.favoriteGIF.searching" = "Iskanje GIF-ov…";
-"chat.favoriteGIF.searchEmpty" = "Ni najdenih GIF-ov.";
+"chat.favoriteGIF.searchEmpty" = "Ni zadetkov.";
 "chat.favoriteGIF.searchFailed" = "Iskanje GIF-ov ni uspelo. Poskusi znova.";
 "chat.favoriteGIF.star" = "Dodaj %@ med priljubljene";
 "chat.favoriteGIF.add" = "Dodaj povezavo do GIF-a";
 "chat.favoriteGIF.empty" = "Dodaj povezavo do GIF-a, da ga lahko znova pošlješ od tukaj.";
 "chat.favoriteGIF.filter" = "Išči med priljubljenimi";
-"chat.favoriteGIF.noMatches" = "Ni ujemajočih se priljubljenih.";
+"chat.favoriteGIF.noMatches" = "Ni zadetkov med priljubljenimi.";
 "chat.favoriteGIF.link" = "Povezava do GIF-a (HTTPS)";
 "chat.favoriteGIF.name" = "Ime (neobvezno)";
 "chat.favoriteGIF.save" = "Shrani GIF";
@@ -346,14 +346,14 @@
 "chat.composer.removeAttachment" = "Odstrani %@";
 "chat.composer.attachmentTooMany" = "Izberi največ 10 datotek.";
 "chat.composer.attachmentTooLarge" = "Datoteka presega omejitev 8 MiB.";
-"chat.composer.attachmentTotalTooLarge" = "Priloge presegajo omejitev osnutka 9 MiB.";
+"chat.composer.attachmentTotalTooLarge" = "Priloge presegajo skupno omejitev 9 MiB.";
 "chat.composer.attachmentDuplicate" = "Ta datoteka je že priložena.";
 "chat.composer.attachmentUnreadable" = "Datoteke ni bilo mogoče prebrati. Izberi običajno datoteko in poskusi znova.";
 "chat.composer.ephemeralNotice" = "To vidiš samo ti";
-"chat.composer.dismiss" = "Opusti";
-"chat.composer.dismissNotice" = "Opusti odgovor na ukaz";
-"chat.composer.slowmode" = "Počasni način: %lld s";
-"chat.composer.slowmodeLabel" = "Počasni način";
+"chat.composer.dismiss" = "Skrij";
+"chat.composer.dismissNotice" = "Skrij odgovor na ukaz";
+"chat.composer.slowmode" = "Zakasnitev: %lld s";
+"chat.composer.slowmodeLabel" = "Zakasnitev";
 "chat.composer.slowmodeRemaining" = "Preostalo: %lld s";
 "chat.composer.commandLabel" = "Ukaz %1$@, %2$@";
 "chat.composer.mentionSuggestion" = "Omemba %@";
@@ -384,7 +384,7 @@
 "chat.header.stopRinging" = "Ustavi zvonjenje";
 "chat.header.follow" = "Sledi…";
 "chat.header.leaveGroupTitle" = "Želiš zapustiti to skupino?";
-"chat.header.leaveGroupDetail" = "Prejemanje sporočil iz te skupine bo prenehalo.";
+"chat.header.leaveGroupDetail" = "Sporočil iz te skupine ne boš več prejemal/a.";
 "chat.header.memberCount" = "Člani: %lld";
 "chat.header.showTopic" = "Prikaži temo";
 "chat.header.actions" = "Dejanja kanala";
@@ -397,9 +397,9 @@
 "chat.row.today" = "Danes";
 "chat.row.yesterday" = "Včeraj";
 "chat.row.moreReactions" = "Več emojijev…";
-"chat.row.addReaction" = "Dodaj odziv";
+"chat.row.addReaction" = "Dodaj reakcijo";
 "chat.emoji.server" = "Emoji strežnika";
-"chat.row.react" = "Odzovi se";
+"chat.row.react" = "Reagiraj";
 "chat.row.createThread" = "Ustvari nit…";
 "threads.rosterCount" = "Člani: %lld";
 "chat.row.reply" = "Odgovori";
@@ -408,25 +408,25 @@
 "chat.row.forward" = "Posreduj";
 "chat.row.publish" = "Objavi";
 "chat.row.alreadyPublished" = "Že objavljeno";
-"chat.row.publishHelp" = "Objavi v vseh kanalih, ki sledijo temu kanalu";
+"chat.row.publishHelp" = "Objavi v vseh kanalih, ki sledijo temu";
 "chat.row.edit" = "Uredi sporočilo";
 "chat.row.deleteOther" = "Izbriši sporočilo drugega člana";
 "chat.row.openMenu" = "Odpre meni sporočila";
 "chat.row.botBadge" = "APP";
 "chat.row.clickToSeeAttachment" = "Klikni za ogled priloge";
 "chat.row.originalDeleted" = "Izvirno sporočilo je bilo izbrisano";
-"chat.row.originalUnavailable" = "Izvirnega sporočila ni bilo mogoče naložiti";
+"chat.row.originalUnavailable" = "Izvirno sporočilo se ni naložilo";
 "chat.row.uploadingAttachments" = "Nalaganje prilog…";
 "chat.row.uploadBytes" = "Poslanih bajtov: %@ od %@";
-"chat.row.sendFailed" = "Sporočila ni bilo mogoče poslati.";
+"chat.row.sendFailed" = "Sporočilo ni bilo poslano.";
 
 /* Chat: spoken message summary */
 "chat.announcement.replyAttachment" = "Odgovor (%@), priloga";
 "chat.announcement.replyExcerpt" = "Odgovor (%1$@): %2$@";
-"chat.announcement.replyDeleted" = "Odgovor (%@), izvirno sporočilo je bilo izbrisano";
-"chat.announcement.replyUnavailable" = "Odgovor (%@), izvirnega sporočila ni bilo mogoče naložiti";
-"chat.announcement.reactions.one" = "1 odziv: %@";
-"chat.announcement.reactions.other" = "Odzivi: %1$lld (%2$@)";
+"chat.announcement.replyDeleted" = "Odgovor (%@), izvirno sporočilo je izbrisano";
+"chat.announcement.replyUnavailable" = "Odgovor (%@), izvirno sporočilo se ni naložilo";
+"chat.announcement.reactions.one" = "1 reakcija: %@";
+"chat.announcement.reactions.other" = "Reakcije: %1$lld (%2$@)";
 "chat.announcement.attachment" = "Priloga (%1$@), %2$@";
 "chat.announcement.kind.image" = "Slika";
 "chat.announcement.kind.video" = "Video";
@@ -443,7 +443,7 @@
 "chat.attachment.voiceUnsupported" = "Predvajanje glasovnih sporočil še ni podprto";
 "chat.attachment.voiceLabel" = "Glasovno sporočilo, %@";
 "chat.ageGate.title" = "Starostno omejen kanal";
-"chat.ageGate.body" = "„%@“ ima starostno omejitev. Nadaljuj samo, če izpolnjuješ starostni pogoj za ogled. V Nastavitvah pod Zasebnost lahko to opozorilo izklopiš.";
+"chat.ageGate.body" = "»%@« ima starostno omejitev. Nadaljuj le, če si dovolj star/a za ogled. To opozorilo lahko izklopiš v Nastavitvah pod Zasebnost.";
 "chat.ageGate.continue" = "Nadaljuj";
 "chat.row.copyMessageLink" = "Kopiraj povezavo do sporočila";
 "chat.row.copyMessageID" = "Kopiraj ID sporočila";
@@ -453,7 +453,7 @@
 "chat.attachment.sticker" = "Nalepka %@";
 "chat.attachment.imageFallback" = "slika";
 "chat.reaction.label" = "%1$@, %2$lld";
-"chat.reaction.labelMine" = "%1$@, %2$lld, tvoj odziv";
+"chat.reaction.labelMine" = "%1$@, %2$lld, tudi tvoja reakcija";
 
 /* Chat: embeds, forwards and components */
 "chat.embed.gif" = "GIF";
@@ -471,20 +471,20 @@
 "chat.modal.submit" = "Pošlji";
 "chat.modal.requiredMark" = "obvezno";
 "chat.modal.required" = "Polje %@ je obvezno.";
-"chat.modal.tooLong" = "Polje %@ lahko vsebuje največ %d zn.";
-"chat.modal.tooShort" = "Polje %@ mora vsebovati vsaj %d zn.";
+"chat.modal.tooLong" = "Polje %@ ima lahko največ %d znakov.";
+"chat.modal.tooShort" = "Polje %@ mora imeti vsaj %d znakov.";
 
 /* Chat: polls */
 "chat.poll.multipleAnswers" = "Več odgovorov";
 "chat.poll.singleAnswer" = "En odgovor";
 "chat.poll.layout" = "Postavitev ankete %lld";
-"chat.poll.youVoted" = "Tvoj glas je oddan";
+"chat.poll.youVoted" = "Glasoval/a si";
 "chat.poll.resultsUnavailable" = "Rezultati niso na voljo";
-"chat.poll.ended" = "Anketa je zaključena";
+"chat.poll.ended" = "Anketa je končana";
 "chat.poll.expires" = "Poteče: %@";
 "chat.poll.vote" = "Glasuj";
 "chat.poll.withdraw" = "Umakni glas";
-"chat.poll.end" = "Zaključi anketo";
+"chat.poll.end" = "Končaj anketo";
 
 /* Sidebar: shared controls */
 "sidebar.common.cancel" = "Prekliči";
@@ -510,16 +510,16 @@
 "sidebar.channel.deleteTitle" = "Izbriši #%@?";
 
 /* Sidebar: voice channel status */
-"sidebar.voiceStatus.set" = "Nastavi stanje glasovnega kanala…";
-"sidebar.voiceStatus.title" = "Stanje glasovnega kanala za %@";
-"sidebar.voiceStatus.help" = "Prikazano pod imenom kanala za vse člane strežnika.";
+"sidebar.voiceStatus.set" = "Nastavi status glasovnega kanala…";
+"sidebar.voiceStatus.title" = "Status glasovnega kanala %@";
+"sidebar.voiceStatus.help" = "Pod imenom kanala ga vidijo vsi na strežniku.";
 "sidebar.voiceStatus.placeholder" = "Kaj se dogaja v tem kanalu?";
-"sidebar.voiceStatus.counter" = "%lld od %lld zn.";
-"sidebar.voiceStatus.clear" = "Počisti stanje";
+"sidebar.voiceStatus.counter" = "Znaki: %lld od %lld";
+"sidebar.voiceStatus.clear" = "Počisti status";
 "sidebar.voiceStatus.save" = "Shrani";
 "sidebar.voiceStatus.saving" = "Shranjevanje…";
-"sidebar.voiceStatus.failed" = "Discord je zavrnil stanje. Preveri svoja dovoljenja in poskusi znova.";
-"sidebar.voiceStatus.announcement" = "Stanje glasovnega kanala: %@";
+"sidebar.voiceStatus.failed" = "Discord je zavrnil status. Preveri dovoljenja in poskusi znova.";
+"sidebar.voiceStatus.announcement" = "Status glasovnega kanala: %@";
 
 /* Sidebar: direct messages */
 "sidebar.dm.friends" = "Prijatelji";
@@ -529,36 +529,36 @@
 "sidebar.dm.requestsExpanded" = "Zahteve za sporočila, razširjeno";
 
 /* Sidebar: user panel */
-"sidebar.panel.online" = "Na spletu";
-"sidebar.panel.idle" = "Nedejaven";
+"sidebar.panel.online" = "Dosegljiv";
+"sidebar.panel.idle" = "Odsoten";
 "sidebar.panel.dnd" = "Ne moti";
 "sidebar.panel.invisible" = "Neviden";
-"sidebar.panel.setCustomStatus" = "Nastavi stanje po meri…";
-"sidebar.panel.clearCustomStatus" = "Počisti stanje po meri";
-"sidebar.panel.setStatus" = "Nastavi stanje";
+"sidebar.panel.setCustomStatus" = "Nastavi status po meri…";
+"sidebar.panel.clearCustomStatus" = "Počisti status po meri";
+"sidebar.panel.setStatus" = "Nastavi status";
 "sidebar.panel.mute" = "Utišaj";
 "sidebar.panel.unmute" = "Vklopi mikrofon";
 "sidebar.panel.deafen" = "Izklopi zvok";
 "sidebar.panel.undeafen" = "Vklopi zvok";
 "sidebar.panel.settings" = "Nastavitve";
-"sidebar.panel.customStatusTitle" = "Stanje po meri";
+"sidebar.panel.customStatusTitle" = "Status po meri";
 "sidebar.panel.customStatusField" = "Kaj se dogaja?";
 
 /* Sidebar: titlebar and server menu */
-"sidebar.title.directMessages" = "Neposredna sporočila";
+"sidebar.title.directMessages" = "Zasebna sporočila";
 "sidebar.title.markRead" = "Označi kanal kot prebran";
 "sidebar.title.retryMarkRead" = "Znova poskusi označiti kanal kot prebran";
 "sidebar.title.markingRead" = "Označevanje kanala kot prebranega…";
-"sidebar.title.markReadAccepted" = "Zahteva poslana. Posodobitev stanja prebranosti lahko traja trenutek.";
+"sidebar.title.markReadAccepted" = "Zahteva je poslana. Lahko traja trenutek, da se označi kot prebrano.";
 "sidebar.title.markReadFailed" = "Kanala ni bilo mogoče označiti kot prebranega. Poskusi znova.";
-"sidebar.title.markScopeReadAccepted" = "Zahteva poslana. Posodobitev stanja prebranosti lahko traja trenutek.";
+"sidebar.title.markScopeReadAccepted" = "Zahteva je poslana. Lahko traja trenutek, da se označi kot prebrano.";
 "sidebar.title.markScopeReadFailed" = "Vsega ni bilo mogoče označiti kot prebranega. Poskusi znova.";
 "sidebar.title.markAllRead" = "Označi vse kot prebrano";
 "sidebar.title.newMessage" = "Novo sporočilo…";
-"sidebar.title.onlineCount" = "Na spletu: %lld";
+"sidebar.title.onlineCount" = "Dosegljivi: %lld";
 "sidebar.title.markScopeRead" = "Označi kot prebrano";
 "sidebar.title.createChannel" = "Ustvari kanal…";
-"sidebar.title.bannedMembers" = "Izobčeni člani…";
+"sidebar.title.bannedMembers" = "Člani s prepovedjo dostopa…";
 "sidebar.title.auditLog" = "Dnevnik sprememb…";
 "sidebar.title.automod" = "AutoMod…";
 "sidebar.title.events" = "Dogodki…";
@@ -566,7 +566,7 @@
 "sidebar.title.roles" = "Vloge…";
 "sidebar.title.emoji" = "Emoji…";
 "sidebar.title.stickers" = "Nalepke…";
-"sidebar.title.soundboard" = "Zvočna plošča…";
+"sidebar.title.soundboard" = "Zvočni učinki…";
 "sidebar.title.discovery" = "Odkrivanje…";
 "sidebar.title.templates" = "Predloge…";
 "sidebar.title.onboarding" = "Uvajanje…";
@@ -578,7 +578,7 @@
 "sidebar.webhooks.openHelp" = "Upravljaj webhooke tega kanala";
 "sidebar.region.label" = "Regija";
 "sidebar.region.automatic" = "Samodejno (najbližja)";
-"sidebar.region.help" = "Klice v tem kanalu omeji na eno glasovno regijo. Samodejna izbira prepusti Discordu, da za vsak klic izbere najbližjo.";
+"sidebar.region.help" = "Klice v tem kanalu veže na eno glasovno regijo. Pri samodejni izbiri Discord za vsak klic izbere najbližjo.";
 "sidebar.region.pending" = "Regija se shrani skupaj s kanalom.";
 "sidebar.webhooks.title" = "Webhooki";
 "sidebar.webhooks.done" = "Končano";
@@ -593,8 +593,8 @@
 "sidebar.webhooks.copyToken" = "Kopiraj žeton";
 "sidebar.webhooks.copyURL" = "Kopiraj URL webhooka";
 "sidebar.webhooks.delete" = "Izbriši";
-"sidebar.webhooks.deleteTitle" = "Izbriši %@?";
-"sidebar.webhooks.deleteTitleFallback" = "Izbriši webhook?";
+"sidebar.webhooks.deleteTitle" = "Želiš izbrisati %@?";
+"sidebar.webhooks.deleteTitleFallback" = "Želiš izbrisati webhook?";
 "sidebar.webhooks.deleteDetail" = "Vse, kar objavlja prek tega webhooka, bo prenehalo delovati. Tega dejanja ni mogoče razveljaviti.";
 "sidebar.webhooks.cancel" = "Prekliči";
 "sidebar.webhooks.nameEmpty" = "Webhook potrebuje ime.";
@@ -614,14 +614,14 @@
 "sidebar.guildWebhooks.saving" = "Shranjevanje…";
 "sidebar.guildWebhooks.cancel" = "Prekliči";
 "sidebar.guildWebhooks.delete" = "Izbriši";
-"sidebar.guildWebhooks.deleteTitle" = "Izbriši %@?";
-"sidebar.guildWebhooks.deleteTitleFallback" = "Izbriši webhook?";
+"sidebar.guildWebhooks.deleteTitle" = "Želiš izbrisati %@?";
+"sidebar.guildWebhooks.deleteTitleFallback" = "Želiš izbrisati webhook?";
 "sidebar.guildWebhooks.deleteDetail" = "Vse, kar objavlja prek tega webhooka, bo prenehalo delovati. Tega dejanja ni mogoče razveljaviti.";
-"sidebar.title.invitePeople" = "Povabi osebe";
+"sidebar.title.invitePeople" = "Povabi ljudi";
 "sidebar.title.notificationSettings" = "Nastavitve obvestil";
 "sidebar.title.serverSettings" = "Nastavitve strežnika…";
 "sidebar.title.invitesIntegrations" = "Povabila in integracije";
-"sidebar.title.serverAssets" = "Viri strežnika";
+"sidebar.title.serverAssets" = "Vsebine strežnika";
 "sidebar.title.community" = "Skupnost";
 "sidebar.title.moderation" = "Moderiranje";
 "sidebar.title.profile" = "Profil strežnika";
@@ -633,9 +633,9 @@
 "guildProfile.noDescription" = "Ta strežnik nima opisa.";
 "guildProfile.traitsLabel" = "Značke: %@";
 "guildProfile.brandColor" = "Barva blagovne znamke %@";
-"guildProfile.counts" = "Na spletu: %lld od %lld";
+"guildProfile.counts" = "Dosegljivi: %lld od %lld";
 "guildProfile.memberCount" = "Člani: %lld";
-"guildProfile.onlineCount" = "Na spletu: %lld";
+"guildProfile.onlineCount" = "Dosegljivi: %lld";
 "mock.guildProfile.description" = "Testni strežnik za preizkušanje aplikacije PaneCord brez računa.";
 "mock.guildProfile.community" = "Skupnost";
 "mock.guildProfile.verified" = "Preverjen";
@@ -651,8 +651,8 @@
 "members.settings.descriptionField" = "Opis";
 "members.settings.descriptionLengthError" = "Opis ima lahko največ 300 znakov.";
 "members.settings.icon" = "Ikona";
-"members.settings.banner" = "Pasica";
-"members.settings.splash" = "Naslovna slika povabila";
+"members.settings.banner" = "Naslovna slika";
+"members.settings.splash" = "Ozadje povabila";
 "members.settings.chooseImage" = "Izberi…";
 "members.settings.clearImage" = "Počisti";
 "members.settings.moderationSection" = "Moderiranje";
@@ -662,7 +662,7 @@
 "members.settings.verification.medium" = "Srednja: registracija pred najmanj 5 minutami";
 "members.settings.verification.high" = "Visoka: članstvo najmanj 10 minut";
 "members.settings.verification.highest" = "Najvišja: potrjena telefonska številka";
-"members.settings.explicitFilter" = "Filter eksplicitne medijske vsebine";
+"members.settings.explicitFilter" = "Filter neprimernih vsebin";
 "members.settings.filter.disabled" = "Ne pregleduj";
 "members.settings.filter.noRoles" = "Pregleduj člane brez vlog";
 "members.settings.filter.all" = "Pregleduj vse člane";
@@ -677,9 +677,9 @@
 "members.settings.noChannel" = "Brez";
 "members.settings.unknownChannel" = "Neznan kanal";
 "members.settings.suppressJoins" = "Skrij obvestila o pridružitvah";
-"members.settings.suppressBoosts" = "Skrij obvestila o izboljšavah";
+"members.settings.suppressBoosts" = "Skrij obvestila o boostih";
 "members.settings.afkChannel" = "Kanal AFK";
-"members.settings.afkTimeout" = "Časovna omejitev za AFK";
+"members.settings.afkTimeout" = "Čas nedejavnosti za AFK";
 "members.settings.timeout.oneMinute" = "1 minuta";
 "members.settings.timeout.fiveMinutes" = "5 minut";
 "members.settings.timeout.fifteenMinutes" = "15 minut";
@@ -687,7 +687,7 @@
 "members.settings.timeout.oneHour" = "1 ura";
 "members.settings.timeout.seconds" = "%lld s";
 "members.settings.advancedSection" = "Napredno";
-"members.settings.localeField" = "Prednostni jezik";
+"members.settings.localeField" = "Želeni jezik";
 "members.settings.localeHint" = "Jezikovna oznaka, na primer en-US ali pl. Discord jo uporablja za sistemska sporočila strežnika.";
 "members.settings.communityNote" = "To je strežnik skupnosti, zato sta na voljo pozdravni zaslon in odkrivanje.";
 "members.settings.vanitySection" = "Povabilo po meri";
@@ -702,7 +702,7 @@
 "members.settings.vanityCodeCharacters" = "Koda po meri lahko vsebuje samo male črke, številke in vezaje.";
 "sidebar.title.copyServerID" = "Kopiraj ID strežnika";
 "sidebar.title.leaveServer" = "Zapusti strežnik";
-"sidebar.title.dmOptions" = "Možnosti neposrednega sporočila";
+"sidebar.title.dmOptions" = "Možnosti zasebnega sporočila";
 "sidebar.title.serverOptions" = "Možnosti strežnika";
 "sidebar.title.leaveServerTitle" = "Želiš zapustiti ta strežnik?";
 "sidebar.title.leaveServerDetail" = "Sporočila tega strežnika se ti ne bodo več prikazovala. S povabilom se lahko znova pridružiš.";
@@ -717,28 +717,28 @@
 "members.list.loading" = "Nalaganje članov…";
 "members.list.loadingFullDirectory" = "Nalaganje celotnega imenika članov…";
 "members.list.partialDirectory" = "Delni seznam članov · celotni imenik ni na voljo";
-"members.list.empty" = "Noben član ni naložen";
+"members.list.empty" = "Ni naloženih članov";
 "members.list.noMatches" = "Ni ustreznih članov";
 "members.list.sectionHeader" = "%1$@ — %2$lld";
-"members.list.sectionOnline" = "Na spletu";
-"members.list.sectionOffline" = "Brez povezave";
-"members.list.sectionUnknown" = "Stanje ni znano";
+"members.list.sectionOnline" = "Dosegljivi";
+"members.list.sectionOffline" = "Nedosegljivi";
+"members.list.sectionUnknown" = "Status ni znan";
 "members.list.botBadge" = "APP";
-"members.list.timedOutUntil" = "Časovna omejitev do %@";
+"members.list.timedOutUntil" = "Začasna omejitev do %@";
 "members.list.serverMuted" = "Utišan na strežniku";
 "members.list.serverDeafened" = "Zvok izklopljen na strežniku";
 "members.list.changeNickname" = "Spremeni vzdevek…";
-"members.list.timeoutMenu" = "Časovna omejitev";
-"members.list.removeTimeout" = "Odstrani časovno omejitev";
+"members.list.timeoutMenu" = "Začasna omejitev";
+"members.list.removeTimeout" = "Odstrani začasno omejitev";
 "members.list.voiceMenu" = "Glas";
 "members.list.serverMute" = "Utišaj na strežniku";
 "members.list.serverDeafen" = "Izklopi zvok na strežniku";
-"members.list.removeServerMute" = "Odstrani strežniško utišanje";
-"members.list.removeServerDeafen" = "Odstrani strežniški izklop zvoka";
+"members.list.removeServerMute" = "Prekliči utišanje na strežniku";
+"members.list.removeServerDeafen" = "Vklopi zvok na strežniku";
 "members.list.moveMenu" = "Premakni v glasovni kanal";
 "members.list.noVoiceChannels" = "Ni glasovnih kanalov";
 "members.list.disconnectVoice" = "Odklopi iz glasovnega kanala";
-"members.list.movedNotice" = "Premaknjeno v %@.";
+"members.list.movedNotice" = "Premaknjeno v kanal %@.";
 "members.list.disconnectedNotice" = "Odklopljeno iz glasovnega kanala.";
 "members.list.rolesMenu" = "Vloge";
 "members.list.noAssignableRoles" = "Ni vlog za dodelitev";
@@ -755,54 +755,54 @@
 "members.list.bulkMore" = "Več";
 "members.list.bulkNickname" = "Vzdevek…";
 "members.list.bulkTimeout" = "Časovna omejitev…";
-"members.list.bulkKick" = "Izvrzi";
-"members.list.bulkBan" = "Izobči";
-"members.list.bulkNicknameTitle" = "Vzdevek (št. članov: %lld)";
+"members.list.bulkKick" = "Odstrani";
+"members.list.bulkBan" = "Prepovej dostop";
+"members.list.bulkNicknameTitle" = "Vzdevek (člani: %lld)";
 "members.list.bulkNicknameField" = "Vzdevek";
-"members.list.bulkNicknameHelp" = "Pusti prazno, če želiš počistiti vzdevek.";
-"members.list.bulkTimeoutTitle" = "Časovna omejitev (št. članov: %lld)";
+"members.list.bulkNicknameHelp" = "Za odstranitev vzdevka pusti polje prazno.";
+"members.list.bulkTimeoutTitle" = "Začasna omejitev (člani: %lld)";
 "members.list.bulkTimeoutDuration" = "Trajanje";
-"members.list.bulkTimeoutClear" = "Namesto tega počisti časovno omejitev";
-"members.list.bulkKickTitle" = "Želiš izvrči izbrane člane (%lld)?";
+"members.list.bulkTimeoutClear" = "Namesto tega odstrani začasno omejitev";
+"members.list.bulkKickTitle" = "Želiš odstraniti izbrane člane (%lld)?";
 "members.list.bulkKickMessage" = "Z novim povabilom se lahko znova pridružijo.";
-"members.list.bulkBanTitle" = "Želiš izobčiti izbrane člane (%lld)?";
-"members.list.bulkBanMessage" = "Dokler izobčenje ni preklicano, se ne morejo znova pridružiti.";
+"members.list.bulkBanTitle" = "Želiš prepovedati dostop izbranim (%lld)?";
+"members.list.bulkBanMessage" = "Dokler prepoved velja, se ne morejo znova pridružiti.";
 "members.list.bulkCancel" = "Prekliči";
 "members.list.bulkConfirmNickname" = "Nastavi vzdevek";
-"members.list.bulkConfirmTimeout" = "Nastavi omejitev";
-"members.list.bulkConfirmKick" = "Izvrzi";
-"members.list.bulkConfirmBan" = "Izobči";
+"members.list.bulkConfirmTimeout" = "Omeji";
+"members.list.bulkConfirmKick" = "Odstrani";
+"members.list.bulkConfirmBan" = "Prepovej dostop";
 "members.list.bulkAllDone" = "Posodobljeno (št. članov: %lld).";
 "members.list.bulkPartialDone" = "Posodobljeno: %1$lld · zavrnjeno: %2$lld.";
 "members.list.bulkDurationMinutes" = "%lld min";
 "members.list.bulkDurationHours" = "%lld h";
 "members.list.bulkDurationDays" = "%lld d";
-"members.list.kick" = "Izvrzi člana";
-"members.list.ban" = "Izobči člana";
+"members.list.kick" = "Odstrani člana";
+"members.list.ban" = "Prepovej dostop članu";
 "members.list.nicknameTitle" = "Spremeni vzdevek";
 "members.list.nicknameField" = "Vzdevek";
-"members.list.nicknameHint" = "Pusti prazno, če želiš počistiti vzdevek na strežniku.";
+"members.list.nicknameHint" = "Za odstranitev vzdevka na strežniku pusti polje prazno.";
 "members.list.cancel" = "Prekliči";
 "members.list.save" = "Shrani";
-"members.list.kickTitle" = "Želiš izvrči člana %@?";
+"members.list.kickTitle" = "Želiš člana %@ odstraniti s strežnika?";
 "members.list.kickDetail" = "Oseba bo odstranjena s strežnika, s povabilom pa se lahko znova pridruži.";
-"members.list.banTitle" = "Želiš izobčiti člana %@?";
-"members.list.banDetail" = "Oseba bo odstranjena in se do preklica izobčenja ne bo mogla znova pridružiti.";
-"members.list.serverMuteTitle" = "Želiš na strežniku utišati člana %@?";
+"members.list.banTitle" = "Želiš članu %@ prepovedati dostop?";
+"members.list.banDetail" = "Oseba bo odstranjena in se ne bo mogla znova pridružiti, dokler prepovedi ne prekličeš.";
+"members.list.serverMuteTitle" = "Želiš člana %@ utišati na strežniku?";
 "members.list.serverMuteDetail" = "Oseba ostane v glasovnih kanalih, vendar ne more govoriti, dokler utišanje ni odstranjeno.";
-"members.list.serverDeafenTitle" = "Želiš na strežniku izklopiti zvok za %@?";
+"members.list.serverDeafenTitle" = "Želiš članu %@ izklopiti zvok na strežniku?";
 "members.list.serverDeafenDetail" = "Oseba ostane v glasovnih kanalih, vendar ne sliši nikogar, dokler izklop zvoka ni odstranjen.";
-"members.list.rolesFailed" = "Vlog ni bilo mogoče spremeniti.";
+"members.list.rolesFailed" = "Spreminjanje vlog ni uspelo.";
 "members.list.roleAdded" = "Dodano: %@.";
 "members.list.roleRemoved" = "Odstranjeno: %@.";
-"members.list.timeoutFailed" = "Časovne omejitve ni bilo mogoče uveljaviti.";
-"members.list.timeoutApplied" = "Časovna omejitev: %@.";
-"members.list.timeoutRemoved" = "Časovna omejitev je odstranjena.";
-"members.list.voiceFailed" = "Glasovnega stanja ni bilo mogoče spremeniti.";
+"members.list.timeoutFailed" = "Začasna omejitev ni uspela.";
+"members.list.timeoutApplied" = "Začasna omejitev: %@.";
+"members.list.timeoutRemoved" = "Začasna omejitev je odstranjena.";
+"members.list.voiceFailed" = "Spreminjanje glasovnega stanja ni uspelo.";
 "members.list.serverMutedNotice" = "Utišano na strežniku.";
-"members.list.serverMuteRemoved" = "Strežniško utišanje je odstranjeno.";
+"members.list.serverMuteRemoved" = "Utišanje na strežniku je preklicano.";
 "members.list.serverDeafenedNotice" = "Zvok je izklopljen na strežniku.";
-"members.list.serverDeafenRemoved" = "Strežniški izklop zvoka je odstranjen.";
+"members.list.serverDeafenRemoved" = "Zvok na strežniku je spet vklopljen.";
 "members.list.timeoutOption.60Seconds" = "60 sekund";
 "members.list.timeoutOption.5Minutes" = "5 minut";
 "members.list.timeoutOption.10Minutes" = "10 minut";
@@ -830,16 +830,16 @@
 "members.roles.save" = "Shrani";
 "members.roles.badgeHoisted" = "Ločen prikaz";
 "members.roles.memberCount" = "Člani: %lld";
-"members.roles.badgeMentionable" = "Omenljivo";
-"members.roles.badgeManaged" = "Upravljano";
+"members.roles.badgeMentionable" = "Omenljiva";
+"members.roles.badgeManaged" = "Upravljana";
 "members.roles.moveUp" = "Premakni navzgor";
 "members.roles.moveDown" = "Premakni navzdol";
 "members.roles.rename" = "Preimenuj…";
 "members.roles.colourMenu" = "Barva";
-"members.roles.removeHoist" = "Odstrani ločen prikaz";
+"members.roles.removeHoist" = "Ne prikazuj ločeno";
 "members.roles.hoist" = "Prikaži ločeno";
-"members.roles.disableMention" = "Onemogoči omembo";
-"members.roles.allowMention" = "Dovoli omembo";
+"members.roles.disableMention" = "Onemogoči omembe";
+"members.roles.allowMention" = "Dovoli omembe";
 "members.roles.permissionsMenu" = "Dovoljenja";
 "members.roles.actions" = "Dejanja za vlogo";
 "members.roles.showMembers" = "Prikaži člane";
@@ -849,12 +849,12 @@
 "members.roleMembers.empty" = "Te vloge še nima nihče.";
 "members.roleMembers.tryAgain" = "Poskusi znova";
 "members.roleMembers.count" = "Člani: %lld";
-"members.roleMembers.timedOut" = "Časovna omejitev";
+"members.roleMembers.timedOut" = "Začasna omejitev";
 "members.search.sort.relevance" = "Najboljše ujemanje";
-"members.search.sort.joinedAt" = "Pridružitev (najstarejši najprej)";
-"members.search.sort.joinedAtDescending" = "Pridružitev (najnovejši najprej)";
+"members.search.sort.joinedAt" = "Pridružitev (od najstarejše)";
+"members.search.sort.joinedAtDescending" = "Pridružitev (od najnovejše)";
 "members.search.sort.username" = "Uporabniško ime";
-"members.roles.color.default" = "Privzeto";
+"members.roles.color.default" = "Privzeta";
 "members.roles.color.red" = "Rdeča";
 "members.roles.color.orange" = "Oranžna";
 "members.roles.color.yellow" = "Rumena";
@@ -886,7 +886,7 @@
 "members.emoji.panelPrompt" = "Naloži";
 "members.emoji.unsupportedType" = "Izberi sliko PNG, JPEG ali GIF.";
 "members.emoji.tooLarge" = "Ta slika je večja od 256 KB.";
-"members.emoji.unreadable" = "Te datoteke ni bilo mogoče prebrati.";
+"members.emoji.unreadable" = "Branje datoteke ni uspelo.";
 
 /* Sticker sheet */
 "members.stickers.title" = "Nalepke";
@@ -914,7 +914,7 @@
 "members.stickers.tagsTooLong" = "Oznake imajo lahko skupaj največ 200 znakov.";
 "members.stickers.unsupportedType" = "Izberi sliko PNG, APNG ali GIF.";
 "members.stickers.tooLarge" = "Ta slika je večja od 512 KB.";
-"members.stickers.unreadable" = "Te datoteke ni bilo mogoče prebrati.";
+"members.stickers.unreadable" = "Branje datoteke ni uspelo.";
 
 /* AutoModeration sheet and its create form */
 "members.automod.title" = "AutoMod";
@@ -944,9 +944,9 @@
 "members.automod.blockMessage" = "Blokiraj sporočilo";
 "members.automod.sendAlert" = "Pošlji opozorilo";
 "members.automod.alertChannel" = "Kanal za opozorila";
-"members.automod.timeoutToggle" = "Časovno omeji člana";
-"members.automod.timeoutMinutes.one" = "Časovna omejitev: %lld minuta";
-"members.automod.timeoutMinutes.other" = "Časovna omejitev: %lld min";
+"members.automod.timeoutToggle" = "Začasno omeji člana";
+"members.automod.timeoutMinutes.one" = "Začasna omejitev: %lld minuta";
+"members.automod.timeoutMinutes.other" = "Začasna omejitev: %lld min";
 "members.automod.exemptRoles" = "Izvzete vloge";
 "members.automod.exemptChannels" = "Izvzeti kanali";
 "members.automod.creating" = "Ustvarjanje…";
@@ -967,15 +967,15 @@
 "members.audit.title" = "Dnevnik sprememb";
 "members.audit.done" = "Končano";
 "members.audit.loading" = "Nalaganje dnevnika sprememb…";
-"members.audit.empty" = "Na tem strežniku še ni bilo nič zabeleženo.";
+"members.audit.empty" = "Na tem strežniku še ni vnosov.";
 "members.audit.loadingMore" = "Nalaganje…";
 "members.audit.loadMore" = "Naloži več";
 "members.audit.reason" = "Razlog: %@";
 "members.audit.unknownUser" = "Neznan uporabnik";
-"members.audit.filter.actor" = "Izvajalec";
+"members.audit.filter.actor" = "Uporabnik";
 "members.audit.filter.action" = "Dejanje";
-"members.audit.filter.anyActor" = "Kdorkoli";
-"members.audit.filter.anyAction" = "Katerokoli dejanje";
+"members.audit.filter.anyActor" = "Kdor koli";
+"members.audit.filter.anyAction" = "Katero koli dejanje";
 "members.audit.filter.clear" = "Počisti filtre";
 "members.audit.filter.active" = "Filtrirano";
 "members.audit.actorTarget" = "%1$@ → %2$@";
@@ -985,12 +985,12 @@
 "members.audit.change.color" = "Barva";
 "members.audit.change.permissions" = "Dovoljenja";
 "members.audit.change.hoist" = "Ločen prikaz";
-"members.audit.change.mentionable" = "Omenljivo";
+"members.audit.change.mentionable" = "Omenljiva";
 "members.audit.change.topic" = "Tema";
 "members.audit.change.nsfw" = "NSFW";
 "members.audit.change.bitrate" = "Bitna hitrost";
 "members.audit.change.userLimit" = "Omejitev uporabnikov";
-"members.audit.change.slowmode" = "Počasni način";
+"members.audit.change.slowmode" = "Zakasnitev";
 "members.audit.change.roleAdded" = "Dodana vloga";
 "members.audit.change.roleRemoved" = "Odstranjena vloga";
 "members.audit.action.unknown" = "Dejanje %lld";
@@ -1001,10 +1001,10 @@
 "members.audit.action.channelOverwriteCreated" = "Prepis dovoljenj kanala ustvarjen";
 "members.audit.action.channelOverwriteUpdated" = "Prepis dovoljenj kanala posodobljen";
 "members.audit.action.channelOverwriteDeleted" = "Prepis dovoljenj kanala izbrisan";
-"members.audit.action.memberKicked" = "Član izvržen";
-"members.audit.action.membersPruned" = "Neaktivni člani odstranjeni";
-"members.audit.action.memberBanned" = "Član izobčen";
-"members.audit.action.memberUnbanned" = "Izobčenje člana preklicano";
+"members.audit.action.memberKicked" = "Član odstranjen";
+"members.audit.action.membersPruned" = "Nedejavni člani odstranjeni";
+"members.audit.action.memberBanned" = "Članu prepovedan dostop";
+"members.audit.action.memberUnbanned" = "Prepoved dostopa preklicana";
 "members.audit.action.memberUpdated" = "Član posodobljen";
 "members.audit.action.memberRoleUpdated" = "Vloga člana posodobljena";
 "members.audit.action.memberMoved" = "Član premaknjen";
@@ -1025,9 +1025,9 @@
 "members.audit.action.messagesBulkDeleted" = "Sporočila množično izbrisana";
 "members.audit.action.messagePinned" = "Sporočilo pripeto";
 "members.audit.action.messageUnpinned" = "Sporočilo odpeto";
-"members.audit.action.memberTimedOut" = "Članu nastavljena časovna omejitev";
-"members.audit.action.memberTimeoutRemoved" = "Časovna omejitev člana odstranjena";
-"members.audit.action.memberVoiceMoved" = "Član premaknjen v glasovnem kanalu";
+"members.audit.action.memberTimedOut" = "Član začasno omejen";
+"members.audit.action.memberTimeoutRemoved" = "Začasna omejitev člana odstranjena";
+"members.audit.action.memberVoiceMoved" = "Član premaknjen v drug glasovni kanal";
 "members.audit.action.memberVoiceDisconnected" = "Član odklopljen iz glasovnega kanala";
 "members.audit.action.integrationCreated" = "Integracija ustvarjena";
 "members.audit.action.integrationUpdated" = "Integracija posodobljena";
@@ -1076,7 +1076,7 @@
 "members.events.recurrence.unitUnknown" = "obdobje";
 "members.events.recurrence.every" = "Enkrat na %@";
 "members.events.recurrence.everyN" = "Interval: %lld (%@)";
-"members.events.recurrence.onDays" = "dne: %@";
+"members.events.recurrence.onDays" = "ob dnevih: %@";
 "members.events.recurrence.times" = "Skupaj ponovitev: %lld";
 "members.events.recurrence.last" = "zadnji";
 "members.events.recurrence.repeats" = "Ponavljanje";
@@ -1085,7 +1085,7 @@
 "members.events.recurrence.cancel" = "Prekliči ta termin";
 "members.events.recurrence.restore" = "Obnovi ta termin";
 "members.events.recurrence.none" = "Noben termin ni bil preklican ali prestavljen.";
-"members.events.deleteDetail" = "Člani izgubijo označeno zanimanje in dogodek izgine. Tega dejanja ni mogoče razveljaviti.";
+"members.events.deleteDetail" = "Dogodek izgine in z njim označeno zanimanje članov. Tega ni mogoče razveljaviti.";
 "members.events.edit" = "Uredi…";
 "members.events.actions" = "Dejanja dogodka";
 "members.events.nameField" = "Ime dogodka";
@@ -1096,7 +1096,7 @@
 "members.events.placeField" = "Kraj";
 "members.events.placeVoice" = "Glasovni kanal";
 "members.events.placeStage" = "Oder";
-"members.events.placeExternal" = "Zunanja lokacija";
+"members.events.placeExternal" = "Drugje";
 "members.events.placeUnknown" = "Neznan kraj";
 "members.events.locationField" = "Lokacija";
 "members.events.channelField" = "Kanal";
@@ -1134,49 +1134,49 @@
 "members.welcome.counter" = "%1$lld/%2$lld";
 
 /* Soundboard manager */
-"members.soundboard.title" = "Zvočna plošča";
-"members.soundboard.upload" = "Naloži zvok";
+"members.soundboard.title" = "Zvočni učinki";
+"members.soundboard.upload" = "Naloži učinek";
 "members.soundboard.uploading" = "Nalaganje…";
 "members.soundboard.done" = "Končano";
-"members.soundboard.loading" = "Nalaganje zvokov…";
-"members.soundboard.empty" = "Ta strežnik še nima zvokov.";
+"members.soundboard.loading" = "Nalaganje zvočnih učinkov…";
+"members.soundboard.empty" = "Ta strežnik še nima zvočnih učinkov.";
 "members.soundboard.tryAgain" = "Poskusi znova";
-"members.soundboard.preview" = "Predvajaj predogled: %@";
+"members.soundboard.preview" = "Predposlušaj: %@";
 "members.soundboard.stopPreview" = "Ustavi predogled";
-"members.soundboard.previewFailed" = "Tega zvoka ni bilo mogoče predvajati.";
-"members.soundboard.previewMuted" = "Predogled je izklopljen, dokler imaš izklopljen zvok.";
+"members.soundboard.previewFailed" = "Zvočni učinek se ni predvajal.";
+"members.soundboard.previewMuted" = "Predogled ne deluje, ko imaš izklopljen zvok.";
 "members.soundboard.deleteTitle" = "Želiš izbrisati %@?";
-"members.soundboard.deleteTitleFallback" = "Želiš izbrisati zvok?";
+"members.soundboard.deleteTitleFallback" = "Želiš izbrisati zvočni učinek?";
 "members.soundboard.delete" = "Izbriši";
 "members.soundboard.cancel" = "Prekliči";
-"members.soundboard.deleteDetail" = "Zvok bo odstranjen iz izbirnika za vse. Tega dejanja ni mogoče razveljaviti.";
+"members.soundboard.deleteDetail" = "Zvočni učinek izgine iz izbirnika za vse. Tega ni mogoče razveljaviti.";
 "members.soundboard.volumeSummary" = "Glasnost: %lld%%";
 "members.soundboard.edit" = "Uredi…";
-"members.soundboard.actions" = "Dejanja zvoka";
-"members.soundboard.nameField" = "Ime zvoka";
+"members.soundboard.actions" = "Dejanja zvočnega učinka";
+"members.soundboard.nameField" = "Ime zvočnega učinka";
 "members.soundboard.volumeField" = "Glasnost";
 "members.soundboard.volumeValue" = "%lld%%";
 "members.soundboard.emojiField" = "Emoji";
 "members.soundboard.save" = "Shrani";
 "members.soundboard.panelPrompt" = "Naloži";
 "members.soundboard.unsupportedType" = "Izberi datoteko MP3 ali OGG.";
-"members.soundboard.tooLarge" = "Ta zvok je večji od 512 KB.";
-"members.soundboard.unreadable" = "Te datoteke ni bilo mogoče prebrati.";
+"members.soundboard.tooLarge" = "Ta zvočni učinek je večji od 512 KB.";
+"members.soundboard.unreadable" = "Datoteke ni bilo mogoče prebrati.";
 
 /* Banned members sheet */
-"members.bans.title" = "Izobčeni člani";
+"members.bans.title" = "Člani s prepovedjo dostopa";
 "members.bans.done" = "Končano";
-"members.bans.loading" = "Nalaganje izobčenj…";
-"members.bans.empty" = "Nihče ni izobčen s tega strežnika.";
+"members.bans.loading" = "Nalaganje prepovedi dostopa…";
+"members.bans.empty" = "Na tem strežniku nihče nima prepovedi dostopa.";
 "members.bans.loadingMore" = "Nalaganje…";
 "members.bans.loadMore" = "Naloži več";
-"members.bans.unbanTitle" = "Želiš preklicati izobčenje za %@?";
-"members.bans.unbanTitleFallback" = "Želiš preklicati izobčenje?";
-"members.bans.unban" = "Prekliči izobčenje";
-"members.bans.unbanning" = "Preklic izobčenja…";
+"members.bans.unbanTitle" = "Želiš uporabniku %@ spet dovoliti dostop?";
+"members.bans.unbanTitleFallback" = "Želiš preklicati prepoved?";
+"members.bans.unban" = "Prekliči prepoved";
+"members.bans.unbanning" = "Preklicujem prepoved…";
 "members.bans.cancel" = "Prekliči";
 "members.bans.unbanDetail" = "S povabilom se lahko znova pridruži.";
-"members.bans.unbanFailed" = "Izobčenja ni bilo mogoče odstraniti.";
+"members.bans.unbanFailed" = "Prepovedi ni bilo mogoče preklicati.";
 
 /* Discovery browser */
 "members.discovery.title" = "Odkrivanje";
@@ -1190,9 +1190,9 @@
 "members.discovery.eligible" = "Izpolnjuje pogoje";
 "members.discovery.notEligible" = "Ne izpolnjuje pogojev";
 "members.discovery.badgePrimary" = "Glavna";
-"members.discovery.pickCategory" = "Izberi kategorijo za brskanje po njenih strežnikih.";
+"members.discovery.pickCategory" = "Izberi kategorijo in prebrskaj njene strežnike.";
 "members.discovery.loadingServers" = "Nalaganje strežnikov…";
-"members.discovery.noServers" = "V tej kategoriji ni nobenega strežnika.";
+"members.discovery.noServers" = "V tej kategoriji ni strežnikov.";
 "members.discovery.loadingMore" = "Nalaganje…";
 "members.discovery.loadMore" = "Naloži več";
 "members.discovery.previewHint" = "Odpre predogled strežnika";
@@ -1201,7 +1201,7 @@
 "members.preview.loading" = "Nalaganje predogleda…";
 "members.preview.unavailable" = "Ta strežnik nima javnega predogleda.";
 "members.preview.tryAgain" = "Poskusi znova";
-"members.preview.emojis" = "Emoji";
+"members.preview.emojis" = "Emojiji";
 "members.preview.stickers" = "Nalepke";
 "members.discovery.badgeVerified" = "Preverjen";
 "members.discovery.badgePartnered" = "Partnerski";
@@ -1214,7 +1214,8 @@
 "members.invites.guildTitle" = "Povabila na strežnik";
 "members.invites.done" = "Končano";
 "members.invites.loading" = "Nalaganje povabil…";
-"members.invites.empty" = "Še ni povabil.";
+"members.invites.empty" = "Ni še nobenega povabila.";
+"members.invites.emptyHint" = "Izberi trajanje, ustvari povabilo in pošlji povezavo.";
 "members.invites.tryAgain" = "Poskusi znova";
 "members.invites.copy" = "Kopiraj";
 "members.invites.copied" = "Kopirano";
@@ -1222,9 +1223,9 @@
 "members.invites.createSection" = "Novo povabilo";
 "members.invites.create" = "Ustvari povabilo";
 "members.invites.temporary" = "Začasno";
-"members.invites.temporaryHint" = "Začasno povabilo omogoča dostop le, dokler se član ne odklopi.";
+"members.invites.temporaryHint" = "Začasno povabilo omogoča dostop le, dokler je član povezan.";
 "members.invites.temporaryBadge" = "začasno";
-"members.invites.invitedBy" = "Povabil/-a: %@";
+"members.invites.invitedBy" = "Vabi: %@";
 "members.invites.uses" = "Uporabe: %1$lld od %2$lld";
 "members.invites.usesUnlimited" = "Uporabe: %lld, neomejeno";
 "members.invites.neverExpires" = "Ne poteče nikoli";
@@ -1250,14 +1251,14 @@
 "members.widget.channel" = "Kanal za povabilo";
 "members.widget.noChannel" = "Brez";
 "members.widget.unknownChannel" = "Neznan kanal";
-"members.widget.channelHint" = "Povabilo gradnika vodi v ta kanal. Onemogočen gradnik ne more določiti kanala.";
+"members.widget.channelHint" = "Povabilo v gradniku vodi v ta kanal. Izklopljen gradnik ne more imeti kanala.";
 "members.widget.preview" = "Predogled";
-"members.widget.previewDisabled" = "Omogoči gradnik, da vidiš kartico, ki bi jo prikazalo spletno mesto.";
+"members.widget.previewDisabled" = "Omogoči gradnik, da vidiš kartico, kot bi bila na spletnem mestu.";
 "members.widget.previewUnavailable" = "Javni podatki gradnika niso na voljo.";
 "members.widget.tryAgain" = "Poskusi znova";
 "members.widget.save" = "Shrani gradnik";
-"members.widget.presence.one" = "1 član na spletu";
-"members.widget.presence.other" = "Člani na spletu: %lld";
+"members.widget.presence.one" = "1 dosegljiv član";
+"members.widget.presence.other" = "Dosegljivi člani: %lld";
 "members.templates.loading" = "Nalaganje predlog…";
 "members.templates.empty" = "Ta strežnik še nima predlog.";
 "members.templates.tryAgain" = "Poskusi znova";
@@ -1275,7 +1276,7 @@
 "members.onboarding.title" = "Uvajanje";
 "members.onboarding.done" = "Končano";
 "members.onboarding.loading" = "Nalaganje uvajanja…";
-"members.onboarding.empty" = "Ta strežnik še nima nastavitev uvajanja.";
+"members.onboarding.empty" = "Uvajanje na tem strežniku še ni nastavljeno.";
 "members.onboarding.tryAgain" = "Poskusi znova";
 "members.onboarding.enabledToggle" = "Prikaži uvajanje novim članom";
 "members.onboarding.defaultChannelsSection" = "Privzeti kanali";
@@ -1313,7 +1314,7 @@
 "members.integrations.openAppDirectory" = "Odpri imenik aplikacij";
 "members.integrations.enabled" = "Omogočeno";
 "members.integrations.disabled" = "Onemogočeno";
-"members.integrations.syncing" = "Sinhronizacija";
+"members.integrations.syncing" = "Sinhronizira se";
 "members.integrations.roleConnections" = "Povezave vlog";
 "members.integrations.account" = "Račun: %@";
 "members.integrations.type.discord" = "Integracija Discord";
@@ -1324,7 +1325,7 @@
 "members.integrations.remove" = "Odstrani integracijo";
 "members.integrations.removeNamed" = "Odstrani %@";
 "members.integrations.removeConfirm" = "Želiš odstraniti %@?";
-"members.integrations.removeMessage" = "Integracija se bo nehala sinhronizirati s tem strežnikom. Znova jo lahko dodaš v Discordu.";
+"members.integrations.removeMessage" = "Integracija se ne bo več sinhronizirala s tem strežnikom. Znova jo lahko dodaš v Discordu.";
 "members.integrations.removeAction" = "Odstrani";
 "members.integrations.cancel" = "Prekliči";
 
@@ -1339,12 +1340,12 @@
 "members.automod.validation.keywordTooLong" = "Ključna beseda ima lahko največ %lld znakov.";
 "members.automod.validation.regexTooLong" = "Vzorec regex ima lahko največ %lld znakov.";
 "members.automod.validation.allowListTooLong" = "Vnos na seznamu dovoljenih ima lahko največ %lld znakov.";
-"members.automod.validation.mentionLimitRange" = "Pravilo za neželene omembe potrebuje omejitev omemb med %lld in %lld.";
-"members.automod.validation.actionRequired" = "Dodaj vsaj eno dejanje: blokiraj sporočilo, pošlji opozorilo v kanal ali članu nastavi časovno omejitev.";
-"members.automod.validation.timeoutRange" = "Časovna omejitev mora biti med %lld s in 28 dnevi.";
+"members.automod.validation.mentionLimitRange" = "Pravilo za neželene omembe potrebuje omejitev med %lld in %lld omembami.";
+"members.automod.validation.actionRequired" = "Dodaj vsaj eno dejanje: blokiraj sporočilo, pošlji opozorilo v kanal ali začasno omeji člana.";
+"members.automod.validation.timeoutRange" = "Začasna omejitev mora trajati od %lld s do 28 dni.";
 "members.automod.action.blockMessage" = "Blokiraj sporočilo";
 "members.automod.action.sendAlert" = "Pošlji opozorilo";
-"members.automod.action.timeout" = "Časovna omejitev";
+"members.automod.action.timeout" = "Začasna omejitev";
 "members.automod.action.unknown" = "Neznano dejanje";
 "members.automod.summary.keywords.one" = "1 ključna beseda";
 "members.automod.summary.keywords.other" = "Ključne besede: %lld";
@@ -1387,18 +1388,18 @@
 "members.onboarding.member.pickOne" = "Izberi eno";
 "members.onboarding.member.missing" = "Manjka še: %@";
 "members.onboarding.member.submit" = "Nadaljuj";
-"members.onboarding.submit.noPrompts" = "Ta strežnik nima vprašanj za uvajanje, na katera bi bilo treba odgovoriti.";
-"members.onboarding.submit.requiredPromptUnanswered" = "Preden nadaljuješ, odgovori na „%@“.";
-"members.onboarding.submit.tooManyOptions" = "„%@“ sprejme samo en odgovor.";
+"members.onboarding.submit.noPrompts" = "Ta strežnik nima uvajalnih vprašanj, na katera bi lahko odgovoril/a.";
+"members.onboarding.submit.requiredPromptUnanswered" = "Preden nadaljuješ, odgovori na »%@«.";
+"members.onboarding.submit.tooManyOptions" = "»%@« sprejme samo en odgovor.";
 "members.onboarding.submit.unknownPrompt" = "To vprašanje ni več del uvajanja.";
-"members.onboarding.submit.unknownOption" = "„%@“ ne ponuja več tega odgovora.";
+"members.onboarding.submit.unknownOption" = "»%@« tega odgovora ne ponuja več.";
 "members.onboarding.browse.uncategorised" = "Kanali";
 "members.onboarding.browse.title" = "Predogled kanalov";
 "members.onboarding.browse.count" = "Kanali: %lld";
 "members.onboarding.browse.empty" = "Ni kanalov za predogled.";
 "members.onboarding.browse.locked" = "Zaklenjeno";
-"members.soundboard.validation.nameTooShort" = "Najmanjše število znakov za ime zvoka je %lld.";
-"members.soundboard.validation.nameTooLong" = "Ime zvoka ima lahko največ %lld znakov.";
+"members.soundboard.validation.nameTooShort" = "Ime zvočnega učinka mora imeti vsaj toliko znakov: %lld.";
+"members.soundboard.validation.nameTooLong" = "Ime zvočnega učinka ima lahko največ %lld znakov.";
 "members.soundboard.validation.controlCharacter" = "Odstrani nadzorne znake.";
 
 /* Channel permission flags, shared by the channel overwrite editor and the roles sheet. */
@@ -1410,10 +1411,10 @@
 "permissions.readMessageHistory.explanation" = "Branje sporočil, poslanih pred pridružitvijo.";
 "permissions.attachFiles.name" = "Pripenjanje datotek";
 "permissions.attachFiles.explanation" = "Nalaganje datotek in slik.";
-"permissions.addReactions.name" = "Dodajanje odzivov";
-"permissions.addReactions.explanation" = "Odzivanje na sporočila z emojiji.";
-"permissions.embedLinks.name" = "Vdelava povezav";
-"permissions.embedLinks.explanation" = "Objavljanje povezav, ki se razširijo v predoglede.";
+"permissions.addReactions.name" = "Dodajanje reakcij";
+"permissions.addReactions.explanation" = "Reagiranje na sporočila z emojiji.";
+"permissions.embedLinks.name" = "Predogledi povezav";
+"permissions.embedLinks.explanation" = "Objavljanje povezav, ki pokažejo predogled.";
 "permissions.manageMessages.name" = "Upravljanje sporočil";
 "permissions.manageMessages.explanation" = "Brisanje in pripenjanje sporočil drugih članov.";
 "permissions.manageChannels.name" = "Upravljanje kanalov";
@@ -1432,14 +1433,14 @@
 "permissions.deafenMembers.explanation" = "Strežniški izklop zvoka za druge v glasovnem kanalu.";
 "permissions.moveMembers.name" = "Premikanje članov";
 "permissions.moveMembers.explanation" = "Premikanje drugih med glasovnimi kanali.";
-"permissions.kickMembers.name" = "Izvrženje članov";
+"permissions.kickMembers.name" = "Odstranjevanje članov";
 "permissions.kickMembers.explanation" = "Odstranjevanje članov s strežnika.";
-"permissions.banMembers.name" = "Izobčenje članov";
-"permissions.banMembers.explanation" = "Izobčenje članov in preprečevanje ponovne pridružitve.";
+"permissions.banMembers.name" = "Prepoved dostopa članom";
+"permissions.banMembers.explanation" = "Prepoved dostopa članom, da se ne morejo znova pridružiti.";
 "permissions.manageNicknames.name" = "Upravljanje vzdevkov";
 "permissions.manageNicknames.explanation" = "Spreminjanje vzdevkov drugih članov.";
-"permissions.moderateMembers.name" = "Časovna omejitev članov";
-"permissions.moderateMembers.explanation" = "Dodelitev časovne omejitve članom, da ne morejo govoriti ali se odzivati.";
+"permissions.moderateMembers.name" = "Začasna omejitev članov";
+"permissions.moderateMembers.explanation" = "Začasna omejitev, med katero član ne more govoriti ali dodajati reakcij.";
 "permissions.administrator.name" = "Skrbnik";
 "permissions.administrator.explanation" = "Podeli vsa dovoljenja hkrati. Discord to dovoljenje pri prepisih za kanal prezre, zato se nastavi samo na vlogi.";
 
@@ -1454,7 +1455,7 @@
 "badges.rarity.epic" = "Epska";
 "badges.rarity.rare" = "Redka";
 "badges.rarity.mythic" = "Mitska";
-"mock.badges.staff" = "Osebje Discorda";
+"mock.badges.staff" = "Ekipa Discorda";
 "mock.badges.staffDetail" = "Dela pri Discordu";
 "mock.badges.beta" = "Zgodnji podpornik";
 "mock.badges.early" = "Lovec na hrošče";
@@ -1479,7 +1480,7 @@
 "profile.noteField" = "Opomba o tem uporabniku";
 "profile.noteEmpty" = "Še brez opombe.";
 "profile.notePrivate" = "To opombo vidiš samo ti.";
-"profile.noteFailed" = "Opombe ni bilo mogoče shraniti.";
+"profile.noteFailed" = "Opomba se ni shranila.";
 "profile.noteCancel" = "Prekliči";
 "profile.noteSave" = "Shrani";
 
@@ -1487,14 +1488,14 @@
 "friends.title" = "Prijatelji";
 "friends.userIDField" = "Uporabniško ime ali ID uporabnika";
 "friends.add" = "Dodaj prijatelja";
-"friends.filterLabel" = "Filter odnosov";
+"friends.filterLabel" = "Filter stikov";
 "friends.filter.friends" = "Prijatelji";
 "friends.filter.incoming" = "Dohodne";
 "friends.filter.outgoing" = "Odhodne";
 "friends.filter.blocked" = "Blokirani";
 "friends.filter.other" = "Drugo";
 "friends.loading" = "Nalaganje prijateljev…";
-"friends.empty.detail" = "Na tem seznamu ni nobenega odnosa.";
+"friends.empty.detail" = "Na tem seznamu ni stikov.";
 "friends.empty.friends" = "Ni prijateljev";
 "friends.empty.incoming" = "Ni dohodnih";
 "friends.empty.outgoing" = "Ni odhodnih";
@@ -1508,8 +1509,8 @@
 "friends.reject" = "Zavrni";
 "friends.cancelRequest" = "Prekliči prošnjo";
 "friends.block" = "Blokiraj";
-"friends.ignore" = "Prezri";
-"friends.unignore" = "Prenehaj prezirati";
+"friends.ignore" = "Ignoriraj";
+"friends.unignore" = "Prekliči ignoriranje";
 "friends.copyID" = "Kopiraj ID";
 "friends.actions" = "Dejanja za %@";
 "friends.confirm" = "Potrdi";
@@ -1521,10 +1522,10 @@
 "switcher.sectionRecent" = "NEPREBRANO IN NEDAVNO";
 "switcher.sectionResults" = "REZULTATI";
 "switcher.preparing" = "Priprava kanalov…";
-"switcher.empty" = "Ni razpoložljivih kanalov";
-"switcher.noMatches" = "Ni ujemajočih se kanalov";
+"switcher.empty" = "Ni kanalov na voljo";
+"switcher.noMatches" = "Noben kanal se ne ujema";
 "switcher.partial" = "Nekateri strežniki še niso poslali podatkov o kanalih.";
-"switcher.hint.navigate" = "krmarjenje";
+"switcher.hint.navigate" = "premik";
 "switcher.hint.open" = "odpri";
 "switcher.hint.close" = "zapri";
 "switcher.unavailable" = "Ta kanal ni več na voljo. Izberi drug rezultat.";
@@ -1532,26 +1533,26 @@
 /* Sign-in surface */
 "login.subtitle" = "Prijavi se z računom Discord";
 "login.preparingQR" = "Priprava kode QR";
-"login.instructions" = "Odpri Discord na telefonu. V nastavitvah izberi „Skeniraj kodo QR“, nato odobri prijavo.";
+"login.instructions" = "Odpri Discord na telefonu. V nastavitvah izberi »Skeniraj kodo QR« in odobri prijavo.";
 "login.retry" = "Poskusi znova";
 "login.copyFailureDetails" = "Kopiraj podrobnosti napake";
 "login.failureDetailsCopied" = "Podrobnosti napake so kopirane.";
 "login.failure.qrExpired" = "Koda QR je potekla. Ustvari novo kodo.";
 "login.failure.qrVerification" = "Discord zahteva dodatno preverjanje. Odpri uradno aplikacijo in poskusi znova.";
-"login.failure.keychain" = "Dostop do Verige ključev tega Maca ni uspel (%lld).";
-"login.failure.generic" = "Prijave ni bilo mogoče dokončati. Poskusi znova.";
+"login.failure.keychain" = "Dostop do Verige ključev na tem Macu ni uspel (%lld).";
+"login.failure.generic" = "Prijava ni uspela. Poskusi znova.";
 "login.approvalInstructions" = "Odobri prijavo v Discordu na telefonu.";
 "login.restartApproval" = "To nisem jaz, začni znova";
-"login.keychainNote" = "Seja je shranjena v Verigi ključev tega Maca.";
+"login.keychainNote" = "Seja je shranjena v Verigi ključev na tem Macu.";
 
 /* Search filter suggestions. The filter keys themselves are Discord syntax and stay
    untranslated; only the hint under each one is text. */
 "search.suggestion.from" = "uporabnik";
 "search.suggestion.in" = "kanal";
 "search.suggestion.mention" = "uporabnik";
-"search.suggestion.has" = "povezava, slika, datoteka ali vdelava";
+"search.suggestion.has" = "povezava, slika, datoteka ali predogled";
 "search.suggestion.link" = "domena";
-"search.suggestion.embed" = "vrsta vdelave";
+"search.suggestion.embed" = "vrsta predogleda";
 "search.suggestion.filename" = "ime datoteke";
 "search.suggestion.ext" = "končnica";
 "search.suggestion.pinned" = "true ali false";
@@ -1561,48 +1562,48 @@
 "search.suggestion.sort" = "relevance, timestamp, asc ali desc";
 
 /* Message-search failures. */
-"search.error.notImplemented" = "Iskanje sporočil še ni povezano z dejansko sejo. Na voljo bo, ko jedro izpostavi iskanje Discorda.";
+"search.error.notImplemented" = "Iskanje sporočil še ni povezano s pravo sejo. Na voljo bo, ko bo jedro omogočilo Discordovo iskanje.";
 
 /* Presence labels, shown wherever a member's status appears. */
-"presence.online" = "Na spletu";
-"presence.idle" = "Nedejaven";
+"presence.online" = "Dosegljiv";
+"presence.idle" = "Odsoten";
 "presence.dnd" = "Ne moti";
-"presence.offline" = "Brez povezave";
+"presence.offline" = "Nedosegljiv";
 
 /* Service errors, shown in the sheet that raised them. */
 "error.authInvalid" = "Seja je potekla. Prijavi se znova.";
 "error.captchaRequired" = "Discord zahteva preverjanje CAPTCHA. Dokončaj prijavo v uradni aplikaciji in poskusi znova.";
 "error.forbidden" = "Nimaš dostopa do tega kanala ali dovoljenja za to dejanje.";
-"error.rateLimited" = "Discord omejuje hitrost zahtevkov. Poskusi znova čez %lld s.";
+"error.rateLimited" = "Discord omejuje število zahtevkov. Poskusi znova čez %lld s.";
 "error.cancelled" = "Dejanje je bilo preklicano.";
-"error.network" = "Povezave z Discordom ni bilo mogoče vzpostaviti. Preveri povezavo in poskusi znova.";
-"error.generic" = "Podatkov ni bilo mogoče naložiti. Poskusi znova.";
+"error.network" = "Discord ni dosegljiv. Preveri povezavo in poskusi znova.";
+"error.generic" = "Nalaganje podatkov ni uspelo. Poskusi znova.";
 "error.notMessageable" = "Ta oseba ne sprejema tvojih sporočil. Nič ni bilo poslano.";
-"error.openingDmsTooFast" = "Discord sporoča, da prehitro odpiraš neposredna sporočila. Poskusi znova čez %lld min.";
+"error.openingDmsTooFast" = "Discord sporoča, da prehitro odpiraš zasebna sporočila. Poskusi znova čez %lld min.";
 /* Deep links: a discord:// or discord.com link that names something this account cannot open */
 "deeplink.unavailable" = "Ta povezava kaže na kanal, ki ga ta račun ne more odpreti.";
-"deeplink.dismiss" = "Opusti";
+"deeplink.dismiss" = "Zapri";
 
 /* Notification responses: the buttons a banner offers and the failures they report. */
 "notification.action.reply" = "Odgovori";
 "notification.action.send" = "Pošlji";
 "notification.action.replyPlaceholder" = "Odgovori na sporočilo";
 "notification.action.markRead" = "Označi kot prebrano";
-"notification.error.slowmode" = "V tem kanalu je vklopljen počasni način. Poskusi znova čez %lld s.";
+"notification.error.slowmode" = "V tem kanalu je vklopljena zakasnitev. Poskusi znova čez %lld s.";
 
 /* Activities: embedded applications */
 "activities.menuItem" = "Dejavnosti…";
 "activities.title" = "Dejavnosti";
 "activities.done" = "Končano";
 "activities.loading" = "Nalaganje dejavnosti…";
-"activities.empty" = "Za ta račun ni na voljo nobenih dejavnosti.";
+"activities.empty" = "Za ta račun ni dejavnosti.";
 "activities.tryAgain" = "Poskusi znova";
 "activities.launch" = "Ustvari povabilo";
 "activities.launching" = "Ustvarjanje povabila…";
 "activities.inviteReady" = "Povabilo je pripravljeno";
 "activities.openInDiscord" = "Odpri v Discordu";
 "activities.copyLink" = "Kopiraj povezavo";
-"activities.inviteHint" = "Deli to povabilo, da se lahko drugi člani pridružijo dejavnosti v tem kanalu.";
+"activities.inviteHint" = "Deli to povabilo, da se lahko drugi pridružijo dejavnosti v tem kanalu.";
 "activities.invite.ageOutOfRange" = "Veljavnost povabila mora biti med 0 in 604800 sekundami.";
 "activities.invite.usesOutOfRange" = "Omejitev uporab povabila mora biti med 0 in 100.";
 
@@ -1629,11 +1630,11 @@
 "members.requests.title" = "Prošnje za pridružitev";
 "members.requests.done" = "Končano";
 "members.requests.loading" = "Nalaganje prošenj za pridružitev…";
-"members.requests.empty" = "V tem stanju ni nobene prošnje.";
+"members.requests.empty" = "V tem stanju ni prošenj.";
 "members.requests.tryAgain" = "Poskusi znova";
 "members.requests.loadMore" = "Naloži več";
-"members.requests.statusField" = "Stanje";
-"members.requests.status.submitted" = "Na čakanju";
+"members.requests.statusField" = "Status";
+"members.requests.status.submitted" = "Čaka";
 "members.requests.status.approved" = "Odobreno";
 "members.requests.status.rejected" = "Zavrnjeno";
 "members.requests.approve" = "Odobri";
@@ -1644,7 +1645,7 @@
 "members.requests.noAnswer" = "Brez odgovora";
 "members.requests.actionedAt" = "Odločeno %@";
 "members.requests.unknownApplicant" = "Neznani prosilec";
-"members.requests.note" = "Discord to ponuja samo za strežnik, kjer je za pridružitev potrebna odobritev. Odločitev je dokončna; umik odstrani prošnjo brez odločitve.";
+"members.requests.note" = "Discord to omogoča samo na strežnikih, kjer je za pridružitev potrebna odobritev. Odločitev je dokončna; z umikom odstraniš prošnjo brez odločitve.";
 "members.screening.title" = "Preverjanje članstva";
 "members.screening.done" = "Končano";
 "members.screening.loading" = "Nalaganje obrazca za preverjanje…";
@@ -1685,21 +1686,21 @@
 "members.screening.submit.duplicateLabel" = "Dva odgovora imata isto oznako %@.";
 "members.screening.submit.answerTooLong" = "Odgovor za %@ je predolg.";
 "members.screening.submit.controlCharacter" = "Odgovor vsebuje kontrolni znak.";
-"sidebar.title.prune" = "Izloči člane…";
+"sidebar.title.prune" = "Počisti člane…";
 "sidebar.title.widget" = "Gradnik strežnika…";
-"members.prune.title" = "Izločanje članov";
+"members.prune.title" = "Čiščenje članov";
 "members.prune.done" = "Končano";
-"members.prune.explainer" = "Odstrani člane, ki niso bili videni izbrano število dni. Člani s katero od ohranjenih vlog niso nikoli odstranjeni.";
+"members.prune.explainer" = "Odstrani člane, ki izbrano število dni niso bili dejavni. Članov z ohranjeno vlogo nikoli ne odstrani.";
 "members.prune.daysLabel" = "Neaktivnost";
 "members.prune.days" = "Št. dni: %d";
-"members.prune.keepRoles" = "Obdrži člane s temi vlogami";
+"members.prune.keepRoles" = "Ohrani člane s temi vlogami";
 "members.prune.count" = "Št. članov za odstranitev: %d.";
-"members.prune.recount" = "Ponovno preštej";
-"members.prune.begin" = "Izloči";
+"members.prune.recount" = "Preštej znova";
+"members.prune.begin" = "Odstrani";
 "members.prune.cancel" = "Prekliči";
 "members.prune.removed" = "Št. odstranjenih članov: %d.";
-"members.prune.confirm" = "Res želiš odstraniti člane (%d), ki jih ni bilo %d dni? Tega ni mogoče razveljaviti.";
-"members.prune.confirmUnknown" = "Res želiš odstraniti člane, ki jih ni bilo %d dni? Tega ni mogoče razveljaviti.";
+"members.prune.confirm" = "Želiš odstraniti člane (%d), ki niso bili dejavni zadnjih %d dni? Tega ni mogoče razveljaviti.";
+"members.prune.confirmUnknown" = "Želiš odstraniti člane, ki niso bili dejavni zadnjih %d dni? Tega ni mogoče razveljaviti.";
 "members.notifications.title" = "Nastavitve obvestil";
 "members.notifications.done" = "Končano";
 "members.notifications.loading" = "Nalaganje nastavitev…";
@@ -1714,17 +1715,17 @@
 "members.notifications.muteDuration" = "Trajanje utišanja";
 "members.notifications.suppressEveryone" = "Prezri @everyone";
 "members.notifications.suppressRoles" = "Prezri omembe vlog";
-"members.notifications.mobilePush" = "Potisna obvestila v mobilni napravi";
+"members.notifications.mobilePush" = "Potisna obvestila na telefonu";
 "members.notifications.noOverrides" = "Noben kanal nima lastnih nastavitev.";
 "members.notifications.overrideCount" = "Št. kanalov z lastnimi nastavitvami: %d.";
-"members.notifications.mutedUntilTurnedBackOn" = "Utišano, dokler znova ne vklopiš.";
+"members.notifications.mutedUntilTurnedBackOn" = "Utišano, dokler zvoka ne vklopiš.";
 "members.notifications.mutedFor" = "Utišano za %@.";
 "members.notifications.mutedUntil" = "Utišano za %@, do %@.";
 "members.notifications.seconds" = "%llu s";
 "sidebar.channel.bulkDelete" = "Izbriši sporočila…";
 "chat.bulkDelete.title" = "Izbriši sporočila v #%@";
 "chat.bulkDelete.done" = "Končano";
-"chat.bulkDelete.empty" = "Tukaj ni naloženih sporočil, ki bi jih bilo mogoče izbrisati. Najprej odpri kanal.";
+"chat.bulkDelete.empty" = "Tukaj ni naloženih sporočil, ki bi jih lahko izbrisal/a. Najprej odpri kanal.";
 "chat.bulkDelete.explainer" = "Izberi vsaj dve sporočili. Discord zavrne sporočila, starejša od dveh tednov.";
 "chat.bulkDelete.selectAll" = "Izberi vse";
 "chat.bulkDelete.clear" = "Počisti";
@@ -1733,37 +1734,37 @@
 "chat.bulkDelete.cancel" = "Prekliči";
 "chat.bulkDelete.deleted" = "Št. izbrisanih sporočil: %d.";
 "chat.bulkDelete.attachmentOnly" = "(samo priloga)";
-"chat.bulkDelete.confirmTitle" = "Želiš izbrisati sporočila (%d)?";
+"chat.bulkDelete.confirmTitle" = "Želiš izbrisati izbrana sporočila (%d)?";
 "chat.bulkDelete.confirmDetail" = "Tega ni mogoče razveljaviti.";
-"chat.bulkDelete.tooMany" = "Naenkrat lahko izbrišeš največ %d sporočil.";
+"chat.bulkDelete.tooMany" = "Največje število sporočil za hkratni izbris: %d.";
 
 /* Forum tag management */
 "forum.tags.manage" = "Oznake…";
-"forum.tags.manageHelp" = "Preimenuj, prerazporedi, dodaj ali odstrani oznake tega foruma";
+"forum.tags.manageHelp" = "Preimenuj, prerazporedi, dodaj ali odstrani oznake foruma";
 "forum.tags.title" = "Oznake foruma";
 "forum.tags.done" = "Končano";
 "forum.tags.empty" = "Ta forum še nima oznak.";
 "forum.tags.add" = "Dodaj oznako";
 "forum.tags.count" = "Oznake: %d od %d";
 "forum.tags.nameField" = "Ime oznake";
-"forum.tags.moderated" = "Samo za osebje";
-"forum.tags.moderatedHelp" = "To oznako lahko objavi dodelijo samo moderatorji";
+"forum.tags.moderated" = "Samo za moderatorje";
+"forum.tags.moderatedHelp" = "To oznako lahko objavi dodajo samo moderatorji";
 "forum.tags.remove" = "Odstrani oznako";
 "forum.tags.moveUp" = "Premakni navzgor";
 "forum.tags.moveDown" = "Premakni navzdol";
-"forum.tags.dragHandle" = "Povleci za prerazporeditev";
+"forum.tags.dragHandle" = "Povleci za spremembo vrstnega reda";
 "forum.tags.save" = "Shrani";
 "forum.tags.saving" = "Shranjevanje…";
 "forum.tags.cancel" = "Prekliči";
-"forum.tags.tooMany" = "Forum ima lahko največ %d oznak.";
+"forum.tags.tooMany" = "Največje število oznak na forumu: %d.";
 "forum.tags.nameEmpty" = "Oznaka potrebuje ime.";
-"forum.tags.nameTooLong" = "Ime oznake ima lahko največ %d znakov.";
-"forum.tags.duplicateName" = "Dve oznaki se ne moreta obe imenovati %@.";
+"forum.tags.nameTooLong" = "Največja dolžina imena oznake v znakih: %d.";
+"forum.tags.duplicateName" = "Dve oznaki ne moreta imeti istega imena: %@.";
 "forum.tags.duplicateID" = "Ista oznaka se pojavi dvakrat.";
 "forum.tags.emojiField" = "Emoji";
 "forum.tags.emojiHelp" = "Emoji Unicode ali ID emojija po meri.";
-"forum.tags.bothEmojiForms" = "„%@“ vsebuje tako emoji po meri kot emoji Unicode; obdrži samo enega.";
-"forum.tags.emojiNameTooLong" = "Emoji je omejen na največ %lld znakov.";
+"forum.tags.bothEmojiForms" = "»%@« ima emoji po meri in emoji Unicode; obdrži samo enega.";
+"forum.tags.emojiNameTooLong" = "Največja dolžina emojija v znakih: %lld.";
 "forum.tags.emojiIDZero" = "ID emojija po meri ne sme biti nič.";
 
 /* Reaction user list */
@@ -1792,19 +1793,19 @@
 "session.connection.revoked" = "Discord je preklical sejo. Znova se prijavi.";
 "session.connection.rateLimited" = "Discord je omejil povezave. Samodejni poskusi so se ustavili. Poskusi znova pozneje.";
 "session.connection.startFailed" = "Povezave ni bilo mogoče vzpostaviti. Poskusi znova povezati račun.";
-"session.connection.offline" = "Brez povezave — prikazani so shranjeni podatki";
-"session.persistenceWarning" = "Seja deluje, vendar varnega zapisa v Verigo ključev ni bilo mogoče potrditi. Po ponovnem zagonu bo morda potrebna ponovna prijava.";
-"session.load.rateLimited" = "Discord omejuje število zahtevkov. Poskusi znova čez %lld s.";
+"session.connection.offline" = "Ni povezave — prikazani so shranjeni podatki";
+"session.persistenceWarning" = "Seja deluje, a ni bilo mogoče potrditi varnega zapisa v Verigo ključev. Po ponovnem zagonu se boš morda moral/a znova prijaviti.";
+"session.load.rateLimited" = "Discord omejuje zahtevke. Poskusi znova čez %lld s.";
 "session.load.gateway" = "Podatkov o seji iz Discorda ni bilo mogoče prebrati. Poskusi znova.";
 "session.load.authInvalid" = "Discord je zavrnil shranjeno sejo. Znova se prijavi.";
-"session.load.generic" = "Računa ni bilo mogoče naložiti. Preveri povezavo in poskusi znova.";
+"session.load.generic" = "Račun se ni naložil. Preveri povezavo in poskusi znova.";
 "signIn.subtitle" = "Prijavi se s svojim računom Discord";
-"signIn.codeSubtitle" = "Dvostopenjsko preverjanje pristnosti";
+"signIn.codeSubtitle" = "Dvostopenjsko preverjanje";
 "signIn.loginLabel" = "E-pošta ali telefonska številka";
 "signIn.passwordLabel" = "Geslo";
 "signIn.submit" = "Prijavi se";
-"signIn.useQr" = "Uporabi raje kodo QR";
-"signIn.usePassword" = "Prijavi se raje z geslom";
+"signIn.useQr" = "Raje uporabi kodo QR";
+"signIn.usePassword" = "Raje se prijavi z geslom";
 "signIn.methodLabel" = "Drugi dejavnik";
 "signIn.method.totp" = "Aplikacija za preverjanje pristnosti";
 "signIn.method.sms" = "Sporočilo SMS";
@@ -1813,21 +1814,21 @@
 "signIn.backupCodeLabel" = "8-znakovna rezervna koda";
 "signIn.codeSubmit" = "Preveri";
 "signIn.sendSms" = "Pošlji kodo s sporočilom SMS";
-"signIn.smsSent" = "Koda je bila poslana na tvoj telefon.";
+"signIn.smsSent" = "Kodo smo poslali na tvoj telefon.";
 "signIn.status.form" = "Vnesi e-pošto in geslo";
 "signIn.status.signingIn" = "Prijavljanje…";
 "signIn.status.code" = "Vnesi kodo drugega dejavnika";
 "signIn.status.verifying" = "Preverjanje kode…";
-"signIn.status.smsSent" = "Koda je bila poslana na tvoj telefon.";
+"signIn.status.smsSent" = "Kodo smo poslali na tvoj telefon.";
 "signIn.failure.invalidLogin" = "E-pošta ali geslo ni pravilno.";
-"signIn.failure.newLocation" = "Discord je poslal povezavo po e-pošti za potrditev te lokacije. Odpri jo in se nato znova prijavi.";
-"signIn.failure.passwordReset" = "Discord za ta račun zahteva ponastavitev gesla. Ponastavi ga na discord.com in se nato znova prijavi.";
-"signIn.failure.invalidCode" = "Ta koda ni bila sprejeta. Preveri jo in poskusi znova.";
+"signIn.failure.newLocation" = "Discord ti je po e-pošti poslal povezavo za potrditev te lokacije. Odpri jo, nato se znova prijavi.";
+"signIn.failure.passwordReset" = "Discord za ta račun zahteva ponastavitev gesla. Ponastavi ga na discord.com, nato se znova prijavi.";
+"signIn.failure.invalidCode" = "Koda ni bila sprejeta. Preveri jo in poskusi znova.";
 "signIn.failure.ticketExpired" = "Ta prijava je trajala predolgo. Znova vnesi geslo.";
-"signIn.failure.unsupportedMfa" = "Ta račun tukaj dovoljuje samo varnostni ključ ali dostopni ključ. Uporabi raje kodo QR.";
-"signIn.failure.requiredAction" = "Discord najprej zahteva korak v računu, na primer novo geslo. Dokončaj ga na spletni strani Discorda in se nato znova prijavi.";
+"signIn.failure.unsupportedMfa" = "Ta račun tukaj dovoljuje samo varnostni ključ ali ključ za dostop. Raje uporabi kodo QR.";
+"signIn.failure.requiredAction" = "Discord najprej zahteva ukrep v računu, na primer novo geslo. Uredi to na Discordovi spletni strani, nato se znova prijavi.";
 "signIn.failure.captchaRequired" = "Discordovo preverjanje ni bilo dokončano. Poskusi se znova prijaviti.";
-"signIn.failure.restricted" = "Discord je zaradi težav z računom ustavil to prijavo. Preveri uradni odjemalec.";
+"signIn.failure.restricted" = "Discord je to prijavo ustavil zaradi težave z računom. Preveri v uradnem odjemalcu.";
 "signIn.failure.blocked" = "Discord je blokiral ta zahtevek. Počakaj, preden poskusiš znova.";
 "signIn.failure.rateLimited" = "Discord omejuje število prijav. Počakaj %lld s, preden poskusiš znova.";
 "signIn.failure.network" = "Povezava z Discordom ni uspela. Preveri povezavo in poskusi znova.";
@@ -1839,15 +1840,15 @@
 "announcement.follow.cancel" = "Prekliči";
 "announcement.follow.detail" = "Objavljena sporočila se objavijo v izbranem kanalu.";
 "announcement.follow.noTargetsTitle" = "Ni besedilnih kanalov";
-"announcement.follow.noTargetsDetail" = "Ta strežnik nima drugega besedilnega kanala za sledenje.";
+"announcement.follow.noTargetsDetail" = "Na tem strežniku ni drugega besedilnega kanala, v katerega bi lahko sledil/a.";
 "announcement.follow.targetLabel" = "Objavi v";
 "announcement.follow.chooseTarget" = "Izberi kanal";
 "announcement.follow.confirm" = "Sledi";
 "announcement.follow.failed" = "Temu kanalu ni bilo mogoče slediti. Poskusi znova.";
-"announcement.followers.section" = "Sledilci";
+"announcement.followers.section" = "Sledijo";
 "announcement.followers.empty" = "Noben kanal še ne sledi temu.";
 "announcement.followers.remove" = "Odstrani";
-"announcement.followers.removeFor" = "Prenehaj slediti iz %@";
+"announcement.followers.removeFor" = "Prenehaj slediti v %@";
 
 // MARK: Timeline errors
 "timeline.error.tooManyUpdates" = "Med nalaganjem konteksta je prispelo preveč posodobitev. Poskusi znova s tem sporočilom.";
@@ -1878,7 +1879,7 @@
 "rail.folder.color.teal" = "Modrozelena";
 "rail.folder.color.grey" = "Siva";
 "sidebar.dm.callIncoming" = "Dohodni klic";
-"sidebar.dm.callActive" = "Klic v teku";
+"sidebar.dm.callActive" = "Klic poteka";
 "sidebar.dm.callUnavailable" = "Klic ni na voljo";
 "server.create.title" = "Ustvari strežnik";
 "server.create.hint" = "Poimenuj svoj strežnik. Ko bo ustvarjen, lahko dodaš kanale in povabiš druge.";
@@ -1888,9 +1889,9 @@
 "server.create.cancel" = "Prekliči";
 "server.create.open" = "Ustvari strežnik";
 "voice.effect.send" = "Pošlji izbruh emojijev";
-"voice.effect.sentBy" = "%@ je poslal(a) %@";
+"voice.effect.sentBy" = "%@ je poslal/a %@";
 "call.failed" = "Klic ni uspel";
-"call.connecting" = "Povezovanje v klic…";
+"call.connecting" = "Povezovanje s klicem…";
 "call.ringing" = "Zvoni…";
 "call.answer" = "Sprejmi";
 "call.decline" = "Zavrni";
@@ -1904,12 +1905,12 @@
 "sidebar.permissions.inherit" = "Podeduj";
 "sidebar.permissions.allow" = "Dovoli";
 "sidebar.permissions.deny" = "Zavrni";
-"sidebar.groupDm.title" = "Novo skupinsko neposredno sporočilo";
+"sidebar.groupDm.title" = "Nov skupinski pogovor";
 "sidebar.groupDm.noFriends" = "Najprej dodaj prijatelje, nato ustvari skupino.";
 "sidebar.join.title" = "Pridruži se strežniku";
 "sidebar.join.hint" = "Prilepi povezavo ali kodo povabila Discord.";
 "sidebar.join.resolving" = "Preverjanje povabila…";
-"sidebar.join.invitedBy" = "Povabilo uporabnika %@";
+"sidebar.join.invitedBy" = "Vabi te %@";
 "sidebar.join.expires" = "Poteče %@";
 "sidebar.channelKind.text" = "Besedilni";
 "sidebar.channelKind.announcement" = "Obvestila";
@@ -1923,20 +1924,20 @@
 "chat.inbox.title" = "Prejeto";
 "chat.inbox.empty" = "Še ni omemb. Sporočila, ki te omenjajo, se pojavijo tukaj.";
 "chat.thread.new" = "Nova nit";
-"chat.thread.newHint" = "Začni razpravo iz tega sporočila.";
+"chat.thread.newHint" = "Začni razpravo ob tem sporočilu.";
 "chat.thread.checkList" = "Pred ponovnim poskusom preveri seznam niti; zahteva je morda že uspela.";
 "chat.thread.messageGone" = "To sporočilo v izbranem kanalu ni več na voljo.";
 "chat.thread.created" = "Nit je ustvarjena.";
 "chat.thread.refreshList" = "Pred ponovnim poskusom osveži seznam niti; zahteva je morda že uspela.";
 "chat.newMessages" = "Nova sporočila";
 "chat.threads.title" = "Niti";
-"chat.threads.requestAccepted" = "Zahteva sprejeta. Prikazano je stanje na strežniku.";
+"chat.threads.requestAccepted" = "Zahteva je sprejeta. Prikazano je stanje na strežniku.";
 "chat.threads.loadFailed" = "Niti ni bilo mogoče naložiti";
 "chat.threads.loading" = "Nalaganje niti…";
-"chat.threads.privateHint" = "Za ponovno pridružitev zasebni niti bo morda potrebno povabilo.";
+"chat.threads.privateHint" = "Za vrnitev v zasebno nit boš morda potreboval/a povabilo.";
 "chat.forward.title" = "Posreduj sporočilo";
 "chat.forward.loading" = "Nalaganje ciljev…";
-"chat.forward.openServer" = "Odpri strežnik enkrat, da vključiš njegove kanale.";
+"chat.forward.openServer" = "Če želiš vključiti kanale strežnika, ga enkrat odpri.";
 "chat.poll.create" = "Ustvari anketo";
 "chat.media.inlineUnavailable" = "Predvajanje v sporočilu ni na voljo";
 "chat.emoji.tabEmoji" = "Emoji";
@@ -1945,16 +1946,16 @@
 "chat.pins.title" = "Pripeta sporočila";
 "chat.pins.loadFailed" = "Pripetih sporočil ni bilo mogoče naložiti";
 "chat.pins.emptyTitle" = "Ni pripetih sporočil";
-"chat.pins.emptyBody" = "Sporočila, pripeta v tem kanalu, se bodo pojavila tukaj.";
+"chat.pins.emptyBody" = "Tukaj se prikažejo sporočila, pripeta v tem kanalu.";
 "search.sort.default" = "Privzeto";
 "forum.tags.heading" = "Oznake za %@";
-"forum.tags.hint" = "Do 5 oznak. Objava je lahko brez oznak, razen če forum zahteva vsaj eno.";
+"forum.tags.hint" = "Do 5 oznak. Objava je lahko brez njih, razen če forum zahteva vsaj eno.";
 "forum.list.title" = "Objave";
 "forum.list.active" = "Aktivne";
 "forum.list.archived" = "Arhivirane";
 "forum.empty.noMatchTitle" = "Ni ujemajočih se objav";
 "forum.empty.noMatchBody" = "Nobena objava nima izbranih oznak.";
-"forum.empty.noMatchLoadedBody" = "Naloži več objav za nadaljnje iskanje po izbranih oznakah.";
+"forum.empty.noMatchLoadedBody" = "Za nadaljnje iskanje po izbranih oznakah naloži več objav.";
 "forum.pagination.stalled" = "Naslednja stran ni na voljo. Osveži, da poskusiš znova.";
 "forum.empty.noPostsTitle" = "Ni objav";
 "forum.empty.noPostsBody" = "Začni razpravo ali preveri arhiv.";
@@ -1964,9 +1965,9 @@
 "forum.post.pinned" = "Pripeta objava";
 "voice.stage.title" = "Oder";
 "voice.stage.endHint" = "Oder se konča za vse v kanalu.";
-"voice.stage.requested" = "Prošnje za besedo";
+"voice.stage.requested" = "Prosijo za besedo";
 "voice.stage.speakers" = "Govorci";
-"voice.soundboard.title" = "Zvočna plošča";
+"voice.soundboard.title" = "Zvočni učinki";
 "voice.panel.empty" = "Tukaj ni nikogar drugega";
 "voice.preview.starting" = "Zagon predogleda…";
 "voice.preview.local" = "Ta predogled vidiš samo ti.";
@@ -1992,7 +1993,7 @@
 "voice.screen.picker.windows" = "Okna";
 "voice.screen.picker.empty" = "Ni zaslonov ali oken za deljenje";
 "voice.screen.picker.permission" = "Čakanje na dovoljenje za snemanje zaslona";
-"voice.screen.picker.denied" = "Dovoli aplikaciji PaneCord snemanje zaslona v razdelku Nastavitve sistema, nato jo znova odpri.";
+"voice.screen.picker.denied" = "V Nastavitvah sistema dovoli aplikaciji PaneCord snemanje zaslona, nato jo znova odpri.";
 "voice.screen.sourceUnavailable" = "Izbrani zaslon ali okno ni več na voljo.";
 "voice.screen.watching" = "Deljenje zaslona: %@";
 "voice.screen.sessionFailed" = "Deljenja zaslona ni bilo mogoče odpreti.";
@@ -2011,7 +2012,7 @@
 "common.refresh" = "Osveži";
 "common.clear" = "Počisti";
 "common.open" = "Odpri";
-"common.dismiss" = "Opusti";
+"common.dismiss" = "Zapri";
 "common.delete" = "Izbriši";
 "common.back" = "Nazaj";
 "common.search" = "Išči";
@@ -2019,16 +2020,16 @@
 "common.send" = "Pošlji";
 "chat.notifications.loading" = "Nalaganje nastavitev…";
 "chat.newMessagesLabel" = "Nova sporočila";
-"chat.emoji.convertLinks" = "Pretvori vnesene emojije po meri v povezave do slik";
+"chat.emoji.convertLinks" = "Vpisane emojije po meri pretvori v povezave do slik";
 "chat.emoji.convertLinksHint" = "Ni na voljo pri kodi, spojlerjih ali povezavah Markdown.";
 "chat.emoji.stickerLabel" = "Nalepka %@";
 "chat.emoji.emojiLabel" = "Emoji %@";
-"chat.forward.search" = "Iskanje pogovorov";
+"chat.forward.search" = "Išči pogovore";
 "chat.forward.emptyTitle" = "Ni ciljev";
 "chat.inbox.markAllRead" = "Označi vse kot prebrano";
 "chat.inbox.unread" = "Neprebrana omemba";
 "chat.media.revealSpoiler" = "Razkrij spojler";
-"chat.media.playbackFailed" = "Predvajanje ni uspelo — Poskusi znova";
+"chat.media.playbackFailed" = "Predvajanje ni uspelo — poskusi znova";
 "chat.media.openInBrowser" = "Odpri v brskalniku";
 "chat.media.copyImage" = "Kopiraj sliko";
 "chat.media.copyFailed" = "Slike ni bilo mogoče kopirati.";
@@ -2046,8 +2047,8 @@
 "chat.thread.creating" = "Ustvarjanje…";
 "chat.threads.new" = "Nova nit…";
 "chat.threads.emptyTitle" = "Ni niti";
-"chat.threads.emptyActive" = "Aktivne niti v tem kanalu se bodo pojavile tukaj.";
-"chat.threads.emptyArchive" = "Za ta arhiv ni bilo vrnjenih dostopnih niti.";
+"chat.threads.emptyActive" = "Tukaj se prikažejo aktivne niti v tem kanalu.";
+"chat.threads.emptyArchive" = "V tem arhivu ni dostopnih niti.";
 "chat.threads.updating" = "Posodabljanje niti";
 "chat.threads.rename" = "Preimenuj nit…";
 "chat.threads.archiveUnavailable" = "Stanje arhiva ni na voljo";
@@ -2077,7 +2078,7 @@
 "root.notificationsUnavailable" = "Obvestila so na voljo samo za kanale strežnika";
 "root.notificationsHelp" = "Nastavitve obvestil kanala";
 "root.inboxUnread" = "Prejeto (neprebrane omembe: %lld)";
-"root.searchHint" = "Iskanje sporočil (⌘F)";
+"root.searchHint" = "Išči sporočila (⌘F)";
 "search.sort" = "Razvrsti rezultate";
 "search.removeFilter" = "Odstrani filter %@";
 "search.close" = "Zapri iskanje (Esc)";
@@ -2091,7 +2092,7 @@
 "sidebar.permissions.addOverwriteHint" = "Dodaj preglasitev za vlogo ali člana";
 "sidebar.join.lookUp" = "Poišči";
 "sidebar.groupDm.searchFriends" = "Išči prijatelje";
-"sidebar.groupDm.noFriendsTitle" = "Ni razpoložljivih prijateljev";
+"sidebar.groupDm.noFriendsTitle" = "Ni prijateljev za izbiro";
 "voice.soundboard.play" = "Predvajaj %@";
 "voice.stage.end" = "Končaj oder";
 "voice.stage.withdraw" = "Umakni prošnjo";
@@ -2099,9 +2100,9 @@
 "voice.stage.request" = "Zaprosi za besedo";
 "voice.stage.requestHint" = "Zaprosi moderatorje za mikrofon";
 "voice.stage.invite" = "Povabi k besedi";
-"voice.stage.clearRequest" = "Potrdi prošnjo tega člana in mu podeli mikrofon";
+"voice.stage.clearRequest" = "Odobri prošnjo tega člana in mu daj mikrofon";
 "voice.stage.moveToAudience" = "Premakni v občinstvo";
-"voice.stage.moveToAudienceHint" = "Premakni tega člana nazaj v občinstvo";
+"voice.stage.moveToAudienceHint" = "Vrni tega člana v občinstvo";
 "voice.stage.editTopic" = "Uredi temo";
 "voice.stage.topicField" = "Tema odra";
 "voice.stage.whoMayJoin" = "Kdo se lahko pridruži odru";
@@ -2118,8 +2119,8 @@
 "voice.panel.speaking" = "Govori";
 
 "chat.attachment.voiceLoading" = "Nalaganje glasovnega sporočila…";
-"chat.attachment.voicePause" = "Začasno ustavi glasovno sporočilo";
-"chat.attachment.voiceRetry" = "Ponovno poskusi z glasovnim sporočilom";
+"chat.attachment.voicePause" = "Ustavi glasovno sporočilo";
+"chat.attachment.voiceRetry" = "Znova naloži glasovno sporočilo";
 "chat.attachment.voiceSeek" = "Položaj glasovnega sporočila";
 "chat.attachment.voicePlaybackFailed" = "Predvajanje ni uspelo";
 "chat.attachment.voiceUnavailable" = "Glasovno sporočilo ni na voljo";
@@ -2129,14 +2130,14 @@
 "settings.accountPersonalization.preview" = "Predogled";
 "settings.accountPersonalization.bio" = "O meni";
 "settings.accountPersonalization.pronouns" = "Zaimki";
-"settings.accountPersonalization.accent" = "Barva pasice";
+"settings.accountPersonalization.accent" = "Barva naslovne slike";
 "settings.accountPersonalization.useDefault" = "Uporabi privzeto";
-"settings.accountPersonalization.accentHelp" = "Barva se prikaže, kadar ni slike pasice.";
-"settings.accountPersonalization.counter" = "%ld od %ld znakov";
+"settings.accountPersonalization.accentHelp" = "Barva se prikaže, kadar ni naslovne slike.";
+"settings.accountPersonalization.counter" = "Znaki: %ld od %ld";
 "settings.accountPersonalization.cancel" = "Prekliči";
 "settings.accountPersonalization.retry" = "Poskusi znova";
-"settings.accountPersonalization.loadError" = "Profila ni bilo mogoče naložiti.";
-"settings.accountPersonalization.saveError" = "Sprememb profila ni bilo mogoče potrditi. Tvoji popravki so še vedno tukaj.";
+"settings.accountPersonalization.loadError" = "Profil se ni naložil.";
+"settings.accountPersonalization.saveError" = "Sprememb profila ni bilo mogoče potrditi. Tvoji popravki so ohranjeni.";
 
 "chat.system.groupAdd" = "{actor} je dodal/a {target} v skupino.";
 "chat.system.groupLeft" = "{actor} je zapustil/a skupino.";
@@ -2144,25 +2145,25 @@
 "chat.system.call" = "{actor} je začel/a klic.";
 "chat.system.rename" = "{actor} je preimenoval/a kanal v {value}.";
 "chat.system.icon" = "{actor} je spremenil/a ikono kanala.";
-"chat.system.pin" = "{actor} je pripel/a sporočilo v ta kanal.";
-"chat.system.boost" = "{actor} je pravkar izboljšal/a strežnik!";
-"chat.system.boostTier" = "{actor} je izboljšal/a strežnik na raven {tier}!";
+"chat.system.pin" = "{actor} je pripel/a sporočilo v tem kanalu.";
+"chat.system.boost" = "{actor} je pravkar boostal/a strežnik!";
+"chat.system.boostTier" = "{actor} je boostal/a strežnik na stopnjo {tier}!";
 "chat.system.follow" = "{actor} je dodal/a {value} v ta kanal.";
 "chat.system.thread" = "{actor} je začel/a nit {value}.";
 "chat.system.someone" = "nekdo";
 "chat.system.join.0" = "{actor} se je pridružil/a zabavi.";
 "chat.system.join.1" = "{actor} je tukaj.";
-"chat.system.join.2" = "Dobrodošel/dobrodošla, {actor}. Upamo, da prinašaš pico.";
+"chat.system.join.2" = "Dobrodošel/a, {actor}. Upamo, da prinašaš pico.";
 "chat.system.join.3" = "V divjini se je pojavil/a {actor}.";
 "chat.system.join.4" = "{actor} je pravkar pristal/a.";
-"chat.system.join.5" = "{actor} je pravkar zdrsnil/a na strežnik.";
+"chat.system.join.5" = "{actor} je pravkar smuknil/a na strežnik.";
 "chat.system.join.6" = "{actor} se je pravkar prikazal/a!";
-"chat.system.join.7" = "Dobrodošel/dobrodošla, {actor}. Reci živjo!";
+"chat.system.join.7" = "Dobrodošel/a, {actor}. Reci živjo!";
 "chat.system.join.8" = "{actor} je skočil/a na strežnik.";
 "chat.system.join.9" = "Vsi pozdravite {actor}!";
 "chat.system.join.10" = "Veseli smo, da si tukaj, {actor}.";
 "chat.system.join.11" = "Lepo te je videti, {actor}.";
-"chat.system.join.12" = "Jej, uspelo ti je, {actor}!";
+"chat.system.join.12" = "Juhu, uspelo ti je, {actor}!";
 
 /* Context menus */
 "menu.done" = "Končano";
@@ -2173,8 +2174,8 @@
 "menu.notify.all" = "Vsa sporočila";
 "menu.notify.mentions" = "Samo @omembe";
 "menu.notify.nothing" = "Nič";
-"menu.notify.suppressEveryone" = "Prezri @everyone in @here";
-"menu.notify.suppressRoles" = "Prezri vse @omembe vlog";
+"menu.notify.suppressEveryone" = "Utišaj @everyone in @here";
+"menu.notify.suppressRoles" = "Utišaj vse @omembe vlog";
 "menu.notify.mobilePush" = "Potisna obvestila na mobilni napravi";
 "menu.user.profile" = "Profil";
 "menu.user.mention" = "Omeni";
@@ -2184,10 +2185,10 @@
 "menu.user.addFriend" = "Dodaj prijatelja";
 "menu.user.removeFriend" = "Odstrani prijatelja";
 "menu.user.acceptRequest" = "Sprejmi prošnjo za prijateljstvo";
-"menu.user.ignoreRequest" = "Prezri prošnjo za prijateljstvo";
+"menu.user.ignoreRequest" = "Ignoriraj prošnjo za prijateljstvo";
 "menu.user.cancelRequest" = "Prekliči prošnjo za prijateljstvo";
-"menu.user.ignore" = "Prezri";
-"menu.user.unignore" = "Prenehaj prezirati";
+"menu.user.ignore" = "Ignoriraj";
+"menu.user.unignore" = "Prekliči ignoriranje";
 "menu.user.block" = "Blokiraj";
 "menu.user.unblock" = "Odblokiraj";
 "menu.user.copyID" = "Kopiraj ID uporabnika";
@@ -2206,7 +2207,7 @@
 "menu.category.delete" = "Izbriši kategorijo";
 "menu.conversation.mute" = "Utišaj pogovor";
 "menu.conversation.unmute" = "Prekliči utišanje pogovora";
-"menu.conversation.close" = "Zapri neposredno sporočilo";
+"menu.conversation.close" = "Zapri zasebno sporočilo";
 "menu.group.members" = "Člani in ime skupine";
 "menu.group.leave" = "Zapusti skupino";
 "menu.voice.muteForMe" = "Utišaj zame";
@@ -2214,11 +2215,11 @@
 "menu.message.copyText" = "Kopiraj besedilo";
 "menu.confirm.leaveGuild" = "Želiš zapustiti strežnik %@?";
 "menu.confirm.leaveGroup" = "Želiš zapustiti skupino %@?";
-"menu.confirm.leaveGroupDetail" = "Za vrnitev bo potrebno novo povabilo.";
+"menu.confirm.leaveGroupDetail" = "Za vrnitev potrebuješ novo povabilo.";
 "menu.confirm.removeFriend" = "Želiš odstraniti %@ s seznama prijateljev?";
 "menu.confirm.removeFriendDetail" = "Pozneje lahko pošlješ novo prošnjo.";
 "menu.confirm.block" = "Želiš blokirati %@?";
-"menu.confirm.blockDetail" = "Ta oseba ti ne bo več mogla pošiljati sporočil.";
+"menu.confirm.blockDetail" = "Ta oseba ti ne bo več mogla pisati.";
 
 /* Voice and video: processing, quality, connection info, push to talk */
 "settings.voice.processingSection" = "Obdelava glasu";
@@ -2228,13 +2229,13 @@
 "settings.voice.echoCancellation" = "Odpravljanje odmeva";
 "settings.voice.automaticGainControl" = "Samodejno prilagajanje glasnosti";
 "settings.voice.processingNote" = "Uporablja Applovo obdelavo glasu. macOS hkrati odpravlja odmev in duši šum, zato vklop ene možnosti vklopi obe. Spremembe v klicu začnejo veljati takoj.";
-"settings.voice.sensitivity" = "Vhodna občutljivost";
-"settings.voice.sensitivity.automatic" = "Samodejno določi vhodno občutljivost";
+"settings.voice.sensitivity" = "Občutljivost mikrofona";
+"settings.voice.sensitivity.automatic" = "Samodejno določi občutljivost mikrofona";
 "settings.voice.sensitivity.decibels" = "%d dB";
-"settings.voice.sensitivity.meter" = "Vhodna raven";
+"settings.voice.sensitivity.meter" = "Raven vhoda";
 "settings.voice.sensitivity.live" = "Zelena barva pomeni, da bi se tvoj glas prenašal.";
 "settings.voice.sensitivity.startTest" = "Zaženi preizkus mikrofona, da vidiš svojo raven glede na prag.";
-"voice.switch.title" = "Želiš preklopiti klic?";
+"voice.switch.title" = "Želiš zamenjati klic?";
 "voice.switch.message" = "Zapustiš klic %@ in se pridružiš klicu %@.";
 "voice.switch.confirm" = "Preklopi";
 "settings.voice.ptt.recording" = "Pritisni tipko, kombinacijo ali gumb miške…";
@@ -2242,11 +2243,11 @@
 "settings.voice.ptt.record" = "Posnemi bližnjico";
 "settings.voice.ptt.releaseDelay" = "Zakasnitev ob spustu";
 "settings.voice.ptt.milliseconds" = "%d ms";
-"settings.voice.ptt.hint" = "Delujejo same modifikacijske tipke, tipka z modifikatorji ali gumbi miške od 3 do 5. Pritisni Escape za preklic snemanja.";
-"settings.voice.ptt.accessibility" = "Za uporabo funkcije Pritisni za govor, ko je v ospredju druga aplikacija, PaneCord potrebuje dostop do Dostopnosti v Nastavitvah sistema › Zasebnost in varnost. Brez tega bližnjica deluje samo, ko je aktiven PaneCord.";
+"settings.voice.ptt.hint" = "Delujejo same modifikacijske tipke, tipka skupaj z njimi ali gumbi miške od 3 do 5. Za preklic snemanja pritisni Escape.";
+"settings.voice.ptt.accessibility" = "Da govor na pritisk deluje, ko je v ospredju druga aplikacija, PaneCord potrebuje dostop do Dostopnosti v Nastavitvah sistema › Zasebnost in varnost. Brez tega bližnjica deluje samo, ko je PaneCord aktiven.";
 "settings.voice.ptt.allowAccessibility" = "Dovoli dostop do Dostopnosti…";
-"settings.voice.ptt.missing" = "Bližnjica za Pritisni za govor ni nastavljena. Posnemi jo v Nastavitve › Glas in video. Mikrofon ostane utišan.";
-"settings.voice.ptt.inAppOnly" = "Pritisni za govor se odziva samo, ko je PaneCord v ospredju. Dovoli dostop do Dostopnosti, da bo deloval povsod.";
+"settings.voice.ptt.missing" = "Bližnjica za govor na pritisk ni nastavljena. Posnemi jo v razdelku Nastavitve › Glas in video. Mikrofon ostane utišan.";
+"settings.voice.ptt.inAppOnly" = "Govor na pritisk deluje samo, ko je PaneCord v ospredju. Dovoli dostop do Dostopnosti, da bo deloval povsod.";
 "settings.voice.ptt.mouseButton" = "Miška %d";
 "settings.voice.ptt.keyCode" = "Tipka %d";
 "voice.screen.quality.resolution" = "Ločljivost";
@@ -2254,7 +2255,7 @@
 "voice.screen.quality.fps" = "%d fps";
 "voice.screen.quality.lines" = "%dp";
 "voice.screen.quality.source" = "Vir";
-"voice.screen.quality.locked" = "Višja kakovost zahteva Nitro ali izboljšan strežnik.";
+"voice.screen.quality.locked" = "Za višjo kakovost potrebuješ Nitro ali strežnik z boosti.";
 "voice.connection.title" = "Podatki o povezavi";
 "voice.connection.ping" = "Ping";
 "voice.connection.pingValue" = "%d ms";
@@ -2265,22 +2266,22 @@
 "voice.connection.e2ee" = "Šifriranje od konca do konca";
 "voice.connection.e2eeOn" = "Vklopljeno (DAVE v%d)";
 "voice.connection.e2eeOff" = "Izklopljeno";
-"voice.connection.privacyCode" = "Koda zasebnosti glasu";
-"voice.connection.privacyCodeNote" = "Vsi v klicu vidijo enako kodo. Primerjaj jo, da potrdiš, da ne prisluškuje nihče drug.";
+"voice.connection.privacyCode" = "Koda zasebnosti klica";
+"voice.connection.privacyCodeNote" = "Vsi v klicu vidijo enako kodo. Primerjaj jo in preveri, da ne prisluškuje nihče drug.";
 "voice.chat.open" = "Odpri klepet";
 "voice.live.badge" = "V ŽIVO";
-"voice.live.accessibility" = "Pretoki v živo: %d";
-"voice.live.streaming" = "%@ predvaja v živo";
-"voice.live.streamingMore" = "Predvajanje v živo: %@ in še %d";
+"voice.live.accessibility" = "Prenosi v živo: %d";
+"voice.live.streaming" = "%@ prenaša v živo";
+"voice.live.streamingMore" = "Prenos v živo: %@ in še %d";
 "voice.live.noPreview" = "Predogleda še ni";
 /* Plugins: Settings pane, alerts, errors and built-in plugins */
 "settings.tab.plugins" = "Vtičniki";
 "settings.plugins.section" = "Vtičniki";
 "settings.plugins.footer" = "Vtičniki spremenijo način, kako PaneCord pošilja in prikazuje sporočila. Nameščeni vtičniki so datoteke JavaScript v mapi za vtičnike; delujejo v peskovniku brez dostopa do omrežja ali datotek.";
 "settings.plugins.openFolder" = "Odpri mapo za vtičnike";
-"settings.plugins.reload" = "Ponovno naloži vtičnike";
-"settings.plugins.builtIn" = "Vgrajeno";
-"settings.plugins.installed" = "Nameščeno";
+"settings.plugins.reload" = "Znova naloži vtičnike";
+"settings.plugins.builtIn" = "Vgrajeni";
+"settings.plugins.installed" = "Nameščeni";
 "settings.plugins.author" = "Avtor: %@";
 "settings.plugins.settings" = "Nastavitve";
 "settings.plugins.resetSettings" = "Ponastavi na privzeto";
@@ -2290,16 +2291,16 @@
 "plugins.alert.dontAskAgain" = "Ne sprašuj več";
 "plugins.picker.server" = "Strežnik";
 "plugins.picker.chooseServer" = "Izberi strežnik";
-"plugins.error.duplicate" = "Drug vtičnik že uporablja ID „%@“.";
+"plugins.error.duplicate" = "Drug vtičnik že uporablja ID »%@«.";
 "plugins.error.disabledAfterFailures" = "Izklopljeno zaradi ponavljajočih se napak: %@";
 "plugins.error.missingManifest" = "V mapi ni berljive datoteke manifest.json.";
 "plugins.error.invalidManifest" = "Datoteka manifest.json ni veljavna (%@).";
 "plugins.error.missingScript" = "V mapi ni berljive datoteke main.js.";
 "plugins.error.scriptTooLarge" = "Datoteka main.js je večja od 1 MB.";
-"plugins.error.reservedID" = "ID „%@“ pripada vgrajenemu vtičniku.";
+"plugins.error.reservedID" = "ID »%@« pripada vgrajenemu vtičniku.";
 "plugins.error.scriptFailed" = "Skript je vrnil napako: %@";
 "plugins.error.timedOut" = "Skript je tekel predolgo in je bil ustavljen.";
-"plugins.fakeNitro.summary" = "Pošiljaj emojije in nalepke, ki jih običajno ne moreš uporabljati, kot povezave, prikazuj takšne povezave kot prave emojije oziroma nalepke in odkleni visoko kakovost deljenja zaslona.";
+"plugins.fakeNitro.summary" = "Pošiljaj emojije in nalepke, ki jih sicer ne moreš uporabljati, kot povezave, take povezave prikazuj kot prave in odkleni visoko kakovost deljenja zaslona.";
 "plugins.fakeNitro.warningTitle" = "Želiš vklopiti FakeNitro?";
 "plugins.fakeNitro.warningMessage" = "FakeNitro obide omejitve naročnine Nitro. Takšne spremembe odjemalca kršijo Discordove pogoje uporabe in lahko ogrozijo tvoj račun.";
 "plugins.fakeNitro.enableEmojiBypass" = "Pošiljaj emojije, ki jih ne moreš uporabljati, kot povezave";
@@ -2314,28 +2315,28 @@
 "plugins.fakeNitro.useHyperLinks" = "Pošiljaj povezave z besedilom";
 "plugins.fakeNitro.hyperLinkText" = "Besedilo povezave";
 "plugins.fakeNitro.hyperLinkTextDetail" = "{{NAME}} se zamenja z imenom emojija ali nalepke.";
-"plugins.fakeNitro.disableEmbedPermissionCheck" = "Ne opozarjaj, če kanal ne dovoljuje vdelav povezav";
-"plugins.fakeNitro.embedTitle" = "Ta kanal ne dovoljuje vdelav povezav";
-"plugins.fakeNitro.embedMessage" = "Sporočilo vsebuje emojije ali nalepke FakeNitro, vendar tukaj ne moreš vdelavati povezav, zato bodo drugi videli samo povezave. Vseeno pošlješ?";
+"plugins.fakeNitro.disableEmbedPermissionCheck" = "Ne opozarjaj, če kanal ne dovoljuje predogledov povezav";
+"plugins.fakeNitro.embedTitle" = "Ta kanal ne dovoljuje predogledov povezav";
+"plugins.fakeNitro.embedMessage" = "Sporočilo vsebuje emojije ali nalepke FakeNitro, vendar tukaj predogledi povezav niso dovoljeni, zato bodo drugi videli samo povezave. Želiš vseeno poslati?";
 "plugins.fakeNitro.sendAnyway" = "Vseeno pošlji";
 "plugins.fakeNitro.noAttachPermission" = "Ta animirana nalepka se pošlje kot datoteka GIF, vendar v tem kanalu ne moreš prilagati datotek.";
 "plugins.fakeNitro.tooManyAttachments" = "Ta animirana nalepka se pošlje kot datoteka GIF, vendar ima sporočilo že 10 prilog.";
 "plugins.fakeNitro.conversionFailed" = "Animirane nalepke ni bilo mogoče pretvoriti v GIF.";
-"plugins.fakeNitro.emojiNote" = "Emoji FakeNitro: kot emoji je viden samo tebi; drugi brez vtičnika vidijo povezavo.";
-"plugins.fakeNitro.stickerNote" = "Nalepka FakeNitro: kot nalepka je vidna samo tebi; drugi brez vtičnika vidijo povezavo.";
-"plugins.fakeProfileThemes.summary" = "Prikaži barve teme profila, ki jih drugi uporabniki vtičnika skrijejo v opis profila.";
-"plugins.fakeProfileThemes.nitroFirst" = "Ko ima profil oboje";
+"plugins.fakeNitro.emojiNote" = "Emoji FakeNitro: kot emoji ga vidiš samo ti; kdor nima vtičnika, vidi povezavo.";
+"plugins.fakeNitro.stickerNote" = "Nalepka FakeNitro: kot nalepko jo vidiš samo ti; kdor nima vtičnika, vidi povezavo.";
+"plugins.fakeProfileThemes.summary" = "Prikaži barve teme profila, ki jih drugi uporabniki vtičnika skrijejo v opis.";
+"plugins.fakeProfileThemes.nitroFirst" = "Če ima profil oboje";
 "plugins.fakeProfileThemes.nitroColors" = "Uporabi barve Nitro";
 "plugins.fakeProfileThemes.fakeColors" = "Uporabi skrite barve";
 /* chat content gaps */
 "chat.row.markUnread" = "Označi kot neprebrano";
 "chat.composer.markSpoiler" = "Označi kot spojler";
-"chat.row.superReact" = "Super odziv";
-"chat.row.superReactHelp" = "Namesto tega pošlje super odziv (zahteva Nitro)";
-"chat.reaction.addSuper" = "Dodaj super odziv";
-"chat.reaction.removeSuper" = "Odstrani super odziv";
-"friends.requestSent" = "Prošnja za prijateljstvo je bila poslana osebi %@.";
-"friends.requestFailed" = "Prošnje za prijateljstvo ni bilo mogoče poslati osebi %@.";
+"chat.row.superReact" = "Super reakcija";
+"chat.row.superReactHelp" = "Namesto tega pošlje super reakcijo (potreben je Nitro)";
+"chat.reaction.addSuper" = "Dodaj super reakcijo";
+"chat.reaction.removeSuper" = "Odstrani super reakcijo";
+"friends.requestSent" = "Prošnja za prijateljstvo poslana: %@.";
+"friends.requestFailed" = "Pošiljanje prošnje za prijateljstvo ni uspelo: %@.";
 "slash.local.gif" = "Poišči animirane GIF-e";
 "slash.local.me" = "Prikaži besedilo s poudarkom";
 "slash.local.msg" = "Pošlji sporočilo uporabniku";
@@ -2343,14 +2344,14 @@
 "slash.local.shrug" = "Sporočilu dodaj skomig";
 "slash.local.spoiler" = "Skrij besedilo kot spojler";
 "slash.local.sticker" = "Poišči nalepke";
-"slash.local.tableflip" = "Sporočilu dodaj prevračanje mize";
+"slash.local.tableflip" = "Sporočilu dodaj prevrnjeno mizo";
 "slash.local.unflip" = "Postavi mizo nazaj";
 "slash.local.needsText" = "Za ukazom dodaj nekaj besedila.";
 "slash.local.needsRecipient" = "Izberi prejemnika: /msg @uporabnik sporočilo";
-"slash.local.tooLong" = "Rezultat je daljši od največje dovoljene dolžine sporočila.";
+"slash.local.tooLong" = "Rezultat je predolg za eno sporočilo.";
 "slash.local.searchTooLong" = "Pri iskanju uporabi največ 64 znakov.";
-"slash.local.unknownUser" = "Noben prijatelj, član ali pogovor se ne ujema z „%@“.";
-"slash.local.cantMessage" = "Sporočila osebi %@ ni bilo mogoče poslati.";
+"slash.local.unknownUser" = "Noben prijatelj, član ali pogovor se ne ujema z »%@«.";
+"slash.local.cantMessage" = "Pošiljanje sporočila za %@ ni uspelo.";
 "slash.local.cantNick" = "Tukaj ne moreš spremeniti svojega vzdevka.";
 "slash.local.nickTooLong" = "Vzdevek ima lahko največ 32 znakov.";
 "composer.format.bold" = "Krepko";
@@ -2375,10 +2376,10 @@
 "timestamp.style.shortDateTime" = "Kratek datum in ura";
 "timestamp.style.longDateTime" = "Dolg datum in ura";
 "timestamp.style.relative" = "Relativno";
-"invite.card.header" = "Imaš povabilo za pridružitev strežniku";
+"invite.card.header" = "Imaš povabilo na strežnik";
 "invite.card.invalid" = "Povabilo je neveljavno ali je poteklo";
 "invite.card.unknownServer" = "Neznan strežnik";
-"invite.card.online" = "Na spletu: %@";
+"invite.card.online" = "Dosegljivi: %@";
 "invite.card.members" = "Člani: %@";
 "invite.card.join" = "Pridruži se";
 "invite.card.joining" = "Pridruževanje…";
@@ -2416,20 +2417,20 @@
 "sidebar.newMessage.hintNone" = "Izberi osebo ali več oseb za skupino";
 "sidebar.newMessage.hintDirect" = "Pošlji sporočilo tej osebi";
 "sidebar.newMessage.hintGroup" = "Izbrane osebe: %d";
-"sidebar.newMessage.hintTooMany" = "V skupini je lahko največ %d oseb";
+"sidebar.newMessage.hintTooMany" = "Največje število oseb v skupini: %d";
 "sidebar.newMessage.message" = "Sporočilo";
 "sidebar.newMessage.createGroup" = "Ustvari skupino";
 "sidebar.newMessage.creating" = "Odpiranje…";
-"sidebar.newMessage.failed" = "Pogovora ni bilo mogoče odpreti. Poskusi znova.";
+"sidebar.newMessage.failed" = "Pogovor se ni odprl. Poskusi znova.";
 
 /* silent send */
 "composer.silent.menu" = "Pošlji tiho";
-"composer.silent.notice" = "Tiho: to sporočilo ne pošlje obvestila";
+"composer.silent.notice" = "Tiho: to sporočilo ne bo sprožilo obvestila";
 "composer.silent.remove" = "Odstrani";
 
 /* clean outgoing links */
 "settings.privacy.linksSection" = "Povezave, ki jih pošiljaš";
-"settings.privacy.cleanLinks" = "Odstrani sledenje iz povezav, ki jih pošljem";
+"settings.privacy.cleanLinks" = "Odstrani sledilne parametre iz povezav, ki jih pošljem";
 "settings.privacy.cleanLinksNote" = "Odstrani parametre, kot so utm_*, fbclid in identifikatorji deljenja, iz povezav v novih sporočilih. Vse drugo v povezavi ostane nespremenjeno.";
 /* Navigation, forum and server administration */
 "chat.threads.participants" = "Udeleženci";
@@ -2437,10 +2438,10 @@
 "chat.threads.participantsUnavailable" = "Discord ni poslal seznama udeležencev.";
 "chat.threads.unknownParticipant" = "Neznan član";
 "forum.post.close" = "Zapri objavo";
-"forum.post.open" = "Ponovno odpri objavo";
+"forum.post.open" = "Znova odpri objavo";
 "forum.post.delete" = "Izbriši objavo";
 "forum.post.deleteConfirm" = "Želiš izbrisati to objavo?";
-"forum.post.deleteDetail" = "Objava in vsi njeni odgovori se odstranijo za vse. Tega dejanja ni mogoče razveljaviti.";
+"forum.post.deleteDetail" = "Objava in vsi odgovori se izbrišejo za vse. Tega ni mogoče razveljaviti.";
 "forum.post.pin" = "Pripni objavo";
 "forum.post.unpin" = "Odpni objavo";
 "forum.post.renameTitle" = "Preimenuj objavo";
@@ -2465,14 +2466,14 @@
 "sidebar.browse.remove" = "Odstrani s seznama kanalov";
 "sidebar.browse.title" = "Brskaj po kanalih";
 "sidebar.browse.showAll" = "Prikaži vse kanale";
-"sidebar.browse.empty" = "Ta strežnik nima kanalov za izbiro.";
-"sidebar.browse.hint" = "Neoznačeni kanali se odstranijo s seznama samo na tem Macu.";
-"sidebar.dm.heading" = "Neposredna sporočila";
+"sidebar.browse.empty" = "Na tem strežniku ni kanalov za izbiro.";
+"sidebar.browse.hint" = "Neoznačeni kanali izginejo s seznama samo na tem Macu.";
+"sidebar.dm.heading" = "Zasebna sporočila";
 "sidebar.favourites" = "Priljubljeni";
 "sidebar.forum.title" = "Nastavitve foruma";
 "sidebar.forum.guidelines" = "Smernice za objave";
-"sidebar.forum.reaction" = "Privzeti odziv";
-"sidebar.forum.reactionHelp" = "Emoji ali ID strežniškega emojija. Pusti prazno, če ga ne želiš.";
+"sidebar.forum.reaction" = "Privzeta reakcija";
+"sidebar.forum.reactionHelp" = "Emoji ali ID strežniškega emojija. Če reakcije ne želiš, pusti prazno.";
 "sidebar.forum.sort" = "Privzeti vrstni red";
 "sidebar.forum.sort.activity" = "Zadnja dejavnost";
 "sidebar.forum.sort.created" = "Datum ustvarjanja";
@@ -2480,10 +2481,10 @@
 "sidebar.forum.layout.list" = "Seznam";
 "sidebar.forum.layout.gallery" = "Galerija";
 "sidebar.forum.requireTag" = "Zahtevaj oznako pri novih objavah";
-"sidebar.forum.threadSlowmode" = "Počasni način za nove objave";
+"sidebar.forum.threadSlowmode" = "Zakasnitev za nove objave";
 "sidebar.forum.unset" = "Ni nastavljeno";
 /* Captcha */
-"captcha.title" = "Zahtevano je preverjanje";
+"captcha.title" = "Potrebno je preverjanje";
 "captcha.detail" = "Discord želi preveriti, ali si človek. Za nadaljevanje opravi preverjanje.";
 "captcha.loading" = "Nalaganje preverjanja";
 "captcha.officialClientNote" = "Za nove račune je varnejša možnost, da to opraviš v uradni aplikaciji Discord.";
@@ -2492,31 +2493,31 @@
 "captcha.failed" = "Preverjanja ni bilo mogoče naložiti. Prekliči in poskusi znova.";
 
 /* Accounts, web login, connection */
-"accounts.switch" = "Preklopi račune";
+"accounts.switch" = "Preklopi račun";
 "accounts.add" = "Dodaj račun…";
 "accounts.addMenu" = "Dodaj račun…";
 "accounts.switchTo" = "Preklopi na %@";
 "accounts.switchingTo" = "Preklapljanje na %@…";
 "accounts.switchFailed" = "Preklop na %@ ni uspel. Ponovno si na prejšnjem računu.";
-"accounts.full" = "Shraniš lahko največ %lld računov. Če želiš dodati novega, enega odstrani.";
+"accounts.full" = "Največje število shranjenih računov: %lld. Če želiš dodati novega, enega odstrani.";
 "accounts.remove" = "Odstrani s tega Maca";
 "accounts.removeConfirm" = "Želiš odstraniti %@ s tega Maca?";
-"accounts.removeDetail" = "Odstrani shranjeno prijavo, izbor kanalov, predpomnilnik medijev in zgodovino prenosov. Osnutki, omembe, nastavitve in prenesene datoteke ostanejo na tem Macu. Oddaljene seje zaključi v Nastavitve → Seje. Vnosi starejših različic v Verigi ključev lahko ostanejo.";
-"accounts.cancelAdd" = "Nazaj na Moj račun";
+"accounts.removeDetail" = "Odstrani shranjeno prijavo, izbor kanalov, predpomnilnik medijev in zgodovino prenosov. Osnutki, omembe, nastavitve in prenesene datoteke ostanejo na tem Macu. Oddaljene seje zaključi v razdelku Nastavitve → Seje. Vnosi starejših različic v Verigi ključev lahko ostanejo.";
+"accounts.cancelAdd" = "Nazaj na moj račun";
 "accounts.savedHint" = "Računi na tem Macu";
-"connection.reconnectNow" = "Ponovno poveži zdaj";
+"connection.reconnectNow" = "Poveži znova";
 "signIn.useWeb" = "Prijavi se prek spletnega mesta Discord";
-"signIn.openMail" = "Odpri Pošto";
-"signIn.resendEmail" = "Ponovno pošlji e-pošto";
+"signIn.openMail" = "Odpri Mail";
+"signIn.resendEmail" = "Pošlji e-sporočilo znova";
 "signIn.continueOnDiscord" = "Nadaljuj na spletnem mestu Discord";
-"signIn.problem.newLocation" = "Odpri e-poštno sporočilo, ki ga je poslal Discord, potrdi to prijavo in se nato znova prijavi. Če ni prispelo, ga pošlji znova.";
-"signIn.problem.actionRequired" = "Discord zahteva korak, ki ga je mogoče dokončati samo na njegovi spletni strani, na primer izbiro novega gesla.";
-"signIn.problem.unsupportedSecondFactor" = "Ta račun uporablja varnostni ključ ali pristopni ključ. Za prijavo v PaneCord uporabi kodo QR. Prijava na spletnem mestu Discord te prijavi samo v brskalnik.";
+"signIn.problem.newLocation" = "Odpri e-sporočilo od Discorda, potrdi prijavo in se prijavi znova. Če ni prispelo, ga pošlji znova.";
+"signIn.problem.actionRequired" = "Discord zahteva korak, ki ga lahko opraviš samo na njegovi spletni strani, na primer izbiro novega gesla.";
+"signIn.problem.unsupportedSecondFactor" = "Ta račun uporablja varnostni ključ ali ključ za dostop. Za prijavo v PaneCord uporabi kodo QR. Prijava na spletnem mestu Discord te prijavi samo v brskalniku.";
 "webLogin.title" = "Prijavi se na spletnem mestu Discord";
 "webLogin.detail" = "Prijavi se kot v brskalniku. PaneCord prevzame sejo šele, ko končaš.";
 "webLogin.riskWarning" = "Opozorilo: seja, ki jo izda ta stran, je vezana na prijavo v tem brskalniku. Če jo uporabiš v aplikaciji PaneCord, je to lahko videti kot neznan odjemalec in lahko ogrozi račun.";
 "webLogin.loading" = "Nalaganje Discorda";
-"webLogin.privacy" = "Na tem Macu se ne shrani nič s te strani.";
+"webLogin.privacy" = "S te strani se na tem Macu nič ne shrani.";
 
 /* Account security */
 "security.section" = "Varnost računa";
@@ -2524,7 +2525,7 @@
 "security.email" = "E-pošta";
 "security.username" = "Uporabniško ime";
 "security.password" = "Geslo";
-"security.twoFactor" = "Dvostopenjsko preverjanje pristnosti";
+"security.twoFactor" = "Dvostopenjsko preverjanje";
 "security.removal" = "Odstranitev računa";
 "security.change" = "Spremeni…";
 "security.reveal" = "Razkrij";
@@ -2539,8 +2540,8 @@
 "security.title.email" = "Spremeni e-pošto";
 "security.title.password" = "Spremeni geslo";
 "security.title.username" = "Spremeni uporabniško ime";
-"security.title.enableTOTP" = "Omogoči dvostopenjsko preverjanje pristnosti";
-"security.title.disableTOTP" = "Onemogoči dvostopenjsko preverjanje pristnosti";
+"security.title.enableTOTP" = "Omogoči dvostopenjsko preverjanje";
+"security.title.disableTOTP" = "Onemogoči dvostopenjsko preverjanje";
 "security.title.backupCodes" = "Rezervne kode";
 "security.title.disableAccount" = "Onemogoči račun";
 "security.title.deleteAccount" = "Izbriši račun";
@@ -2553,8 +2554,8 @@
 "security.submit.disableAccount" = "Onemogoči račun";
 "security.submit.deleteAccount" = "Izbriši račun";
 "security.detail.password" = "Sprememba gesla te odjavi na drugih napravah.";
-"security.detail.enableTOTP" = "Optično preberi kodo z aplikacijo za preverjanje pristnosti, nato vpiši 6-mestno kodo, ki jo prikaže.";
-"security.detail.disableAccount" = "Tvoj račun bo deaktiviran, dokler se znova ne prijaviš. Kadar koli se lahko vrneš.";
+"security.detail.enableTOTP" = "Skeniraj kodo z aplikacijo za preverjanje pristnosti, nato vpiši 6-mestno kodo, ki jo prikaže.";
+"security.detail.disableAccount" = "Račun je deaktiviran, dokler se znova ne prijaviš. Vrneš se lahko kadar koli.";
 "security.detail.deleteAccount" = "Izbrisa računa po Discordovem prehodnem obdobju ni mogoče razveljaviti. Strežnike v tvoji lasti moraš prej prenesti.";
 "security.codesDetail" = "Shrani te kode na varno mesto. Če izgubiš aplikacijo za preverjanje pristnosti, vsaka koda deluje enkrat.";
 "security.regenerate" = "Ustvari nove kode";
@@ -2570,7 +2571,7 @@
 "security.code" = "Koda iz aplikacije ali rezervna koda";
 "security.typeUsername" = "Za potrditev vpiši %@";
 "security.error.code" = "Ta koda ni bila sprejeta.";
-"security.error.codeRequired" = "Discord za to spremembo zahteva dvostopenjsko kodo.";
+"security.error.codeRequired" = "Discord za to spremembo zahteva kodo za dvostopenjsko preverjanje.";
 "security.error.rejected" = "Discord je spremembo zavrnil. Preveri svoje geslo in novo vrednost.";
 
 /* Updates */
@@ -2581,7 +2582,7 @@
 "updates.later" = "Pozneje";
 "updates.download" = "Prenesi";
 "updates.upToDate" = "Uporabljaš najnovejšo različico. To je PaneCord %@.";
-"updates.noReleases" = "Javna izdaja ni bila najdena. Zasebne različice ne morejo preverjati posodobitev.";
+"updates.noReleases" = "Javne izdaje ni. Zasebne različice ne morejo preverjati posodobitev.";
 "updates.unavailable" = "Ta različica ne preverja posodobitev. Za novejše različice se obrni na osebo, ki jo je delila.";
 "updates.failed" = "Posodobitev ni bilo mogoče preveriti. Poskusi znova pozneje.";
 "updates.install" = "Prenesi in namesti";
@@ -2606,8 +2607,8 @@
 "proxy.username" = "Uporabniško ime (izbirno)";
 "proxy.password" = "Geslo";
 "proxy.apply" = "Uporabi";
-"proxy.detail.system" = "Chromium ne podpira skriptov PAC niti sistemskega posredniškega strežnika SOCKS. Če potrebuješ posredniški strežnik, ga nastavi ročno.";
-"proxy.detail.custom" = "Po ponovni vzpostavitvi povezave velja za sporočila, predstavnostne vsebine in prijavo. Glasovni klici ne uporabljajo posredniškega strežnika. Geslo je shranjeno v Verigi ključev.";
+"proxy.detail.system" = "Chromium ne podpira skriptov PAC ali sistemskega posredniškega strežnika SOCKS. Če potrebuješ posredniški strežnik, ga nastavi ročno.";
+"proxy.detail.custom" = "Po ponovni vzpostavitvi povezave velja za sporočila, medije in prijavo. Glasovni klici ne uporabljajo posredniškega strežnika. Geslo je shranjeno v Verigi ključev.";
 "proxy.unavailable" = "Geslo posredniškega strežnika ni na voljo. Poskusi znova ali vnesi novo geslo.";
 "proxy.cleanupFailed" = "Nastavitve posredniškega strežnika so shranjene. Prejšnjega gesla ni bilo mogoče odstraniti.";
 "proxy.saveFailed" = "Nastavitev posredniškega strežnika ni bilo mogoče shraniti v Verigo ključev.";
@@ -2622,10 +2623,10 @@
 /* Menu bar */
 "menubar.section" = "Menijska vrstica";
 "menubar.toggle" = "Prikaži PaneCord v menijski vrstici";
-"menubar.detail" = "Prikaže neprebrane omembe in tvoje stanje. PaneCord deluje naprej, ko je okno zaprto.";
+"menubar.detail" = "Prikaže neprebrane omembe in tvoj status. PaneCord deluje tudi, ko je okno zaprto.";
 "menubar.mentions" = "Neprebrane omembe: %lld";
 "menubar.noMentions" = "Ni neprebranih omemb";
-"menubar.status" = "Stanje";
+"menubar.status" = "Status";
 "menubar.signedOut" = "Brez prijave";
 "menubar.open" = "Odpri PaneCord";
 "menubar.quit" = "Končaj PaneCord";
@@ -2642,18 +2643,18 @@
 "downloads.failed" = "Prenos ni uspel";
 "downloads.cancelled" = "Preklicano";
 "downloads.done" = "Preneseno: %@";
-"downloads.failedToast" = "Ni bilo mogoče prenesti: %@";
-"downloads.missing" = "Datoteke %@ ni več na tem mestu.";
+"downloads.failedToast" = "Prenos ni uspel: %@";
+"downloads.missing" = "Datoteke %@ ni več tam.";
 "downloads.saveAttachment" = "Shrani prilogo";
 "downloads.saveAs" = "Shrani kot…";
 
 /* Storage and diagnostics */
 "storage.section" = "Shramba";
-"storage.media" = "Predpomnilnik predstavnosti";
+"storage.media" = "Predpomnilnik medijev";
 "storage.messages" = "Predpomnilnik sporočil";
-"storage.limit" = "Omejitev predpomnilnika predstavnosti";
+"storage.limit" = "Omejitev predpomnilnika medijev";
 "storage.clear" = "Počisti predpomnilnik";
-"storage.detail" = "Predstavnostne vsebine se predpomnijo za trenutno sejo. Čiščenje te ne odjavi iz nobenega računa.";
+"storage.detail" = "Mediji se predpomnijo za trenutno sejo. S čiščenjem se ne odjaviš.";
 "storage.clearFailed" = "Predpomnilnika sporočil ni bilo mogoče počistiti.";
 "diagnostics.section" = "Diagnostika";
 "diagnostics.copy" = "Kopiraj diagnostiko";
@@ -2665,19 +2666,19 @@
 "profile.tag.accessibility" = "Oznaka strežnika %@";
 "profile.tag.server" = "Strežnik";
 "profile.board.favorite" = "Najljubša igra";
-"profile.board.rotation" = "Trenutno igrane igre";
+"profile.board.rotation" = "Trenutno igram";
 "profile.board.played" = "Odigrane igre";
 "profile.board.wishlist" = "Želim igrati";
 "activity.custom.kind.playing" = "Igranje";
-"activity.custom.kind.streaming" = "Pretakanje";
+"activity.custom.kind.streaming" = "Prenos v živo";
 "activity.custom.kind.listening" = "Poslušanje";
 "activity.custom.kind.watching" = "Gledanje";
 "activity.custom.kind.competing" = "Tekmovanje";
 "activity.custom.timer.none" = "Brez časovnika";
-"activity.custom.timer.elapsed" = "Čas od uporabe";
+"activity.custom.timer.elapsed" = "Čas od uveljavitve";
 "activity.custom.timer.range" = "Začetek in konec po meri";
-"profile.private" = "Ta profil je zaseben. Opis, stanje in druge podrobnosti so zate skriti.";
-"profile.partial" = "Delov tega profila ni bilo mogoče naložiti.";
+"profile.private" = "Ta profil je zaseben. Opis, status in druge podrobnosti so zate skriti.";
+"profile.partial" = "Del profila se ni naložil.";
 "profile.retry" = "Poskusi znova";
 "profile.mutualsUnavailable" = "Skupni prijatelji in strežniki niso na voljo.";
 "profile.connectionsUnavailable" = "Povezave niso na voljo.";
@@ -2692,7 +2693,7 @@
 "menu.user.editNickname" = "Uredi vzdevek prijatelju";
 "friends.nickname.title" = "Vzdevek za %@";
 "friends.nickname.field" = "Vzdevek";
-"friends.nickname.hint" = "Vidiš ga samo ti. Pusti prazno, če ga želiš odstraniti. Vzdevki na strežnikih se ne spremenijo.";
+"friends.nickname.hint" = "Vidiš ga samo ti. Za odstranitev pusti polje prazno. Vzdevki na strežnikih se ne spremenijo.";
 
 /* Server profile editing */
 "serverProfile.title" = "Profil na strežniku %@";
@@ -2701,14 +2702,14 @@
 "serverProfile.pronouns" = "Zaimki";
 "serverProfile.bio" = "O meni";
 "serverProfile.avatar" = "Avatar";
-"serverProfile.banner" = "Pasica";
+"serverProfile.banner" = "Naslovna slika";
 "serverProfile.choose" = "Izberi…";
 "serverProfile.remove" = "Odstrani";
 "serverProfile.undo" = "Razveljavi";
 "serverProfile.imageChosen" = "Nova slika";
 "serverProfile.imageRemoving" = "Bo odstranjena";
 "serverProfile.imageGlobal" = "Uporablja se glavni profil";
-"serverProfile.nitroNote" = "Avatar, pasica ali opis na strežniku morda zahteva Nitro. Discord odloči, kaj sprejme.";
+"serverProfile.nitroNote" = "Za avatar, naslovno sliko ali opis na strežniku je morda potreben Nitro. Discord odloči, kaj sprejme.";
 "menu.server.editProfile" = "Uredi profil strežnika";
 
 /* Badge directory */
@@ -2720,16 +2721,16 @@
 "badges.directory.notEarned" = "Še ni pridobljeno";
 
 /* Spotify activity */
-"activity.spotify.title" = "Poslušanje Spotifyja";
+"activity.spotify.title" = "Posluša Spotify";
 "activity.spotify.by" = "izvajalec: %@";
 "activity.spotify.on" = "album: %@";
 "activity.spotify.open" = "Odpri v Spotifyju";
 "activity.spotify.progress" = "Položaj skladbe";
 "activity.spotify.section" = "Predvajanje v Spotifyju";
-"activity.spotify.showAsStatus" = "Prikaži Spotify kot svoje stanje";
-"activity.spotify.note" = "Prikaže, kaj se predvaja na tvojem povezanem računu Spotify ali v aplikaciji Spotify na tem Macu. Predvajanje se samo bere, nikoli ne upravlja.";
+"activity.spotify.showAsStatus" = "Prikaži Spotify kot svoj status";
+"activity.spotify.note" = "Prikaže, kaj se predvaja v tvojem povezanem računu Spotify ali aplikaciji Spotify na tem Macu. Predvajanje samo bere, nikoli ga ne upravlja.";
 "activity.spotify.nowPlaying" = "Zdaj se predvaja: %@ — %@";
-"activity.spotify.hiddenWhileInvisible" = "Spotify ostane skrit, dokler je tvoje stanje nastavljeno na Neviden.";
+"activity.spotify.hiddenWhileInvisible" = "Spotify ostane skrit, dokler imaš status Neviden.";
 
 /* Custom Rich Presence */
 "settings.tab.activity" = "Dejavnost";
@@ -2742,7 +2743,7 @@
 "activity.custom.name" = "Ime";
 "activity.custom.details" = "Podrobnosti";
 "activity.custom.state" = "Stanje";
-"activity.custom.streamURL" = "URL pretoka";
+"activity.custom.streamURL" = "URL prenosa";
 "activity.custom.timer" = "Časovnik";
 "activity.custom.start" = "Začetek";
 "activity.custom.end" = "Konec";
@@ -2755,12 +2756,12 @@
 "activity.custom.largeText" = "Besedilo velike slike";
 "activity.custom.smallImage" = "URL majhne slike";
 "activity.custom.smallText" = "Besedilo majhne slike";
-"activity.custom.imagesNote" = "Naslovi URL slik morajo uporabljati https in potrebujejo ID aplikacije v tvoji lasti.";
+"activity.custom.imagesNote" = "URL-ji slik se morajo začeti s https, potrebuješ pa tudi ID svoje aplikacije.";
 "activity.custom.buttons" = "Gumbi";
 "activity.custom.buttonLabel" = "Oznaka gumba";
 "activity.custom.buttonURL" = "URL gumba";
 "activity.custom.sharing" = "Ta dejavnost se deli";
-"activity.custom.notSharing" = "Se ne deli";
+"activity.custom.notSharing" = "Ne deli se";
 "activity.custom.share" = "Deli";
 "activity.custom.update" = "Posodobi";
 "activity.custom.stop" = "Ustavi deljenje";
@@ -2768,11 +2769,11 @@
 
 /* Registered games */
 "games.registered" = "Tvoje igre";
-"games.none" = "Nobena igra še ni dodana.";
+"games.none" = "Ni še dodanih iger.";
 "games.addRunning" = "Dodaj zagnano aplikacijo";
 "games.addApplication" = "Dodaj aplikacijo…";
 "games.detected" = "Trenutno zaznano";
-"games.detectedNone" = "Nobena zagnana igra ni zaznana.";
+"games.detectedNone" = "Ni zaznane zagnane igre.";
 "games.rename" = "Preimenuj";
 "games.renameName" = "Preimenuj %@";
 "games.name" = "Ime igre";
@@ -2799,8 +2800,8 @@
 "themeEditor.color.text" = "Besedilo";
 "themeEditor.color.muted" = "Sekundarno besedilo";
 "themeEditor.useDefault" = "Uporabi privzeto za: %@";
-"themeEditor.ignoredDark" = "Pretežko berljivo v temnem videzu, zato se ne uporablja.";
-"themeEditor.ignoredLight" = "Pretežko berljivo v svetlem videzu, zato se ne uporablja.";
+"themeEditor.ignoredDark" = "V temnem videzu slabo berljivo, zato ni uporabljeno.";
+"themeEditor.ignoredLight" = "V svetlem videzu slabo berljivo, zato ni uporabljeno.";
 "themeEditor.shape" = "Oblika in velikost";
 "themeEditor.radius" = "Zaobljenost robov";
 "themeEditor.textSize" = "Velikost besedila sporočil";
@@ -2821,25 +2822,25 @@
 "fonts.chooseFor" = "Izberi pisavo za: %@";
 "fonts.reset" = "Ponastavi";
 "fonts.resetFor" = "Ponastavi pisavo za: %@";
-"fonts.note" = "Izberi nameščeno pisavo ali dodaj datoteko TrueType ali OpenType. Dodane datoteke se kopirajo v PaneCord in se ne namestijo na tvoj Mac.";
+"fonts.note" = "Izberi nameščeno pisavo ali dodaj datoteko TrueType ali OpenType. Dodane datoteke se kopirajo v PaneCord, na Mac pa se ne namestijo.";
 "fonts.error.type" = "Izberi datoteko .ttf ali .otf.";
 "fonts.error.size" = "Ta datoteka s pisavo je večja od 20 MB.";
 "fonts.error.unreadable" = "Te pisave ni bilo mogoče naložiti.";
 
 /* Cosmetics */
-"cosmetics.section" = "Kozmetika profila";
+"cosmetics.section" = "Okraski profila";
 "cosmetics.decorations" = "Prikaži okraske avatarjev";
-"cosmetics.nameplates" = "Prikaži imenske tablice";
+"cosmetics.nameplates" = "Prikaži ozadja imen";
 "cosmetics.nameStyles" = "Prikaži sloge imen";
 "cosmetics.effects" = "Prikaži učinke in okvirje profila";
-"cosmetics.note" = "Velja za druge uporabnike. Tvoji elementi so vedno prikazani.";
+"cosmetics.note" = "Velja za druge. Tvoji so vedno prikazani.";
 
 /* Recordable actions */
 "app.menu.voice" = "Glas";
 "shortcuts.action.toggleMute" = "Utišaj ali vklopi mikrofon";
 "shortcuts.action.toggleDeafen" = "Izklopi ali vklopi zvok";
 "shortcuts.action.disconnectVoice" = "Prekini glasovno povezavo";
-"shortcuts.action.directMessages" = "Neposredna sporočila";
+"shortcuts.action.directMessages" = "Zasebna sporočila";
 "shortcuts.action.threads" = "Niti";
 "settings.shortcuts.unassigned" = "Ni nastavljeno";
 
@@ -2852,7 +2853,7 @@
 "a11y.rail.folderCollapsed" = "Mapa je zaprta";
 "a11y.channel.joinVoice" = "Vstopi v glasovni kanal";
 "a11y.voice.speaking" = "govori";
-"a11y.voice.soundboard" = "predvaja zvok z zvočne plošče";
+"a11y.voice.soundboard" = "predvaja zvočni učinek";
 "a11y.voice.camera" = "kamera je vklopljena";
 "a11y.voice.screen" = "deli zaslon";
 "a11y.voice.watching" = "Gledalci: %d";
@@ -2868,19 +2869,19 @@
 "notification.attachmentSent" = "Poslana priloga";
 "messages.request.noLongerRequest" = "Ta pogovor ni več zahteva za sporočilo.";
 "messages.request.stillPending" = "Zahteva je še vedno na čakanju. Preveri seznam, preden poskusiš znova.";
-"voice.error.deviceRestart" = "Zvoka ni bilo mogoče znova zagnati. Preveri izbrane naprave v nastavitvah glasu.";
+"voice.error.deviceRestart" = "Zvok se ni znova zagnal. Preveri izbrane naprave v nastavitvah glasu.";
 "voice.error.microphoneRequired" = "Potreben je dostop do mikrofona. Dovoli ga v Nastavitvah sistema.";
-"voice.controls.pending" = "Nastavitve zvoka so bile spremenjene lokalno. Posodobitev še ni bila poslana v Discord.";
+"voice.controls.pending" = "Zvok je spremenjen lokalno. Sprememba še ni poslana Discordu.";
 "activity.spotify.localDefaultOff" = "Deljenje iz aplikacije Spotify na tem Macu je privzeto izklopljeno. Vklopi to možnost, če želiš prikazati lokalno predvajanje.";
 "plugins.error.manifestTooLarge" = "Datoteka manifest.json je večja od 256 KB.";
 "plugins.error.memoryLimit" = "Skripta je porabila preveč pomnilnika in je bila ustavljena.";
-"plugins.error.tooManyReenables" = "Prevečkrat izklopljeno. Znova zaženi PaneCord, če želiš vtičnik ponovno omogočiti.";
+"plugins.error.tooManyReenables" = "Vtičnik je bil prevečkrat izklopljen. Za ponovni vklop znova zaženi PaneCord.";
 "security.error.randomSource" = "Vir naključnih podatkov ni na voljo, zato nove skrivnosti za dvostopenjsko preverjanje ni mogoče ustvariti.";
 
 /* Rich presence, reporting, stage invites, connections and windows */
 "activity.ipc.allowApps" = "Dovoli aplikacijam prikaz dejavnosti (Rich Presence)";
 "activity.ipc.listening" = "Posluša na %@";
-"activity.ipc.note" = "Igre in druge aplikacije lahko na tvojem profilu objavljajo svojo trenutno dejavnost, ko je to vklopljeno. Če možnost izklopiš, se objavljanje ustavi in njihova dejavnost se počisti.";
+"activity.ipc.note" = "Ko je to vklopljeno, lahko igre in druge aplikacije na tvojem profilu prikazujejo, kaj počnejo. Z izklopom jih ustaviš in počistiš njihovo dejavnost.";
 "activity.ipc.section" = "Aplikacije in igre";
 "app.menu.newWindow" = "Novo okno";
 "chat.row.report" = "Prijavi sporočilo…";
@@ -2888,7 +2889,7 @@
 "report.characterCount" = "Znaki: %1$lld/%2$lld";
 "report.continue" = "Nadaljuj";
 "report.dropdownPlaceholder" = "Izberi…";
-"report.failedTitle" = "Obrazca za prijavo ni bilo mogoče naložiti";
+"report.failedTitle" = "Obrazec za prijavo se ni naložil";
 "report.loading" = "Nalaganje obrazca za prijavo…";
 "report.reasonsHint" = "Izberi najustreznejši razlog. Tvoja prijava je anonimna.";
 "report.reasonsTitle" = "Prijava";
@@ -2905,11 +2906,11 @@
 "voice.stage.becomeSpeaker" = "Postani govorec";
 "voice.stage.becomeSpeakerHint" = "Stopi na oder kot govorec (moderatorji lahko to storijo brez povabila)";
 "voice.stage.decline" = "Zavrni";
-"voice.stage.dismiss" = "Opusti";
-"voice.stage.dismissHint" = "Opusti to dvignjeno roko";
+"voice.stage.dismiss" = "Odstrani";
+"voice.stage.dismissHint" = "Odstrani to dvignjeno roko";
 "voice.stage.dismissInviteHint" = "Prekliči to povabilo k govoru";
 "voice.stage.endTitle" = "Končati ta oder?";
-"voice.stage.inviteHint" = "Povabi tega člana k govoru; ko sprejme, se pridruži odru";
+"voice.stage.inviteHint" = "Povabi tega člana k govoru; na oder pride, ko sprejme";
 "voice.stage.invited" = "Povabljeni k govoru";
 "voice.stage.invitedBanner" = "Imaš povabilo k govoru.";
 "voice.stage.invitedBannerHint" = "Sprejmi, da se pridružiš govorcem, ali zavrni, da ostaneš v občinstvu";
@@ -2920,25 +2921,25 @@
 "voice.stage.notify" = "Obvesti člane";
 "voice.stage.privacy" = "Zasebnost";
 "voice.stage.privacyEveryone" = "Vsi";
-"voice.stage.privacyGuild" = "Samo strežnik";
+"voice.stage.privacyGuild" = "Samo člani strežnika";
 "voice.stage.raisedHands" = "Dvignjene roke";
 "voice.stage.save" = "Shrani";
 "voice.stage.start" = "Začni oder";
 
 /* Pulse */
-"pulse.title" = "Utrip";
+"pulse.title" = "Pulse";
 "pulse.greeting.morning" = "Dobro jutro, %@";
 "pulse.greeting.afternoon" = "Dober dan, %@";
 "pulse.greeting.evening" = "Dober večer, %@";
-"pulse.greeting.night" = "Lahko noč, %@";
+"pulse.greeting.night" = "Dober večer, %@";
 "pulse.greeting.morning.bare" = "Dobro jutro";
 "pulse.greeting.afternoon.bare" = "Dober dan";
 "pulse.greeting.evening.bare" = "Dober večer";
-"pulse.greeting.night.bare" = "Lahko noč";
+"pulse.greeting.night.bare" = "Dober večer";
 "pulse.summary.waiting" = "Čaka nate: %d";
 "pulse.summary.voice" = "Glasovne sobe v živo: %d";
 "pulse.summary.mentions" = "Omembe brez pinga: %d";
-"pulse.summary.calm" = "Vse je pregledano";
+"pulse.summary.calm" = "Vse prebrano";
 "pulse.collecting" = "Samo lokalno · zbira se od %@";
 "pulse.localOnly" = "Samo lokalno";
 "pulse.waiting.title" = "Čaka nate";
@@ -2948,7 +2949,7 @@
 "pulse.voice.join" = "Pridruži se";
 "pulse.voice.call" = "Pokliči";
 "pulse.activity.title" = "Dejavnost";
-"pulse.action.dismiss" = "Opusti";
+"pulse.action.dismiss" = "Odstrani";
 "pulse.action.markRead" = "Označi kot prebrano";
 "pulse.action.message" = "Sporočilo";
 "pulse.action.remindLater" = "Opomni pozneje";
@@ -2959,13 +2960,13 @@
 "pulse.footer.fading" = "Stiki brez nedavnega pogovora: %d";
 "pulse.mute.title" = "Kanali za utišanje";
 "pulse.mute.action" = "Utišaj";
-"pulse.mute.reason" = "Neprebrani vali: %1$d · neodprto že %2$d d";
-"pulse.mute.reasonNever" = "Neprebrani vali: %d · nikoli odprto";
-"pulse.fading.title" = "Redkejši stiki";
+"pulse.mute.reason" = "Neprebrani sklopi: %1$d · neodprto že %2$d d";
+"pulse.mute.reasonNever" = "Neprebrani sklopi: %d · nikoli odprto";
+"pulse.fading.title" = "Stiki, ki bledijo";
 "pulse.fading.hide" = "Skrij";
 "pulse.fading.last" = "Zadnji pogovor pred %@";
 "pulse.nicknames.title" = "Imena za spremljanje";
-"pulse.nicknames.explanation" = "Utrip že zaznava tvoje prikazno in uporabniško ime. Dodaj vzdevke, ki jih drugi uporabljajo zate; ujemanje ostane na tem Macu.";
+"pulse.nicknames.explanation" = "Pulse že zaznava tvoje prikazno in uporabniško ime. Dodaj vzdevke, ki jih drugi uporabljajo zate; ujemanje ostane na tem Macu.";
 "pulse.nicknames.placeholder" = "Vzdevek";
 "pulse.nicknames.add" = "Dodaj";
 "pulse.nicknames.remove" = "Odstrani %@";
@@ -2999,14 +3000,14 @@
 "members.list.bulkStopRemaining" = "Ustavi preostale";
 "members.list.bulkStopped" = "Posodobljeni člani: %1$lld; zavrnjeni: %2$lld; brez poskusa: %3$lld.";
 "forum.openDiscussionHint" = "Odpri razpravo na forumu";
-"forum.tagFilterHint" = "Filtrira seznam objav po tej oznaki";
+"forum.tagFilterHint" = "Filtrira objave po tej oznaki";
 "forum.tagSelected" = "Izbrano";
 "forum.tagNotSelected" = "Ni izbrano";
 "forum.showAllPostsHint" = "Znova prikaže vse objave";
 "permissions.overwriteKind.role" = "vloga";
 "permissions.overwriteKind.member" = "član";
 "permissions.overwriteLabel" = "%@, preglasitev (%@)";
-"search.historyLimit" = "Omejitev iskanja je dosežena. Zoži časovni razpon.";
+"search.historyLimit" = "Dosežena je omejitev iskanja. Zoži časovno obdobje.";
 "chat.modal.invalidForm" = "Aplikacija je vrnila neveljaven obrazec.";
 "session.clearFailed" = "Lokalnega predpomnilnika ni bilo mogoče počistiti.";
 "session.logoutUnknown" = "Discord ni potrdil odjave.";
@@ -3014,8 +3015,8 @@
 "login.sessionStorage" = "PaneCord shrani tvojo sejo v Verigo ključev na Macu. Na tem Macu hrani tudi nedavna sporočila in osnutke.";
 "login.continueToSignIn" = "Nadaljuj na prijavo";
 "voice.access.unavailable" = "Dostopa do tega glasovnega kanala ni bilo mogoče potrditi.";
-"voice.access.listenOnly" = "Samo poslušanje. Znova se pridruži za uporabo mikrofona, ko bo govor dovoljen in bo nastavljen način vnosa.";
-"voice.access.ptt" = "Za govor drži bližnjico za „Pritisni za govor“, medtem ko je PaneCord v ospredju.";
+"voice.access.listenOnly" = "Samo poslušanje. Ko bo govor dovoljen in nastavljen način mikrofona, se za uporabo mikrofona znova pridruži.";
+"voice.access.ptt" = "Če želiš govoriti, drži bližnjico za govor na pritisk, PaneCord pa naj bo v ospredju.";
 "voice.access.video" = "V tem kanalu trenutno ne moreš vklopiti kamere ali deliti zaslona.";
 
 "voice.panel.disconnected" = "Povezava prekinjena";
@@ -3023,14 +3024,14 @@
 "voice.camera.permission" = "Čakanje na dostop do kamere";
 "voice.camera.denied" = "Dovoli dostop do kamere v Nastavitvah sistema.";
 "voice.camera.restricted" = "Dostop do kamere je na tem Macu omejen.";
-"voice.camera.notFound" = "Kamera ni bila najdena.";
+"voice.camera.notFound" = "Ni najdene kamere.";
 "voice.camera.unavailable" = "Kamera ni na voljo. Preveri povezavo in poskusi znova.";
-"voice.screen.loadFailed" = "Zaslonov in oken ni bilo mogoče naložiti. Poskusi osvežiti seznam.";
+"voice.screen.loadFailed" = "Zasloni in okna se niso naložili. Osveži seznam.";
 "voice.screen.captureFailed" = "Tega zaslona ali okna ni bilo mogoče zajeti. Znova izberi vir.";
 
 "chat.composer.recordVoice" = "Posnemi glasovno sporočilo";
 "chat.composer.recordVoiceHint" = "Začne snemati glasovno sporočilo z mikrofona";
-"chat.voiceMessage.requestingPermission" = "Zahtevanje dostopa do mikrofona…";
+"chat.voiceMessage.requestingPermission" = "Čakanje na dostop do mikrofona…";
 "chat.voiceMessage.recording" = "Snemanje glasovnega sporočila";
 "chat.voiceMessage.preparing" = "Priprava glasovnega sporočila…";
 "chat.voiceMessage.cancel" = "Prekliči snemanje";
@@ -3041,9 +3042,9 @@
 "chat.voiceMessage.previewLabel" = "Predogled glasovnega sporočila, %@";
 "chat.voiceMessage.permissionDenied" = "Dostop do mikrofona je zavrnjen. Omogoči ga v Nastavitvah sistema → Zasebnost in varnost → Mikrofon.";
 "chat.voiceMessage.openSettings" = "Odpri nastavitve";
-"chat.voiceMessage.dismiss" = "Opusti";
+"chat.voiceMessage.dismiss" = "Zapri";
 "chat.voiceMessage.emptyRecording" = "Posnetek je bil prekratek za pošiljanje.";
-"chat.voiceMessage.recordFailed" = "Snemanja z mikrofona ni bilo mogoče začeti.";
+"chat.voiceMessage.recordFailed" = "Snemanje z mikrofona se ni začelo.";
 "chat.voiceMessage.encodeFailed" = "Glasovnega sporočila ni bilo mogoče kodirati.";
 "chat.voiceMessage.maxDurationReached" = "Doseženo je najdaljše trajanje";
 
@@ -3055,26 +3056,26 @@
 "voice.screen.audio.unmute" = "Vklopi zvok prenosa";
 "voice.screen.audio.volume" = "Glasnost prenosa za %@";
 "voice.screen.stopOne" = "Nehaj gledati %@";
-"media.empty.title" = "Še ni predstavnosti";
+"media.empty.title" = "Še ni medijev";
 "media.empty.body" = "Ustvari objavo s sliko ali videoposnetkom ali preveri arhiv.";
-"media.error.title" = "Predstavnosti ni bilo mogoče naložiti";
+"media.error.title" = "Mediji se niso naložili";
 "members.list.loadMoreFailed" = "Dodatnih članov ni bilo mogoče naložiti.";
-"search.error.unknownUser" = "Noben znani uporabnik se ne ujema z „%@“. Pomakni se po seznamu članov ali vnesi njegov ID.";
-"search.error.ambiguousUser" = "Več oseb se ujema z „%1$@“: %2$@. Uporabi uporabniško ime.";
-"settings.tab.nitro" = "Nitro in izboljšave";
+"search.error.unknownUser" = "Noben znan uporabnik se ne ujema z »%@«. Pomakni se po seznamu članov ali vnesi njegov ID.";
+"search.error.ambiguousUser" = "Z »%1$@« se ujema več oseb: %2$@. Uporabi uporabniško ime.";
+"settings.tab.nitro" = "Nitro in boosti";
 "chat.composer.gift" = "Podari Nitro na discord.com";
 "nitro.subscription.section" = "Tvoja naročnina";
 "nitro.status.none" = "Brez naročnine Nitro";
 "nitro.status.classic" = "Nitro Classic je aktiven";
 "nitro.status.nitro" = "Nitro je aktiven";
 "nitro.status.basic" = "Nitro Basic je aktiven";
-"nitro.status.unknown" = "Stanje naročnine še ni prejeto";
-"nitro.servers.section" = "Izboljšave strežnika";
-"nitro.servers.empty" = "Nisi v nobenem strežniku.";
+"nitro.status.unknown" = "Podatkov o naročnini še ni";
+"nitro.servers.section" = "Boosti strežnikov";
+"nitro.servers.empty" = "Nisi na nobenem strežniku.";
 "nitro.server.level" = "Raven %lld";
-"nitro.server.noLevel" = "Brez ravni izboljšav";
-"nitro.server.boosts" = "Izboljšave: %lld";
-"nitro.server.unknown" = "Stanje izboljšav ni na voljo";
+"nitro.server.noLevel" = "Brez ravni boostov";
+"nitro.server.boosts" = "Boosti: %lld";
+"nitro.server.unknown" = "Stanje boostov ni na voljo";
 "nitro.openOnDiscord" = "Odpri na discord.com";
 "nitro.retry" = "Preveri znova";
 "nitro.unavailable" = "Stanje naročnine Nitro ni na voljo.";
@@ -3085,15 +3086,15 @@
 "shop.readOnly" = "Samo predogled. Nakup in prevzem potekata na discord.com.";
 "shop.openOnDiscord" = "Odpri na discord.com";
 "shop.retry" = "Poskusi znova";
-"shop.loadFailed" = "Tega ni bilo mogoče naložiti iz Discorda.";
+"shop.loadFailed" = "Nalaganje iz Discorda ni uspelo.";
 "shop.unavailable" = "Ta predogled trenutno ni na voljo.";
-"shop.empty" = "Trgovina nima ničesar za prikaz.";
+"shop.empty" = "V Trgovini ni ničesar za prikaz.";
 "quests.empty" = "Ni aktivnih nalog.";
 "orbs.balance" = "Orbs: %lld";
 "orbs.unavailable" = "Stanje Orbs ni na voljo.";
 "quests.progress" = "Napredek: %lld%%";
 "quests.notAccepted" = "Še ni sprejeto";
-"quests.completed" = "Končano";
+"quests.completed" = "Opravljeno";
 "quests.claimed" = "Nagrada prevzeta";
 "quests.reward" = "Nagrada: %@";
 "quests.orbs" = "%lld Orbs";
@@ -3102,6 +3103,6 @@
 "report.open" = "Kopiraj in odpri GitHub";
 "report.detail" = "Preglej spodnje diagnostične podatke. Nič se ne pošlje samodejno. Poročilo prilepi v javni obrazec GitHub samo, če ga želiš deliti.";
 
-"updates.manual" = "Prenesi novo različico. Če je aplikacija nameščena s Homebrew, zaženi brew upgrade panecord.";
+"updates.manual" = "Prenesi novo različico. Če imaš PaneCord iz Homebrewa, zaženi brew upgrade panecord.";
 "session.previousLogin" = "PaneCord ne more uporabiti prijave, shranjene v prejšnji različici. Za vsak shranjeni račun se znova prijavi.";
 "session.unlockKeychain" = "Odkleni Verigo ključev in poskusi znova. Tvoja shranjena prijava ni bila odstranjena.";

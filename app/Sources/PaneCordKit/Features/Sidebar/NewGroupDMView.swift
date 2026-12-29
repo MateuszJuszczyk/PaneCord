@@ -61,6 +61,7 @@ struct NewGroupDMView: View {
                 Spacer()
                 Button(creating ? LocalizedString.string("sidebar.newMessage.creating")
                        : LocalizedString.string(action == .group ? "sidebar.newMessage.createGroup" : "sidebar.newMessage.message")) { create() }
+                    .buttonStyle(.mainAction)
                     .keyboardShortcut(.defaultAction)
                     .disabled(action == .none || action == .tooMany || creating)
             }

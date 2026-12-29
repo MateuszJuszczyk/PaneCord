@@ -84,6 +84,8 @@ final class RowActions {
         }
     }
 
+    /// Whether holding Shift talks in a call, which then keeps the key from the action wheel.
+    @ObservationIgnored var talksWithShift: () -> Bool = { false }
     var gifFavorites: AccountGIFFavoriteStore?
     let spoilers = SpoilerRevealState()
     var chooseReaction: ((Message) -> Void)?
@@ -662,7 +664,7 @@ private struct MessageRow: View {
                     Text(RowTimeFormat.shortTime(message.timestamp))
                         .font(.system(size: 10, weight: .medium))
                         .monospacedDigit()
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                         .frame(width: metrics.avatar, alignment: .trailing)
                         .padding(.top, 3)
                         .accessibilityHidden(true)
@@ -891,7 +893,7 @@ private struct MessageBody: View {
     }
 
     private var editedSuffix: Text? {
-        message.editedAt == nil ? nil : Text(LocalizedString.string("chat.row.editedSuffix")).font(.system(size: 10.5)).foregroundStyle(.tertiary)
+        message.editedAt == nil ? nil : Text(LocalizedString.string("chat.row.editedSuffix")).font(.system(size: 10.5)).foregroundStyle(.secondary)
     }
 
     private func blocksView(mentions: [MentionRef], accent: AccentChoice) -> some View {
@@ -950,7 +952,7 @@ private struct SystemMessageRow: View {
         let notice = Text(SystemMessageNotice.text(message, names: context.displayNames, links: actions?.loadProfile != nil))
             .font(.system(size: 14)).foregroundStyle(.secondary)
         let time = Text(message.timestamp.formatted(date: .omitted, time: .shortened))
-            .font(.system(size: 11)).foregroundStyle(.tertiary)
+            .font(.system(size: 11)).foregroundStyle(.secondary)
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Image(systemName: symbol)
                 .font(.system(size: 13, weight: .semibold))
@@ -1017,8 +1019,56 @@ private struct PollMessageView: View {
 }
 
 
-/// Discord's hover toolbar: the common message actions one click away. Each button mirrors a
-/// context-menu item and appears only when that action is available for the message.
+/// One of the common message actions, as the hover bar and the action wheel offer them. Each
+/// mirrors a context-menu item and exists only when that action is available for the message.
+struct MessageQuickAction: Identifiable {
+    var id: String
+    var symbol: String
+    var isDestructive = false
+    var perform: () -> Void
+    /// A click in the bar, where Shift can change what it does. In the wheel Shift is always held.
+    var click: (() -> Void)?
+    var title: String { LocalizedString.string(id) }
+
+    @MainActor static func available(for message: Message, context: RowContext, actions: RowActions) -> [MessageQuickAction] {
+        func copy(_ string: String) {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(string, forType: .string)
+        }
+        var result: [MessageQuickAction] = []
+        if context.developerMode {
+            result.append(.init(id: "chat.row.copyMessageID", symbol: "number") { copy(String(message.id)) })
+        }
+        if let url = message.permalink(in: context.scope) {
+            result.append(.init(id: "chat.row.copyMessageLink", symbol: "link") { copy(url.absoluteString) })
+        }
+        if let createThread = actions.createThread, actions.canCreateThread(message) {
+            result.append(.init(id: "chat.row.createThread", symbol: "number.square") { createThread(message) })
+        }
+        if let pin = actions.pin, actions.canPin(message) {
+            result.append(.init(id: message.pinned ? "chat.row.unpin" : "chat.row.pin", symbol: message.pinned ? "pin.slash" : "pin") {
+                pin(message, !message.pinned)
+            })
+        }
+        if let choose = actions.chooseReaction {
+            result.append(.init(id: "chat.row.addReaction", symbol: "face.smiling") { choose(message) })
+        }
+        result.append(.init(id: "chat.row.reply", symbol: "arrowshape.turn.up.left") { actions.reply(message) })
+        if let forward = actions.forward, actions.canForward(message) {
+            result.append(.init(id: "chat.row.forward", symbol: "arrowshape.turn.up.right") { forward(message) })
+        }
+        if message.author.id == context.meID, message.isEditable(by: context.meID) {
+            result.append(.init(id: "chat.row.edit", symbol: "pencil") { actions.edit(message) })
+        }
+        if message.author.id == context.meID || actions.canModerate(message) {
+            result.append(.init(id: "chat.common.deleteMessage", symbol: "trash", isDestructive: true, perform: { actions.delete(message) },
+                                click: { actions.clickedDelete(message) }))
+        }
+        return result
+    }
+}
+
+/// Discord's hover toolbar: the common message actions one click away.
 struct MessageHoverBar: View {
     var message: Message
     var context: RowContext
@@ -1026,55 +1076,21 @@ struct MessageHoverBar: View {
 
     var body: some View {
         HStack(spacing: 2) {
-            if context.developerMode {
-                item("chat.row.copyMessageID", "number") { copy(String(message.id)) }
-            }
-            if let url = message.permalink(in: context.scope) {
-                item("chat.row.copyMessageLink", "link") { copy(url.absoluteString) }
-            }
-            if let createThread = actions.createThread, actions.canCreateThread(message) {
-                item("chat.row.createThread", "number.square") { createThread(message) }
-            }
-            if let pin = actions.pin, actions.canPin(message) {
-                item(message.pinned ? "chat.row.unpin" : "chat.row.pin", message.pinned ? "pin.slash" : "pin") {
-                    pin(message, !message.pinned)
+            ForEach(MessageQuickAction.available(for: message, context: context, actions: actions)) { action in
+                Button(role: action.isDestructive ? .destructive : nil, action: action.click ?? action.perform) {
+                    Image(systemName: action.symbol)
+                        .font(.system(size: 13, weight: .medium))
+                        .frame(width: 26, height: 20)
+                        .contentShape(.rect)
                 }
-            }
-            if let choose = actions.chooseReaction {
-                item("chat.row.addReaction", "face.smiling") { choose(message) }
-            }
-            item("chat.row.reply", "arrowshape.turn.up.left") { actions.reply(message) }
-            if let forward = actions.forward, actions.canForward(message) {
-                item("chat.row.forward", "arrowshape.turn.up.right") { forward(message) }
-            }
-            if message.author.id == context.meID, message.isEditable(by: context.meID) {
-                item("chat.row.edit", "pencil") { actions.edit(message) }
-            }
-            if message.author.id == context.meID || actions.canModerate(message) {
-                item("chat.common.deleteMessage", "trash", role: .destructive) { actions.clickedDelete(message) }
+                .buttonStyle(.borderless)
+                .foregroundStyle(action.isDestructive ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                .help(action.title)
+                .accessibilityLabel(action.title)
             }
         }
         .padding(2)
         .glassEffect(.regular, in: .capsule)
-    }
-
-    private func item(_ key: String, _ symbol: String, role: ButtonRole? = nil, action: @escaping () -> Void) -> some View {
-        let title = LocalizedString.string(key)
-        return Button(role: role, action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 13, weight: .medium))
-                .frame(width: 26, height: 20)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.borderless)
-        .foregroundStyle(role == .destructive ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
-        .help(title)
-        .accessibilityLabel(title)
-    }
-
-    private func copy(_ string: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(string, forType: .string)
     }
 }
 

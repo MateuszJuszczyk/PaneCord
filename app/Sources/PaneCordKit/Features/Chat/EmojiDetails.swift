@@ -62,7 +62,7 @@ struct StickerDetailsCard: View {
                 }
                 if !sticker.tags.isEmpty {
                     Text(sticker.tags.replacingOccurrences(of: ",", with: ", "))
-                        .font(.system(size: 11)).foregroundStyle(.tertiary).lineLimit(2).multilineTextAlignment(.center)
+                        .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2).multilineTextAlignment(.center)
                 }
                 Text(Self.formatName(sticker.format)).font(.system(size: 11)).foregroundStyle(.secondary)
                 if let note = sticker.pluginNote {
