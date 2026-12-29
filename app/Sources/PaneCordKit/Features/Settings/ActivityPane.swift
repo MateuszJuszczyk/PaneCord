@@ -90,7 +90,7 @@ struct ActivityPane: View {
                                                   : "activity.custom.share")) {
                         Task { await presence.start(activity) }
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.mainAction)
                     .disabled(presence.isApplying || activity.name.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
                 if let error = presence.error {

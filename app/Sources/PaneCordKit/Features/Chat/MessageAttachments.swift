@@ -28,7 +28,7 @@ struct AttachmentsView: View {
                 VisualAttachment(attachment: only, grid: false, playsGIFs: playsGIFs)
             } else if visual.count > 1 {
                 MediaGridLayout(maxWidth: MediaMetrics.attachmentMax.width) {
-                    ForEach(visual) { VisualAttachment(attachment: $0, grid: true, playsGIFs: playsGIFs) }
+                    ForEach(visual) { VisualAttachment(attachment: $0, grid: true, playsGIFs: playsGIFs, siblings: visual) }
                 }
             }
             ForEach(others) { attachment in
@@ -50,6 +50,8 @@ private struct VisualAttachment: View {
     var attachment: Attachment
     var grid: Bool
     var playsGIFs = true
+    /// The attachments shown together with this one, which the viewer can step to.
+    var siblings: [Attachment] = []
 
     /// An animated attachment is only requested as animated when the account allows it;
     /// otherwise the pipeline hands back the first frame.
@@ -115,12 +117,31 @@ private struct VisualAttachment: View {
         return MediaRequest(url: url, maxPixel: Int(max(box.width, box.height)), animated: false)
     }
     private func openViewer() {
-        guard let source else { return }
+        let opened = AttachmentGallery.images(opening: attachment, among: siblings)
+        MediaViewer.shared.show(ViewerGallery(opened.compactMap(AttachmentGallery.item), index: opened.firstIndex(of: attachment) ?? 0))
+    }
+}
+
+/// What the image viewer shows for a message's attachments.
+@MainActor
+enum AttachmentGallery {
+    /// The images the viewer steps through. One still hidden behind its spoiler cover is left out,
+    /// so stepping never reveals it; the opened image is always there.
+    static func images(opening opened: Attachment, among siblings: [Attachment]) -> [Attachment] {
+        let images = siblings.filter {
+            $0.kind == .image && ($0.proxyURL ?? $0.url) != nil && ($0 == opened || !$0.isSpoiler)
+        }
+        return images.contains(opened) ? images : [opened]
+    }
+
+    static func item(_ attachment: Attachment) -> ViewerItem? {
+        guard let source = attachment.proxyURL ?? attachment.url else { return nil }
+        let natural = CGSize(width: attachment.width ?? 400, height: attachment.height ?? 300)
         let screen = (NSScreen.main?.visibleFrame.size ?? CGSize(width: 1440, height: 900))
         let box = AspectFitLayout.fit(natural, in: CGSize(width: screen.width * 0.8 * mediaScale, height: screen.height * 0.8 * mediaScale), minSide: 1)
         let url = MediaPipeline.resized(source, width: Int(box.width), height: Int(box.height), format: attachment.isAnimated ? nil : "webp", animated: attachment.isAnimated)
-        MediaViewer.shared.show(ViewerItem(request: MediaRequest(url: url, maxPixel: Int(max(box.width, box.height)), animated: attachment.isAnimated),
-                                           original: attachment.url, natural: natural, title: attachment.filename))
+        return ViewerItem(request: MediaRequest(url: url, maxPixel: Int(max(box.width, box.height)), animated: attachment.isAnimated),
+                          original: attachment.url, natural: natural, title: attachment.filename)
     }
 }
 
@@ -562,8 +583,8 @@ private struct EmbedCard: View {
                 .attachmentMenu(direct, filename: direct?.lastPathComponent ?? "video", isImage: false)
         } else if embed.images.count > 1 {
             MediaGridLayout(maxWidth: MediaMetrics.embedWidth - 28) {
-                ForEach(Array(embed.images.enumerated()), id: \.offset) { _, media in
-                    imageButton(media, box: CGSize(width: 250, height: 250), cornerRadius: 6)
+                ForEach(Array(embed.images.enumerated()), id: \.offset) { index, media in
+                    imageButton(media, box: CGSize(width: 250, height: 250), cornerRadius: 6, index: index)
                 }
             }
         } else if let image = embed.image {
@@ -590,8 +611,9 @@ private struct EmbedCard: View {
         }
     }
 
-    private func imageButton(_ media: EmbedMedia, box: CGSize, cornerRadius: CGFloat) -> some View {
-        Button { open(media) } label: {
+    /// `index` is the image's place among the embed's own images, when it shows several.
+    private func imageButton(_ media: EmbedMedia, box: CGSize, cornerRadius: CGFloat, index: Int? = nil) -> some View {
+        Button { open(media, index: index) } label: {
             RemoteImage(request: request(media, box: box), cornerRadius: cornerRadius)
                 .accessibilityHidden(true)
                 .contentShape(Rectangle())
@@ -607,12 +629,20 @@ private struct EmbedCard: View {
         let w = Int(box.width * mediaScale), h = Int(box.height * mediaScale)
         return MediaRequest(url: MediaPipeline.resized(source, width: w, height: h), maxPixel: max(w, h), animated: false)
     }
-    private func open(_ media: EmbedMedia) {
-        guard let source = media.loadURL else { return }
+    private func open(_ media: EmbedMedia, index: Int?) {
+        guard let index else {
+            if let item = viewerItem(media) { MediaViewer.shared.show(item) }
+            return
+        }
+        let items = embed.images.map(viewerItem)
+        MediaViewer.shared.show(ViewerGallery(items.compactMap(\.self), index: items[..<index].compactMap(\.self).count))
+    }
+    private func viewerItem(_ media: EmbedMedia) -> ViewerItem? {
+        guard let source = media.loadURL else { return nil }
         let natural = CGSize(width: media.width ?? 1200, height: media.height ?? 900)
         let box = AspectFitLayout.fit(natural, in: CGSize(width: 2400, height: 1600), minSide: 1)
-        MediaViewer.shared.show(ViewerItem(request: MediaRequest(url: MediaPipeline.resized(source, width: Int(box.width), height: Int(box.height)), maxPixel: Int(max(box.width, box.height)), animated: false),
-                                           original: media.url ?? embed.url, natural: natural, title: embed.title ?? source.lastPathComponent))
+        return ViewerItem(request: MediaRequest(url: MediaPipeline.resized(source, width: Int(box.width), height: Int(box.height)), maxPixel: Int(max(box.width, box.height)), animated: false),
+                          original: media.url ?? embed.url, natural: natural, title: embed.title ?? source.lastPathComponent)
     }
 }
 

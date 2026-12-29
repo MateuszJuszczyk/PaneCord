@@ -2026,6 +2026,8 @@
 "chat.media.openInBrowser" = "Otwórz w przeglądarce";
 "chat.media.copyImage" = "Kopiuj obraz";
 "chat.media.copyFailed" = "Nie udało się skopiować obrazu.";
+"chat.media.previousImage" = "Poprzedni obraz";
+"chat.media.nextImage" = "Następny obraz";
 "chat.pins.loading" = "Wczytywanie przypiętych wiadomości…";
 "chat.pins.jump" = "Przejdź do wiadomości";
 "chat.pins.unpin" = "Odepnij";

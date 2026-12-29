@@ -36,14 +36,14 @@ struct MessageComponentsView: View {
     @ViewBuilder private func buttonControl(_ button: MessageButton) -> some View {
         if let url = button.url {
             Button { ExternalURLRouter.shared.open(url, labels: [button.title], inApp: openDiscordLink) } label: { label(button) }
-                .buttonStyle(.bordered)
+                .readableBordered()
                 .controlSize(.small)
                 .disabled(button.disabled)
                 .help(button.disabled ? LocalizedString.string("chat.components.disabled") : url.absoluteString)
                 .accessibilityLabel(button.title)
         } else {
             Button { press(button) } label: { label(button) }
-                .buttonStyle(.bordered)
+                .readableBordered()
                 .controlSize(.small)
                 .disabled(button.disabled || send == nil || message.interactionApplicationID == nil || pending.contains(button.customID ?? ""))
                 .help(button.disabled ? LocalizedString.string("chat.components.disabled")
@@ -82,7 +82,7 @@ struct MessageComponentsView: View {
             // A guild-resolved kind with nothing loaded yet, or a kind this build cannot
             // offer choices for.
             Button(select.title) {}
-                .buttonStyle(.bordered)
+                .readableBordered()
                 .controlSize(.small)
                 .disabled(true)
                 .help(LocalizedString.string("chat.components.selectUnavailable"))
@@ -101,7 +101,7 @@ struct MessageComponentsView: View {
                 }
             }
             .menuStyle(.button)
-            .buttonStyle(.bordered)
+            .readableBordered()
             .controlSize(.small)
             .fixedSize()
             .disabled(select.disabled || send == nil || message.interactionApplicationID == nil || pending.contains(select.customID))
@@ -120,7 +120,7 @@ struct MessageComponentsView: View {
                 Image(systemName: "checklist").font(.system(size: 9, weight: .semibold))
             }
         }
-        .buttonStyle(.bordered)
+        .readableBordered()
         .controlSize(.small)
         .fixedSize()
         .disabled(select.disabled || send == nil || message.interactionApplicationID == nil || pending.contains(select.customID))

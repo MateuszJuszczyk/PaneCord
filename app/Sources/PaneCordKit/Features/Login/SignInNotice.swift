@@ -47,7 +47,7 @@ public struct SignInNotice: View {
                 Button(LocalizedString.string("menubar.quit")) { NSApp.terminate(nil) }
                     .keyboardShortcut(.cancelAction)
                 Button(LocalizedString.string("login.continueToSignIn"), action: onContinue)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.mainAction)
             }
             .controlSize(.large)
             .padding(.top, 8)

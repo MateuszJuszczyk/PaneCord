@@ -2028,6 +2028,8 @@
 "chat.media.openInBrowser" = "브라우저에서 열기";
 "chat.media.copyImage" = "이미지 복사";
 "chat.media.copyFailed" = "이미지를 복사할 수 없습니다.";
+"chat.media.previousImage" = "이전 이미지";
+"chat.media.nextImage" = "다음 이미지";
 "chat.pins.loading" = "고정 메시지 불러오는 중…";
 "chat.pins.jump" = "메시지로 이동";
 "chat.pins.unpin" = "고정 해제";

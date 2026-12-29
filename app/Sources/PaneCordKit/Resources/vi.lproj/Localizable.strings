@@ -2028,6 +2028,8 @@
 "chat.media.openInBrowser" = "Mở trong trình duyệt";
 "chat.media.copyImage" = "Sao chép hình ảnh";
 "chat.media.copyFailed" = "Không thể sao chép hình ảnh.";
+"chat.media.previousImage" = "Ảnh trước";
+"chat.media.nextImage" = "Ảnh tiếp theo";
 "chat.pins.loading" = "Đang tải tin nhắn được ghim…";
 "chat.pins.jump" = "Chuyển đến tin nhắn";
 "chat.pins.unpin" = "Bỏ ghim";
