@@ -421,6 +421,8 @@ async fn send_member_request(sender: &GatewaySender, request: &MemberRequest) ->
                 "guild_id":request.guild_id.to_string(),
                 "query":request.query,
                 "limit":request.limit,
+                // Left out, Discord sends the members without saying who is online.
+                "presences":true,
                 "nonce":request.nonce
             }}),
         ),
@@ -1780,6 +1782,7 @@ mod tests {
         assert_eq!(first["d"]["guild_id"], "5");
         assert_eq!(first["d"]["query"], "");
         assert_eq!(first["d"]["limit"], 0);
+        assert_eq!(first["d"]["presences"], true);
         assert_eq!(first["d"]["nonce"], "5-1");
         members.send_replace(Some(MemberRequest {
             guild_id: NonZeroU64::new(5).unwrap(),
