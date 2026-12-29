@@ -170,7 +170,7 @@ struct ThemeEditorSheet: View {
                     model.appearance.communityTheme = theme
                     dismiss()
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.mainAction)
                 .keyboardShortcut(.defaultAction)
             }
         }

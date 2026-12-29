@@ -304,7 +304,7 @@ struct ReportSheet: View {
                     Button(LocalizedString.string("report.retry")) {
                         Task { await flow.start() }
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.mainAction)
                     .keyboardShortcut(.defaultAction)
                 }
             }
@@ -379,14 +379,14 @@ struct ReportSheet: View {
             Button(LocalizedString.string("report.submit")) {
                 Task { await flow.submit() }
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.mainAction)
             .keyboardShortcut(.defaultAction)
             .disabled(!flow.canPressButton)
         } else if node.buttonType == "next" {
             Button(LocalizedString.string("report.continue")) {
                 Task { await flow.pressButton() }
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.mainAction)
             .keyboardShortcut(.defaultAction)
             .disabled(!flow.canPressButton)
         }
@@ -532,7 +532,7 @@ struct ReportSheet: View {
             HStack {
                 Spacer()
                 Button(LocalizedString.string("menu.done")) { dismiss() }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.mainAction)
                     .keyboardShortcut(.defaultAction)
             }
         }

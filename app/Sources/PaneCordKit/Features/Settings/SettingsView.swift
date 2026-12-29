@@ -26,7 +26,7 @@ public struct SettingsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .frame(width: 780, height: 540)
-        .tint(accent.tint(palette: palette, scheme: scheme))
+        .accentTint(accent, palette: palette, scheme: scheme)
         .onChange(of: availablePanes) { _, panes in
             if !panes.contains(selection) { selection = .account }
         }

@@ -158,7 +158,7 @@ struct StagePanel: View {
                 Task { await model.acceptSpeakInvite(channel.id, guild: channel.guildID) }
             }
             .controlSize(.small)
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.mainAction)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
