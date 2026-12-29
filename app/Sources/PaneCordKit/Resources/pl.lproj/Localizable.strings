@@ -1193,6 +1193,7 @@
 "members.invites.done" = "Gotowe";
 "members.invites.loading" = "Wczytywanie zaproszeń…";
 "members.invites.empty" = "Brak zaproszeń.";
+"members.invites.emptyHint" = "Wybierz czas ważności, utwórz zaproszenie i wyślij link.";
 "members.invites.tryAgain" = "Spróbuj ponownie";
 "members.invites.copy" = "Kopiuj";
 "members.invites.copied" = "Skopiowano";

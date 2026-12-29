@@ -1211,6 +1211,7 @@
 "members.invites.done" = "完成";
 "members.invites.loading" = "正在加載邀請...";
 "members.invites.empty" = "還沒邀請。";
+"members.invites.emptyHint" = "選擇有效期限，建立邀請並傳送連結。";
 "members.invites.tryAgain" = "再試一次";
 "members.invites.copy" = "複製";
 "members.invites.copied" = "已複製";

@@ -496,7 +496,7 @@ struct UserProfileView: View {
                 Text(noteFailure).font(.caption).foregroundStyle(.red)
             }
             Text(LocalizedString.string("profile.notePrivate"))
-                .font(.caption2).foregroundStyle(.tertiary)
+                .font(.caption2).foregroundStyle(.secondary)
         }
     }
 

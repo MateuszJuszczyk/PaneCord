@@ -1211,6 +1211,7 @@
 "members.invites.done" = "완료";
 "members.invites.loading" = "초대 불러오는 중…";
 "members.invites.empty" = "아직 초대가 없습니다.";
+"members.invites.emptyHint" = "유효 기간을 선택해 만든 다음 링크를 보내세요.";
 "members.invites.tryAgain" = "다시 시도";
 "members.invites.copy" = "복사";
 "members.invites.copied" = "복사됨";

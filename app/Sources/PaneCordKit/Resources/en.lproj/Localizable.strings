@@ -1212,6 +1212,7 @@
 "members.invites.done" = "Done";
 "members.invites.loading" = "Loading invites…";
 "members.invites.empty" = "No invites yet.";
+"members.invites.emptyHint" = "Choose how long it lasts, create it and send the link.";
 "members.invites.tryAgain" = "Try Again";
 "members.invites.copy" = "Copy";
 "members.invites.copied" = "Copied";

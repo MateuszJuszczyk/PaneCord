@@ -1211,6 +1211,7 @@
 "members.invites.done" = "Terminé";
 "members.invites.loading" = "Chargement des invitations…";
 "members.invites.empty" = "Aucune invitation pour l’instant.";
+"members.invites.emptyHint" = "Choisissez sa durée, créez-la et envoyez le lien.";
 "members.invites.tryAgain" = "Réessayer";
 "members.invites.copy" = "Copier";
 "members.invites.copied" = "Copié";

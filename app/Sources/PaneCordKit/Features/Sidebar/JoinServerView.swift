@@ -78,6 +78,7 @@ struct JoinServerView: View {
                 Button(LocalizedString.string("server.create.open")) { model.presentCreateServer() }
                 Spacer()
                 Button(isJoining ? "Joining…" : "Join Server") { join() }
+                    .buttonStyle(.mainAction)
                     .keyboardShortcut(.defaultAction)
                     .disabled(preview == nil || isJoining || isResolving)
             }

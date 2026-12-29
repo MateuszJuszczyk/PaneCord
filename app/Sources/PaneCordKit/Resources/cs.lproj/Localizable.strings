@@ -1211,6 +1211,7 @@
 "members.invites.done" = "Hotovo";
 "members.invites.loading" = "Načítání pozvánek…";
 "members.invites.empty" = "Zatím žádné pozvánky.";
+"members.invites.emptyHint" = "Zvolte, jak dlouho má platit, vytvořte ji a pošlete odkaz.";
 "members.invites.tryAgain" = "Zkuste to znovu";
 "members.invites.copy" = "Kopírovat";
 "members.invites.copied" = "Zkopírováno";

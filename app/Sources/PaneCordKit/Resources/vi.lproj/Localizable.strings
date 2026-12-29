@@ -1211,6 +1211,7 @@
 "members.invites.done" = "Xong";
 "members.invites.loading" = "Đang tải lời mời…";
 "members.invites.empty" = "Chưa có lời mời nào.";
+"members.invites.emptyHint" = "Chọn thời hạn, tạo lời mời rồi gửi liên kết.";
 "members.invites.tryAgain" = "Thử lại";
 "members.invites.copy" = "Sao chép";
 "members.invites.copied" = "Đã sao chép";
