@@ -283,8 +283,11 @@
 "chat.timeline.historyLimit" = "History limit reached (%lld messages). Reopen the channel to return to recent messages.";
 "chat.timeline.updatingReactions" = "Updating reactions…";
 "chat.timeline.noChannelTitle" = "No channel selected";
-"chat.timeline.emptyChannelTitle" = "No messages yet";
-"chat.timeline.emptyChannelDetail" = "%@ has no messages. New messages will appear here.";
+"chat.start.title" = "Welcome to %@";
+"chat.start.channel" = "This is the start of the %@ channel.";
+"chat.start.thread" = "This is the start of the thread.";
+"chat.start.direct" = "This is the start of your direct messages with %@.";
+"chat.start.group" = "This is the start of the %@ group.";
 "chat.timeline.noChannelDetail" = "Pick a channel from the sidebar.";
 "chat.timeline.messagesLabelChannel" = "Messages in #%@";
 "chat.timeline.messagesLabelDirect" = "Messages in %@";

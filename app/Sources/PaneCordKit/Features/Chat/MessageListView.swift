@@ -369,7 +369,8 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         }
         defer { debugScrollToTopIfRequested(); debugScrollUpIfRequested() }
 
-        if newRevision == revision {
+        // The start of the channel can appear without a change to the messages.
+        if newRevision == revision, newItems.count == items.count {
             if layoutChanged {
                 let atBottom = pinnedToBottom
                 let anchor = captureAnchor()
@@ -405,7 +406,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         // (grouping only looks back), so no scan of the old rows is needed. Skipped
         // revisions, a moved divider or a context/layout change take the full diff.
         let directAppend = appendBase == revision && !dividerChanged && !contextChanged && !layoutChanged
-            && newItems.count > items.count && rowVersions.count == items.count
+            && newItems.count > items.count && rowVersions.count == items.count && newItems.first?.id == items.first?.id
         revision = newRevision
         let plan = change == .reload ? nil
             : directAppend ? MessageListPlan.tailAppend(oldCount: items.count, newCount: newItems.count)

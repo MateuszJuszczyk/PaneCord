@@ -328,6 +328,7 @@ struct MessageRowView: View {
     var body: some View {
         Group {
             switch item {
+            case .start(let start): ChannelStartRow(start: start)
             case .day(let date): DaySeparator(date: date)
             case .message(let stored, let groupStart):
                 // Plugin hook: enabled plugins may rewrite the message for drawing.

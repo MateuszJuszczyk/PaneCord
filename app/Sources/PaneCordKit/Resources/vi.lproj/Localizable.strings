@@ -283,8 +283,11 @@
 "chat.timeline.historyLimit" = "Đã đạt đến giới hạn lịch sử (%lld tin nhắn). Mở lại kênh để quay lại các tin nhắn gần đây.";
 "chat.timeline.updatingReactions" = "Đang cập nhật phản ứng…";
 "chat.timeline.noChannelTitle" = "Không có kênh nào được chọn";
-"chat.timeline.emptyChannelTitle" = "Chưa có tin nhắn nào";
-"chat.timeline.emptyChannelDetail" = "%@ không có tin nhắn nào. Tin nhắn mới sẽ xuất hiện ở đây.";
+"chat.start.title" = "Chào mừng bạn đến với %@";
+"chat.start.channel" = "Đây là phần đầu của kênh %@.";
+"chat.start.thread" = "Đây là phần đầu của chủ đề.";
+"chat.start.direct" = "Đây là phần đầu của tin nhắn trực tiếp với %@.";
+"chat.start.group" = "Đây là phần đầu của nhóm %@.";
 "chat.timeline.noChannelDetail" = "Chọn một kênh từ thanh bên.";
 "chat.timeline.messagesLabelChannel" = "Tin nhắn trong #%@";
 "chat.timeline.messagesLabelDirect" = "Tin nhắn trong %@";
