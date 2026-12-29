@@ -281,7 +281,7 @@ enum MessageContentRenderer {
     nonisolated(unsafe) private static var previousCache: [CacheKey: [MessageBlock]] = [:]
     private static let lock = NSLock()
     private static let generationLimit = 2_000
-    private struct CacheKey: Hashable { let raw: String; let mentions: [MentionRef]; let emoji: [CustomEmoji]; let accent: AccentChoice }
+    private struct CacheKey: Hashable { let raw: String; let mentions: [MentionRef]; let emoji: [CustomEmoji]; let accent: AccentChoice; let language: String? }
     /// `NSDataDetector` is immutable after creation and safe to match from any thread.
     private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
@@ -322,7 +322,7 @@ enum MessageContentRenderer {
     }
 
     static func blocks(_ raw: String, mentions: [MentionRef], emoji: [CustomEmoji], accent: AccentChoice, spoilerDepth: Int) -> [MessageBlock] {
-        let key = CacheKey(raw: raw, mentions: mentions, emoji: emoji, accent: accent)
+        let key = CacheKey(raw: raw, mentions: mentions, emoji: emoji, accent: accent, language: LocalizedString.override)
         // A relative timestamp is worded against the current time, so a cached parse would
         // keep the first rendering's wording forever. Such a body is re-parsed on each tick.
         // Depth-capped inner parses are not cached: their result depends on the depth.
@@ -705,13 +705,13 @@ enum MessageContentRenderer {
     private static func timestampText(_ seconds: Int, _ style: String) -> String {
         let date = Date(timeIntervalSince1970: TimeInterval(seconds))
         switch style {
-        case "t": return date.formatted(date: .omitted, time: .shortened)
-        case "T": return date.formatted(date: .omitted, time: .standard)
-        case "d": return date.formatted(date: .numeric, time: .omitted)
-        case "D": return date.formatted(date: .long, time: .omitted)
-        case "F": return date.formatted(date: .complete, time: .shortened)
-        case "R": return date.formatted(.relative(presentation: .named))
-        default: return date.formatted(date: .long, time: .shortened)
+        case "t": return date.localized(date: .omitted, time: .shortened)
+        case "T": return date.localized(date: .omitted, time: .standard)
+        case "d": return date.localized(date: .numeric, time: .omitted)
+        case "D": return date.localized(date: .long, time: .omitted)
+        case "F": return date.localized(date: .complete, time: .shortened)
+        case "R": return date.localizedRelative()
+        default: return date.localized(date: .long, time: .shortened)
         }
     }
 
@@ -1076,6 +1076,13 @@ enum ChatRenderCaches {
         RowTimeFormat.clear()
         MessageListController.clearSavedHeights()
         SpoilerRevealState.fallback.retain(messages: [])
+    }
+
+    /// The words of the old language: dates and what VoiceOver reads. Parsed messages and row
+    /// heights carry the language in their key.
+    static func languageChanged() {
+        MessageAnnouncement.clearCaches()
+        RowTimeFormat.clear()
     }
 
     /// For app hide and memory pressure: the parse, highlight, announcement and height

@@ -25,7 +25,7 @@ struct RolesView: View {
     @State private var holders: Role?
 
     /// A small fixed palette. A nil colour clears the role back to the default.
-    private static let palette: [(name: String, color: UInt32?)] = [
+    private static var palette: [(name: String, color: UInt32?)] { [
         (LocalizedString.string("members.roles.color.default"), nil),
         (LocalizedString.string("members.roles.color.red"), 0xF2_3F43),
         (LocalizedString.string("members.roles.color.orange"), 0xE6_7E22),
@@ -35,7 +35,7 @@ struct RolesView: View {
         (LocalizedString.string("members.roles.color.blue"), 0x58_65F2),
         (LocalizedString.string("members.roles.color.purple"), 0x9B_59B6),
         (LocalizedString.string("members.roles.color.pink"), 0xEB_459E),
-    ]
+    ] }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {

@@ -45,6 +45,7 @@
 "settings.language.picker" = "語言";
 "settings.language.system" = "系統預設";
 "settings.language.note" = "這僅更改應用程式自己的介面；它以英語開頭。 Discord 訊息使用的語言在「我的帳戶」中設定。";
+"settings.language.menusNote" = "「檔案」和「編輯」等選單由 macOS 在打開 PaneCord 時命名，下次打開時會更改。";
 "settings.tab.about" = "關於";
 
 /* Keyboard shortcut settings */

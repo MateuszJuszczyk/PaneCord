@@ -26,9 +26,11 @@ struct RowContext: Equatable {
     /// per-person tables below, this reloads only those rows — it is not part of
     /// `sharesRows` or the layout key.
     var pluginDisplayLandings: Set<Snowflake> = []
+    /// Kept, not looked up: heights are saved with their context and compared after a switch.
+    var language = LocalizedString.override
 
     /// Only these fields change row height.
-    var layoutKey: RowLayoutKey { RowLayoutKey(density: density, display: display, type: type) }
+    var layoutKey: RowLayoutKey { RowLayoutKey(density: density, display: display, type: type, language: language) }
 
     /// What every row draws. The per-person name and colour tables are compared separately
     /// (`peopleChanged`), so a member-list update reloads only the rows of people whose name
@@ -222,25 +224,25 @@ enum MessageAnnouncement {
                 anchor = (tStart, yStart)
             }
             let minute = Int64(floor(date.timeIntervalSince1970 / 60.0))
-            let key = TimestampCacheKey(minuteBucket: minute, dayEpoch: Int64(anchor.todayStart), tzOffset: tzOffset, localeID: Locale.current.identifier)
+            let key = TimestampCacheKey(minuteBucket: minute, dayEpoch: Int64(anchor.todayStart), tzOffset: tzOffset, localeID: LocalizedString.locale.identifier)
             if let hit = timestampCache[key] { return hit }
             let t = date.timeIntervalSinceReferenceDate
             let formatted: String
             if t >= anchor.todayStart && t < anchor.todayStart + 86_400 {
-                formatted = LocalizedString.string("chat.row.todayAt", date.formatted(date: .omitted, time: .shortened))
+                formatted = LocalizedString.string("chat.row.todayAt", date.localized(date: .omitted, time: .shortened))
             } else if t >= anchor.yesterdayStart && t < anchor.todayStart {
-                formatted = LocalizedString.string("chat.row.yesterdayAt", date.formatted(date: .omitted, time: .shortened))
+                formatted = LocalizedString.string("chat.row.yesterdayAt", date.localized(date: .omitted, time: .shortened))
             } else {
-                formatted = date.formatted(date: .numeric, time: .shortened)
+                formatted = date.localized(date: .numeric, time: .shortened)
             }
             if timestampCache.count > 4_000 { timestampCache.removeAll(keepingCapacity: true) }
             timestampCache[key] = formatted
             return formatted
         }
-        let time = date.formatted(date: .omitted, time: .shortened)
+        let time = date.localized(date: .omitted, time: .shortened)
         if calendar.isDateInToday(date) { return LocalizedString.string("chat.row.todayAt", time) }
         if calendar.isDateInYesterday(date) { return LocalizedString.string("chat.row.yesterdayAt", time) }
-        return date.formatted(date: .numeric, time: .shortened)
+        return date.localized(date: .numeric, time: .shortened)
     }
 
     /// Markdown, mentions and custom emoji resolved to the text a reader would say aloud.
@@ -394,7 +396,7 @@ private struct DaySeparator: View {
     static func shortTime(_ date: Date) -> String {
         let bucket = Int((date.timeIntervalSinceReferenceDate / 60).rounded(.down))
         if let hit = times[bucket] { return hit }
-        let value = date.formatted(date: .omitted, time: .shortened)
+        let value = date.localized(date: .omitted, time: .shortened)
         if times.count >= limit { times.removeAll(keepingCapacity: true) }
         times[bucket] = value
         return value
@@ -403,7 +405,7 @@ private struct DaySeparator: View {
     static func dayLabel(_ date: Date) -> String {
         let key = Int(date.timeIntervalSinceReferenceDate.rounded(.down))
         if let hit = days[key] { return hit }
-        let value = date.formatted(.dateTime.weekday(.wide).month(.wide).day().year())
+        let value = date.formatted(.dateTime.weekday(.wide).month(.wide).day().year().locale(LocalizedString.locale))
         if days.count >= limit { days.removeAll(keepingCapacity: true) }
         days[key] = value
         return value
@@ -835,7 +837,7 @@ private struct MessageBody: View {
                 if !message.pendingUploadNames.isEmpty {
                     if message.delivery == .sending {
                         if let counts = message.uploadProgress?.counts, counts.total > 0 {
-                            let detail = LocalizedString.string("chat.row.uploadBytes", counts.sent.formatted(), counts.total.formatted())
+                            let detail = LocalizedString.string("chat.row.uploadBytes", counts.sent.localized, counts.total.localized)
                             ProgressView(value: Double(counts.sent), total: Double(counts.total)) {
                                 HStack {
                                     Text(LocalizedString.string("chat.row.uploadingAttachments"))
@@ -951,7 +953,7 @@ private struct SystemMessageRow: View {
     var body: some View {
         let notice = Text(SystemMessageNotice.text(message, names: context.displayNames, links: actions?.loadProfile != nil))
             .font(.system(size: 14)).foregroundStyle(.secondary)
-        let time = Text(message.timestamp.formatted(date: .omitted, time: .shortened))
+        let time = Text(message.timestamp.localized(date: .omitted, time: .shortened))
             .font(.system(size: 11)).foregroundStyle(.secondary)
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Image(systemName: symbol)

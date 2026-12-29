@@ -156,7 +156,7 @@ struct AuditLogView: View {
                 }
             }
             Spacer(minLength: 0)
-            Text(entry.timestamp.formatted(.relative(presentation: .named)))
+            Text(entry.timestamp.localizedRelative())
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)

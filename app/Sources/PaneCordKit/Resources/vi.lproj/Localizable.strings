@@ -45,6 +45,7 @@
 "settings.language.picker" = "Ngôn ngữ";
 "settings.language.system" = "Mặc định hệ thống";
 "settings.language.note" = "Điều này chỉ thay đổi giao diện riêng của ứng dụng; nó bắt đầu bằng tiếng Anh. Ngôn ngữ Discord sử dụng cho tin nhắn được đặt trong Tài khoản của tôi.";
+"settings.language.menusNote" = "macOS đặt tên các menu như Tệp và Sửa khi mở PaneCord. Chúng sẽ thay đổi ở lần mở tiếp theo.";
 "settings.tab.about" = "Giới thiệu";
 
 /* Keyboard shortcut settings */

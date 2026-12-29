@@ -159,12 +159,6 @@ enum PollExpiry {
 }
 
 struct FileCard: View {
-    nonisolated(unsafe) static let sizeFormatter: ByteCountFormatter = {
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .file
-        return formatter
-    }()
-
     var attachment: Attachment
 
     private var downloadURL: URL? { attachment.url ?? attachment.proxyURL }
@@ -177,7 +171,7 @@ struct FileCard: View {
                 .frame(width: 32)
             VStack(alignment: .leading, spacing: 2) {
                 Text(attachment.filename).font(.system(size: 13.5, weight: .medium)).lineLimit(1).truncationMode(.middle)
-                Text(FileCard.sizeFormatter.string(fromByteCount: Int64(attachment.size)))
+                Text(attachment.size.localizedFileSize)
                     .font(.system(size: 11.5)).foregroundStyle(.secondary).monospacedDigit()
             }
             Spacer(minLength: 8)
@@ -598,7 +592,7 @@ private struct EmbedCard: View {
                 if let icon = embed.footerIconURL {
                     RemoteImage(request: MediaRequest(url: icon, maxPixel: 40, animated: false)).frame(width: 18, height: 18).clipShape(Circle())
                 }
-                Text([embed.footerText, embed.timestamp?.formatted(date: .abbreviated, time: .shortened)].compactMap { $0 }.joined(separator: " • "))
+                Text([embed.footerText, embed.timestamp?.localized(date: .abbreviated, time: .shortened)].compactMap { $0 }.joined(separator: " • "))
                     .font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(2)
             }
         }
@@ -675,7 +669,7 @@ struct ForwardedView: View {
                     EmbedsView(embeds: forward.embeds, sourceContent: forward.content, mentions: mentions, emoji: emoji, accent: accent)
                 }
                 if let timestamp = forward.timestamp {
-                    Text(timestamp.formatted(date: .abbreviated, time: .shortened)).font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text(timestamp.localized(date: .abbreviated, time: .shortened)).font(.system(size: 11)).foregroundStyle(.secondary)
                 }
             }
         }

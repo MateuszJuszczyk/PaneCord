@@ -89,6 +89,8 @@ struct PaneCordApp: App {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init() {
+        // Before macOS builds its menus.
+        LocalizationStore.shared.nameSystemMenus()
         let enabled = UserDefaults.standard.bool(forKey: "PaneCordMock") || ProcessInfo.processInfo.environment["PANECORD_MOCK"] == "1"
         let mock = enabled ? AppModel(service: MockDiscordClient(), persistsAppearance: false) : nil
         let session = AppSession(requireSignInNotice: mock == nil)
@@ -241,12 +243,12 @@ struct PaneCordApp: App {
             }
         }
         MenuBarExtra(isInserted: $showsMenuBarItem) {
-            MenuBarMenu(model: activeModel).id(localization.language)
+            MenuBarMenu(model: activeModel).interfaceLanguage(localization.language)
         } label: {
-            MenuBarLabel(model: activeModel)
+            MenuBarLabel(model: activeModel).id(localization.language)
         }
         Window(LocalizedString.string("downloads.title"), id: DownloadsView.windowID) {
-            DownloadsView().id(localization.language)
+            DownloadsView().interfaceLanguage(localization.language)
         }
         .defaultSize(width: 420, height: 460)
         .keyboardShortcut("l", modifiers: [.command, .option])
@@ -254,13 +256,13 @@ struct PaneCordApp: App {
         Window(LocalizedString.string("report.title"), id: "report-problem") {
             ReportProblemView()
                 .environment(\.accountSession, mockModel == nil ? session : nil)
-                .id(localization.language)
+                .interfaceLanguage(localization.language)
         }
         .defaultSize(width: 600, height: 420)
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
         Window(LocalizedString.string("shortcuts.title"), id: "keyboard-shortcuts") {
-            KeyboardShortcutsView(shortcuts: shortcuts).id(localization.language)
+            KeyboardShortcutsView(shortcuts: shortcuts).interfaceLanguage(localization.language)
         }
         .windowResizability(.contentSize)
         .defaultLaunchBehavior(.suppressed)
@@ -354,7 +356,7 @@ private struct MainWindowRoot: View {
         .webLoginSheet(session)
         #endif
         .updateSheet()
-        .id(language)
+        .interfaceLanguage(language)
         .task { if mockModel == nil { session.restore() } }
         .task {
             // After the first screen has settled, so launch pays nothing for it.
@@ -403,7 +405,7 @@ private struct SettingsRoot: View {
     var body: some View {
         SettingsView.root(model: mockModel ?? session.model, shortcuts: shortcuts)
             .environment(\.accountSession, mockModel == nil ? session : nil)
-            .id(localization.language)
+            .interfaceLanguage(localization.language)
     }
 }
 

@@ -10,9 +10,9 @@ enum DiscordTimestampStyle: String, CaseIterable, Identifiable, Sendable {
     /// The token that goes into the message.
     func token(for date: Date) -> String { "<t:\(Int(date.timeIntervalSince1970.rounded(.down))):\(rawValue)>" }
 
-    /// How a reader would see it, in the current locale and time zone. `now` only matters
+    /// How a reader would see it, in the interface language and the current time zone. `now` only matters
     /// to the relative style.
-    func preview(for date: Date, now: Date = Date(), locale: Locale = .current, timeZone: TimeZone = .current) -> String {
+    func preview(for date: Date, now: Date = Date(), locale: Locale = LocalizedString.locale, timeZone: TimeZone = .current) -> String {
         if self == .relative {
             let formatter = RelativeDateTimeFormatter()
             formatter.locale = locale

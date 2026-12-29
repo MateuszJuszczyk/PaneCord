@@ -45,6 +45,7 @@
 "settings.language.picker" = "Język";
 "settings.language.system" = "Domyślny systemowy";
 "settings.language.note" = "To zmienia wyłącznie interfejs aplikacji, która startuje po angielsku. Język, którego Discord używa w swoich komunikatach, ustawia się w Moim koncie.";
+"settings.language.menusNote" = "macOS nadaje nazwy menu, takim jak Plik i Edycja, przy uruchamianiu PaneCord. Zmienią się po ponownym otwarciu aplikacji.";
 "settings.tab.about" = "O programie";
 
 /* Keyboard shortcut settings */

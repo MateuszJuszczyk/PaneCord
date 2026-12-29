@@ -4498,7 +4498,7 @@ public final class AppModel {
         isCreateServerPresented = true
     }
 
-    private static let unavailableLink = LocalizedString.string("deeplink.unavailable")
+    private static var unavailableLink: String { LocalizedString.string("deeplink.unavailable") }
 
     /// Re-selects the channel a previous launch ended on. A guild the account has left falls
     /// through to the default scope; a channel it can no longer see leaves the scope's own

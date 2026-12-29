@@ -45,6 +45,7 @@
 "settings.language.picker" = "Jazyk";
 "settings.language.system" = "Výchozí nastavení systému";
 "settings.language.note" = "Tím se změní pouze vlastní rozhraní aplikace; začíná v angličtině. Jazyk, který Discord používá pro své zprávy, je nastaven v části Můj účet.";
+"settings.language.menusNote" = "Nabídky jako Soubor a Úpravy pojmenovává macOS při spuštění PaneCordu. Změní se při dalším otevření.";
 "settings.tab.about" = "O";
 
 /* Keyboard shortcut settings */
