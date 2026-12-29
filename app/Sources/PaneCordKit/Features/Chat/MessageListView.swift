@@ -165,6 +165,8 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     private(set) var isDismantled = false
     private var isAdjusting = false
     private var isAnimatingToBottom = false
+    /// The newest animated scroll, so the end of a superseded one is ignored.
+    private var bottomAnimation = 0
     /// Row carrying the keyboard focus ring; nil when the list has no keyboard selection.
     private var ringRow: Int?
     /// Message under the keyboard selection, so a prepend or a delete keeps it on the same row.
@@ -288,7 +290,9 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         DispatchQueue.main.async { [weak self] in self?.reportVisibility() }
     }
     private func reportVisibility() {
-        guard !isDismantled else { return }
+        // While the newest row slides in it is not in place yet, but the reader has not left. The
+        // end of the slide reports again.
+        guard !isDismantled, !isAnimatingToBottom else { return }
         guard NSApp?.isActive == true, let window = scrollView.window, window.isKeyWindow,
               window.isVisible, !window.isMiniaturized, window.occlusionState.contains(.visible),
               clip.bounds.height > 0 else { onVisibleNewest(nil, nil); return }
@@ -882,15 +886,18 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         let y = max(minOriginY, documentHeight + bottomInset - clip.bounds.height)
         if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             isAnimatingToBottom = true
+            bottomAnimation += 1
+            let animation = bottomAnimation
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = 0.22
                 ctx.allowsImplicitAnimation = true
                 clip.animator().setBoundsOrigin(NSPoint(x: 0, y: y))
             } completionHandler: { [weak self] in
                 MainActor.assumeIsolated {
-                    guard let self else { return }
+                    guard let self, self.bottomAnimation == animation else { return }
                     self.isAnimatingToBottom = false
                     self.scrollView.reflectScrolledClipView(self.clip)
+                    self.queueVisibilityReport()
                 }
             }
         } else {
