@@ -3734,7 +3734,7 @@ public final class AppModel {
 
     /// Categories in order, each with its visible children. Uncategorized channels use a nil category.
     public func sidebarSections(guild: Snowflake) -> [(category: Channel?, channels: [Channel])] {
-        let all = (channelsByGuild[guild] ?? []).sorted { $0.position < $1.position }
+        let all = (channelsByGuild[guild] ?? []).sorted(by: Channel.listedBefore)
         var sections: [(Channel?, [Channel])] = [(nil, all.filter { $0.kind != .category && $0.parentID == nil && isListed($0, category: nil) })]
         // Children grouped once (order kept), instead of one full scan per category.
         var childrenByParent: [Snowflake: [Channel]] = [:]
@@ -5320,7 +5320,7 @@ public final class AppModel {
     public func voiceChannels(guild: Snowflake) -> [Channel] {
         (channelsByGuild[guild] ?? [])
             .filter { $0.kind == .voice || $0.kind == .stage }
-            .sorted { $0.position < $1.position }
+            .sorted(by: Channel.listedBefore)
     }
 
     /// The preview image of one live stream, or nil when Discord has none to show.
