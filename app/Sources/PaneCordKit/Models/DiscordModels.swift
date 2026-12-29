@@ -1643,7 +1643,11 @@ public struct EmbedMedia: Hashable, Sendable {
     public var proxyURL: URL?
     public var width: Int?
     public var height: Int?
-    public init(url: URL?, proxyURL: URL? = nil, width: Int? = nil, height: Int? = nil) { self.url = url; self.proxyURL = proxyURL; self.width = width; self.height = height }
+    /// A moving picture, such as a GIF someone linked to.
+    public var isAnimated: Bool
+    public init(url: URL?, proxyURL: URL? = nil, width: Int? = nil, height: Int? = nil, isAnimated: Bool = false) {
+        self.url = url; self.proxyURL = proxyURL; self.width = width; self.height = height; self.isAnimated = isAnimated
+    }
     /// Discord-proxied URL when available (no third-party requests from the client).
     public var loadURL: URL? { proxyURL ?? url }
 }

@@ -160,9 +160,9 @@ final class RowActions {
 @MainActor
 enum MessageAnnouncement {
     static func text(for message: Message, names: [Snowflake: String] = [:], calendar: Calendar = .current,
-                     components: MessageComponents = .none) -> String {
+                     components: MessageComponents = .none, showsEmbeds: Bool = true) -> String {
         var segments = ["\(names[message.author.id] ?? message.author.displayName), \(timestamp(message.timestamp, calendar: calendar))"]
-        let spokenBody = bodyText(message)
+        let spokenBody = bodyText(message, showsEmbeds: showsEmbeds)
         if !spokenBody.isEmpty { segments.append(spokenBody) }
         if let reply = message.reply { segments.append(replyText(reply, names: names)) }
         if message.editedAt != nil { segments.append(LocalizedString.string("chat.row.edited")) }
@@ -238,8 +238,8 @@ enum MessageAnnouncement {
     }
 
     /// Markdown, mentions and custom emoji resolved to the text a reader would say aloud.
-    static func bodyText(_ message: Message) -> String {
-        guard !message.hideContent, !message.content.isEmpty else { return "" }
+    static func bodyText(_ message: Message, showsEmbeds: Bool = true) -> String {
+        guard !(message.hideContent && showsEmbeds), !message.content.isEmpty else { return "" }
         if message.customEmoji.isEmpty && !message.content.contains("||") && MessageContentRenderer.isPlainInlineText(message.content) {
             return message.content.trimmingCharacters(in: .whitespacesAndNewlines)
         }
@@ -630,7 +630,7 @@ private struct MessageRow: View {
     }
 
     private var announcement: String {
-        MessageAnnouncement.text(for: message, names: context.displayNames, components: components)
+        MessageAnnouncement.text(for: message, names: context.displayNames, components: components, showsEmbeds: context.display.showsEmbeds)
     }
 
     @ViewBuilder private var gutter: some View {
@@ -801,11 +801,13 @@ private struct MessageBody: View {
     var body: some View {
         let mentions = MessageContentRenderer.mentionTable(message)
         let accent = context.accent
+        // A link stands in for its embed when embeds are turned off.
+        let hidesContent = message.hideContent && context.display.showsEmbeds
         VStack(alignment: .leading, spacing: 6) {
             if message.usesComponentsV2 {
                 ComponentsView(message: message, accent: accent, options: selectOptions, send: actions?.componentInteraction)
             } else {
-                if message.tts && !message.hideContent && !message.content.isEmpty {
+                if message.tts && !hidesContent && !message.content.isEmpty {
                     Text(LocalizedString.string("chat.row.tts"))
                         .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(.secondary)
@@ -814,7 +816,7 @@ private struct MessageBody: View {
                         .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 3))
                         .accessibilityLabel(LocalizedString.string("chat.row.ttsSpoken"))
                 }
-                if !message.hideContent && !message.content.isEmpty {
+                if !hidesContent && !message.content.isEmpty {
                     if let jumbo = MessageContentRenderer.jumbo(message.content, emoji: message.customEmoji) {
                         JumboEmoji(items: jumbo, animatesEmoji: context.display.animatesEmoji).accessibilityHidden(true)
                     } else if MessageContentRenderer.hasRelativeTimestamp(message.content) {
@@ -856,12 +858,12 @@ private struct MessageBody: View {
                 if let info = cards?.threadCard?(message) {
                     ThreadCard(info: info) { actions?.openThread?(info.id) }
                 }
-                if cards?.invitePreview != nil, !message.hideContent {
+                if cards?.invitePreview != nil, !hidesContent {
                     ForEach(InviteLinks.codes(in: message.content), id: \.self) { InviteCard(code: $0, actions: actions) }
                 }
                 if !message.stickers.isEmpty { StickersView(stickers: message.stickers, animatesEmoji: context.display.animatesEmoji) }
                 if !message.embeds.isEmpty && context.display.showsEmbeds {
-                    EmbedsView(embeds: message.embeds, sourceContent: message.content, mentions: mentions, emoji: message.customEmoji, accent: accent)
+                    EmbedsView(embeds: message.embeds, playsGIFs: context.display.playsGIFs, sourceContent: message.content, mentions: mentions, emoji: message.customEmoji, accent: accent)
                 }
             }
             // A Components v2 message draws its own action rows, so the parsed payload only

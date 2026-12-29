@@ -55,6 +55,8 @@ pub struct EmbedMediaView {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub content_type: Option<String>,
+    /// A moving picture, such as a GIF someone linked to.
+    pub is_animated: bool,
 }
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct EmbedAuthorView {
@@ -830,7 +832,17 @@ fn media(m: &EmbedMedia) -> Option<EmbedMediaView> {
         width: dimension(m.width),
         height: dimension(m.height),
         content_type: m.content_type.clone(),
+        is_animated: m.flags.unwrap_or(0) & attachment_flags::IS_ANIMATED != 0
+            || m.content_type.as_deref() == Some("image/gif")
+            || is_gif_link(&m.url),
     })
+}
+/// Older embeds carry neither a content type nor flags, so the file name has to tell.
+fn is_gif_link(url: &str) -> bool {
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    path.len() > 4
+        && path.is_char_boundary(path.len() - 4)
+        && path[path.len() - 4..].eq_ignore_ascii_case(".gif")
 }
 fn non_empty(v: &Option<String>) -> Option<String> {
     v.clone().filter(|s| !s.trim().is_empty())
@@ -1135,6 +1147,26 @@ mod tests {
             )
         );
         assert!(v.reply.is_none() && v.forward.is_none());
+    }
+    #[test]
+    fn animated_embed_pictures_are_marked() {
+        let picture = |value: serde_json::Value| {
+            media(&serde_json::from_value(value).unwrap())
+                .unwrap()
+                .is_animated
+        };
+        let link = "https://cdn.discordapp.com/attachments/1/2/cat.GIF?ex=1&is=2";
+        assert!(picture(serde_json::json!({ "url": link })));
+        assert!(picture(
+            serde_json::json!({"url":"https://a.example/cat.webp","flags":32})
+        ));
+        assert!(picture(
+            serde_json::json!({"url":"https://a.example/cat","content_type":"image/gif"})
+        ));
+        assert!(!picture(
+            serde_json::json!({"url":"https://a.example/cat.png?name=x.gif"})
+        ));
+        assert!(!picture(serde_json::json!({"url":"https://a.example/gif"})));
     }
     #[test]
     fn audio_embed_projects_its_media() {

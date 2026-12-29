@@ -65,18 +65,45 @@ private actor MediaDownloadSlots {
     }
 }
 
-/// A decoded, display-ready image: one frame (static) or several with per-frame delays.
+/// The frames of a longer animation, decoded one at a time while it is on screen. It costs the
+/// encoded file and the frame being shown, where keeping every decoded frame takes tens of
+/// megabytes for one GIF.
+final class AnimationStream: @unchecked Sendable {
+    let delays: [Double]
+    let encodedBytes: Int
+    private let source: CGImageSource
+    private let options: CFDictionary
+    private let queue = DispatchQueue(label: "PaneCord.media.animation", qos: .userInitiated)
+
+    init(source: CGImageSource, options: [CFString: Any], delays: [Double], encodedBytes: Int) {
+        self.source = source; self.options = options as CFDictionary
+        self.delays = delays; self.encodedBytes = encodedBytes
+    }
+
+    /// Decodes off the main thread, one frame at a time.
+    func frame(_ index: Int) async -> CGImage? {
+        await withCheckedContinuation { continuation in
+            queue.async { continuation.resume(returning: CGImageSourceCreateThumbnailAtIndex(self.source, index, self.options)) }
+        }
+    }
+}
+
+/// A decoded, display-ready image: one frame (static), several with per-frame delays, or the
+/// first frame of an animation that is decoded while it plays.
 /// Frames are already downsampled and decoded, so the main thread only hands them to a layer.
 final class DecodedImage: @unchecked Sendable {
     let frames: [CGImage]
     let delays: [Double]
+    let stream: AnimationStream?
     private let frameLeases: [AnimationFrameBudget.Lease]
-    var isAnimated: Bool { frames.count > 1 }
+    var isAnimated: Bool { frames.count > 1 || stream != nil }
     var first: CGImage { frames[0] }
     var duration: Double { delays.reduce(0, +) }
     var pixelSize: CGSize { CGSize(width: first.width, height: first.height) }
-    var cost: Int { frames.reduce(0) { $0 + $1.bytesPerRow * $1.height } }
-    init(frames: [CGImage], delays: [Double], leases: [AnimationFrameBudget.Lease] = []) { self.frames = frames; self.delays = delays; self.frameLeases = leases }
+    var cost: Int { frames.reduce(stream?.encodedBytes ?? 0) { $0 + $1.bytesPerRow * $1.height } }
+    init(frames: [CGImage], delays: [Double], stream: AnimationStream? = nil, leases: [AnimationFrameBudget.Lease] = []) {
+        self.frames = frames; self.delays = delays; self.stream = stream; self.frameLeases = leases
+    }
 }
 
 /// What to load: URL, longest-edge pixel budget, and whether animation should be kept.
@@ -530,36 +557,31 @@ final class MediaPipeline: @unchecked Sendable {
             guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
             return DecodedImage(frames: [image], delays: [0])
         }
-        // Keep decoded animation memory bounded: drop frames evenly beyond the budget.
         guard let first = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
         let frameBytes = max(1, first.bytesPerRow * first.height)
-        let budget = 48 << 20
-        let maxFrames = max(2, min(240, budget / frameBytes))
-        let stride = max(1, Int((Double(count) / Double(maxFrames)).rounded(.up)))
-        guard let firstLease = frameBudget.reserve(frameBytes) else {
-            return DecodedImage(frames: [first], delays: [0])
+        let delays = (0..<count).map { frameDelay(source, $0) }
+        // Everything that does not fit plays from a stream. It must never end up as a still picture:
+        // that one would stay in the cache after the others let go of their frames.
+        func streamed() -> DecodedImage {
+            DecodedImage(frames: [first], delays: [0],
+                         stream: AnimationStream(source: source, options: options, delays: delays, encodedBytes: data.count))
         }
-        var leases = [firstLease]
+        guard count <= keptAnimationBytes / frameBytes else { return streamed() }
+        var leases: [AnimationFrameBudget.Lease] = []
         var frames: [CGImage] = []
-        var delays: [Double] = []
-        var index = 0
-        while index < count {
-            var delay = 0.0
-            for i in index..<min(count, index + stride) { delay += frameDelay(source, i) }
+        for index in 0..<count {
             // Reserve before allocating another decoded frame, including concurrent decoders.
-            let lease = index == 0 ? firstLease : frameBudget.reserve(frameBytes)
-            guard let lease else { return DecodedImage(frames: [first], delays: [0]) }
-            if let frame = index == 0 ? first : CGImageSourceCreateThumbnailAtIndex(source, index, options as CFDictionary) {
-                guard frame.bytesPerRow * frame.height <= frameBytes else {
-                    return DecodedImage(frames: [first], delays: [0])
-                }
-                if index != 0 { leases.append(lease) }
-                frames.append(frame); delays.append(delay)
-            }
-            index += stride
+            guard let lease = frameBudget.reserve(frameBytes),
+                  let frame = index == 0 ? first : CGImageSourceCreateThumbnailAtIndex(source, index, options as CFDictionary),
+                  frame.bytesPerRow * frame.height <= frameBytes else { return streamed() }
+            leases.append(lease); frames.append(frame)
         }
-        return frames.isEmpty ? nil : DecodedImage(frames: frames, delays: delays, leases: leases)
+        return DecodedImage(frames: frames, delays: delays, leases: leases)
     }
+
+    /// Emoji and other short, small animations keep their decoded frames, which costs nothing
+    /// while they play. A larger one is decoded as it plays.
+    private static let keptAnimationBytes = 6 << 20
 
     private static func frameDelay(_ source: CGImageSource, _ index: Int) -> Double {
         guard let props = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any] else { return 0.1 }

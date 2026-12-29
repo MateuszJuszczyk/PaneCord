@@ -944,6 +944,7 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
         message.systemRecipient = value.systemRecipient.map { MentionRef(kind: .user, id: $0.id, name: $0.name) }
         message.interactionApplicationID = value.interactionApplicationId
         message.poll = poll(value.pollJson)
+        if message.attachments.isEmpty, Embed.isOnlyGIF(content: message.content, embeds: message.embeds) { message.hideContent = true }
         return message
     }
     nonisolated static func poll(_ json: String?) -> Poll? { json.flatMap { try? JSONDecoder().decode(Poll.self, from: Data($0.utf8)) } }
@@ -954,7 +955,8 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
                    altText: a.description, isSpoiler: a.isSpoiler, isAnimated: a.isAnimated, durationSecs: a.durationSecs, waveform: Array(a.waveform))
     }
     nonisolated static func media(_ m: EmbedMediaView?) -> EmbedMedia? {
-        m.map { EmbedMedia(url: URL(string: $0.url), proxyURL: $0.proxyUrl.flatMap(URL.init(string:)), width: $0.width.map(Int.init), height: $0.height.map(Int.init)) }
+        m.map { EmbedMedia(url: URL(string: $0.url), proxyURL: $0.proxyUrl.flatMap(URL.init(string:)), width: $0.width.map(Int.init), height: $0.height.map(Int.init),
+                           isAnimated: $0.isAnimated) }
     }
     nonisolated static func embed(_ e: EmbedView) -> Embed {
         Embed(kind: e.kind, url: e.url.flatMap(URL.init(string:)), title: e.title, description: e.description, color: e.color,

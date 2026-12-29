@@ -79,7 +79,7 @@ private struct VisualAttachment: View {
 
     private var imageButton: some View {
         Button(action: openViewer) {
-            RemoteImage(request: request, cornerRadius: MediaMetrics.radius)
+            RemoteImage(request: request, cornerRadius: MediaMetrics.radius, playsOnce: true)
                 .accessibilityHidden(true)
                 .contentShape(Rectangle())
         }
@@ -431,6 +431,7 @@ private struct ReactionUsersList: View {
 
 struct EmbedsView: View {
     var embeds: [Embed]
+    var playsGIFs = true
     var sourceContent: String = ""
     var mentions: [MentionRef]
     var emoji: [CustomEmoji]
@@ -440,7 +441,7 @@ struct EmbedsView: View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(Array(embeds.enumerated()), id: \.offset) { _, embed in
                 SpoilerCover(isSpoiler: SpoilerParser.concealsPreviews(sourceContent), cornerRadius: MediaMetrics.radius, identity: embed) {
-                    EmbedCard(embed: embed, mentions: mentions, emoji: emoji, accent: accent)
+                    EmbedCard(embed: embed, playsGIFs: playsGIFs, mentions: mentions, emoji: emoji, accent: accent)
                 }.id(embed)
             }
         }
@@ -452,38 +453,48 @@ private struct EmbedCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var gifFailed = false
     var embed: Embed
+    var playsGIFs: Bool
     var mentions: [MentionRef]
     var emoji: [CustomEmoji]
     var accent: AccentChoice
 
     private var isBareMedia: Bool {
-        (embed.kind == "image" || embed.kind == "gifv") && embed.title == nil && embed.description == nil && embed.fields.isEmpty && embed.authorName == nil
+        embed.kind == "image" && embed.title == nil && embed.description == nil && embed.fields.isEmpty && embed.authorName == nil
     }
 
     var body: some View {
-        if isBareMedia { bareMedia } else { card }
+        if embed.isGIF { gif } else if isBareMedia, let media = embed.image ?? embed.thumbnail {
+            // An image embed without text shows only the media.
+            mediaImage(media, max: MediaMetrics.embedImageMax)
+        } else { card }
     }
 
-    // Image / gifv embeds without text show only the media.
-    @ViewBuilder private var bareMedia: some View {
-        if embed.kind == "gifv", let video = embed.video {
-            let natural = CGSize(width: video.width ?? embed.thumbnail?.width ?? 400, height: video.height ?? embed.thumbnail?.height ?? 300)
-            AspectFitLayout(natural: natural, maxSize: MediaMetrics.embedImageMax) {
-                ZStack {
-                    RemoteImage(request: request(embed.thumbnail, box: AspectFitLayout.fit(natural, in: MediaMetrics.embedImageMax)), cornerRadius: MediaMetrics.radius)
-                    if !reduceMotion && !gifFailed { LoopingVideo(url: video.loadURL, cornerRadius: MediaMetrics.radius) { gifFailed = true } }
-                    else { VideoBox(poster: request(embed.thumbnail, box: AspectFitLayout.fit(natural, in: MediaMetrics.embedImageMax)), video: video.loadURL, natural: natural, maxSize: MediaMetrics.embedImageMax) }
-                }
-                .overlay(alignment: .topLeading) {
-                    Text(LocalizedString.string("chat.embed.gif")).font(.system(size: 10, weight: .heavy)).foregroundStyle(.white)
-                        .padding(.horizontal, 5).padding(.vertical, 2)
-                        .background(RoundedRectangle(cornerRadius: 4).fill(.black.opacity(0.5))).padding(6)
+    /// Only the GIF, which plays once and then under the pointer. Its video when it has one that loads, or else its animated picture.
+    private var gif: some View {
+        let still = embed.thumbnail ?? embed.image
+        let natural = CGSize(width: embed.video?.width ?? still?.width ?? 400, height: embed.video?.height ?? still?.height ?? 300)
+        let box = AspectFitLayout.fit(natural, in: MediaMetrics.embedImageMax)
+        let video = gifFailed ? nil : embed.video?.loadURL
+        let moves = playsGIFs && !reduceMotion
+        return AspectFitLayout(natural: natural, maxSize: MediaMetrics.embedImageMax) {
+            ZStack {
+                RemoteImage(request: request(still, box: box, animated: video == nil && moves), cornerRadius: MediaMetrics.radius, playsOnce: true)
+                if let video {
+                    if !moves {
+                        VideoBox(poster: request(still, box: box), video: video, natural: natural, maxSize: MediaMetrics.embedImageMax)
+                    } else {
+                        LoopingVideo(url: video, cornerRadius: MediaMetrics.radius) { gifFailed = true }
+                    }
                 }
             }
-            .accessibilityLabel(LocalizedString.string("chat.embed.gif"))
-        } else if let media = embed.image ?? embed.thumbnail {
-            mediaImage(media, max: MediaMetrics.embedImageMax)
+            .overlay(alignment: .topLeading) {
+                Text(LocalizedString.string("chat.embed.gif")).font(.system(size: 10, weight: .heavy)).foregroundStyle(.white)
+                    .padding(.horizontal, 5).padding(.vertical, 2)
+                    .background(RoundedRectangle(cornerRadius: 4).fill(.black.opacity(0.5))).padding(6)
+            }
         }
+        .help(embed.title ?? "")
+        .accessibilityLabel([LocalizedString.string("chat.embed.gif"), embed.title].compactMap(\.self).joined(separator: ", "))
     }
 
     private var card: some View {
@@ -494,7 +505,8 @@ private struct EmbedCard: View {
                     VStack(alignment: .leading, spacing: 6) { textContent }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if showsSideThumbnail, let thumbnail = embed.thumbnail {
-                        RemoteImage(request: request(thumbnail, box: CGSize(width: MediaMetrics.thumbnail, height: MediaMetrics.thumbnail)), cornerRadius: 6)
+                        RemoteImage(request: request(thumbnail, box: CGSize(width: MediaMetrics.thumbnail, height: MediaMetrics.thumbnail),
+                                                     animated: plays(thumbnail)), cornerRadius: 6, playsOnce: true)
                             .frame(width: MediaMetrics.thumbnail, height: MediaMetrics.thumbnail)
                     }
                 }
@@ -614,7 +626,7 @@ private struct EmbedCard: View {
     /// `index` is the image's place among the embed's own images, when it shows several.
     private func imageButton(_ media: EmbedMedia, box: CGSize, cornerRadius: CGFloat, index: Int? = nil) -> some View {
         Button { open(media, index: index) } label: {
-            RemoteImage(request: request(media, box: box), cornerRadius: cornerRadius)
+            RemoteImage(request: request(media, box: box, animated: plays(media)), cornerRadius: cornerRadius, playsOnce: true)
                 .accessibilityHidden(true)
                 .contentShape(Rectangle())
         }
@@ -624,10 +636,12 @@ private struct EmbedCard: View {
         .accessibilityLabel(LocalizedString.string("chat.attachment.openImage", embed.title ?? media.loadURL?.lastPathComponent ?? LocalizedString.string("chat.attachment.imageFallback")))
     }
 
-    private func request(_ media: EmbedMedia?, box: CGSize) -> MediaRequest? {
+    private func plays(_ media: EmbedMedia) -> Bool { media.isAnimated && playsGIFs && !reduceMotion }
+
+    private func request(_ media: EmbedMedia?, box: CGSize, animated: Bool = false) -> MediaRequest? {
         guard let source = media?.loadURL else { return nil }
         let w = Int(box.width * mediaScale), h = Int(box.height * mediaScale)
-        return MediaRequest(url: MediaPipeline.resized(source, width: w, height: h), maxPixel: max(w, h), animated: false)
+        return MediaRequest(url: MediaPipeline.resized(source, width: w, height: h, animated: animated), maxPixel: max(w, h), animated: animated)
     }
     private func open(_ media: EmbedMedia, index: Int?) {
         guard let index else {
@@ -641,7 +655,8 @@ private struct EmbedCard: View {
         guard let source = media.loadURL else { return nil }
         let natural = CGSize(width: media.width ?? 1200, height: media.height ?? 900)
         let box = AspectFitLayout.fit(natural, in: CGSize(width: 2400, height: 1600), minSide: 1)
-        return ViewerItem(request: MediaRequest(url: MediaPipeline.resized(source, width: Int(box.width), height: Int(box.height)), maxPixel: Int(max(box.width, box.height)), animated: false),
+        return ViewerItem(request: MediaRequest(url: MediaPipeline.resized(source, width: Int(box.width), height: Int(box.height), animated: media.isAnimated),
+                                                maxPixel: Int(max(box.width, box.height)), animated: media.isAnimated),
                           original: media.url ?? embed.url, natural: natural, title: embed.title ?? source.lastPathComponent)
     }
 }
@@ -672,7 +687,7 @@ struct ForwardedView: View {
                 }
                 if !forward.stickers.isEmpty { StickersView(stickers: forward.stickers, animatesEmoji: display.animatesEmoji) }
                 if !forward.embeds.isEmpty && display.showsEmbeds {
-                    EmbedsView(embeds: forward.embeds, sourceContent: forward.content, mentions: mentions, emoji: emoji, accent: accent)
+                    EmbedsView(embeds: forward.embeds, playsGIFs: display.playsGIFs, sourceContent: forward.content, mentions: mentions, emoji: emoji, accent: accent)
                 }
                 if let timestamp = forward.timestamp {
                     Text(timestamp.formatted(date: .abbreviated, time: .shortened)).font(.system(size: 11)).foregroundStyle(.tertiary)
