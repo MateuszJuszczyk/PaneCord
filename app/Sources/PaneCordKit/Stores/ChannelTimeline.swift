@@ -269,7 +269,8 @@ public final class ChannelTimeline {
             // The live page matched what the cache already painted: keep the rows on screen
             // rather than reloading the table for nothing.
             if !shown.isEmpty, merged == shown { messages = shown; return }
-            commit(merged, change: .reload)
+            // Someone who already scrolled up in the cached rows keeps their place.
+            commit(merged, change: shown.isEmpty ? .reload : .update)
         } catch {
             if ticket == generation { lastError = ServiceErrorMessage.text(error) }
         }
@@ -289,7 +290,9 @@ public final class ChannelTimeline {
         return Task { guard ticket == generation else { return }; await refreshLatest(reconcile: true, restrictToLatest: contextTarget != nil) }
     }
 
-    public func refreshLatest() async {
+    /// `keepingPosition` leaves a reader who has scrolled up where they are; otherwise the
+    /// list returns to the newest message. Leaving a jump context always returns to it.
+    public func refreshLatest(keepingPosition: Bool = false) async {
         let leavingContext = contextTarget != nil
         if leavingContext {
             generation += 1
@@ -299,9 +302,9 @@ public final class ChannelTimeline {
             isLoadingNewer = false
             isLoadingInitial = false
         }
-        await refreshLatest(reconcile: false, restrictToLatest: leavingContext)
+        await refreshLatest(reconcile: false, restrictToLatest: leavingContext, keepingPosition: keepingPosition && !leavingContext)
     }
-    private func refreshLatest(reconcile: Bool, restrictToLatest: Bool = false) async {
+    private func refreshLatest(reconcile: Bool, restrictToLatest: Bool = false, keepingPosition: Bool = false) async {
         guard !isRetired else { return }
         guard isLoaded || restrictToLatest else { await loadInitial(); return }
         lastError = nil
@@ -355,7 +358,7 @@ public final class ChannelTimeline {
             if merged == shown, isLoaded {
                 messages = shown
             } else {
-                commit(merged, change: reconcile ? .update : .reload)
+                commit(merged, change: reconcile || keepingPosition ? .update : .reload)
             }
             isLoaded = true
             unconfirmedCachedIDs.removeAll()
