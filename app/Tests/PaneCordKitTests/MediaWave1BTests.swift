@@ -120,7 +120,7 @@ final class PoolTestProtocol: URLProtocol, @unchecked Sendable {
         let url = URL(string: "https://media.tenor.com/clear-test.gif")!
         let context = try #require(CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 0,
                                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        GIFSearchPreviewLoader.store(try #require(context.makeImage()), for: url)
+        GIFSearchPreviewLoader.store(DecodedImage(frames: [try #require(context.makeImage())], delays: [0]), for: url)
         #expect(GIFSearchPreviewLoader.cached(url) != nil)
         GIFSearchPreviewLoader.clear()
         #expect(GIFSearchPreviewLoader.cached(url) == nil)

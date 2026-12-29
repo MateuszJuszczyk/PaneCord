@@ -76,6 +76,7 @@ into the picker footer, so one button owns both emoji tools.
 ## Known gaps
 
 - The composer's GIF picker shows trending KLIPY results and supports search. Selecting a result sends its link and keeps the text draft and staged attachments.
+- GIFs are laid out in two columns at their own shape (`GIFGrid`). Each plays once and then while the pointer is over it; at most three videos play at the same time (`GIFTurns`), because the app has eight playback files in all. A GIF without a picture shows its name. The star is on the picture under the pointer and in its context menu.
 - The **Discord Account** tab reads favorites when the picker opens. Starring a result or a shared GIF with media metadata changes one favorite on Discord. PaneCord checks the settings version and confirms the result. After a conflict or a failed save, use **Refresh from Discord**.
 - **On This Mac** keeps previously saved links and supports manual additions. These links remain local to the signed-in account on this Mac.
 - Nitro-only stickers are not marked as such.

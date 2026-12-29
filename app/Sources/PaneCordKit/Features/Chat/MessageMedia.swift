@@ -487,6 +487,8 @@ final class PlayerLayerNSView: NSView, PointerWatching {
     private var resignation: NSObjectProtocol?
     var isPlaying: Bool { player != nil }
     var onFailure: (() -> Void)?
+    /// A round ended and the pointer is not over the video.
+    var onFinish: (() -> Void)?
     private lazy var ownership = playerOwnership { [weak self] in
         self?.removePlayer()
         self?.file = nil
@@ -544,6 +546,7 @@ final class PlayerLayerNSView: NSView, PointerWatching {
                 isHovered = pointerIsOver ?? isHovered
                 guard !isHovered else { return }
                 removePlayer()
+                onFinish?()
             }
         }
         self.player = player; playerLayer.player = player
@@ -590,8 +593,9 @@ struct LoopingVideo: NSViewRepresentable {
     var url: URL?
     var cornerRadius: CGFloat = 0
     var onFailure: () -> Void = {}
+    var onFinish: () -> Void = {}
     func makeNSView(context: Context) -> PlayerLayerNSView { PlayerLayerNSView(frame: .zero) }
-    func updateNSView(_ view: PlayerLayerNSView, context: Context) { view.onFailure = onFailure; view.configure(source: url, cornerRadius: cornerRadius) }
+    func updateNSView(_ view: PlayerLayerNSView, context: Context) { view.onFailure = onFailure; view.onFinish = onFinish; view.configure(source: url, cornerRadius: cornerRadius) }
     static func dismantleNSView(_ view: PlayerLayerNSView, coordinator: ()) { view.configure(source: nil, cornerRadius: 0) }
 }
 

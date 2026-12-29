@@ -543,7 +543,8 @@ final class MediaPipeline: @unchecked Sendable {
         }
     }
 
-    static func decode(_ data: Data, maxPixel: Int, animated: Bool, frameBudget: AnimationFrameBudget = .shared) -> DecodedImage? {
+    static func decode(_ data: Data, maxPixel: Int, animated: Bool, frameBudget: AnimationFrameBudget = .shared,
+                       keptBytes: Int = keptAnimationBytes) -> DecodedImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -566,7 +567,7 @@ final class MediaPipeline: @unchecked Sendable {
             DecodedImage(frames: [first], delays: [0],
                          stream: AnimationStream(source: source, options: options, delays: delays, encodedBytes: data.count))
         }
-        guard count <= keptAnimationBytes / frameBytes else { return streamed() }
+        guard count <= keptBytes / frameBytes else { return streamed() }
         var leases: [AnimationFrameBudget.Lease] = []
         var frames: [CGImage] = []
         for index in 0..<count {
@@ -581,7 +582,7 @@ final class MediaPipeline: @unchecked Sendable {
 
     /// Emoji and other short, small animations keep their decoded frames, which costs nothing
     /// while they play. A larger one is decoded as it plays.
-    private static let keptAnimationBytes = 6 << 20
+    static let keptAnimationBytes = 6 << 20
 
     private static func frameDelay(_ source: CGImageSource, _ index: Int) -> Double {
         guard let props = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any] else { return 0.1 }

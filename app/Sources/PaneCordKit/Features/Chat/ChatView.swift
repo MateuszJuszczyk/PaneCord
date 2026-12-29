@@ -895,7 +895,8 @@ struct Composer: View {
             .accessibilityLabel(title)
             .onChange(of: showsFavoriteGIFs) { _, shown in if !shown { gifQuery = "" } }
             .popover(isPresented: $showsFavoriteGIFs, arrowEdge: .bottom) {
-                FavoriteGIFPicker(account: account, store: model.gifFavorites, canSend: canSendFavoriteGIF, initialQuery: gifQuery,
+                FavoriteGIFPicker(account: account, store: model.gifFavorites, canSend: canSendFavoriteGIF,
+                                  playsGIFs: model.userSettings?.gifAutoPlay != false, initialQuery: gifQuery,
                                   search: model.service.searchGIFs(query:)) {
                     sendFavoriteGIF($0, account: account)
                 }
