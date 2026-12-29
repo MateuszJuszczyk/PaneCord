@@ -4438,6 +4438,15 @@ public final class AppModel {
             await open(channel: channel)
             guard selectedChannelID == channel else { deepLinkError = Self.unavailableLink; return }
             if let message { await timeline(for: channel).jump(to: message) }
+        case .mentionedChannel(let channel):
+            if privateChannels.contains(where: { $0.id == channel }) {
+                await open(link: .directMessageChannel(channel: channel, message: nil))
+            } else if let guild = guild(owningChannel: channel) ?? selectedGuild?.id {
+                // One that is not in any list may still be a thread of the server it is mentioned in.
+                await open(link: .channel(guild: guild, channel: channel, message: nil))
+            } else {
+                deepLinkError = Self.unavailableLink
+            }
         case .user(let user):
             guard let dm = privateChannels.first(where: { $0.recipients.contains { $0.id == user } }) else {
                 deepLinkError = Self.unavailableLink
