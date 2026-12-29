@@ -543,6 +543,42 @@ struct ViewerItem: Sendable {
     var title: String
 }
 
+/// The images one viewer window steps through: those of the message the opened image came from.
+@MainActor @Observable
+final class ViewerGallery {
+    let items: [ViewerItem]
+    private(set) var index: Int
+
+    init(_ items: [ViewerItem], index: Int = 0) {
+        self.items = items
+        self.index = items.indices.contains(index) ? index : 0
+    }
+
+    var current: ViewerItem? { items.indices.contains(index) ? items[index] : nil }
+    var hasSeveral: Bool { items.count > 1 }
+
+    /// Moves to the next or previous image, going round at either end.
+    func step(_ offset: Int) {
+        guard hasSeveral else { return }
+        index = ((index + offset) % items.count + items.count) % items.count
+    }
+}
+
+/// Steps through the gallery with the arrow keys, wherever the focus is in the window.
+final class ViewerWindow: NSWindow {
+    var gallery: ViewerGallery?
+
+    override func keyDown(with event: NSEvent) {
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        guard modifiers.isEmpty, let gallery, gallery.hasSeveral else { return super.keyDown(with: event) }
+        switch event.specialKey {
+        case .leftArrow: gallery.step(-1)
+        case .rightArrow: gallery.step(1)
+        default: super.keyDown(with: event)
+        }
+    }
+}
+
 /// Quick Look–style window for full-size images, with Open in Browser and Save.
 @MainActor
 final class MediaViewer: NSObject, NSWindowDelegate {
@@ -567,47 +603,91 @@ final class MediaViewer: NSObject, NSWindowDelegate {
         guard let closing = notification.object as? NSWindow, closing === window else { return }
         closing.contentView = nil
         closing.delegate = nil
+        (closing as? ViewerWindow)?.gallery = nil
         window = nil
     }
 
-    func show(_ item: ViewerItem) {
-        guard item.request.url.scheme == MediaPipeline.mockScheme || MediaPipeline.shared.sessionID != nil else { return }
+    func show(_ item: ViewerItem) { show(ViewerGallery([item])) }
+
+    func show(_ gallery: ViewerGallery) {
+        guard let item = gallery.current,
+              item.request.url.scheme == MediaPipeline.mockScheme || MediaPipeline.shared.sessionID != nil else { return }
         let screen = NSScreen.main?.visibleFrame.size ?? CGSize(width: 1440, height: 900)
-        let fitted = AspectFitLayout.fit(item.natural, in: CGSize(width: screen.width * 0.8, height: screen.height * 0.8), minSide: 200)
-        let window = self.window ?? {
-            let w = NSWindow(contentRect: NSRect(origin: .zero, size: fitted), styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        let size = Self.windowSize(for: gallery.items, screen: screen)
+        let window = (self.window as? ViewerWindow) ?? {
+            let w = ViewerWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
             w.isReleasedWhenClosed = false
             w.titlebarAppearsTransparent = true
             w.backgroundColor = .black
             return w
         }()
         attach(window)
+        window.gallery = gallery
         let root = ViewerContent(
-            item: item,
+            gallery: gallery,
             owner: MediaPipeline.shared.sessionID,
             window: { [weak window] in window },
             close: { [weak window] in window?.close() }
         )
         window.title = item.title
         window.contentView = NSHostingView(rootView: root)
-        window.setContentSize(fitted)
+        window.contentMinSize = Self.minimumSize
+        window.setContentSize(size)
         window.center()
         window.makeKeyAndOrderFront(nil)
         self.window = window
     }
+
+    /// Black frame beside and below the image. Above it is the bar with the window's buttons, its
+    /// title and the toolbar, which must never lie on the image.
+    static let margin: CGFloat = 12
+    static let barHeight: CGFloat = 52
+    /// Room for everything in the bar.
+    static let minimumSize = CGSize(width: 420, height: 240)
+
+    /// Large enough for every image, so the window and its arrows stay put while stepping.
+    static func windowSize(for items: [ViewerItem], screen: CGSize) -> CGSize {
+        let frame = CGSize(width: margin * 2, height: barHeight + margin)
+        let limit = CGSize(width: screen.width * 0.8 - frame.width, height: screen.height * 0.8 - frame.height)
+        return items.reduce(minimumSize) { size, item in
+            let fitted = AspectFitLayout.fit(item.natural, in: limit, minSide: 200)
+            return CGSize(width: max(size.width, fitted.width + frame.width), height: max(size.height, fitted.height + frame.height))
+        }
+    }
 }
 
 private struct ViewerContent: View {
-    var item: ViewerItem
+    var gallery: ViewerGallery
     var owner: UUID?
     var window: () -> NSWindow?
     var close: () -> Void
     var body: some View {
-        RemoteImage(request: item.request, fill: false, placeholder: .black)
-            .background(.black)
-            .ignoresSafeArea()
+        let item = gallery.current
+        RemoteImage(request: item?.request, fill: false, placeholder: .black)
+            .id(gallery.index)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityLabel(item?.title ?? "")
+            .padding([.horizontal, .bottom], MediaViewer.margin)
+            .overlay(alignment: .leading) {
+                if gallery.hasSeveral { arrow("chevron.left", "chat.media.previousImage", -1) }
+            }
+            .overlay(alignment: .trailing) {
+                if gallery.hasSeveral { arrow("chevron.right", "chat.media.nextImage", 1) }
+            }
+            .overlay(alignment: .bottom) {
+                if gallery.hasSeveral {
+                    Text(verbatim: "\(gallery.index + 1) / \(gallery.items.count)")
+                        .font(.callout.weight(.medium)).monospacedDigit()
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10).padding(.vertical, 4)
+                        .background(.black.opacity(0.55), in: Capsule())
+                        .padding(.bottom, MediaViewer.margin + 10)
+                }
+            }
+            // Only the background runs under the bar.
+            .background { Color.black.ignoresSafeArea() }
             .toolbar {
-                if let original = item.original {
+                if let item, let original = item.original {
                     ToolbarItemGroup {
                         Button { ExternalURLRouter.shared.open(original) } label: { Label(LocalizedString.string("chat.media.openInBrowser"), systemImage: "safari") }
                         Button { AttachmentActions.copy(original, owner: owner) } label: { Label(LocalizedString.string("chat.media.copyImage"), systemImage: "doc.on.doc") }
@@ -617,7 +697,23 @@ private struct ViewerContent: View {
                 }
             }
             .environment(\.openURL, ExternalURLRouter.shared.action())
+            .onChange(of: gallery.index) { window()?.title = gallery.current?.title ?? "" }
             .onExitCommand(perform: close)
+    }
+
+    private func arrow(_ symbol: String, _ label: String, _ offset: Int) -> some View {
+        Button { gallery.step(offset) } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 40, height: 40)
+                .background(.black.opacity(0.55), in: Circle())
+                .padding(MediaViewer.margin + 8)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(LocalizedString.string(label))
+        .accessibilityLabel(LocalizedString.string(label))
     }
 }
 
