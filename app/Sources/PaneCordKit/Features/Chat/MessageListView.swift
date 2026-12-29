@@ -165,6 +165,8 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     private(set) var isDismantled = false
     private var isAdjusting = false
     private var isAnimatingToBottom = false
+    /// The newest animated scroll, so the end of a superseded one is ignored.
+    private var bottomAnimation = 0
     /// Row carrying the keyboard focus ring; nil when the list has no keyboard selection.
     private var ringRow: Int?
     /// Message under the keyboard selection, so a prepend or a delete keeps it on the same row.
@@ -239,6 +241,11 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         for name in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification,
                      NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification, NSWindow.didChangeOcclusionStateNotification] {
             NotificationCenter.default.addObserver(self, selector: #selector(visibilityChanged), name: name, object: nil)
+        }
+        // Notifications instead of a `scrollWheel` override, which would opt the list out of
+        // responsive scrolling. A wheel without phases only posts the second one.
+        for name in [NSScrollView.willStartLiveScrollNotification, NSScrollView.didLiveScrollNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(readerScrolled), name: name, object: scrollView)
         }
         NotificationCenter.default.addObserver(self, selector: #selector(frameChanged), name: NSView.frameDidChangeNotification, object: scrollView.contentView)
     }
@@ -390,8 +397,10 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         }
 
         let wasAtBottom = pinnedToBottom
+        let wasAnimating = isAnimatingToBottom
         var anchor = captureAnchor()
-        let wasEmpty = items.isEmpty
+        let oldCount = items.count
+        let oldLastID = items.last?.id
         // A tail append straight onto the revision on screen leaves every old row alone
         // (grouping only looks back), so no scan of the old rows is needed. Skipped
         // revisions, a moved divider or a context/layout change take the full diff.
@@ -406,7 +415,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
            let oldIndex = items.firstIndex(where: { $0.id == captured.itemID }) {
             let survivors = Set(newItems.map(\.id))
             let candidates = Array(items.indices.suffix(from: oldIndex)) + Array(items.indices.prefix(oldIndex).reversed())
-            if let row = candidates.first(where: { survivors.contains(items[$0].id) }) {
+            if let row = candidates.first(where: { items[$0].message != nil && survivors.contains(items[$0].id) }) {
                 let offset = tableView.rect(ofRow: row).minY - clip.bounds.minY - topInset
                 anchor = ScrollAnchor(itemID: items[row].id, offset: Double(offset))
             }
@@ -481,7 +490,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             if !reloads.isEmpty {
                 let operation = PerformanceTrace.begin(.rowReload)
                 tableView.reloadData(forRowIndexes: reloads, columnIndexes: IndexSet(integer: 0))
-                tableView.noteHeightOfRows(withIndexesChanged: reloads)
+                noteHeights(reloads)
                 PerformanceTrace.end(.rowReload, operation)
             }
             PerformanceTrace.end(.tableDiff, trace)
@@ -505,11 +514,15 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         case .reload:
             scrollToBottom(animated: false)
         case .append(let fromMe):
-            if fromMe || wasAtBottom { scrollToBottom(animated: !wasEmpty) } else { restore(anchor) }
+            // SwiftUI can deliver a page and a live message in one update. Only rows added
+            // straight below the ones on screen may slide in; anything else is a new window.
+            let extendsTail = oldCount > 0 && plan?.removals.isEmpty == true && plan?.insertions.first == oldCount
+            if fromMe || wasAtBottom { scrollToBottom(animated: extendsTail) } else { restoreOrShowNewest(anchor) }
         case .update:
-            if wasAtBottom { scrollToBottom(animated: false) } else { restore(anchor) }
+            if wasAtBottom { scrollToBottom(animated: false) } else { restoreOrShowNewest(anchor) }
         case .prepend:
-            restore(anchor)
+            // A row that arrived with the page, or is still sliding in, must stay followed.
+            if wasAtBottom, wasAnimating || items.last?.id != oldLastID { scrollToBottom(animated: false) } else { restore(anchor) }
         }
     }
 
@@ -582,7 +595,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         guard !rows.isEmpty else { return }
         for row in rows { heights.removeValue(forKey: items[row].id) }
         tableView.reloadData(forRowIndexes: rows, columnIndexes: IndexSet(integer: 0))
-        tableView.noteHeightOfRows(withIndexesChanged: rows)
+        noteHeights(rows)
     }
 
     /// Reloads and re-measures only the rows whose plugin display transform just landed.
@@ -596,6 +609,16 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         guard !rows.isEmpty else { return }
         for row in rows { heights.removeValue(forKey: items[row].id) }
         tableView.reloadData(forRowIndexes: rows, columnIndexes: IndexSet(integer: 0))
+        noteHeights(rows)
+    }
+
+    /// Applies new row heights at once. AppKit otherwise slides the rows to their new place
+    /// while the scroll position has already moved, so the conversation jumps and drifts back.
+    private func noteHeights(_ rows: IndexSet) {
+        NSAnimationContext.beginGrouping()
+        defer { NSAnimationContext.endGrouping() }
+        NSAnimationContext.current.duration = 0
+        NSAnimationContext.current.allowsImplicitAnimation = false
         tableView.noteHeightOfRows(withIndexesChanged: rows)
     }
 
@@ -615,7 +638,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         if reloadCells {
             tableView.reloadData(forRowIndexes: rows, columnIndexes: IndexSet(integer: 0))
         }
-        tableView.noteHeightOfRows(withIndexesChanged: rows)
+        noteHeights(rows)
     }
 
     /// A row is its message plus, for the first unread one, the divider above it. Keeping the
@@ -778,6 +801,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         } else {
             return
         }
+        stopAnimatingToBottom()
         isAdjusting = true
         let maxY = documentHeight + bottomInset - clip.bounds.height
         clip.scroll(to: NSPoint(x: 0, y: min(max(target, minOriginY), max(maxY, minOriginY))))
@@ -859,6 +883,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         guard let request, let row = items.firstIndex(where: {
             if case .message(let message, _) = $0 { return message.id == request.id }; return false
         }) else { return }
+        stopAnimatingToBottom()
         tableView.layoutSubtreeIfNeeded()
         tableView.scrollRowToVisible(row)
         pinnedToBottom = false
@@ -877,25 +902,52 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         }
     }
 
+    /// A running animation keeps writing its own positions over every later scroll, so each
+    /// other scroll ends it first.
+    private func stopAnimatingToBottom() {
+        guard isAnimatingToBottom else { return }
+        isAnimatingToBottom = false
+        bottomAnimation += 1
+        let wasAdjusting = isAdjusting
+        isAdjusting = true
+        defer { isAdjusting = wasAdjusting }
+        let origin = clip.bounds.origin
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0
+            clip.animator().setBoundsOrigin(origin)
+        }
+        // The superseded slide no longer reports when it ends.
+        queueVisibilityReport()
+    }
+
+    @objc private func readerScrolled() {
+        guard !isDismantled, isAnimatingToBottom else { return }
+        stopAnimatingToBottom()
+        pinnedToBottom = isAtBottom
+    }
+
     func scrollToBottom(animated: Bool) {
         pinnedToBottom = true
-        isAnimatingToBottom = false
+        if !animated { stopAnimatingToBottom() }
         tableView.layoutSubtreeIfNeeded()
         let y = max(minOriginY, documentHeight + bottomInset - clip.bounds.height)
         if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             isAnimatingToBottom = true
+            bottomAnimation += 1
+            let animation = bottomAnimation
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = 0.22
                 ctx.allowsImplicitAnimation = true
                 clip.animator().setBoundsOrigin(NSPoint(x: 0, y: y))
             } completionHandler: { [weak self] in
                 MainActor.assumeIsolated {
-                    guard let self else { return }
+                    guard let self, self.bottomAnimation == animation else { return }
                     self.isAnimatingToBottom = false
                     self.scrollView.reflectScrolledClipView(self.clip)
                 }
             }
         } else {
+            stopAnimatingToBottom()
             isAdjusting = true
             clip.scroll(to: NSPoint(x: 0, y: y))
             scrollView.reflectScrolledClipView(clip)
@@ -909,25 +961,35 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         visible.size.height = max(1, visible.height - topInset)
         let range = tableView.rows(in: visible)
         guard range.length > 0 else { return nil }
-        // Prefer the first message row that starts inside the viewport.
+        // Prefer the first message row that starts inside the viewport. A day separator is no
+        // place to hold on to: older rows of the same day move it to the top of their page.
         var row = range.location
-        for candidate in range.location..<NSMaxRange(range) where tableView.rect(ofRow: candidate).minY >= visible.minY {
+        for candidate in range.location..<NSMaxRange(range) where candidate < items.count
+            && items[candidate].message != nil && tableView.rect(ofRow: candidate).minY >= visible.minY {
             row = candidate; break
         }
         guard row < items.count else { return nil }
         return ScrollAnchor(itemID: items[row].id, offset: Double(tableView.rect(ofRow: row).minY - visible.minY))
     }
 
-    private func restore(_ anchor: ScrollAnchor?) {
-        guard let anchor else { return }
+    /// Keeps the reader's place, or shows the newest message when none of the rows they were
+    /// looking at survived: the old offset would point at an arbitrary row of the new window.
+    private func restoreOrShowNewest(_ anchor: ScrollAnchor?) {
+        if !restore(anchor) { scrollToBottom(animated: false) }
+    }
+
+    @discardableResult private func restore(_ anchor: ScrollAnchor?) -> Bool {
+        guard let anchor else { return false }
+        stopAnimatingToBottom()
         isAdjusting = true
         defer { isAdjusting = false; pinnedToBottom = isAtBottom }
         tableView.layoutSubtreeIfNeeded()
-        guard let restored = anchor.restoredOrigin(items: items, rowTop: { Double(self.tableView.rect(ofRow: $0).minY) }) else { return }
+        guard let restored = anchor.restoredOrigin(items: items, rowTop: { Double(self.tableView.rect(ofRow: $0).minY) }) else { return false }
         let y = restored - Double(topInset)
         let maxY = documentHeight + bottomInset - clip.bounds.height
         clip.scroll(to: NSPoint(x: 0, y: min(max(CGFloat(y), minOriginY), max(maxY, minOriginY))))
         scrollView.reflectScrolledClipView(clip)
+        return true
     }
 
     // MARK: Floating action bar
@@ -1075,11 +1137,11 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             measuredWidth = clip.bounds.width
         }
         if full {
-            tableView.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<items.count))
+            noteHeights(IndexSet(integersIn: 0..<items.count))
         } else {
             let range = tableView.rows(in: clip.bounds)
             if range.length > 0 {
-                tableView.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: range.location..<NSMaxRange(range)))
+                noteHeights(IndexSet(integersIn: range.location..<NSMaxRange(range)))
             }
         }
         applyInsets()
@@ -1162,7 +1224,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             }
         }
         lastRemeasuredRows = rows
-        tableView.noteHeightOfRows(withIndexesChanged: rows)
+        noteHeights(rows)
         applyInsets()
         if atBottom { scrollToBottom(animated: false) } else { restore(anchor) }
     }

@@ -4210,7 +4210,7 @@ public final class AppModel {
             // Closing the last viewer invalidates the core's pending snapshot.
             if timeline.isLoadingInitial && service.loadsChannelsOnDemand { return timeline.resync() }
             let refresh = timeline.isLoaded && service.loadsChannelsOnDemand
-            return Task { if refresh { await timeline.refreshLatest() } else { await timeline.loadInitial() } }
+            return Task { if refresh { await timeline.refreshLatest(keepingPosition: true) } else { await timeline.loadInitial() } }
         }
         switch scope {
         case .guild(let guild):
