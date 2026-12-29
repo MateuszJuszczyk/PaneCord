@@ -459,7 +459,7 @@ private struct MessageRow: View {
     }
 
     /// The row's stack, built once per render. The measuring host gets no interactive
-    /// modifiers and no actions; the thread and invite cards, which add height, still come
+    /// modifiers and no actions; the cards and poll buttons, which add height, still come
     /// from `cards` so the sizer measures what the row draws.
     private var stack: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -792,8 +792,9 @@ private struct MessageBody: View {
     var message: Message
     var context: RowContext
     var actions: RowActions?
-    /// Decides which thread and invite cards the body shows. Set in the measuring host too
-    /// (where `actions` is nil): a card left out of the measurement would overflow the row.
+    /// Decides which thread and invite cards and which poll buttons the body shows. Set in the
+    /// measuring host too (where `actions` is nil): whatever is left out of the measurement
+    /// would overflow the row.
     var cards: RowActions?
     var components: MessageComponents
     var selectOptions: MessageSelectOptions = .none
@@ -870,7 +871,7 @@ private struct MessageBody: View {
                 MessageComponentsView(components: components, message: message, options: selectOptions,
                                       send: actions?.componentInteraction)
             }
-            if let poll = message.poll { PollMessageView(poll: poll, message: message, meID: context.meID, actions: actions) }
+            if let poll = message.poll { PollMessageView(poll: poll, message: message, meID: context.meID, actions: cards) }
             if let forward = message.forward { ForwardedView(forward: forward, mentions: mentions, emoji: message.customEmoji, accent: accent, display: context.display) }
             if !message.reactions.isEmpty { ReactionsRow(reactions: message.reactions, accent: accent.color, onToggle: actions?.react == nil ? nil : { actions?.react?(message, $0) }, onToggleBurst: actions?.reactBurst == nil ? nil : { actions?.reactBurst?(message, $0) }, isPending: { actions?.reactionPending(message, $0) == true }, users: actions?.reactionUsers == nil ? nil : { reaction, after in await actions?.reactionUsers?(message, reaction, after) ?? [] }, me: context.meID) }
             if message.delivery == .failed, let nonce = message.nonce {
