@@ -99,7 +99,13 @@ final class RowActions {
     var retry: (String) -> Void = { _ in }
     var reply: (Message) -> Void = { _ in }
     var edit: (Message) -> Void = { _ in }
+    /// Asks first.
     var delete: (Message) -> Void = { _ in }
+    var deleteAtOnce: ((Message) -> Void)?
+    /// A click with Shift held skips the question, like in Discord.
+    func clickedDelete(_ message: Message, shift: Bool = NSEvent.modifierFlags.contains(.shift)) {
+        if shift, let deleteAtOnce { deleteAtOnce(message) } else { delete(message) }
+    }
     var pollVote: (@MainActor (Message, [UInt64]) async throws -> Void)?
     var pollEnd: (@MainActor (Message) async throws -> Void)?
     var createThread: ((Message) -> Void)?
@@ -599,12 +605,12 @@ private struct MessageRow: View {
                         .help(actions == nil ? LocalizedString.string("chat.common.notAvailableInThisView") : "")
                     }
                     if message.delivery == .sent || message.delivery == .failed {
-                        Button(LocalizedString.string("chat.common.deleteMessage"), systemImage: "trash", role: .destructive) { actions?.delete(message) }
+                        Button(LocalizedString.string("chat.common.deleteMessage"), systemImage: "trash", role: .destructive) { actions?.clickedDelete(message) }
                         .disabled(actions == nil)
                         .help(actions == nil ? LocalizedString.string("chat.common.notAvailableInThisView") : "")
                     }
                 } else if message.delivery == .sent && actions?.canModerate(message) == true {
-                    Button(LocalizedString.string("chat.common.deleteMessage"), systemImage: "trash", role: .destructive) { actions?.delete(message) }
+                    Button(LocalizedString.string("chat.common.deleteMessage"), systemImage: "trash", role: .destructive) { actions?.clickedDelete(message) }
                         .help(LocalizedString.string("chat.row.deleteOther"))
                 }
                 if message.delivery == .sent, message.author.id != context.meID, let report = actions?.report {
@@ -1048,7 +1054,7 @@ struct MessageHoverBar: View {
                 item("chat.row.edit", "pencil") { actions.edit(message) }
             }
             if message.author.id == context.meID || actions.canModerate(message) {
-                item("chat.common.deleteMessage", "trash", role: .destructive) { actions.delete(message) }
+                item("chat.common.deleteMessage", "trash", role: .destructive) { actions.clickedDelete(message) }
             }
         }
         .padding(2)
