@@ -549,6 +549,15 @@ struct ViewerItem: Sendable {
     var original: URL?
     var natural: CGSize
     var title: String
+
+    /// The image with all the pixels it has, for looking at it closely.
+    var detail: MediaRequest? {
+        let pixels = min(MediaPipeline.maxImagePixels, Int(max(natural.width, natural.height)))
+        guard pixels > request.maxPixel, !request.animated else { return nil }
+        let scale = CGFloat(pixels) / max(natural.width, natural.height)
+        return MediaRequest(url: MediaPipeline.resized(request.url, width: Int(natural.width * scale), height: Int(natural.height * scale)),
+                            maxPixel: pixels, animated: false)
+    }
 }
 
 /// The images one viewer window steps through: those of the message the opened image came from.
@@ -556,6 +565,11 @@ struct ViewerItem: Sendable {
 final class ViewerGallery {
     let items: [ViewerItem]
     private(set) var index: Int
+    /// Which way the last step went.
+    private(set) var direction = 1
+    /// Zooms the image on screen.
+    @ObservationIgnored weak var zoom: ZoomView?
+    var isZoomed = false
 
     init(_ items: [ViewerItem], index: Int = 0) {
         self.items = items
@@ -568,11 +582,14 @@ final class ViewerGallery {
     /// Moves to the next or previous image, going round at either end.
     func step(_ offset: Int) {
         guard hasSeveral else { return }
+        direction = offset < 0 ? -1 : 1
+        isZoomed = false
         index = ((index + offset) % items.count + items.count) % items.count
     }
 }
 
-/// Steps through the gallery with the arrow keys, wherever the focus is in the window.
+/// Steps through the gallery with the arrow keys and closes with Escape, wherever the focus is in
+/// the window. SwiftUI hears of Escape only while one of its views has the focus.
 final class ViewerWindow: NSWindow {
     var gallery: ViewerGallery?
 
@@ -584,6 +601,152 @@ final class ViewerWindow: NSWindow {
         case .rightArrow: gallery.step(1)
         default: super.keyDown(with: event)
         }
+    }
+
+    /// Escape leaves a zoomed image first.
+    override func cancelOperation(_ sender: Any?) {
+        if gallery?.isZoomed == true { gallery?.zoom?.reset() } else { close() }
+    }
+
+    /// Command with plus, minus and zero, as in Preview.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown, event.modifierFlags.intersection([.command, .option, .control]) == .command, let zoom = gallery?.zoom {
+            switch event.charactersIgnoringModifiers {
+            case "+", "=": zoom.step(1); return true
+            case "-": zoom.step(-1); return true
+            case "0": zoom.reset(); return true
+            default: break
+            }
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+}
+
+/// Shows an image fitted into the view and zooms into it: by pinching, with the wheel of a mouse,
+/// with a click, or from the keyboard. A zoomed image is moved by scrolling or dragging.
+final class ZoomView: NSScrollView {
+    static let most: CGFloat = 8
+    static let click: CGFloat = 2.5
+    let layerView = MediaLayerNSView(frame: .zero)
+    /// Whether the image is larger than fitted, whenever that changes.
+    var onZoom: (Bool) -> Void = { _ in }
+    private(set) var isZoomed = false
+    private var press: NSPoint?
+    private var isDragging = false
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        drawsBackground = false
+        contentView.drawsBackground = false
+        hasVerticalScroller = false
+        hasHorizontalScroller = false
+        automaticallyAdjustsContentInsets = false
+        allowsMagnification = true
+        minMagnification = 1
+        maxMagnification = Self.most
+        layerView.configure(fill: false, cornerRadius: 0)
+        documentView = layerView
+        contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(zoomed), name: NSView.boundsDidChangeNotification, object: contentView)
+    }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+    deinit { NotificationCenter.default.removeObserver(self) }
+
+    /// The image fills the view at the lowest zoom, whatever the size of the window.
+    override func layout() {
+        super.layout()
+        guard layerView.frame.size != bounds.size else { return }
+        magnification = 1
+        layerView.frame = CGRect(origin: .zero, size: bounds.size)
+        zoomed()
+    }
+
+    @objc private func zoomed() {
+        let now = magnification > 1.01
+        guard now != isZoomed else { return }
+        isZoomed = now
+        window?.invalidateCursorRects(for: self)
+        onZoom(now)
+    }
+
+    func zoom(to scale: CGFloat, at point: NSPoint, animated: Bool = true) {
+        let scale = min(maxMagnification, max(minMagnification, scale))
+        if animated, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            animator().setMagnification(scale, centeredAt: point)
+        } else {
+            setMagnification(scale, centeredAt: point)
+        }
+    }
+
+    private var middle: NSPoint { NSPoint(x: contentView.bounds.midX, y: contentView.bounds.midY) }
+    func step(_ direction: Int) { zoom(to: magnification * (direction > 0 ? 1.5 : 1 / 1.5), at: middle) }
+    func reset() { zoom(to: 1, at: middle) }
+    /// In at a point of the image, or out again.
+    func toggle(at point: NSPoint, animated: Bool = true) { zoom(to: isZoomed ? 1 : Self.click, at: point, animated: animated) }
+
+    /// A trackpad moves the image. The wheel of a mouse has no pinch beside it, so it zooms.
+    override func scrollWheel(with event: NSEvent) {
+        guard !event.hasPreciseScrollingDeltas else { return super.scrollWheel(with: event) }
+        guard event.scrollingDeltaY != 0 else { return }
+        zoom(to: magnification * (event.scrollingDeltaY > 0 ? 1.2 : 1 / 1.2), at: layerView.convert(event.locationInWindow, from: nil), animated: false)
+    }
+
+    override func mouseDown(with event: NSEvent) { press = event.locationInWindow; isDragging = false }
+    override func mouseDragged(with event: NSEvent) {
+        guard let press else { return }
+        if !isDragging, hypot(event.locationInWindow.x - press.x, event.locationInWindow.y - press.y) < 3 { return }
+        isDragging = true
+        guard isZoomed else { return }
+        NSCursor.closedHand.set()
+        move(by: CGSize(width: event.deltaX, height: event.deltaY))
+    }
+    override func mouseUp(with event: NSEvent) {
+        defer { press = nil; isDragging = false; window?.invalidateCursorRects(for: self) }
+        if press != nil, !isDragging { toggle(at: layerView.convert(event.locationInWindow, from: nil)) }
+    }
+
+    /// Moves the image with the pointer, by points of the screen with y going down.
+    func move(by delta: CGSize) {
+        var origin = contentView.bounds.origin
+        origin.x -= delta.width / magnification
+        origin.y += (contentView.isFlipped ? -1 : 1) * delta.height / magnification
+        contentView.scroll(to: contentView.constrainBoundsRect(CGRect(origin: origin, size: contentView.bounds.size)).origin)
+        reflectScrolledClipView(contentView)
+    }
+
+    override func resetCursorRects() { addCursorRect(bounds, cursor: isZoomed ? .zoomOut : .zoomIn) }
+}
+
+private struct ZoomableLayer: NSViewRepresentable {
+    var image: DecodedImage?
+    var gallery: ViewerGallery
+
+    func makeNSView(context: Context) -> ZoomView {
+        let view = ZoomView(frame: .zero)
+        view.onZoom = { [weak gallery, weak view] zoomed in if gallery?.zoom === view { gallery?.isZoomed = zoomed } }
+        gallery.zoom = view
+        return view
+    }
+    func updateNSView(_ view: ZoomView, context: Context) { view.layerView.set(image, fade: view.layerView.image == nil) }
+    static func dismantleNSView(_ view: ZoomView, coordinator: ()) { view.layerView.set(nil, fade: false) }
+}
+
+/// The image of the viewer. Its other pixels are fetched only once someone zooms in, and let go
+/// with the image.
+private struct ViewerImage: View {
+    var item: ViewerItem
+    var gallery: ViewerGallery
+    @State private var loaded: DecodedImage?
+    @State private var detail: DecodedImage?
+
+    var body: some View {
+        ZoomableLayer(image: detail ?? loaded ?? MediaPipeline.shared.cached(item.request), gallery: gallery)
+            .task { loaded = await MediaPipeline.shared.image(item.request) }
+            .task(id: gallery.isZoomed) {
+                guard gallery.isZoomed, detail == nil, let request = item.detail else { return }
+                let image = await MediaPipeline.shared.image(request)
+                if !Task.isCancelled { detail = image }
+            }
     }
 }
 
@@ -669,19 +832,25 @@ private struct ViewerContent: View {
     var owner: UUID?
     var window: () -> NSWindow?
     var close: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         let item = gallery.current
-        RemoteImage(request: item?.request, fill: false, placeholder: .black)
-            .id(gallery.index)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .accessibilityLabel(item?.title ?? "")
+        ZStack {
+            if let item {
+                ViewerImage(item: item, gallery: gallery)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityElement()
+                .accessibilityLabel(item.title)
+                .id(gallery.index)
+                // The next image comes in from the side it was asked for.
+                .transition(.asymmetric(insertion: .opacity.combined(with: .offset(x: reduceMotion ? 0 : CGFloat(gallery.direction) * 36)),
+                                        removal: .opacity))
+            }
+        }
+            .animation(.paneQuick, value: gallery.index)
             .padding([.horizontal, .bottom], MediaViewer.margin)
-            .overlay(alignment: .leading) {
-                if gallery.hasSeveral { arrow("chevron.left", "chat.media.previousImage", -1) }
-            }
-            .overlay(alignment: .trailing) {
-                if gallery.hasSeveral { arrow("chevron.right", "chat.media.nextImage", 1) }
-            }
+            // A zoomed image is dragged up to its edges, so the arrows make room.
+            .overlay { if gallery.hasSeveral, !gallery.isZoomed { ViewerArrows(gallery: gallery) } }
             .overlay(alignment: .bottom) {
                 if gallery.hasSeveral {
                     Text(verbatim: "\(gallery.index + 1) / \(gallery.items.count)")
@@ -690,6 +859,7 @@ private struct ViewerContent: View {
                         .padding(.horizontal, 10).padding(.vertical, 4)
                         .background(.black.opacity(0.55), in: Capsule())
                         .padding(.bottom, MediaViewer.margin + 10)
+                        .allowsHitTesting(false)
                 }
             }
             // Only the background runs under the bar.
@@ -708,20 +878,89 @@ private struct ViewerContent: View {
             .onChange(of: gallery.index) { window()?.title = gallery.current?.title ?? "" }
             .onExitCommand(perform: close)
     }
+}
 
-    private func arrow(_ symbol: String, _ label: String, _ offset: Int) -> some View {
-        Button { gallery.step(offset) } label: {
-            Image(systemName: symbol)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 40, height: 40)
-                .background(.black.opacity(0.55), in: Circle())
-                .padding(MediaViewer.margin + 8)
-                .contentShape(Rectangle())
+/// The strips along the left and right side of the viewer that step through the images.
+enum ViewerEdge {
+    /// Wide enough to hit without aiming, and never more than half of a narrow window.
+    static func width(in total: CGFloat) -> CGFloat { min(max(total * 0.22, 84), 220, total / 2) }
+}
+
+/// The arrows of the viewer. They stay off the image until the pointer comes near their side, and
+/// go again while it rests, but never from under it. The strip they stand in takes a click either
+/// way. Both show for a moment at first, and one that is stepped with from the keyboard answers.
+private struct ViewerArrows: View {
+    var gallery: ViewerGallery
+    @State private var shown: Set<Int> = [-1, 1]
+    @State private var hovered: Int?
+    @State private var rest: Task<Void, Never>?
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+
+    var body: some View {
+        GeometryReader { geometry in
+            let total = geometry.size.width
+            // Between the strips the pointer belongs to the image.
+            HStack(spacing: 0) {
+                edge(-1, "chevron.left", "chat.media.previousImage").frame(width: ViewerEdge.width(in: total))
+                Spacer(minLength: 0)
+                edge(1, "chevron.right", "chat.media.nextImage").frame(width: ViewerEdge.width(in: total))
+            }
         }
-        .buttonStyle(.plain)
-        .help(LocalizedString.string(label))
-        .accessibilityLabel(LocalizedString.string(label))
+        .onAppear { reveal([-1, 1]) }
+        .onDisappear { rest?.cancel() }
+        .onChange(of: gallery.index) { reveal([gallery.direction]) }
+    }
+
+    private func reveal(_ sides: Set<Int>) {
+        if shown != sides { shown = sides }
+        rest?.cancel()
+        guard !sides.isEmpty else { return }
+        rest = Task {
+            try? await Task.sleep(for: .seconds(1.8))
+            if !Task.isCancelled, hovered == nil { shown = [] }
+        }
+    }
+
+    private func edge(_ side: Int, _ symbol: String, _ label: String) -> some View {
+        Button { gallery.step(side) } label: { Image(systemName: symbol) }
+            .buttonStyle(ViewerArrowStyle(side: side, isShown: voiceOver || shown.contains(side), isHovered: hovered == side) { inside in
+                if inside { hovered = side } else if hovered == side { hovered = nil }
+            })
+            .onContinuousHover { phase in
+                if case .active = phase { reveal([side]) } else if shown == [side] { reveal([]) }
+            }
+            .help(LocalizedString.string(label))
+            .accessibilityLabel(LocalizedString.string(label))
+    }
+}
+
+private struct ViewerArrowStyle: ButtonStyle {
+    var side: Int
+    var isShown: Bool
+    var isHovered: Bool
+    var onHover: (Bool) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        let away = reduceMotion ? 0 : CGFloat(side)
+        configuration.label
+            .font(.system(size: 17, weight: .semibold))
+            .foregroundStyle(.white.opacity(isHovered ? 1 : 0.85))
+            .frame(width: 44, height: 44)
+            .background(.black.opacity(isHovered ? 0.72 : 0.5), in: Circle())
+            .overlay { Circle().strokeBorder(.white.opacity(isHovered ? 0.35 : 0.14), lineWidth: 1) }
+            .contentShape(Circle())
+            .onHover(perform: onHover)
+            .scaleEffect(reduceMotion ? 1 : configuration.isPressed ? 0.94 : isHovered ? 1.14 : 1)
+            // Slides in from its side, and leans that way while it is pressed.
+            .offset(x: configuration.isPressed ? away * 5 : isShown ? 0 : away * 14)
+            .opacity(isShown ? 1 : 0)
+            .padding(.horizontal, MediaViewer.margin + 8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: side < 0 ? .leading : .trailing)
+            .contentShape(Rectangle())
+            .animation(.paneQuick, value: configuration.isPressed)
+            .animation(.paneQuick, value: isHovered)
+            .animation(.paneStandard, value: isShown)
     }
 }
 

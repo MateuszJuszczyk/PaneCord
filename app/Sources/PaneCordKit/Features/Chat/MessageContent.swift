@@ -91,9 +91,12 @@ struct RichTextSegment: Hashable {
 extension RichText {
     static let mentionScheme = "panecord-mention"
 
-    /// Only destinations emitted for visible mention pills reach the profile action.
-    func mentionedUser(at url: URL) -> Snowflake? {
-        guard url.scheme == Self.mentionScheme, url.host == "user",
+    /// Only destinations emitted for visible mention pills reach the profile action, or open a channel.
+    func mentionedUser(at url: URL) -> Snowflake? { mention("user", at: url) }
+    func mentionedChannel(at url: URL) -> Snowflake? { mention("channel", at: url) }
+
+    private func mention(_ kind: String, at url: URL) -> Snowflake? {
+        guard url.scheme == Self.mentionScheme, url.host == kind,
               let id = Snowflake(url.lastPathComponent), id > 0, linkLabels[url] != nil else { return nil }
         return id
     }
@@ -688,8 +691,10 @@ enum MessageContentRenderer {
         }
         var result = AttributedString("\u{2009}\(text)\u{2009}")
         result.foregroundColor = color
-        if case .user(let id) = token, id > 0 {
-            result.link = URL(string: "\(RichText.mentionScheme)://user/\(id)")
+        switch token {
+        case .user(let id) where id > 0: result.link = URL(string: "\(RichText.mentionScheme)://user/\(id)")
+        case .channel(let id) where id > 0: result.link = URL(string: "\(RichText.mentionScheme)://channel/\(id)")
+        default: break
         }
         result.backgroundColor = color.opacity(0.16)
         // No explicit font: the pill follows the surrounding text, imported fonts and scale included.
@@ -987,6 +992,8 @@ struct RichTextView: View {
             else { localRevealed.insert(index) }
         } else if let id = text.mentionedUser(at: url) {
             openMentionProfile?(id)
+        } else if let id = text.mentionedChannel(at: url) {
+            openDiscordLink?(.mentionedChannel(id))
         } else {
             ExternalURLRouter.shared.open(url, labels: text.linkLabels[url] ?? [], inApp: openDiscordLink)
         }
