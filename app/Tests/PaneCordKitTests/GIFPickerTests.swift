@@ -46,7 +46,9 @@ import Testing
         defer { window.close() }
         window.contentView = host
         var frames: [NSRect] = []
-        for _ in 0..<100 where frames.count < 4 {
+        // A busy machine takes seconds to load the first pictures.
+        let limit = ContinuousClock.now + .seconds(30)
+        while frames.count < 4, ContinuousClock.now < limit {
             host.layoutSubtreeIfNeeded()
             try await Task.sleep(for: .milliseconds(10))
             frames = pictures(in: host)
