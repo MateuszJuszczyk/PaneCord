@@ -27,7 +27,7 @@ struct NewGroupDMView: View {
                                        description: Text(LocalizedString.string("sidebar.groupDm.noFriends")))
                     .frame(minHeight: 160)
             } else {
-                ScrollView {
+                SheetScrollView(margin: 18) {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(filtered) { user in
                             Button {

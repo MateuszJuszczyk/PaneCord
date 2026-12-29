@@ -58,7 +58,7 @@ struct ScheduledEventsView: View {
                     Button(LocalizedString.string("members.events.tryAgain")) { retry += 1 }.controlSize(.small)
                 }
             } else {
-                ScrollView {
+                SheetScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         if let editor { editorRow(editor) }
                         ForEach(events) { event in

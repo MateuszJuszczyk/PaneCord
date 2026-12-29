@@ -20,7 +20,7 @@ struct ModalFormView: View {
                     .keyboardShortcut(.cancelAction)
             }
             Divider()
-            ScrollView {
+            SheetScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(form.inputs) { input in
                         field(input)
