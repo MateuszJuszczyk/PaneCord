@@ -44,15 +44,17 @@ import Testing
         let table = [emoji(1, "party", animated: true), emoji(2, "still", animated: false)]
         let blocks = MessageContentRenderer.blocks("Tonight <a:party:1> and <:still:2> then <a:party:1>", mentions: [], emoji: table, accent: .monochrome)
         guard case .paragraph(let text)? = blocks.first else { Issue.record("not a paragraph"); return }
-        func moving(_ animates: Bool, until isReady: ([NSView]) -> Bool = { _ in false }) async throws -> [NSView] {
-            let host = NSHostingView(rootView: RichTextView(text: text).environment(\.animatesInlineEmoji, animates).frame(width: 400, height: 60, alignment: .topLeading))
+        func moving(_ animates: Bool, reduceMotion: Bool = false, until isReady: ([NSView]) -> Bool = { _ in false }) async throws -> [NSView] {
+            // GitHub's machines run with Reduce Motion on, which keeps every emoji still.
+            let host = NSHostingView(rootView: RichTextView(text: text).environment(\.animatesInlineEmoji, animates)
+                .environment(\._accessibilityReduceMotion, reduceMotion).frame(width: 400, height: 60, alignment: .topLeading))
             let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 400, height: 60), styleMask: .borderless, backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.contentView = host
             defer { window.close() }
             func layers(_ view: NSView) -> [NSView] { (view is MediaLayerNSView ? [view] : []) + view.subviews.flatMap(layers) }
             // The emoji are placed after the text has been laid out, which takes a slow machine longer.
-            let limit = ContinuousClock.now + (animates ? .seconds(10) : .milliseconds(300))
+            let limit = ContinuousClock.now + (animates && !reduceMotion ? .seconds(10) : .milliseconds(300))
             while !isReady(layers(host)), ContinuousClock.now < limit {
                 host.layoutSubtreeIfNeeded()
                 try await Task.sleep(for: .milliseconds(20))
@@ -66,5 +68,6 @@ import Testing
         #expect(frames.allSatisfy { $0.width > 14 && $0.width < 30 && $0.minX > 30 })
         #expect(abs(frames[0].midY - frames[1].midY) < 1 && frames[1].minX > frames[0].maxX + 40)
         #expect(try await moving(false).isEmpty)
+        #expect(try await moving(true, reduceMotion: true).isEmpty)
     }
 }
