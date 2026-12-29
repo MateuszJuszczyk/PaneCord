@@ -586,6 +586,8 @@
 "sidebar.webhooks.unnamed" = "Nejmenovaný webhook";
 "sidebar.webhooks.showToken" = "Zobrazit token";
 "sidebar.webhooks.hideToken" = "Skrýt token";
+"sidebar.webhooks.copyToken" = "Kopírovat token";
+"sidebar.webhooks.copyURL" = "Kopírovat URL webhooku";
 "sidebar.webhooks.delete" = "Smazat";
 "sidebar.webhooks.deleteTitle" = "Smazat %@?";
 "sidebar.webhooks.deleteTitleFallback" = "Smazat webhook?";
@@ -599,8 +601,6 @@
 "sidebar.guildWebhooks.loading" = "Načítání webhooků…";
 "sidebar.guildWebhooks.empty" = "Tento server zatím nemá žádné webhooky.";
 "sidebar.guildWebhooks.unnamed" = "Nejmenovaný webhook";
-"sidebar.guildWebhooks.showToken" = "Zobrazit token";
-"sidebar.guildWebhooks.hideToken" = "Skrýt token";
 "sidebar.guildWebhooks.edit" = "Upravit webhook";
 "sidebar.guildWebhooks.editTitle" = "Upravit webhook";
 "sidebar.guildWebhooks.nameField" = "Název webhooku";

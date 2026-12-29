@@ -586,6 +586,8 @@
 "sidebar.webhooks.unnamed" = "Adsız webhook";
 "sidebar.webhooks.showToken" = "Jetonu göster";
 "sidebar.webhooks.hideToken" = "Jetonu gizle";
+"sidebar.webhooks.copyToken" = "Jetonu kopyala";
+"sidebar.webhooks.copyURL" = "Webhook URL’sini kopyala";
 "sidebar.webhooks.delete" = "Sil";
 "sidebar.webhooks.deleteTitle" = "%@ silinsin mi?";
 "sidebar.webhooks.deleteTitleFallback" = "Webhook silinsin mi?";
@@ -599,8 +601,6 @@
 "sidebar.guildWebhooks.loading" = "Webhook’lar yükleniyor…";
 "sidebar.guildWebhooks.empty" = "Bu sunucuda henüz webhook yok.";
 "sidebar.guildWebhooks.unnamed" = "Adsız webhook";
-"sidebar.guildWebhooks.showToken" = "Jetonu göster";
-"sidebar.guildWebhooks.hideToken" = "Jetonu gizle";
 "sidebar.guildWebhooks.edit" = "Webhook’u düzenle";
 "sidebar.guildWebhooks.editTitle" = "Webhook’u düzenle";
 "sidebar.guildWebhooks.nameField" = "Webhook adı";

@@ -586,6 +586,8 @@
 "sidebar.webhooks.unnamed" = "이름 없는 웹후크";
 "sidebar.webhooks.showToken" = "토큰 보기";
 "sidebar.webhooks.hideToken" = "토큰 숨기기";
+"sidebar.webhooks.copyToken" = "토큰 복사";
+"sidebar.webhooks.copyURL" = "웹후크 URL 복사";
 "sidebar.webhooks.delete" = "삭제";
 "sidebar.webhooks.deleteTitle" = "%@을(를) 삭제할까요?";
 "sidebar.webhooks.deleteTitleFallback" = "웹후크를 삭제할까요?";
@@ -599,8 +601,6 @@
 "sidebar.guildWebhooks.loading" = "웹후크 불러오는 중…";
 "sidebar.guildWebhooks.empty" = "이 서버에는 아직 웹후크가 없습니다.";
 "sidebar.guildWebhooks.unnamed" = "이름 없는 웹후크";
-"sidebar.guildWebhooks.showToken" = "토큰 보기";
-"sidebar.guildWebhooks.hideToken" = "토큰 숨기기";
 "sidebar.guildWebhooks.edit" = "웹후크 편집";
 "sidebar.guildWebhooks.editTitle" = "웹후크 편집";
 "sidebar.guildWebhooks.nameField" = "웹후크 이름";
