@@ -58,8 +58,8 @@ public struct OnboardingChannelBrowser: Equatable, Sendable {
         let eligible = channels.filter { !ageRestriction.needsConfirmation($0) }
         let rows = eligible
             .filter { unlocked.contains($0.id) && $0.kind != .category && $0.threadKind == nil }
-            .sorted { $0.position < $1.position }
-        let categories = eligible.filter { $0.kind == .category }.sorted { $0.position < $1.position }
+            .sorted(by: Channel.listedBefore)
+        let categories = eligible.filter { $0.kind == .category }.sorted(by: Channel.listedBefore)
         let categoryIDs = Set(categories.map(\.id))
 
         var sections: [Section] = []
