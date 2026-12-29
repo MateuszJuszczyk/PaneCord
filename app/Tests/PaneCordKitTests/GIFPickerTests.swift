@@ -39,7 +39,9 @@ import Testing
         store.reset(account: account)
         await store.refresh(account: account)
         let host = NSHostingView(rootView: FavoriteGIFPicker(account: account, store: store, canSend: true, tab: .favorites,
-                                                             search: { _ in [] }, onSend: { _ in }))
+                                                             search: { _ in [] }, onSend: { _ in })
+            // GitHub's machines run with Reduce Motion on, which draws the previews as plain pictures.
+            .environment(\._accessibilityReduceMotion, false))
         #expect(host.fittingSize == CGSize(width: 440, height: 500))
         let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 440, height: 500), styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
