@@ -13,6 +13,13 @@ extension Date {
     }
 }
 
+extension Duration {
+    /// "5 minutes", with the right plural.
+    func localized(in unit: UnitsFormatStyle.Unit) -> String {
+        formatted(.units(allowed: [unit], width: .wide).locale(LocalizedString.locale))
+    }
+}
+
 extension BinaryInteger {
     /// With the separators of the interface language: "12,345".
     var localized: String { formatted(IntegerFormatStyle<Self>(locale: LocalizedString.locale)) }

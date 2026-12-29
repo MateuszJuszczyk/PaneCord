@@ -123,6 +123,7 @@ public struct PushToTalkShortcut: Codable, Equatable, Sendable {
     }
 
     static func keyName(code: UInt16, characters: String?) -> String {
+        if Int(code) == kVK_Space { return LocalizedString.string("settings.voice.ptt.space") }
         if let name = specialKeys[Int(code)] { return name }
         if let characters, let scalar = characters.unicodeScalars.first,
            !CharacterSet.controlCharacters.contains(scalar), !characters.isEmpty {
@@ -132,7 +133,7 @@ public struct PushToTalkShortcut: Codable, Equatable, Sendable {
     }
 
     private static let specialKeys: [Int: String] = [
-        kVK_Space: "Space", kVK_Return: "↩", kVK_Tab: "⇥", kVK_Delete: "⌫", kVK_ForwardDelete: "⌦",
+        kVK_Return: "↩", kVK_Tab: "⇥", kVK_Delete: "⌫", kVK_ForwardDelete: "⌦",
         kVK_Escape: "⎋", kVK_LeftArrow: "←", kVK_RightArrow: "→", kVK_UpArrow: "↑", kVK_DownArrow: "↓",
         kVK_Home: "↖", kVK_End: "↘", kVK_PageUp: "⇞", kVK_PageDown: "⇟", kVK_CapsLock: "⇪",
         kVK_F1: "F1", kVK_F2: "F2", kVK_F3: "F3", kVK_F4: "F4", kVK_F5: "F5", kVK_F6: "F6",

@@ -2,7 +2,15 @@ import Foundation
 import Observation
 
 public enum ThreadListKind: String, CaseIterable, Sendable {
-    case active = "Active", publicArchive = "Public archive", joinedPrivateArchive = "Joined private"
+    case active, publicArchive, joinedPrivateArchive
+
+    public var title: String {
+        switch self {
+        case .active: LocalizedString.string("forum.list.active")
+        case .publicArchive: LocalizedString.string("chat.threads.publicArchive")
+        case .joinedPrivateArchive: LocalizedString.string("chat.threads.joinedPrivate")
+        }
+    }
 }
 public struct ArchivedThreadEntry: Sendable {
     public var channel: Channel
@@ -252,7 +260,7 @@ public struct ActiveForumPostPage: Sendable {
             canLoadMore = more && advances && !entries.isEmpty && threads.count < 500
             cursor = next
             if more && !canLoadMore {
-                paginationNotice = threads.count >= 500 ? "Showing up to 500 threads. Reopen to refresh." : "More threads may exist, but this page has no advancing cursor. Reload to try again."
+                paginationNotice = LocalizedString.string(threads.count >= 500 ? "chat.threads.limit" : "chat.threads.stalled")
             }
         } catch {
             guard ticket == generation else { return }

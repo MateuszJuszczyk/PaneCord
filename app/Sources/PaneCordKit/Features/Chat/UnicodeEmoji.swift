@@ -226,14 +226,14 @@ enum UnicodeEmoji {
 
         var title: String {
             switch self {
-            case .smileysAndPeople: "Smileys and people"
-            case .animalsAndNature: "Animals and nature"
-            case .foodAndDrink: "Food and drink"
-            case .activities: "Activities"
-            case .travelAndPlaces: "Travel and places"
-            case .objects: "Objects"
-            case .symbols: "Symbols"
-            case .flags: "Flags"
+            case .smileysAndPeople: LocalizedString.string("chat.emoji.category.smileysAndPeople")
+            case .animalsAndNature: LocalizedString.string("chat.emoji.category.animalsAndNature")
+            case .foodAndDrink: LocalizedString.string("chat.emoji.category.foodAndDrink")
+            case .activities: LocalizedString.string("chat.emoji.category.activities")
+            case .travelAndPlaces: LocalizedString.string("chat.emoji.category.travelAndPlaces")
+            case .objects: LocalizedString.string("chat.emoji.category.objects")
+            case .symbols: LocalizedString.string("chat.emoji.category.symbols")
+            case .flags: LocalizedString.string("chat.emoji.category.flags")
             }
         }
 

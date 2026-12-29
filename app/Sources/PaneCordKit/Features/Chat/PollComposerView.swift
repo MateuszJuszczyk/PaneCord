@@ -23,9 +23,11 @@ struct PollComposerView: View {
                 }
             }
             Button(LocalizedString.string("chat.poll.addAnswer")) { answers.append("") }.disabled(answers.count >= 10)
-            Toggle("Allow multiple answers", isOn: $multiselect)
-            Picker("Duration", selection: $duration) {
-                Text("1 hour").tag(UInt32(1)); Text("4 hours").tag(UInt32(4)); Text("24 hours").tag(UInt32(24)); Text("3 days").tag(UInt32(72)); Text("1 week").tag(UInt32(168))
+            Toggle(LocalizedString.string("chat.poll.multiple"), isOn: $multiselect)
+            Picker(LocalizedString.string("chat.poll.duration"), selection: $duration) {
+                ForEach([UInt32(1), 4, 24], id: \.self) { Text(Duration.seconds(Int($0) * 3_600).localized(in: .hours)).tag($0) }
+                Text(Duration.seconds(3 * 86_400).localized(in: .days)).tag(UInt32(72))
+                Text(Duration.seconds(7 * 86_400).localized(in: .weeks)).tag(UInt32(168))
             }
             if let error { Text(error).foregroundStyle(.red) }
             HStack { Spacer(); Button(LocalizedString.string("common.cancel")) { dismiss() }; Button(LocalizedString.string("common.create")) {

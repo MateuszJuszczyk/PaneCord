@@ -42,7 +42,7 @@ public struct AccountConnection: Identifiable, Hashable, Sendable {
         case "bluesky": "Bluesky"
         case "bungie": "Bungie.net"
         case "crunchyroll": "Crunchyroll"
-        case "domain": "Domain"
+        case "domain": LocalizedString.string("profile.connection.domain")
         case "ebay": "eBay"
         case "epicgames": "Epic Games"
         case "facebook": "Facebook"

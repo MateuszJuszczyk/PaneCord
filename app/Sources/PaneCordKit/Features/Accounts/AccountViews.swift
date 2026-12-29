@@ -131,6 +131,7 @@ struct AccountSwitcherSection: View {
                 }
                 removing = nil
             }
+            Button(LocalizedString.string("common.cancel"), role: .cancel) {}
         } message: {
             Text(LocalizedString.string("accounts.removeDetail"))
         }

@@ -314,7 +314,7 @@ struct SpoilerCover<Content: View>: View {
 /// The same branch used by the view is testable without mounting SwiftUI or media.
 enum SpoilerPresentation {
     static func attachmentSummary(_ attachments: [Attachment]) -> String {
-        attachments.map { $0.isSpoiler ? "Spoiler attachment" : $0.filename }.joined(separator: ", ")
+        attachments.map { $0.isSpoiler ? LocalizedString.string("chat.media.spoilerAttachment") : $0.filename }.joined(separator: ", ")
     }
 
     static func content<T>(isSpoiler: Bool, revealed: Bool, build: () -> T) -> T? {
@@ -514,7 +514,7 @@ struct VideoBox: View {
                         else { status = nil; playing = true }
                     } label: { PlayBadge() }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(openExternally != nil ? "Open video in browser" : "Play video")
+                    .accessibilityLabel(LocalizedString.string(openExternally != nil ? "chat.media.openVideo" : "chat.media.playVideo"))
                 }
                 else { Text(LocalizedString.string("chat.media.inlineUnavailable")).font(.caption.weight(.medium)).padding(8).background(.regularMaterial, in: Capsule()) }
             }

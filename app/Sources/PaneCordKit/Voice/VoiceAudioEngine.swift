@@ -262,7 +262,7 @@ public final class VoiceAudioEngine: @unchecked Sendable {
         return deviceError
     }
 
-    static let processingFailure = "Voice processing could not start on this device. Using the microphone without it."
+    static var processingFailure: String { LocalizedString.string("voice.error.processing") }
 
     private func resolve(_ settings: VoiceDeviceSettings) -> (config: VoiceEngineConfig, missing: String?) {
         VoiceEngineConfig.resolve(

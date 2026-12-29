@@ -699,7 +699,7 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
         var table: RoleTable = [:]
         table.reserveCapacity(roles.count)
         for (order, value) in roles.enumerated() where table[value.id] == nil {
-            table[value.id] = (order, Role(id: value.id, name: value.name ?? "Role", color: value.color.flatMap { UInt32(exactly: $0) }.flatMap { $0 == 0 ? nil : $0 }, position: Int(clamping: value.position ?? 0), isHoisted: value.hoist ?? false, isMentionable: value.mentionable ?? false, isManaged: value.managed ?? false))
+            table[value.id] = (order, Role(id: value.id, name: value.name ?? LocalizedString.string("chat.composer.role"), color: value.color.flatMap { UInt32(exactly: $0) }.flatMap { $0 == 0 ? nil : $0 }, position: Int(clamping: value.position ?? 0), isHoisted: value.hoist ?? false, isMentionable: value.mentionable ?? false, isManaged: value.managed ?? false))
         }
         return table
     }
@@ -1001,13 +1001,13 @@ extension CoreDiscordClient {
         let channelIDs = try query.channels.map { name -> UInt64 in
             if let value = UInt64(name) { return value }
             let matches = availableChannels.filter { $0.name.lowercased() == name.lowercased() }
-            guard matches.count == 1, let match = matches.first else { throw MessageSearchError.invalidFilter("Cannot uniquely resolve channel: \(name)") }
+            guard matches.count == 1, let match = matches.first else { throw MessageSearchError.invalidFilter(LocalizedString.string("search.error.ambiguousChannel", name)) }
             return match.id
         }
         if isGuild {
             let policy = await channelVisibilities(guild: id)
             guard !channelIDs.contains(where: { policy[$0] == .denied }) else {
-                throw MessageSearchError.invalidFilter("This channel is unavailable to your account")
+                throw MessageSearchError.invalidFilter(LocalizedString.string("search.error.channelDenied"))
             }
         }
         var calendar = Calendar(identifier: .gregorian)
@@ -1016,7 +1016,7 @@ extension CoreDiscordClient {
         func snowflake(_ boundary: Date?) throws -> UInt64? {
             guard let boundary else { return nil }
             let ms = Int64(boundary.timeIntervalSince1970 * 1000) - 1_420_070_400_000
-            guard ms >= 0, ms <= Int64(UInt64.max >> 22) else { throw MessageSearchError.invalidFilter("Date is outside Discord's range") }
+            guard ms >= 0, ms <= Int64(UInt64.max >> 22) else { throw MessageSearchError.invalidFilter(LocalizedString.string("search.error.dateRange")) }
             return UInt64(ms) << 22
         }
         let request = Self.searchRequest(query, authorIds: try query.from.map(resolveUser), channelIds: channelIDs,

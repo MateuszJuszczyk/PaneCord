@@ -85,7 +85,8 @@ struct ForwardPickerView: View {
         var result: [Target] = []
         for dm in model.privateChannels where dm.id != message.channelID {
             result.append(Target(id: dm.id, title: dm.displayName,
-                                 subtitle: dm.isGroup ? "Group DM" : "Direct message",
+                                 subtitle: dm.isGroup ? LocalizedString.string("chat.forward.groupDM")
+                                     : LocalizedString.string("chat.forward.directMessage"),
                                  symbol: dm.isGroup ? "person.3" : "person"))
         }
         for guild in model.allGuilds {
@@ -114,7 +115,7 @@ struct ForwardPickerView: View {
             if await model.forward(message, to: target.id) {
                 dismiss()
             } else {
-                error = "Could not forward this message. Try again."
+                error = LocalizedString.string("chat.forward.failed")
                 sending = nil
             }
         }

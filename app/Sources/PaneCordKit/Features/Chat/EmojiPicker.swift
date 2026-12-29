@@ -123,7 +123,7 @@ final class EmojiPickerModel {
             } catch {
                 guard let self, !Task.isCancelled, self.guild == guild else { return }
                 self.isLoading = false
-                self.error = "Couldn't load this server's emoji."
+                self.error = LocalizedString.string("chat.emoji.loadFailed")
             }
         }
     }
@@ -176,7 +176,7 @@ final class StickerPackModel {
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 self.isLoading = false
-                self.error = "Couldn't load sticker packs."
+                self.error = LocalizedString.string("chat.emoji.packsFailed")
             }
         }
     }
@@ -310,7 +310,7 @@ struct EmojiPickerView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if onSticker != nil {
-                Picker("Kind", selection: $tab) {
+                Picker(LocalizedString.string("sidebar.channel.type"), selection: $tab) {
                     Text(LocalizedString.string("chat.emoji.tabEmoji")).tag(Tab.emoji)
                     Text(LocalizedString.string("chat.emoji.tabStickers")).tag(Tab.stickers)
                 }
@@ -432,7 +432,7 @@ struct EmojiPickerView: View {
                 // Still loading the server list: "No matches" would be a false empty state.
                 loading
             } else if serverEmojis.isEmpty && unicodeEmojis.isEmpty {
-                placeholder("No matches", "Try another name or keyword.")
+                placeholder(LocalizedString.string("chat.emoji.noMatches"), LocalizedString.string("chat.emoji.noMatchesHint"))
             } else {
                 ScrollView {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: EmojiCellMetrics.cell), spacing: 2)], spacing: 2) {
@@ -467,11 +467,12 @@ struct EmojiPickerView: View {
                 .padding(.vertical, 2)
             }
         } else if shownGuild == nil {
-            placeholder("No custom emoji here", "Server emoji and stickers are available in servers.")
+            placeholder(LocalizedString.string("chat.emoji.noneHere"),
+                        LocalizedString.string("chat.emoji.noneHereHint"))
         } else if picker.isLoading {
             loading
         } else if serverEmojis.isEmpty {
-            placeholder("No emoji", "This server has no custom emoji.")
+            placeholder(LocalizedString.string("chat.emoji.none"), LocalizedString.string("chat.emoji.noneHint"))
         } else {
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: EmojiCellMetrics.cell), spacing: 2)], spacing: 2) {
@@ -492,11 +493,11 @@ struct EmojiPickerView: View {
             loading
         } else if !hasStickers {
             if isSearching {
-                placeholder("No matches", "Try another name.")
+                placeholder(LocalizedString.string("chat.emoji.noMatches"), LocalizedString.string("chat.emoji.noStickerMatchesHint"))
             } else if guild == nil {
-                placeholder("No stickers", "This account has no sticker packs.")
+                placeholder(LocalizedString.string("chat.emoji.noStickers"), LocalizedString.string("chat.emoji.noPacksHint"))
             } else {
-                placeholder("No stickers", "This server has no stickers.")
+                placeholder(LocalizedString.string("chat.emoji.noStickers"), LocalizedString.string("chat.emoji.noServerStickersHint"))
             }
         } else {
             ScrollView {
@@ -547,8 +548,9 @@ struct EmojiPickerView: View {
             .buttonStyle(.plain)
             .disabled(!isPickable(emoji))
             .onHover { hover(.custom(emoji), $0) }
-            .help(isPickable(emoji) ? ":\(emoji.name):" : ":\(emoji.name): is unavailable")
-            .accessibilityLabel(isPickable(emoji) ? "Emoji \(emoji.name)" : "Emoji \(emoji.name), unavailable")
+            .help(isPickable(emoji) ? ":\(emoji.name):" : LocalizedString.string("common.unavailableNamed", ":\(emoji.name):"))
+            .accessibilityLabel(isPickable(emoji) ? LocalizedString.string("chat.emoji.emojiLabel", emoji.name)
+                                : LocalizedString.string("chat.emoji.emojiLabelUnavailable", emoji.name))
     }
 
     private func unicodeEmojiButton(_ entry: UnicodeEmoji.Entry) -> some View {

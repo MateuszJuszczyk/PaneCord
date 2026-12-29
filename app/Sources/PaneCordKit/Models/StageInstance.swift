@@ -10,8 +10,8 @@ public struct StageInstance: Identifiable, Hashable, Sendable {
 
         public var title: String {
             switch self {
-            case .everyone: "Everyone"
-            case .guildOnly: "Guild only"
+            case .everyone: LocalizedString.string("voice.stage.privacyEveryone")
+            case .guildOnly: LocalizedString.string("voice.stage.privacyGuild")
             }
         }
     }
@@ -29,9 +29,9 @@ public struct StageInstance: Identifiable, Hashable, Sendable {
 
         public var message: String {
             switch self {
-            case .emptyTopic: "A stage needs a topic."
-            case .topicTooLong: "The topic is limited to \(StageInstance.Limits.topicLength) characters."
-            case .controlCharacter: "Remove the control characters."
+            case .emptyTopic: LocalizedString.string("voice.stage.topicEmpty")
+            case .topicTooLong: LocalizedString.string("voice.stage.topicTooLong", StageInstance.Limits.topicLength)
+            case .controlCharacter: LocalizedString.string("voice.stage.topicControl")
             }
         }
     }

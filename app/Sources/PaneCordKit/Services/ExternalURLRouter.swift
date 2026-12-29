@@ -47,10 +47,10 @@ final class ExternalURLRouter {
 
     private static func nativeConfirmation(_ destination: String) -> Bool {
         let alert = NSAlert()
-        alert.messageText = "Open external link?"
-        alert.informativeText = "Destination: \(destination)\nThis link opens another application."
-        alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Open Link")
+        alert.messageText = LocalizedString.string("link.external.title")
+        alert.informativeText = LocalizedString.string("link.external.detail", destination)
+        alert.addButton(withTitle: LocalizedString.string("common.cancel"))
+        alert.addButton(withTitle: LocalizedString.string("link.external.open"))
         return alert.runModal() == .alertSecondButtonReturn
     }
 }

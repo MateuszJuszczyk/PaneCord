@@ -26,8 +26,8 @@ public struct VoiceRegion: Identifiable, Hashable, Sendable {
     /// The label a picker shows: the name, with the two states worth naming appended.
     public var label: String {
         var parts = [name.isEmpty ? id : name]
-        if isOptimal { parts.append("closest") }
-        if isDeprecated { parts.append("deprecated") }
+        if isOptimal { parts.append(LocalizedString.string("voice.region.closest")) }
+        if isDeprecated { parts.append(LocalizedString.string("voice.region.deprecated")) }
         return parts.joined(separator: " · ")
     }
 

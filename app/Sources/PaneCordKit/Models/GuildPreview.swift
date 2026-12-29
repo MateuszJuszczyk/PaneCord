@@ -93,8 +93,10 @@ public struct GuildPreview: Identifiable, Hashable, Sendable {
     /// "1,234 members · 56 online", skipping a count the core did not report.
     public var counts: String {
         var parts: [String] = []
-        if let memberCount { parts.append("\(memberCount.localized) member\(memberCount == 1 ? "" : "s")") }
-        if let presenceCount { parts.append("\(presenceCount.localized) online") }
+        if let memberCount {
+            parts.append(memberCount == 1 ? LocalizedString.string("guild.count.member") : LocalizedString.string("guild.count.members", memberCount.localized))
+        }
+        if let presenceCount { parts.append(LocalizedString.string("guild.count.online", presenceCount.localized)) }
         return parts.joined(separator: " · ")
     }
 
@@ -108,23 +110,23 @@ public struct GuildPreview: Identifiable, Hashable, Sendable {
     /// so only the ones a member would recognise are surfaced.
     public var notableFeatures: [String] {
         let known: [String: String] = [
-            "COMMUNITY": "Community",
-            "DISCOVERABLE": "Discoverable",
-            "PARTNERED": "Partnered",
-            "VERIFIED": "Verified",
-            "NEWS": "Announcement channels",
-            "ANIMATED_ICON": "Animated icon",
-            "BANNER": "Banner",
-            "VANITY_URL": "Vanity URL",
-            "INVITE_SPLASH": "Invite splash",
-            "MEMBER_VERIFICATION_GATE_ENABLED": "Membership screening",
-            "WELCOME_SCREEN_ENABLED": "Welcome screen",
-            "PRIVATE_THREADS": "Private threads",
-            "THREADS_ENABLED": "Threads",
-            "ROLE_ICONS": "Role icons",
-            "SOUNDBOARD": "Soundboard",
-            "GUILD_WEB_PAGE_VANITY_URL": "Web page",
+            "COMMUNITY": "sidebar.title.community",
+            "DISCOVERABLE": "guild.feature.discoverable",
+            "PARTNERED": "members.discovery.badgePartnered",
+            "VERIFIED": "members.discovery.badgeVerified",
+            "NEWS": "guild.feature.announcementChannels",
+            "ANIMATED_ICON": "guild.feature.animatedIcon",
+            "BANNER": "members.settings.banner",
+            "VANITY_URL": "guild.feature.vanityUrl",
+            "INVITE_SPLASH": "members.settings.splash",
+            "MEMBER_VERIFICATION_GATE_ENABLED": "members.screening.title",
+            "WELCOME_SCREEN_ENABLED": "members.welcome.title",
+            "PRIVATE_THREADS": "guild.feature.privateThreads",
+            "THREADS_ENABLED": "chat.threads.title",
+            "ROLE_ICONS": "guild.feature.roleIcons",
+            "SOUNDBOARD": "voice.soundboard.title",
+            "GUILD_WEB_PAGE_VANITY_URL": "guild.feature.webPage",
         ]
-        return features.compactMap { known[$0] }
+        return features.compactMap { known[$0].map { LocalizedString.string($0) } }
     }
 }

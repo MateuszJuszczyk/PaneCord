@@ -236,7 +236,7 @@ struct StagePanel: View {
     }
 
     private func name(_ user: Snowflake) -> String {
-        model.knownUser(user)?.displayName ?? "Member"
+        model.knownUser(user)?.displayName ?? LocalizedString.string("voice.stage.member")
     }
 
     private func live(_ instance: StageInstance) -> some View {
@@ -271,7 +271,7 @@ struct StagePanel: View {
                 Text("\(topic.count)/\(StageInstance.Limits.topicLength)")
                     .font(.system(size: 11).monospacedDigit())
                     .foregroundStyle(topic.count > StageInstance.Limits.topicLength ? .red : .secondary)
-                    .accessibilityLabel("\(topic.count) of \(StageInstance.Limits.topicLength) characters")
+                    .accessibilityLabel(LocalizedString.string("sidebar.voiceStatus.counter", topic.count, StageInstance.Limits.topicLength))
             }
             HStack(spacing: 8) {
                 Picker(LocalizedString.string("voice.stage.privacy"), selection: $privacy) {

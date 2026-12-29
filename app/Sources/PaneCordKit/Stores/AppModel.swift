@@ -804,13 +804,13 @@ public final class AppModel {
         guard reserveFriendAction(user) else { return }
         friendActionTokens[user] = nil; friendActionKinds[user] = nil
         if let expectedKind, friends.first(where: { $0.id == user })?.kind != expectedKind {
-            friendActions[user] = .failed("The relationship changed. Review the list before continuing."); return
+            friendActions[user] = .failed(LocalizedString.string("friends.error.changed")); return
         }
         if case .add = action, friends.contains(where: { $0.id == user }) {
-            friendActions[user] = .failed("This user already has a relationship. Review it before continuing."); return
+            friendActions[user] = .failed(LocalizedString.string("friends.error.exists")); return
         }
         if case .accept = action, !friends.contains(where: { $0.id == user && $0.kind == 3 }) {
-            friendActions[user] = .failed("This incoming request is no longer available."); return
+            friendActions[user] = .failed(LocalizedString.string("friends.error.requestGone")); return
         }
         let token = UUID(), epoch = resetGeneration
         friendActionTokens[user] = token; friendActionKinds[user] = action; friendActions[user] = .pending
@@ -823,13 +823,13 @@ public final class AppModel {
             friendActions[user] = .waiting
             try? await Task.sleep(for: .seconds(10))
             guard resetGeneration == epoch, friendActionTokens[user] == token, friendActions[user] == .waiting else { return }
-            friendActions[user] = .failed("Confirmation has not arrived. Check the list before retrying.")
+            friendActions[user] = .failed(LocalizedString.string("friends.error.unconfirmed"))
         } catch {
             guard resetGeneration == epoch, friendActionTokens[user] == token else { return }
             await refreshFriends()
             guard resetGeneration == epoch, friendActionTokens[user] == token else { return }
             if confirmed(action, user: user) { clearFriendAction(user) }
-            else { friendActions[user] = .failed("Could not confirm the action. Check the list before retrying.") }
+            else { friendActions[user] = .failed(LocalizedString.string("friends.error.failed")) }
         }
     }
     public func messageFriend(_ user: Snowflake) async {
@@ -842,7 +842,7 @@ public final class AppModel {
             let channel = try await service.openDM(user: user)
             guard resetGeneration == epoch, friendActionTokens[user] == token else { return }
             guard channel.recipients.isEmpty || (channel.recipients.count == 1 && channel.recipients[0].id == user) else {
-                friendActions[user] = .failed("The returned conversation does not match this user."); return
+                friendActions[user] = .failed(LocalizedString.string("friends.error.mismatch")); return
             }
             if !privateChannels.contains(where: { $0.id == channel.id }) { privateChannels.insert(channel, at: 0) }
             clearFriendAction(user)
@@ -851,7 +851,7 @@ public final class AppModel {
         } catch {
             guard resetGeneration == epoch, friendActionTokens[user] == token else { return }
             friendActionTokens[user] = nil
-            friendActions[user] = .failed("Could not open the conversation. Please retry.")
+            friendActions[user] = .failed(LocalizedString.string("sidebar.newMessage.failed"))
         }
     }
 
@@ -3721,7 +3721,7 @@ public final class AppModel {
                                           guild: Snowflake?) {
         switch InteractionResponse.parse(body, application: application, channel: channel, guild: guild) {
         case .message(let content, let embeds, true):
-            let text = content.isEmpty ? (embeds > 0 ? "This command returned an embed." : "") : content
+            let text = content.isEmpty ? (embeds > 0 ? LocalizedString.string("chat.commandEmbed") : "") : content
             interactionNotice = text.isEmpty ? nil : InteractionNotice(channel: channel, text: text, ephemeral: true)
         case .modal(let form):
             interactionNotice = nil
@@ -6393,7 +6393,7 @@ public final class AppModel {
 
     public func switcherEntries(matching query: String) -> [SwitcherEntry] {
         var entries = privateChannels.map {
-            SwitcherEntry(id: $0.id, title: $0.displayName, subtitle: "Direct Messages", kind: nil, isDM: true, hasUnread: $0.hasUnread)
+            SwitcherEntry(id: $0.id, title: $0.displayName, subtitle: LocalizedString.string("sidebar.title.directMessages"), kind: nil, isDM: true, hasUnread: $0.hasUnread)
         }
         for guild in allGuilds {
             for channel in channelsByGuild[guild.id] ?? [] where channel.kind.isMessageable {
@@ -6477,9 +6477,9 @@ public final class AppModel {
     }
 
     public var messageSearchPrompt: String {
-        if let guild = selectedGuild { return "Search \(guild.name)" }
-        if let dm = selectedPrivateChannel { return "Search \(dm.isGroup ? dm.displayName : "@" + dm.displayName)" }
-        return "Search"
+        if let guild = selectedGuild { return LocalizedString.string("search.prompt", guild.name) }
+        if let dm = selectedPrivateChannel { return LocalizedString.string("search.prompt", dm.isGroup ? dm.displayName : "@" + dm.displayName) }
+        return LocalizedString.string("common.search")
     }
 
     /// Guild channel name for a search result (nil for DMs).
@@ -6501,7 +6501,7 @@ public final class AppModel {
         if selectedChannelID != message.channelID { await openChannel(message.channelID, loadHistory: false) }
         guard request == searchNavigationGeneration else { return }
         guard selectedChannelID == message.channelID else {
-            loadError = "The result's channel is not available. Open its server and retry."
+            loadError = LocalizedString.string("search.error.channelGone")
             return
         }
         await timeline(for: message.channelID).open(target: message.id, focusTable: true)
@@ -6531,14 +6531,14 @@ public final class AppModel {
         let generation = selectionGeneration
         let ids = typingState.ids
         typingLookup?.cancel(); typingLookup = nil
-        typingUsers = [channel: ids.map { User(id: $0, username: "Unknown user", displayName: "Unknown user", avatarHue: 0, status: .unknown) }]
+        typingUsers = [channel: ids.map { User(id: $0, username: LocalizedString.string("members.audit.unknownUser"), displayName: LocalizedString.string("members.audit.unknownUser"), avatarHue: 0, status: .unknown) }]
         guard !ids.isEmpty else { return }
         typingLookup = Task { [weak self] in
             guard let self else { return }
             let users = await self.service.knownUsers(ids: ids)
             guard !Task.isCancelled, self.typingRevision == revision, self.selectionGeneration == generation, self.selectedChannelID == channel else { return }
             let known = Dictionary(users.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            self.typingUsers = [channel: ids.map { known[$0] ?? User(id: $0, username: "Unknown user", displayName: "Unknown user", avatarHue: 0, status: .unknown) }]
+            self.typingUsers = [channel: ids.map { known[$0] ?? User(id: $0, username: LocalizedString.string("members.audit.unknownUser"), displayName: LocalizedString.string("members.audit.unknownUser"), avatarHue: 0, status: .unknown) }]
         }
     }
 

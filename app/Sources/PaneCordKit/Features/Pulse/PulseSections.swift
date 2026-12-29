@@ -231,7 +231,7 @@ struct PulseActivityStrip: View {
         if let rich = user.richActivities.first {
             return [rich.name, rich.details].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         }
-        return user.activities.first ?? ""
+        return user.activityLine ?? ""
     }
 }
 

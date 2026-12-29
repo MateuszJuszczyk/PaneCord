@@ -176,6 +176,10 @@ struct LocalizationCatalog {
             "chat.emoji.emojiLabel",
             "chat.emoji.stickerLabel",
             "forum.tags.open",
+            "chat.composer.thread",
+            "guild.count.online",
+            "profile.connection.domain",
+            "settings.appearance.modeSystem",
 
             // An acronym both languages keep.
             "chat.row.tts",

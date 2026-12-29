@@ -43,7 +43,7 @@ final class QuickSwitcherIndex {
         var seen: Set<Snowflake> = []
         var partial = false
         for dm in privateChannels where seen.insert(dm.id).inserted {
-            result.append(Entry(id: dm.id, guildID: nil, title: dm.displayName, subtitle: "Direct Messages", kind: nil, hasUnread: dm.hasUnread))
+            result.append(Entry(id: dm.id, guildID: nil, title: dm.displayName, subtitle: LocalizedString.string("sidebar.title.directMessages"), kind: nil, hasUnread: dm.hasUnread))
         }
         // One FFI read for every guild when the core offers it; the per-guild path below
         // stays as the fallback for services without it.

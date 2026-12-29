@@ -167,7 +167,7 @@ public struct SearchQuery: Hashable, Sendable {
     public func dateBounds(in calendar: Calendar) throws -> (from: Date?, until: Date?) {
         func midnight(_ day: SearchDay, plus days: Int) throws -> Date {
             guard let start = day.start(in: calendar), let date = calendar.date(byAdding: .day, value: days, to: start) else {
-                throw MessageSearchError.invalidFilter("Invalid date")
+                throw MessageSearchError.invalidFilter(LocalizedString.string("search.error.date"))
             }
             return date
         }

@@ -567,6 +567,6 @@ final class ScreenCapture {
         let screen = NSScreen.screens.first {
             ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID
         }
-        return screen?.localizedName ?? "Display \(index + 1)"
+        return screen?.localizedName ?? LocalizedString.string("voice.screen.display", index + 1)
     }
 }

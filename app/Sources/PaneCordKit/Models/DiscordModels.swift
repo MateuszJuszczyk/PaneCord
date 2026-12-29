@@ -20,6 +20,14 @@ public enum PresenceStatus: String, Sendable, CaseIterable, Codable {
     case online, idle, dnd, offline, unknown
 }
 
+public extension User {
+    /// What the person is doing, in the interface language.
+    var activityLine: String? {
+        guard let line = activities.first else { return nil }
+        return richActivities.first { $0.summary == line }?.line ?? line
+    }
+}
+
 /// A presence the account can choose. `PresenceStatus` also carries the states the core
 /// reports but the user cannot set.
 public enum AccountStatus: String, Sendable, CaseIterable, Identifiable {
@@ -29,10 +37,10 @@ public enum AccountStatus: String, Sendable, CaseIterable, Identifiable {
 
     public var title: String {
         switch self {
-        case .online: "Online"
-        case .idle: "Idle"
-        case .dnd: "Do Not Disturb"
-        case .invisible: "Invisible"
+        case .online: LocalizedString.string("sidebar.panel.online")
+        case .idle: LocalizedString.string("sidebar.panel.idle")
+        case .dnd: LocalizedString.string("sidebar.panel.dnd")
+        case .invisible: LocalizedString.string("sidebar.panel.invisible")
         }
     }
 
@@ -1890,8 +1898,10 @@ public struct DiscoveryGuild: Identifiable, Hashable, Sendable {
     /// "1,234 members · 56 online", skipping a count the core did not report.
     public var counts: String {
         var parts: [String] = []
-        if let memberCount { parts.append("\(memberCount.localized) member\(memberCount == 1 ? "" : "s")") }
-        if let presenceCount { parts.append("\(presenceCount.localized) online") }
+        if let memberCount {
+            parts.append(memberCount == 1 ? LocalizedString.string("guild.count.member") : LocalizedString.string("guild.count.members", memberCount.localized))
+        }
+        if let presenceCount { parts.append(LocalizedString.string("guild.count.online", presenceCount.localized)) }
         return parts.joined(separator: " · ")
     }
 
