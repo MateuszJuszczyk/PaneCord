@@ -304,6 +304,15 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             self?.queueVisibilityReport()
             self?.joinKeyViewLoop()
             self?.scheduleResultFocus()
+            guard let self else { return }
+            if scrollView.window != nil, !isDismantled { wheel.install() } else { wheel.uninstall() }
+        }
+        wheel.view = tableView
+        wheel.actions = { [weak self] in self?.quickActions(at: $0) ?? [] }
+        wheel.isSuspended = { [weak self] in self?.actions.talksWithShift() == true }
+        wheel.willOpen = { [weak self] in
+            guard let self else { return }
+            hideHoverBar()
         }
         tableView.textSelection.willSelect = { [weak self] in self?.clearSelection() }
 
@@ -356,6 +365,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         tableView.onFocusChange = nil
         tableView.onLeave = nil
         tableView.textSelection.clear()
+        wheel.uninstall()
         onNearTop = {}
         onVisibleNewest = { _, _ in }
         actions = RowActions()
@@ -404,6 +414,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         // Before the spoiler table is pruned to the next channel, so revealed rows are known.
         if let channelID, channelID != newChannel { saveHeights(channel: channelID) }
         rowContext = newContext
+        wheel.accent = newContext.accent
         defer {
             // The hovered message and the selected text may have changed or gone.
             refreshHoverBar()
@@ -429,6 +440,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         }
         if channelID != newChannel {
             tableView.textSelection.clear()
+            wheel.close()
             channelID = newChannel
             revision = newRevision
             items = newItems
@@ -448,7 +460,8 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         }
         defer { debugScrollToTopIfRequested(); debugScrollUpIfRequested() }
 
-        if newRevision == revision {
+        // The start of the channel can appear without a change to the messages.
+        if newRevision == revision, newItems.count == items.count {
             if layoutChanged {
                 let atBottom = pinnedToBottom
                 let anchor = captureAnchor()
@@ -484,7 +497,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         // (grouping only looks back), so no scan of the old rows is needed. Skipped
         // revisions, a moved divider or a context/layout change take the full diff.
         let directAppend = appendBase == revision && !dividerChanged && !contextChanged && !layoutChanged
-            && newItems.count > items.count && rowVersions.count == items.count
+            && newItems.count > items.count && rowVersions.count == items.count && newItems.first?.id == items.first?.id
         revision = newRevision
         let plan = change == .reload ? nil
             : directAppend ? MessageListPlan.tailAppend(oldCount: items.count, newCount: newItems.count)
@@ -1079,6 +1092,18 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         clip.scroll(to: NSPoint(x: 0, y: min(max(CGFloat(y), minOriginY), max(maxY, minOriginY))))
         scrollView.reflectScrolledClipView(clip)
         return true
+    }
+
+    // MARK: Action wheel
+
+    let wheel = MessageActionWheel()
+
+    /// The actions of the message at a point of the window, unless something floats above it.
+    private func quickActions(at location: NSPoint) -> [MessageQuickAction] {
+        guard let rowContext, !isDismantled, let message = message(at: tableView.convert(location, from: nil)),
+              let content = tableView.window?.contentView,
+              content.hitTest(content.superview?.convert(location, from: nil) ?? location)?.isDescendant(of: tableView) == true else { return [] }
+        return MessageQuickAction.available(for: message, context: rowContext, actions: actions)
     }
 
     // MARK: Floating action bar
