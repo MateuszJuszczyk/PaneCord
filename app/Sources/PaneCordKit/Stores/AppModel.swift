@@ -215,6 +215,8 @@ public final class AppModel {
     @ObservationIgnored private var trimmingMembers = false
     private var rolesByGuild: [Snowflake: [Role]] = [:] { didSet { selectOptionsCache.removeAll() } }
     @ObservationIgnored private var memberRenderCache: [Snowflake: (colors: [Snowflake: UInt32], names: [Snowflake: String])] = [:]
+    /// What `memberRenderMaps` last returned for each guild with loaded members.
+    @ObservationIgnored private var shownMembers: [Snowflake: (colors: [Snowflake: UInt32], names: [Snowflake: String])] = [:]
     @ObservationIgnored private var selectOptionsCache: [Snowflake: MessageSelectOptions] = [:]
 
     func invalidateRenderCaches() {
@@ -237,6 +239,7 @@ public final class AppModel {
         while membersByGuild.count > limit, let victim = memberRecency.first(where: { $0 != selected }) {
             memberRecency.removeAll { $0 == victim }
             membersByGuild.removeValue(forKey: victim)
+            shownMembers[victim] = nil
         }
         invalidateRenderCaches()
     }
@@ -248,17 +251,19 @@ public final class AppModel {
     }
 
     /// Role colours and nicknames by user for one guild's rows, built once per member
-    /// list instead of on every chat body pass.
+    /// list instead of on every chat body pass. The list of a channel starts empty and never has
+    /// everyone who wrote in it. Whoever is missing keeps the name and colour they were last shown
+    /// with, so nobody changes names for a moment between two channels.
     func memberRenderMaps(guild: Snowflake) -> (colors: [Snowflake: UInt32], names: [Snowflake: String]) {
         let members = membersByGuild[guild] ?? [] // read first so the caller observes members
         if let cached = memberRenderCache[guild] { return cached }
-        var colors: [Snowflake: UInt32] = [:]
-        var names: [Snowflake: String] = [:]
+        var (colors, names) = shownMembers[guild] ?? ([:], [:])
         for member in members {
-            if let color = member.colorRole?.color { colors[member.id] = color }
-            if let nick = member.nickname { names[member.id] = nick }
+            colors[member.id] = member.colorRole?.color
+            names[member.id] = member.nickname
         }
         memberRenderCache[guild] = (colors, names)
+        if !members.isEmpty { shownMembers[guild] = (colors, names) }
         return (colors, names)
     }
     public private(set) var memberPresentation: MemberPresentation?
@@ -3863,6 +3868,7 @@ public final class AppModel {
         guildNotificationError = nil
         if !reconcilingSameAccount {
             membersByGuild = [:]
+            shownMembers = [:]
             memberPresentation = nil
             channelReadGeneration += 1
             selectionGeneration += 1
@@ -4432,6 +4438,15 @@ public final class AppModel {
             await open(channel: channel)
             guard selectedChannelID == channel else { deepLinkError = Self.unavailableLink; return }
             if let message { await timeline(for: channel).jump(to: message) }
+        case .mentionedChannel(let channel):
+            if privateChannels.contains(where: { $0.id == channel }) {
+                await open(link: .directMessageChannel(channel: channel, message: nil))
+            } else if let guild = guild(owningChannel: channel) ?? selectedGuild?.id {
+                // One that is not in any list may still be a thread of the server it is mentioned in.
+                await open(link: .channel(guild: guild, channel: channel, message: nil))
+            } else {
+                deepLinkError = Self.unavailableLink
+            }
         case .user(let user):
             guard let dm = privateChannels.first(where: { $0.recipients.contains { $0.id == user } }) else {
                 deepLinkError = Self.unavailableLink

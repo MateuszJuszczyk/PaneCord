@@ -520,6 +520,11 @@ extension VideoDecoder: VideoFrameDecoding {}
     @ObservationIgnored private var inputMode: VoiceInputMode = .voiceActivity
     @ObservationIgnored private var monitoredShortcut: PushToTalkShortcut??
     @ObservationIgnored private var pushToTalkHeld = false
+    /// Whether Shift, alone or with other keys, is held to talk in this call.
+    var talksWithShift: Bool {
+        guard inputMode == .pushToTalk, case .some(.some(let shortcut)) = monitoredShortcut else { return false }
+        return shortcut.modifiers & NSEvent.ModifierFlags.shift.rawValue != 0
+    }
     private(set) var captureOpen = false
     @ObservationIgnored private var pushToTalkReleaseDelay = 0.0
     @ObservationIgnored private var pushToTalkRelease: Task<Void, Never>?

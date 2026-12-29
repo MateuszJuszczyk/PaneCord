@@ -911,6 +911,13 @@ public struct Webhook: Identifiable, Hashable, Sendable {
         self.avatarURL = avatarURL; self.owner = owner; self.applicationID = applicationID
     }
 
+    /// The address that posts through the webhook, as Discord's own client copies it. It holds
+    /// the token. Nil when Discord reported none.
+    public var url: URL? {
+        guard let token, !token.isEmpty else { return nil }
+        return URL(string: "https://discord.com/api/webhooks/\(id)")?.appending(component: token)
+    }
+
     /// The token with everything but its last four characters replaced, so a screenshot
     /// or a shared screen does not leak it. Nil when Discord reported no token.
     public var maskedToken: String? {
