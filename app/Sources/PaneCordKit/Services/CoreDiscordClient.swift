@@ -284,6 +284,7 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
                 stream.userId.map { ChannelLiveStream(user: $0, key: stream.streamKey) }
             }
             channel.latestMessageID = value.lastMessageId
+            channel.isPrivate = value.isPrivate
             if isThread { threads.append(channel) } else { channels.append(channel) }
         }
         return ChannelNavigationListing(received: listing.listReceived, channels: channels, threads: threads,

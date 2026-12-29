@@ -500,6 +500,7 @@
 "sidebar.category.expanded" = "%@, 펼쳐짐";
 "sidebar.channel.kind" = "채널 %@";
 "sidebar.channel.unread" = "읽지 않음";
+"sidebar.channel.private" = "비공개";
 "sidebar.channel.mention.one" = "멘션 1개";
 "sidebar.channel.mention.other" = "멘션 %lld개";
 "sidebar.channel.callDuration" = "통화 진행 %@";

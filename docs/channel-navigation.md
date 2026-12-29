@@ -14,6 +14,10 @@ Projected thread types 10/11/12 use the existing thread navigation storage and
 never become ordinary sidebar entries. Categories, parents, positions, topics
 and NSFW flags are mapped where supported by the existing Swift model.
 
+`is_private` on a projected channel means `@everyone` cannot view it, or for a voice or stage channel cannot
+connect; the sidebar then draws a lock on its icon. It stays false when the server's roles or the channel's
+overwrites are not known.
+
 Search resolves named `in:` filters locally when every requested name uniquely
 matches a usable received listing (including known threads). Missing or ambiguous
 names fall back to the existing REST guild-channel request, since a gateway list

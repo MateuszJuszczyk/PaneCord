@@ -500,6 +500,7 @@
 "sidebar.category.expanded" = "%@, expandido";
 "sidebar.channel.kind" = "Canal %@";
 "sidebar.channel.unread" = "não lido";
+"sidebar.channel.private" = "privado";
 "sidebar.channel.mention.one" = "1 menção";
 "sidebar.channel.mention.other" = "%lld menções";
 "sidebar.channel.callDuration" = "Chamada em andamento há %@";

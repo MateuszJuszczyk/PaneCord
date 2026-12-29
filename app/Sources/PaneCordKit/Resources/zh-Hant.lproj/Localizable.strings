@@ -500,6 +500,7 @@
 "sidebar.category.expanded" = "%@，展開";
 "sidebar.channel.kind" = "%@通道";
 "sidebar.channel.unread" = "未讀";
+"sidebar.channel.private" = "私人";
 "sidebar.channel.mention.one" = "1 次提及";
 "sidebar.channel.mention.other" = "%lld 提及";
 "sidebar.channel.callDuration" = "為 %@ 呼叫運行";

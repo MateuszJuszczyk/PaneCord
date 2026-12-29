@@ -500,6 +500,7 @@
 "sidebar.category.expanded" = "%@, genişletilmiş";
 "sidebar.channel.kind" = "Kanal %@";
 "sidebar.channel.unread" = "okunmamış";
+"sidebar.channel.private" = "özel";
 "sidebar.channel.mention.one" = "1 bahsetme";
 "sidebar.channel.mention.other" = "%lld bahsetme";
 "sidebar.channel.callDuration" = "Arama sürüyor: %@";

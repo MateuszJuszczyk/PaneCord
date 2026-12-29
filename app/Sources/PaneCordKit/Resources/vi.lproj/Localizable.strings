@@ -500,6 +500,7 @@
 "sidebar.category.expanded" = "%@, được mở rộng";
 "sidebar.channel.kind" = "kênh %@";
 "sidebar.channel.unread" = "chưa đọc";
+"sidebar.channel.private" = "riêng tư";
 "sidebar.channel.mention.one" = "1 lần đề cập";
 "sidebar.channel.mention.other" = "%lld đề cập";
 "sidebar.channel.callDuration" = "Cuộc gọi đang chạy cho %@";

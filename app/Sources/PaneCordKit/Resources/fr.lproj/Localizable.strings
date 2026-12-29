@@ -500,6 +500,7 @@
 "sidebar.category.expanded" = "%@, déplié";
 "sidebar.channel.kind" = "Salon %@";
 "sidebar.channel.unread" = "non lu";
+"sidebar.channel.private" = "privé";
 "sidebar.channel.mention.one" = "1 mention";
 "sidebar.channel.mention.other" = "%lld mentions";
 "sidebar.channel.callDuration" = "Appel en cours depuis %@";

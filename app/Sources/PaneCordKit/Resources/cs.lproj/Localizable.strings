@@ -500,6 +500,7 @@
 "sidebar.category.expanded" = "%@, rozbaleno";
 "sidebar.channel.kind" = "%@ kanál";
 "sidebar.channel.unread" = "nepřečtené";
+"sidebar.channel.private" = "soukromý";
 "sidebar.channel.mention.one" = "1 zmínka";
 "sidebar.channel.mention.other" = "%lld zmiňuje";
 "sidebar.channel.callDuration" = "Hovor běží na %@";
