@@ -398,7 +398,7 @@ private struct FilterControls: View {
             Text(title).font(.subheadline.weight(active ? .semibold : .regular)).lineLimit(1)
         }
         .foregroundStyle(active ? .primary : .secondary)
-        .padding(.horizontal, 9)
+        .padding(.leading, 7).padding(.trailing, 10)
         .frame(height: 24)
         .background(Capsule().fill(.primary.opacity(active ? 0.14 : 0.06)))
         .contentShape(Capsule())
