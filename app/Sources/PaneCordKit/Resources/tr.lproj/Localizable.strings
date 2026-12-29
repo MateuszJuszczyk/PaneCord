@@ -283,8 +283,11 @@
 "chat.timeline.historyLimit" = "Geçmiş sınırına ulaşıldı (%lld mesaj). Yeni mesajları görmek için kanalı yeniden açın.";
 "chat.timeline.updatingReactions" = "Tepkiler güncelleniyor…";
 "chat.timeline.noChannelTitle" = "Kanal seçilmedi";
-"chat.timeline.emptyChannelTitle" = "Henüz mesaj yok";
-"chat.timeline.emptyChannelDetail" = "%@ içinde mesaj yok. Yeniler burada görünecek.";
+"chat.start.title" = "%@ kanalına hoş geldiniz";
+"chat.start.channel" = "Burası %@ kanalının başlangıcı.";
+"chat.start.thread" = "Burası alt başlığın başlangıcı.";
+"chat.start.direct" = "Burası %@ ile direkt mesajlarınızın başlangıcı.";
+"chat.start.group" = "Burası %@ grubunun başlangıcı.";
 "chat.timeline.noChannelDetail" = "Kenar çubuğundan bir kanal seçin.";
 "chat.timeline.messagesLabelChannel" = "#%@ mesajları";
 "chat.timeline.messagesLabelDirect" = "%@ mesajları";

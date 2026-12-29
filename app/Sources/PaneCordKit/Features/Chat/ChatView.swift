@@ -30,11 +30,12 @@ struct ChatView: View {
                 ForumView(parent: forum, service: model.service).id(forum.id)
             } else if let channelID = model.selectedChannelID {
                 let timeline = model.timeline(for: channelID)
+                let start = model.channelStart(timeline)
                 // Which top banners the safe-area inset is showing, so they slide in and
                 // out as one stack instead of pushing the timeline down in a jump.
                 let topInsetSignature = "\(model.selectedPrivateChannel.map { $0.id == channelID && (model.voice.channel == $0.id || model.voice.failedChannel == $0.id || model.dmCall(channel: $0.id) != nil) } ?? false)|\(model.selectedChannel?.kind == .stage)|\(timeline.contextTarget ?? 0)|\(timeline.isLoadingContext)|\(timeline.isHistoryCapped)|\(timeline.lastError ?? "")|\(model.isMessageRequest(channelID))"
                 ZStack(alignment: .bottom) {
-                    MessageListView(channelID: channelID, items: timeline.items, revision: timeline.revision, change: timeline.lastChange, appendBase: timeline.tailAppendBase,
+                    MessageListView(channelID: channelID, items: timeline.items.isEmpty ? [] : (start.map { [.start($0)] } ?? []) + timeline.items, revision: timeline.revision, change: timeline.lastChange, appendBase: timeline.tailAppendBase,
                                     context: rowContext, topInset: 0, bottomInset: composerInset, actions: actions, focus: timeline.focus, focusSource: timeline,
                                     lastReadID: model.lastReadID(for: channelID),
                                     hasUnread: model.selectedChannel?.hasUnread ?? model.selectedPrivateChannel?.hasUnread ?? false,
@@ -61,11 +62,9 @@ struct ChatView: View {
                     .paneMotion(value: timeline.showsInitialLoading, duration: 0.2)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .overlay(alignment: .bottomLeading) {
-                        if let channel = model.selectedChannel,
-                           channel.kind == .text || channel.kind == .announcement,
-                           timeline.isLoaded, !timeline.hasMoreOlder, timeline.items.isEmpty,
-                           timeline.contextTarget == nil, timeline.lastError == nil {
-                            EmptyChannelIntro(channel: channel)
+                        if let start, timeline.items.isEmpty, timeline.contextTarget == nil {
+                            ChannelStartRow(start: start)
+                                .allowsHitTesting(false)
                                 .padding(.bottom, composerInset)
                                 .transition(.opacity)
                         }
@@ -383,34 +382,6 @@ struct ChatView: View {
         context.pluginDisplayLandings = PluginHost.shared.landedDisplayMessageIDs
         _ = PluginHost.shared.displayLandingRevision
         return context
-    }
-}
-
-private struct EmptyChannelIntro: View {
-    let channel: Channel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Image(systemName: channel.threadKind == nil
-                  ? (channel.kind == .announcement ? "megaphone" : "number")
-                  : "text.bubble")
-                .font(.title2.weight(.medium))
-                .foregroundStyle(.secondary)
-                .frame(width: 44, height: 44)
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
-                .padding(.bottom, 4)
-                .accessibilityHidden(true)
-            Text(LocalizedString.string("chat.timeline.emptyChannelTitle"))
-                .font(.title2.weight(.semibold))
-                .accessibilityAddTraits(.isHeader)
-            Text(LocalizedString.string("chat.timeline.emptyChannelDetail",
-                                        channel.threadKind == nil ? "#\(channel.name)" : channel.name))
-                .font(.callout)
-                .foregroundStyle(.secondary)
-        }
-        .padding(.horizontal, LayoutMetrics.columnInset)
-        .padding(.bottom, 16)
-        .allowsHitTesting(false)
     }
 }
 

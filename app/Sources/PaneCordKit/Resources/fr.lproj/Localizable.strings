@@ -283,8 +283,11 @@
 "chat.timeline.historyLimit" = "Limite d’historique atteinte (%lld messages). Rouvrez le salon pour voir les messages récents.";
 "chat.timeline.updatingReactions" = "Mise à jour des réactions…";
 "chat.timeline.noChannelTitle" = "Aucun salon sélectionné";
-"chat.timeline.emptyChannelTitle" = "Aucun message pour l’instant";
-"chat.timeline.emptyChannelDetail" = "%@ n’a aucun message. Les nouveaux apparaîtront ici.";
+"chat.start.title" = "Bienvenue dans %@";
+"chat.start.channel" = "C’est le début du salon %@.";
+"chat.start.thread" = "C’est le début du fil.";
+"chat.start.direct" = "C’est le début de vos messages privés avec %@.";
+"chat.start.group" = "C’est le début du groupe %@.";
 "chat.timeline.noChannelDetail" = "Choisissez un salon dans la barre latérale.";
 "chat.timeline.messagesLabelChannel" = "Messages dans #%@";
 "chat.timeline.messagesLabelDirect" = "Messages dans %@";

@@ -283,8 +283,11 @@
 "chat.timeline.historyLimit" = "达到历史限制（%lld 消息）。重新打开频道以返回最近的消息。";
 "chat.timeline.updatingReactions" = "正在更新反应...";
 "chat.timeline.noChannelTitle" = "未选择频道";
-"chat.timeline.emptyChannelTitle" = "还没有消息";
-"chat.timeline.emptyChannelDetail" = "%@ 没有消息。新消息将出现在这里。";
+"chat.start.title" = "欢迎来到 %@";
+"chat.start.channel" = "这里是 %@ 频道的开始。";
+"chat.start.thread" = "这里是子区的开始。";
+"chat.start.direct" = "这里是你与 %@ 的私信的开始。";
+"chat.start.group" = "这里是 %@ 群组的开始。";
 "chat.timeline.noChannelDetail" = "从侧边栏中选择一个频道。";
 "chat.timeline.messagesLabelChannel" = "#%@ 中的消息";
 "chat.timeline.messagesLabelDirect" = "%@ 中的消息";
