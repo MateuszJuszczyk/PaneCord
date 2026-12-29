@@ -2441,9 +2441,13 @@ impl PaneClient {
             pc_account::permissions::Visibility::Unknown => ChannelVisibility::Unknown,
         }
     }
-    /// Permission overwrites the gateway projected for one channel. An unknown
-    /// channel has no known overwrites, so it reads as an empty list.
-    pub fn channel_permission_overwrites(&self, channel: u64) -> Vec<PermissionOverwriteView> {
+    /// Permission overwrites the gateway projected for one channel, or `None` when it sent
+    /// none for it. An editor must not treat that as an empty list: saving one role's
+    /// permissions replaces all of them, so it would drop the ones it could not see.
+    pub fn channel_permission_overwrites(
+        &self,
+        channel: u64,
+    ) -> Option<Vec<PermissionOverwriteView>> {
         project_permission_overwrites(&self.account, channel)
     }
     /// Channels where the current user holds MANAGE_MESSAGES. Channels with an
@@ -8683,28 +8687,27 @@ pub struct PermissionOverwriteView {
 fn project_permission_overwrites(
     account: &pc_account::AccountState,
     channel: u64,
-) -> Vec<PermissionOverwriteView> {
+) -> Option<Vec<PermissionOverwriteView>> {
     account.with_snapshot(|snapshot| {
-        let Some(channel) = snapshot
+        snapshot
             .guild_channels
             .values()
-            .find_map(|channels| channels.get(&channel.to_string()))
-        else {
-            return Vec::new();
-        };
-        channel
+            .find_map(|channels| channels.get(&channel.to_string()))?
             .permission_overwrites
-            .iter()
-            .flatten()
-            .filter_map(|overwrite| {
-                Some(PermissionOverwriteView {
-                    target: overwrite.id.parse().ok()?,
-                    kind: overwrite.kind,
-                    allow: overwrite.allow.clone(),
-                    deny: overwrite.deny.clone(),
-                })
+            .as_ref()
+            .map(|overwrites| {
+                overwrites
+                    .iter()
+                    .filter_map(|overwrite| {
+                        Some(PermissionOverwriteView {
+                            target: overwrite.id.parse().ok()?,
+                            kind: overwrite.kind,
+                            allow: overwrite.allow.clone(),
+                            deny: overwrite.deny.clone(),
+                        })
+                    })
+                    .collect()
             })
-            .collect()
     })
 }
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -18771,7 +18774,7 @@ mod channel_bridge_tests {
             ]}]}))
             .unwrap();
         assert_eq!(
-            project_permission_overwrites(&account, 3),
+            project_permission_overwrites(&account, 3).unwrap(),
             vec![
                 PermissionOverwriteView {
                     target: 2,
@@ -18787,8 +18790,16 @@ mod channel_bridge_tests {
                 },
             ]
         );
-        assert!(project_permission_overwrites(&account, 4).is_empty());
-        assert!(project_permission_overwrites(&account, 99).is_empty());
+        // Not known is not the same as none, or an editor would save over what it cannot see.
+        assert_eq!(project_permission_overwrites(&account, 4), None);
+        assert_eq!(project_permission_overwrites(&account, 99), None);
+        account
+            .apply_dispatch(
+                "CHANNEL_UPDATE",
+                json!({"id":"4","guild_id":"2","permission_overwrites":[]}),
+            )
+            .unwrap();
+        assert_eq!(project_permission_overwrites(&account, 4), Some(vec![]));
     }
 }
 
