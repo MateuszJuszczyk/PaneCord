@@ -2028,6 +2028,8 @@
 "chat.media.openInBrowser" = "Abrir no navegador";
 "chat.media.copyImage" = "Copiar imagem";
 "chat.media.copyFailed" = "Não foi possível copiar a imagem.";
+"chat.media.previousImage" = "Imagem anterior";
+"chat.media.nextImage" = "Próxima imagem";
 "chat.pins.loading" = "Carregando fixadas…";
 "chat.pins.jump" = "Ir para a mensagem";
 "chat.pins.unpin" = "Desafixar";

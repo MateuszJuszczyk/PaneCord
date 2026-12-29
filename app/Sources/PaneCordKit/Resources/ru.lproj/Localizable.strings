@@ -2028,6 +2028,8 @@
 "chat.media.openInBrowser" = "Открыть в браузере";
 "chat.media.copyImage" = "Копировать изображение";
 "chat.media.copyFailed" = "Не удалось скопировать изображение.";
+"chat.media.previousImage" = "Предыдущее изображение";
+"chat.media.nextImage" = "Следующее изображение";
 "chat.pins.loading" = "Загрузка закреплённых…";
 "chat.pins.jump" = "Перейти к сообщению";
 "chat.pins.unpin" = "Открепить";

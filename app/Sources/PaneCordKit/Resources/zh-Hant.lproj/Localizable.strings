@@ -2028,6 +2028,8 @@
 "chat.media.openInBrowser" = "在瀏覽器中開啟";
 "chat.media.copyImage" = "複製影像";
 "chat.media.copyFailed" = "無法複製圖像。";
+"chat.media.previousImage" = "上一張圖片";
+"chat.media.nextImage" = "下一張圖片";
 "chat.pins.loading" = "正在加載固定訊息...";
 "chat.pins.jump" = "跳轉至訊息";
 "chat.pins.unpin" = "取消固定";

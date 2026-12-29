@@ -2028,6 +2028,8 @@
 "chat.media.openInBrowser" = "Otevřít v prohlížeči";
 "chat.media.copyImage" = "Kopírovat obrázek";
 "chat.media.copyFailed" = "Obrázek se nepodařilo zkopírovat.";
+"chat.media.previousImage" = "Předchozí obrázek";
+"chat.media.nextImage" = "Další obrázek";
 "chat.pins.loading" = "Načítání připnutých zpráv…";
 "chat.pins.jump" = "Přejít na zprávu";
 "chat.pins.unpin" = "Odepnout";
