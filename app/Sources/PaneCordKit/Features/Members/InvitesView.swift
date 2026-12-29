@@ -31,10 +31,16 @@ struct InvitesView: View {
                 ProgressView(LocalizedString.string("members.invites.loading"))
                     .frame(maxWidth: .infinity, alignment: .center)
             } else if invites.isEmpty {
-                Text(model.inviteError ?? LocalizedString.string("members.invites.empty"))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 12) {
+                    Image(systemName: "person.badge.plus").font(.title2).foregroundStyle(.secondary).frame(width: 28)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(model.inviteError ?? LocalizedString.string("members.invites.empty")).font(.callout.weight(.medium))
+                        if model.inviteError == nil {
+                            Text(LocalizedString.string("members.invites.emptyHint")).font(.callout).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .padding(.vertical, 6)
                 if model.inviteError != nil {
                     Button(LocalizedString.string("members.invites.tryAgain")) { retry += 1 }.controlSize(.small)
                 }
@@ -89,7 +95,7 @@ struct InvitesView: View {
                 if let inviter = invite.inviter {
                     Text(LocalizedString.string("members.invites.invitedBy", inviter.displayName))
                         .font(.caption2)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                 }
             }
             Spacer(minLength: 0)
@@ -136,7 +142,7 @@ struct InvitesView: View {
                     .disabled(creating)
             }
             Text(LocalizedString.string("members.invites.temporaryHint"))
-                .font(.caption2).foregroundStyle(.tertiary)
+                .font(.caption2).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }

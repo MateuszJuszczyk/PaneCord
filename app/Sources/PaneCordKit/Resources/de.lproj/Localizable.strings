@@ -1215,6 +1215,7 @@
 "members.invites.done" = "Fertig";
 "members.invites.loading" = "Einladungen werden geladen…";
 "members.invites.empty" = "Noch keine Einladungen.";
+"members.invites.emptyHint" = "Wähle die Gültigkeit, erstelle die Einladung und verschicke den Link.";
 "members.invites.tryAgain" = "Erneut versuchen";
 "members.invites.copy" = "Kopieren";
 "members.invites.copied" = "Kopiert";

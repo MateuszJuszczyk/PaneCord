@@ -68,7 +68,7 @@ private struct PluginRow: View {
                         }
                         if !manifest.author.isEmpty {
                             Text(LocalizedString.string("settings.plugins.author", manifest.author))
-                                .font(.caption).foregroundStyle(.tertiary)
+                                .font(.caption).foregroundStyle(.secondary)
                         }
                     }
                 }

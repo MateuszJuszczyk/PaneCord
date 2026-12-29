@@ -1214,6 +1214,7 @@
 "members.invites.done" = "Bitti";
 "members.invites.loading" = "Davetler yükleniyor…";
 "members.invites.empty" = "Henüz davet yok.";
+"members.invites.emptyHint" = "Ne kadar geçerli olacağını seçin, oluşturun ve bağlantıyı gönderin.";
 "members.invites.tryAgain" = "Yeniden dene";
 "members.invites.copy" = "Kopyala";
 "members.invites.copied" = "Kopyalandı";
