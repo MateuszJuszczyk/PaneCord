@@ -283,8 +283,11 @@
 "chat.timeline.historyLimit" = "Limite do histórico atingido (%lld mensagens). Reabra o canal para ver as recentes.";
 "chat.timeline.updatingReactions" = "Atualizando reações…";
 "chat.timeline.noChannelTitle" = "Nenhum canal selecionado";
-"chat.timeline.emptyChannelTitle" = "Nenhuma mensagem ainda";
-"chat.timeline.emptyChannelDetail" = "%@ não tem mensagens. As novas vão aparecer aqui.";
+"chat.start.title" = "Boas-vindas ao %@";
+"chat.start.channel" = "Este é o início do canal %@.";
+"chat.start.thread" = "Este é o início do tópico.";
+"chat.start.direct" = "Este é o início das suas mensagens diretas com %@.";
+"chat.start.group" = "Este é o início do grupo %@.";
 "chat.timeline.noChannelDetail" = "Escolha um canal na barra lateral.";
 "chat.timeline.messagesLabelChannel" = "Mensagens em #%@";
 "chat.timeline.messagesLabelDirect" = "Mensagens em %@";
@@ -586,6 +589,8 @@
 "sidebar.webhooks.unnamed" = "Webhook sem nome";
 "sidebar.webhooks.showToken" = "Mostrar token";
 "sidebar.webhooks.hideToken" = "Ocultar token";
+"sidebar.webhooks.copyToken" = "Copiar token";
+"sidebar.webhooks.copyURL" = "Copiar URL do webhook";
 "sidebar.webhooks.delete" = "Excluir";
 "sidebar.webhooks.deleteTitle" = "Excluir %@?";
 "sidebar.webhooks.deleteTitleFallback" = "Excluir webhook?";
@@ -599,8 +604,6 @@
 "sidebar.guildWebhooks.loading" = "Carregando webhooks…";
 "sidebar.guildWebhooks.empty" = "Este servidor ainda não tem webhooks.";
 "sidebar.guildWebhooks.unnamed" = "Webhook sem nome";
-"sidebar.guildWebhooks.showToken" = "Mostrar token";
-"sidebar.guildWebhooks.hideToken" = "Ocultar token";
 "sidebar.guildWebhooks.edit" = "Editar webhook";
 "sidebar.guildWebhooks.editTitle" = "Editar webhook";
 "sidebar.guildWebhooks.nameField" = "Nome do webhook";

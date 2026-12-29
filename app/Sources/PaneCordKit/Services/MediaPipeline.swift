@@ -458,6 +458,8 @@ final class MediaPipeline: @unchecked Sendable {
         if c.queryItems?.isEmpty == true { c.queryItems = nil }
         return c.string ?? url.absoluteString
     }
+    /// The longest side an image is ever decoded with.
+    static let maxImagePixels = 4096
     /// Media-proxy variant sized for a box of `width`×`height` pixels. Only Discord proxies
     /// understand these parameters; anything else is returned unchanged.
     static func resized(_ url: URL, width: Int, height: Int, format: String? = "webp", animated: Bool = false) -> URL {
@@ -548,7 +550,7 @@ final class MediaPipeline: @unchecked Sendable {
         guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: max(16, min(4096, maxPixel)),
+            kCGImageSourceThumbnailMaxPixelSize: max(16, min(maxImagePixels, maxPixel)),
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceShouldCacheImmediately: true,
         ]
