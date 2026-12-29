@@ -44,19 +44,24 @@ import Testing
         let table = [emoji(1, "party", animated: true), emoji(2, "still", animated: false)]
         let blocks = MessageContentRenderer.blocks("Tonight <a:party:1> and <:still:2> then <a:party:1>", mentions: [], emoji: table, accent: .monochrome)
         guard case .paragraph(let text)? = blocks.first else { Issue.record("not a paragraph"); return }
-        func moving(_ animates: Bool) async throws -> [NSView] {
+        func moving(_ animates: Bool, until isReady: ([NSView]) -> Bool = { _ in false }) async throws -> [NSView] {
             let host = NSHostingView(rootView: RichTextView(text: text).environment(\.animatesInlineEmoji, animates).frame(width: 400, height: 60, alignment: .topLeading))
             let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 400, height: 60), styleMask: .borderless, backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.contentView = host
             defer { window.close() }
-            for _ in 0..<12 { host.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(20)) }
             func layers(_ view: NSView) -> [NSView] { (view is MediaLayerNSView ? [view] : []) + view.subviews.flatMap(layers) }
+            // The emoji are placed after the text has been laid out, which takes a slow machine longer.
+            let limit = ContinuousClock.now + (animates ? .seconds(10) : .milliseconds(300))
+            while !isReady(layers(host)), ContinuousClock.now < limit {
+                host.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(20))
+            }
             return layers(host)
         }
-        let views = try await moving(true)
+        let views = try await moving(true) { views in views.count == 2 && views.allSatisfy { $0.bounds.width > 0 } }
         // Only the two animated ones, side by side in one line, as large as an emoji in a text.
-        #expect(views.count == 2)
+        try #require(views.count == 2)
         let frames = views.map { $0.convert($0.bounds, to: nil) }.sorted { $0.minX < $1.minX }
         #expect(frames.allSatisfy { $0.width > 14 && $0.width < 30 && $0.minX > 30 })
         #expect(abs(frames[0].midY - frames[1].midY) < 1 && frames[1].minX > frames[0].maxX + 40)
