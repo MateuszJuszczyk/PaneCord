@@ -49,6 +49,8 @@ pub struct NotificationOverrideView {
     /// When a timed mute ends, in Unix milliseconds. `None` means until turned off.
     pub muted_until_ms: Option<i64>,
     pub message_notifications: Option<u64>,
+    /// Picked for the channel list, which matters while the guild lists only picked channels.
+    pub opted_in: bool,
 }
 
 /// Every stored notification choice of one guild; guild 0 is direct and group messages.
@@ -61,6 +63,9 @@ pub struct NotificationScopeView {
     pub suppress_everyone: bool,
     pub suppress_roles: bool,
     pub mobile_push: Option<bool>,
+    /// The account lists only the channels it opted in to.
+    pub opt_in_channels: bool,
+    pub hide_muted_channels: bool,
     pub channels: Vec<NotificationOverrideView>,
 }
 
@@ -85,6 +90,8 @@ fn project_notification_scopes(
                 suppress_everyone: settings.suppress_everyone == Some(true),
                 suppress_roles: settings.suppress_roles == Some(true),
                 mobile_push: settings.mobile_push,
+                opt_in_channels: settings.opt_in_channels == Some(true),
+                hide_muted_channels: settings.hide_muted_channels == Some(true),
                 channels: settings
                     .channel_overrides
                     .iter()
@@ -94,6 +101,7 @@ fn project_notification_scopes(
                             muted: c.muted == Some(true),
                             muted_until_ms: mute_end_ms(c.mute_config.as_ref()),
                             message_notifications: c.message_notifications.map(|v| v.raw()),
+                            opted_in: c.opted_in,
                         })
                     })
                     .collect(),

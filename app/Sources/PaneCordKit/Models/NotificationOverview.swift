@@ -24,11 +24,18 @@ public struct NotificationScope: Equatable, Sendable {
     public var suppressRoles: Bool
     public var mobilePush: Bool
     public var channels: [Snowflake: NotificationChoice]
+    /// The channels and categories the account picked for its channel list in Discord. Nil
+    /// lists every channel, which is Discord's default.
+    public var listed: Set<Snowflake>?
+    /// "Hide Muted Channels" as set in Discord.
+    public var hidesMuted: Bool
 
     public init(server: NotificationChoice = NotificationChoice(), suppressEveryone: Bool = false,
                 suppressRoles: Bool = false, mobilePush: Bool = true,
-                channels: [Snowflake: NotificationChoice] = [:]) {
+                channels: [Snowflake: NotificationChoice] = [:],
+                listed: Set<Snowflake>? = nil, hidesMuted: Bool = false) {
         self.server = server; self.suppressEveryone = suppressEveryone
         self.suppressRoles = suppressRoles; self.mobilePush = mobilePush; self.channels = channels
+        self.listed = listed; self.hidesMuted = hidesMuted
     }
 }

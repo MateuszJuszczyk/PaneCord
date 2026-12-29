@@ -3743,9 +3743,9 @@ public final class AppModel {
             // A category the list leaves out takes its channels with it, but one holding the
             // open channel stays so the way back to it is visible.
             let children = childrenByParent[category.id] ?? []
-            guard isListed(category, category: nil) || children.contains(where: { $0.id == selectedChannelID }) else { continue }
             let listed = children.filter { isListed($0, category: category) }
-            if listed.isEmpty && !children.isEmpty { continue }
+            guard isListed(category, category: nil) || !listed.isEmpty else { continue }
+            if listed.isEmpty && !(children.isEmpty && isPicked(category)) { continue }
             sections.append((category, listed))
         }
         return sections.filter { $0.0 != nil || !$0.1.isEmpty }
@@ -3806,7 +3806,8 @@ public final class AppModel {
         activityError = nil
         scopeReadRequest = nil
         scopeReadAction = .idle
-        notificationScopes = [:]
+        // Of the same account these are read again. Until then the sidebar keeps following them.
+        if !reconcilingSameAccount { notificationScopes = [:] }
         guildPermissionBits = [:]
         guildStandings = [:]
         menuRequest = nil
@@ -6324,6 +6325,11 @@ public final class AppModel {
         }
         if guildsChanged { channelsByGuild = channelSnapshot }
         var nodesChanged = false
+        // A channel the account keeps out of its list must not mark a server it cannot be found in.
+        var marked: Set<Snowflake> = []
+        for (guild, channels) in channelSnapshot where channels.contains(where: { $0.hasUnread && ($0.mentionCount > 0 || hasRow($0)) }) {
+            marked.insert(guild)
+        }
         let nodes = guildNodes.map { node -> GuildNode in
             func project(_ value: Guild) -> Guild {
                 guard let channels = channelSnapshot[value.id] else {
@@ -6334,7 +6340,7 @@ public final class AppModel {
                     nodesChanged = true
                     return value
                 }
-                let unread = channels.contains { $0.hasUnread }
+                let unread = marked.contains(value.id)
                 let mentions = channels.reduce(0) { $0 + $1.mentionCount }
                 guard value.hasUnread != unread || value.mentionCount != mentions else { return value }
                 var value = value
@@ -6605,7 +6611,10 @@ extension AppModel {
         let permissions = await service.guildPermissions()
         let standings = await service.guildStanding()
         guard reset == resetGeneration else { return }
-        if scopes != notificationScopes { notificationScopes = scopes }
+        if scopes != notificationScopes {
+            notificationScopes = scopes
+            applyReadStates()
+        }
         if permissions != guildPermissionBits { guildPermissionBits = permissions }
         if standings != guildStandings { guildStandings = standings }
     }

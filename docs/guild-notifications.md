@@ -85,6 +85,23 @@ mute switch with the five windows, the two suppression toggles — disabled whil
 is not muted, since Discord ignores them otherwise — the mobile-push switch, and a line
 saying how many channels carry their own override.
 
+## The account's channel list
+
+The same object holds which channels the account keeps in its list. `pc-account` reads them and
+`GuildNotificationSettingsView` carries `opted_in`, `opt_in_channels` and `hide_muted_channels`:
+
+- guild `flags` bit 14: the server uses a chosen list (bit 13: it does not);
+- channel override `flags` bit 12: this channel or category is chosen;
+- `hide_muted_channels`: muted channels are left out.
+
+The sidebar follows them, so channels hidden in Discord on another device are hidden here too, and
+a change there arrives with `USER_GUILD_SETTINGS_UPDATE`. A chosen category lists its channels.
+A channel left out this way does not mark its server as unread, and one with a ping is listed until
+the ping is read.
+PaneCord does not write any of this back: choices made in **Browse Channels** stay on this Mac and
+go over Discord's list. The flags are not in Discord's official documentation; they are described
+by the community at docs.discord.food.
+
 ## Not covered
 
 - Nothing was verified against a live account; the routes are exercised against fake
@@ -93,6 +110,6 @@ saying how many channels carry their own override.
   environment.
 - The mute-duration titles come from `ChannelMuteDuration`, which is still English-only;
   the rest of the sheet is localized.
-- No per-channel override list is shown in this sheet, and no `flags` bitfield (the
-  "suppress highlights" and "all messages" bits) is read or written.
+- No per-channel override list is shown in this sheet. Of the `flags` bitfields only the
+  channel-list bits above are read, and none is written.
 - Mobile push is written but never exercised: the app sends no push notifications itself.
