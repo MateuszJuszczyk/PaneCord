@@ -141,8 +141,6 @@ final class RowActions {
     var messageUser: ((Snowflake, String) async -> Bool)?
     /// The right-click menu of an author's avatar and name. Nil leaves the row's own menu.
     var userMenu: ((User) -> AnyView)?
-    /// Pointer entered or left a sent message's row; the list floats its action bar.
-    var hover: ((Message, Bool) -> Void)?
     /// One author's badge catalog. Nil hides the badge row in the profile card.
     var loadBadges: ((Snowflake) async -> [UserBadge])?
     /// One author's profile effect artwork. Nil hides the effect in the profile card.
@@ -517,8 +515,6 @@ private struct MessageRow: View {
             .padding(.top, groupStart ? metrics.groupSpacing / 2 : 0)
             .onHover { inside in
                 hovering = inside
-                // The action bar floats above the whole list (rows clip their own content).
-                if message.delivery == .sent { actions?.hover?(message, inside) }
             }
             .simultaneousGesture(TapGesture().modifiers(.option).onEnded {
                 // Option-click marks the message unread, like Discord's own client.

@@ -40,7 +40,6 @@ struct MessageListView: NSViewRepresentable {
         controller.onNearTop = onNearTop
         controller.onVisibleNewest = onVisibleNewest
         controller.actions = actions
-        controller.actions.hover = { [weak controller] message, inside in controller?.rowHover(message, inside: inside) }
         controller.actions.spoilers.didRevealMessage = { [weak controller] identity in controller?.spoilerDidReveal(identity) }
         controller.selectOptions = selectOptions
         controller.update(channelID: channelID, items: items, revision: revision, change: change, appendBase: appendBase, rowContext: self.context, topInset: topInset, bottomInset: bottomInset, lastReadID: lastReadID, hasUnread: hasUnread)
@@ -70,6 +69,20 @@ final class AnchoredScrollView: NSScrollView {
         super.viewDidEndLiveResize()
         onEndLiveResize?()
     }
+
+    /// The pointer came, moved or left.
+    var onPointer: (() -> Void)?
+    private var pointerArea: NSTrackingArea?
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        guard pointerArea == nil else { return }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        pointerArea = area
+    }
+    override func mouseMoved(with event: NSEvent) { onPointer?() }
+    override func mouseEntered(with event: NSEvent) { onPointer?() }
+    override func mouseExited(with event: NSEvent) { onPointer?() }
 }
 
 /// Table that owns the list's keyboard path: it takes first responder so the list joins the
@@ -231,6 +244,8 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             self.isLiveWidthResizing = false
             self.relayout(full: true)
         }
+        scrollView.onPointer = { [weak self] in self?.updateHover() }
+        pointer = { [weak self] in self?.pointerOverList() }
         scrollView.onWindowChange = { [weak self] in
             self?.queueVisibilityReport()
             self?.joinKeyViewLoop()
@@ -278,6 +293,8 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         NotificationCenter.default.removeObserver(self)
         scrollView.onEndLiveResize = nil
         scrollView.onWindowChange = nil
+        scrollView.onPointer = nil
+        hoverSettle?.cancel()
         tableView.onNavigate = nil
         tableView.onDeleteSelection = nil
         tableView.onShowActions = nil
@@ -331,7 +348,11 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         // Before the spoiler table is pruned to the next channel, so revealed rows are known.
         if let channelID, channelID != newChannel { saveHeights(channel: channelID) }
         rowContext = newContext
-        defer { refreshHoverBar() } // The hovered message may have changed or gone.
+        defer {
+            // The hovered message may have changed or gone, or another one be under the pointer.
+            refreshHoverBar()
+            settleHover()
+        }
         let divider = MessageListPlan.unreadDividerIndex(items: newItems, lastRead: lastReadID, hasUnread: hasUnread)
         let dividerChanged = divider != dividerIndex
         if newInset != bottomInset || newTop != topInset {
@@ -1004,23 +1025,55 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         return host
     }()
     private var hoveredID: Snowflake?
-    private var barHovered = false
+    /// The pointer in the scroll view, or nil while it is not over the list.
+    var pointer: () -> NSPoint? = { nil }
 
-    func rowHover(_ message: Message, inside: Bool) {
-        // Deferred a tick: entering the bar also enters the row under its top half, and the
-        // bar's own hover must win so the pointer can reach it.
-        DispatchQueue.main.async { [weak self] in
-            guard let self, !self.isDismantled, !self.barHovered else { return }
-            if inside { self.showHoverBar(for: message.id) }
-            else if self.hoveredID == message.id { self.hideHoverBarSoon() }
-        }
+    private func pointerOverList() -> NSPoint? {
+        // Another window, such as a popover, may lie over the list.
+        guard let window = scrollView.window,
+              NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0) == window.windowNumber else { return nil }
+        let point = scrollView.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        return scrollView.bounds.contains(point) ? point : nil
     }
 
-    private func hideHoverBarSoon() {
-        let id = hoveredID
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
-            guard let self, !self.isDismantled, self.hoveredID == id, !self.barHovered else { return }
-            self.hideHoverBar()
+    /// Shows the bar of the message under the pointer. It goes by where the pointer is, not by
+    /// what it entered and left: the bar lies half over the row above, so the pointer can leave
+    /// it into a row it was in all along, and a bar that is taken away never hears it was left.
+    func updateHover() {
+        guard !isDismantled else { return }
+        let point = pointer()
+        if let point, !hoverHost.isHidden, hoverHost.frame.contains(point) { return }
+        guard let point, let message = message(at: tableView.convert(point, from: scrollView)) else { hideHoverBar(); return }
+        if message.id != hoveredID { showHoverBar(for: message.id) }
+    }
+
+    /// The sent message at a point of the table, unless the composer or a header covers it.
+    /// Notices such as "joined the server" have no actions.
+    private func message(at point: NSPoint) -> Message? {
+        var visible = clip.bounds
+        visible.origin.y += topInset
+        visible.size.height -= topInset + bottomInset
+        guard visible.contains(point), tableView.numberOfRows == items.count else { return nil }
+        let row = tableView.row(at: point)
+        guard items.indices.contains(row), let message = items[row].message, message.delivery == .sent, message.systemText == nil else { return nil }
+        return message
+    }
+
+    private var hoverSettle: Task<Void, Never>?
+    private var hoverMoved = ContinuousClock.now
+    private var hoverRest: Duration { .milliseconds(120) - (ContinuousClock.now - hoverMoved) }
+
+    /// The rows moved and the pointer did not. Once they rest, the bar goes to the message that
+    /// is under it now.
+    private func settleHover() {
+        hoverMoved = .now
+        guard hoverSettle == nil, !isDismantled else { return }
+        hoverSettle = Task { [weak self] in
+            while let rest = self?.hoverRest, rest > .zero {
+                do { try await Task.sleep(for: rest) } catch { return }
+            }
+            self?.hoverSettle = nil
+            self?.updateHover()
         }
     }
 
@@ -1050,11 +1103,6 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         hoveredID = id
         hoverHost.rootView = AnyView(
             MessageHoverBar(message: message, context: rowContext, actions: actions)
-                .onHover { [weak self] inside in
-                    guard let self else { return }
-                    self.barHovered = inside
-                    if !inside { self.hideHoverBarSoon() }
-                }
         )
         hoverHost.isHidden = false
         positionHoverBar(row: row)
@@ -1087,6 +1135,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         guard !isDismantled else { return }
         queueVisibilityReport()
         if let id = hoveredID, let (row, _) = hoveredRow(id) { positionHoverBar(row: row) }
+        settleHover()
         if !isAdjusting && !isAnimatingToBottom && !scrollView.isSizingContent {
             pinnedToBottom = isAtBottom
         }
