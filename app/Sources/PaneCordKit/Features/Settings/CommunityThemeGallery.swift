@@ -45,7 +45,7 @@ struct CommunityThemeGallery: View {
                     model.appearance.communityTheme = theme
                     dismiss()
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.mainAction)
                 .disabled(selectedTheme == nil)
             }
         }

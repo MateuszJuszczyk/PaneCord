@@ -175,7 +175,7 @@ private struct PulseVoiceRow: View {
             if model.voice.channel != room.channel {
                 Button(LocalizedString.string("pulse.voice.join")) { model.joinPulseRoom(room) }
                     .controlSize(.small)
-                    .buttonStyle(.bordered)
+                    .readableBordered()
             }
         }
         .padding(.horizontal, 10)
@@ -308,7 +308,7 @@ struct PulseFooter: View {
         } trailing: {
             Button(LocalizedString.string("pulse.mute.action")) { Task { await model.mutePulseChannel(item.channel) } }
                 .controlSize(.small)
-                .buttonStyle(.bordered)
+                .readableBordered()
         } actions: {
             PulseHoverButton(title: LocalizedString.string("pulse.action.dismiss"), symbol: "xmark") {
                 model.pulse.dismissMuteSuggestion(channel: item.channel)
@@ -338,7 +338,7 @@ struct PulseFooter: View {
         } trailing: {
             Button(LocalizedString.string("pulse.action.message")) { Task { await model.openDirectMessage(with: id) } }
                 .controlSize(.small)
-                .buttonStyle(.bordered)
+                .readableBordered()
         } actions: {
             PulseHoverButton(title: LocalizedString.string("pulse.fading.hide"), symbol: "eye.slash") { model.pulse.hideFading(user: id) }
         } menu: {

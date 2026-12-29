@@ -171,7 +171,7 @@ struct MyAccountPane: View {
                     Button(savingProfile ? LocalizedString.string("settings.common.saving") : LocalizedString.string("settings.common.save")) {
                         Task { await saveProfile() }
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.mainAction)
                     .disabled(!canSaveProfile)
                 }
             }

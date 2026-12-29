@@ -47,7 +47,7 @@ public struct RootView: View {
             )) { target in
                 MembershipScreeningPrompt(guild: target.id)
             }
-            .tint(model.appearance.accent.tint(palette: palette, scheme: scheme))
+            .accentTint(model.appearance.accent, palette: palette, scheme: scheme)
             .task(priority: .utility) {
                 // User plugins scan and parse off the main actor once the window is up.
                 await PluginHost.shared.loadUserPluginsIfNeeded()
