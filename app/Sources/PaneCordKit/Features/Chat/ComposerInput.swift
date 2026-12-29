@@ -21,11 +21,26 @@ struct ComposerInput {
         self.context = context
         storedOffsets = nil
         guard let selection, case let .selection(range) = selection.indices,
-              range.lowerBound >= text.startIndex, range.upperBound <= text.endIndex,
-              let lower = range.lowerBound.samePosition(in: text.utf16),
-              let upper = range.upperBound.samePosition(in: text.utf16) else { return }
-        let utf16 = text.utf16
-        storedOffsets = utf16.distance(from: utf16.startIndex, to: lower)..<utf16.distance(from: utf16.startIndex, to: upper)
+              let lower = Self.utf16Offset(of: range.lowerBound, in: text),
+              let upper = Self.utf16Offset(of: range.upperBound, in: text), lower <= upper else { return }
+        storedOffsets = lower..<upper
+    }
+
+    /// The UTF-16 offset of an index the native field reported, or nil when it lies outside `text`.
+    ///
+    /// The field can report a caret for text the draft does not have yet. Its index counts UTF-16
+    /// units while the draft's own count UTF-8 bytes, so next to accented letters or emoji such an
+    /// index can compare as inside the draft, and converting it there ends the process. Padding
+    /// the text to as many units as it has bytes makes every index that compares as inside valid.
+    private static func utf16Offset(of index: String.Index, in text: String) -> Int? {
+        var padded = text
+        padded.makeContiguousUTF8()
+        guard index >= padded.startIndex, index <= padded.endIndex else { return nil }
+        let count = padded.utf16.count
+        padded += String(repeating: " ", count: padded.utf8.count - count)
+        guard let position = index.samePosition(in: padded.utf16) else { return nil }
+        let offset = padded.utf16.distance(from: padded.utf16.startIndex, to: position)
+        return offset <= count ? offset : nil
     }
 
     /// The selection as UTF-16 offsets, or the end of the buffer when the stored one is stale.
