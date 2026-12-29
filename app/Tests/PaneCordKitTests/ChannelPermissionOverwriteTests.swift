@@ -322,8 +322,23 @@ private struct BareService: DiscordClientService {
         draft.setPrivate(true)
         #expect(draft.isPrivate)
         #expect(draft.entry(guild) == .init(target: guild, isRole: true, allow: hidden, deny: connect | view))
+        // Turning it off again takes back exactly what it changed.
         draft.setPrivate(false)
-        #expect(draft.entry(guild) == .init(target: guild, isRole: true, allow: hidden, deny: connect))
+        #expect(draft.entry(guild) == .init(target: guild, isRole: true, allow: view | hidden, deny: connect))
+        #expect(!draft.isDirty)
+    }
+
+    /// A voice channel nobody may join must not open up because the switch was tried out.
+    @Test func thePrivateSwitchPutsBackAConnectDenyOfItsOwn() {
+        var draft = draft(.voice, [.init(target: guild, isRole: true, allow: 0, deny: connect)])
+        draft.setPrivate(true)
+        #expect(draft.entry(guild)?.deny == view | connect)
+        draft.setPrivate(false)
+        #expect(draft.entry(guild)?.deny == connect && !draft.isDirty)
+        // One that was saved as private opens for everyone.
+        var saved = self.draft(.voice, [.init(target: guild, isRole: true, allow: 0, deny: view | connect)])
+        saved.setPrivate(false)
+        #expect(saved.entry(guild)?.deny == 0)
     }
 
     @Test(arguments: [ChannelKind.voice, .stage])
@@ -334,6 +349,19 @@ private struct BareService: DiscordClientService {
         draft.setPrivate(false)
         #expect(draft.entry(guild)?.deny == 0)
         #expect(!draft.isDirty)
+    }
+
+    /// A reconnect must not close the editor over unsaved changes.
+    @MainActor @Test func aNewSessionOfTheSameAccountKeepsTheEditorOpen() async throws {
+        let model = AppModel(service: MockDiscordClient(), persistsAppearance: false, persistsDrafts: false)
+        await model.bootstrap()
+        let server = try #require(model.allGuilds.first)
+        await model.select(scope: .guild(server.id))
+        model.menuRequest = .channelPermissions(try #require(model.channelsByGuild[server.id]?.first))
+        model.handleSessionReset(reconcilingSameAccount: true)
+        #expect(model.menuRequest != nil)
+        model.handleSessionReset()
+        #expect(model.menuRequest == nil)
     }
 
     // MARK: Self-lockout

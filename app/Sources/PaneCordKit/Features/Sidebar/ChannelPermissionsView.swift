@@ -26,42 +26,32 @@ struct ChannelPermissionsView: View {
     private var isDirty: Bool { draft?.isDirty ?? false }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(LocalizedString.string("sidebar.permissions.title")).font(.headline)
-                Text(channel.name).font(.callout).foregroundStyle(.secondary).lineLimit(1)
-                Spacer()
-                Button(LocalizedString.string("common.done")) { close() }
-                    .keyboardShortcut(.cancelAction)
-                    .disabled(busy)
+        // The settings window's layout, on the main window's surfaces.
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                header
+                if let draft { sidebar(draft).disabled(busy) }
+                Spacer(minLength: 0)
             }
-            if let draft {
-                privateSwitch(draft)
-                HStack(spacing: 0) {
-                    sidebar(draft).frame(width: 220)
-                    Divider()
-                    detail(draft).frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(width: 218)
+            .surface(.sidebar)
+            Divider()
+            VStack(spacing: 0) {
+                if let draft {
+                    detail(draft).disabled(busy)
+                } else if let error {
+                    unavailable(error)
+                } else {
+                    ProgressView(LocalizedString.string("sidebar.permissions.loading"))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .background(RoundedRectangle(cornerRadius: LayoutMetrics.rowRadius).fill(.quaternary.opacity(0.35)))
-                .clipShape(RoundedRectangle(cornerRadius: LayoutMetrics.rowRadius))
-                .overlay(RoundedRectangle(cornerRadius: LayoutMetrics.rowRadius).strokeBorder(.separator))
-                .disabled(busy)
-                if let error { notice(error, systemImage: "xmark.octagon.fill", color: .red) }
+                Divider()
                 saveBar
-            } else if let error {
-                Text(error)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button(LocalizedString.string("common.tryAgain")) { retry += 1 }.controlSize(.small)
-                Spacer()
-            } else {
-                ProgressView(LocalizedString.string("sidebar.permissions.loading"))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            .surface(.content)
         }
-        .padding(16)
-        .frame(width: 700, height: 600)
+        .frame(width: 780, height: 600)
+        .windowSheet()
         .task(id: retry) { await load() }
         .interactiveDismissDisabled(isDirty || busy)
         .confirmationDialog(LocalizedString.string("sidebar.permissions.closeTitle"),
@@ -72,26 +62,49 @@ struct ChannelPermissionsView: View {
         }
     }
 
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(LocalizedString.string("sidebar.permissions.title")).font(.headline)
+            Label(channel.name, systemImage: channel.kind == .category ? "folder" : channel.kind.symbol)
+                .labelStyle(.titleAndIcon)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 16)
+        .padding(.bottom, 6)
+        .help(channel.name)
+    }
+
+    private func unavailable(_ error: String) -> some View {
+        VStack(spacing: 10) {
+            Text(error)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            Button(LocalizedString.string("common.tryAgain")) { retry += 1 }
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
     // MARK: Private channel
 
     private func privateSwitch(_ draft: ChannelPermissionDraft) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        Section {
             Toggle(isOn: Binding(get: { draft.isPrivate }, set: { self.draft?.setPrivate($0) })) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Label(LocalizedString.string(channel.kind == .category
-                                                 ? "sidebar.permissions.privateCategory"
-                                                 : "sidebar.permissions.privateChannel"),
-                          systemImage: "lock.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                    Text(LocalizedString.string("sidebar.permissions.privateDetail"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                Label {
+                    Text(LocalizedString.string(channel.kind == .category
+                                                ? "sidebar.permissions.privateCategory"
+                                                : "sidebar.permissions.privateChannel"))
+                } icon: {
+                    Image(systemName: "lock.fill").foregroundStyle(.secondary)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                Text(LocalizedString.string("sidebar.permissions.privateDetail"))
             }
             .toggleStyle(.switch)
-            .disabled(busy)
             if let ownAccess, draft.losesAccess(member: ownAccess.member, roles: ownAccess.roles) {
                 notice(LocalizedString.string("sidebar.permissions.lockout"),
                        systemImage: "exclamationmark.triangle.fill", color: .orange)
@@ -126,7 +139,6 @@ struct ChannelPermissionsView: View {
             .listStyle(.sidebar)
             .scrollContentBackground(.hidden)
             .onDeleteCommand { if let selection { remove(selection) } }
-            Divider()
             Button { adding = true } label: {
                 Label(LocalizedString.string("sidebar.permissions.addOverwrite"), systemImage: "plus")
                     .multilineTextAlignment(.leading)
@@ -135,8 +147,8 @@ struct ChannelPermissionsView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
             .help(LocalizedString.string("sidebar.permissions.addOverwriteHint"))
             .popover(isPresented: $adding, arrowEdge: .trailing) {
                 ChannelPermissionTargetPicker(roles: availableRoles(draft), members: availableMembers(draft)) { target, isRole in
@@ -214,55 +226,42 @@ struct ChannelPermissionsView: View {
         // Reset can take away the selected new entry.
         let entry = selection.flatMap(draft.entry) ?? draft.entries[0]
         let removed = draft.isRemoved(entry.target)
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 6) {
-                icon(entry)
-                Text(name(entry)).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                Spacer(minLength: 8)
-                if entry.target == draft.everyone {
-                    Button(LocalizedString.string("sidebar.permissions.clear")) { self.draft?.clear(entry.target) }
-                        .disabled(entry.allow == 0 && entry.deny == 0)
-                } else {
-                    removeButton(entry, removed: removed)
-                }
-            }
-            .controlSize(.small)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            Divider()
-            if removed {
-                Text(LocalizedString.string("sidebar.permissions.removed"))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(24)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(LocalizedString.string("sidebar.permissions.neutralHint"))
-                            .font(.caption)
+        return Form {
+            privateSwitch(draft)
+            Section {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            icon(entry)
+                            Text(name(entry)).font(.headline).lineLimit(1)
+                        }
+                        Text(LocalizedString.string(removed ? "sidebar.permissions.removed" : "sidebar.permissions.neutralHint"))
+                            .font(.callout)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
-                        ForEach(ChannelPermissionGroup.groups(for: channel.kind), id: \.group) { group, flags in
-                            Text(group.title)
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                                .accessibilityAddTraits(.isHeader)
-                                .padding(.top, 16)
-                                .padding(.bottom, 4)
-                            ForEach(flags) { flag in
-                                permissionRow(flag, entry: entry)
-                                if flag != flags.last { Divider() }
-                            }
-                        }
                     }
-                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if entry.target == draft.everyone {
+                        if entry.allow != 0 || entry.deny != 0 {
+                            Button(LocalizedString.string("sidebar.permissions.clear")) { self.draft?.clear(entry.target) }
+                        }
+                    } else {
+                        removeButton(entry, removed: removed)
+                    }
                 }
-                // A new selection starts at the top of its list.
-                .id(entry.target)
+            }
+            if !removed {
+                ForEach(ChannelPermissionGroup.groups(for: channel.kind), id: \.group) { group, flags in
+                    Section(group.title) {
+                        ForEach(flags) { permissionRow($0, entry: entry) }
+                    }
+                }
             }
         }
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        // A new selection starts at the top of its list.
+        .id(entry.target)
     }
 
     private func removeButton(_ entry: PermissionOverwrite, removed: Bool) -> some View {
@@ -284,9 +283,9 @@ struct ChannelPermissionsView: View {
 
     private func permissionRow(_ flag: PermissionFlag, entry: PermissionOverwrite) -> some View {
         HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(flag.name).font(.system(size: 12.5, weight: .medium))
-                Text(flag.explanation).font(.caption).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(flag.name)
+                Text(flag.explanation).font(.callout).foregroundStyle(.secondary)
             }
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -295,30 +294,42 @@ struct ChannelPermissionsView: View {
                 get: { draft?.entry(entry.target)?.state(of: flag) ?? .inherit },
                 set: { draft?.setState($0, of: flag, for: entry.target) }))
         }
-        .padding(.vertical, 7)
     }
 
     // MARK: Saving
 
     private var saveBar: some View {
         HStack(spacing: 8) {
-            if isDirty {
+            if draft != nil, let error {
+                notice(error, systemImage: "xmark.octagon.fill", color: .red)
+            } else if isDirty {
                 Label(LocalizedString.string("sidebar.permissions.unsaved"), systemImage: "pencil.circle.fill")
                     .font(.callout)
+                    .foregroundStyle(.secondary)
             }
-            Spacer()
-            Button(LocalizedString.string("sidebar.permissions.reset")) {
-                draft?.reset()
-                if selection.flatMap({ draft?.entry($0) }) == nil { selection = channel.guildID }
-                error = nil
+            Spacer(minLength: 12)
+            if isDirty {
+                Button(LocalizedString.string("sidebar.permissions.reset")) {
+                    draft?.reset()
+                    if selection.flatMap({ draft?.entry($0) }) == nil { selection = channel.guildID }
+                    error = nil
+                }
+                .disabled(busy)
             }
-            .disabled(!isDirty || busy)
-            Button(LocalizedString.string(busy ? "sidebar.permissions.saving" : "sidebar.permissions.save")) {
-                save(closing: false)
+            Button(LocalizedString.string("common.done")) { close() }
+                .keyboardShortcut(.cancelAction)
+                .disabled(busy)
+            // Without a change there is nothing to save, so the button stays out of the way.
+            if isDirty {
+                Button(LocalizedString.string(busy ? "sidebar.permissions.saving" : "sidebar.permissions.save")) {
+                    save(closing: false)
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(busy)
             }
-            .keyboardShortcut(.defaultAction)
-            .disabled(!isDirty || busy)
         }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
     }
 
     private func close() {
@@ -400,8 +411,8 @@ struct PermissionStateControl: View {
             }
         }
         .background(.quaternary.opacity(0.5))
-        .clipShape(RoundedRectangle(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.separator))
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .hairline(cornerRadius: 6)
         .opacity(isEnabled ? 1 : 0.5)
         .contentShape(.focusEffect, RoundedRectangle(cornerRadius: 6))
         .focusable(interactions: .edit)

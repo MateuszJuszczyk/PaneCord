@@ -72,6 +72,8 @@ struct ChannelPermissionDraft: Equatable {
     /// for removal stay listed until the removal is saved.
     private(set) var entries: [PermissionOverwrite]
     private var removed: Set<Snowflake> = []
+    /// What the private switch took, for when it is turned off again.
+    private var beforePrivate: [PermissionFlag: PermissionState] = [:]
 
     init(guild: Snowflake, kind: ChannelKind, overwrites: [PermissionOverwrite]) {
         everyone = guild
@@ -125,6 +127,7 @@ struct ChannelPermissionDraft: Equatable {
     mutating func reset() {
         entries = Self.listing(saved, everyone: everyone)
         removed = []
+        beforePrivate = [:]
     }
 
     // MARK: Private channel
@@ -137,7 +140,16 @@ struct ChannelPermissionDraft: Equatable {
     var isPrivate: Bool { entry(everyone)?.state(of: .viewChannel) == .deny }
 
     mutating func setPrivate(_ isPrivate: Bool) {
-        for flag in accessFlags { setState(isPrivate ? .deny : .inherit, of: flag, for: everyone) }
+        guard isPrivate != self.isPrivate else { return }
+        for flag in accessFlags {
+            if isPrivate {
+                beforePrivate[flag] = entry(everyone)?.state(of: flag)
+                setState(.deny, of: flag, for: everyone)
+            } else {
+                setState(beforePrivate[flag] ?? .inherit, of: flag, for: everyone)
+            }
+        }
+        if !isPrivate { beforePrivate = [:] }
     }
 
     /// Whether saving would hide the channel from a member who can see it now. The caller rules
