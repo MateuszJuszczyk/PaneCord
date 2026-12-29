@@ -1537,8 +1537,11 @@ struct TypingIndicator: View {
         }
         .onAppear { if !users.isEmpty { shown = users } }
         .onChange(of: users) { if !users.isEmpty { shown = users } }
-        .frame(height: 16)
-        .padding(.horizontal, 6)
+        .padding(.leading, 9)
+        .padding(.trailing, 11)
+        .frame(height: LayoutMetrics.typingIndicatorHeight)
+        // It floats over the messages when the list is scrolled up, so it needs its own ground.
+        .background { if !users.isEmpty { Capsule().fill(.regularMaterial) } }
         .opacity(users.isEmpty ? 0 : 1)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: users.isEmpty)
         .allowsHitTesting(false)

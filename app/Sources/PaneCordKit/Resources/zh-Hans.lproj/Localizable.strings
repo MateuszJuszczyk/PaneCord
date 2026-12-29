@@ -1214,6 +1214,7 @@
 "members.invites.done" = "完成";
 "members.invites.loading" = "正在加载邀请...";
 "members.invites.empty" = "还没有邀请。";
+"members.invites.emptyHint" = "选择有效期，创建邀请并发送链接。";
 "members.invites.tryAgain" = "再试一次";
 "members.invites.copy" = "复制";
 "members.invites.copied" = "已复制";

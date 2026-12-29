@@ -740,6 +740,10 @@ final class ViewerWindow: NSWindow {
 
     override func keyDown(with event: NSEvent) {
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if modifiers.isEmpty, event.keyCode == 53 {
+            cancelOperation(nil)
+            return
+        }
         guard modifiers.isEmpty, let gallery, gallery.hasSeveral else { return super.keyDown(with: event) }
         switch event.specialKey {
         case .leftArrow: gallery.step(-1)

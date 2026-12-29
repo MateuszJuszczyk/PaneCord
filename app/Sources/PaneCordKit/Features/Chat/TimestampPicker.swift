@@ -65,14 +65,14 @@ struct TimestampPickerView: View {
                     ForEach(DiscordTimestampStyle.allCases) { item in
                         Button { style = item } label: {
                             HStack {
-                                Text(item.preview(for: date, now: context.date)).lineLimit(1)
+                                Text(item.preview(for: date, now: context.date)).lineLimit(1).monospacedDigit().minimumScaleFactor(0.85).layoutPriority(1)
                                 Spacer(minLength: 12)
-                                Text(LocalizedString.string(item.titleKey)).font(.caption).foregroundStyle(.secondary)
+                                Text(LocalizedString.string(item.titleKey)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                             }
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(style == item ? Color.accentColor.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                            .background(style == item ? AnyShapeStyle(.tint.opacity(0.22)) : AnyShapeStyle(.clear), in: RoundedRectangle(cornerRadius: LayoutMetrics.rowRadius))
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -89,6 +89,6 @@ struct TimestampPickerView: View {
             }
         }
         .padding(16)
-        .frame(width: 380)
+        .frame(width: 430)
     }
 }

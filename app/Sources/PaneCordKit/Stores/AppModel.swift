@@ -266,6 +266,8 @@ public final class AppModel {
         if !members.isEmpty { shownMembers[guild] = (colors, names) }
         return (colors, names)
     }
+    /// The name someone was last shown with in a server.
+    func shownNickname(_ user: Snowflake, guild: Snowflake) -> String? { shownMembers[guild]?.names[user] }
     public private(set) var memberPresentation: MemberPresentation?
     public internal(set) var memberLoadError: String?
     /// The last profile or account-settings failure, cleared by the next success.

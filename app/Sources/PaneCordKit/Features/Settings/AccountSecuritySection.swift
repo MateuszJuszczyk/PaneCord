@@ -41,7 +41,7 @@ struct AccountSecuritySection: View {
                         .redacted(reason: status == nil ? .placeholder : [])
                         .textSelection(.enabled)
                     Button(LocalizedString.string(emailRevealed ? "security.hide" : "security.reveal")) { emailRevealed.toggle() }
-                        .buttonStyle(.link)
+                        .buttonStyle(.plain).foregroundStyle(.tint)
                     Button(LocalizedString.string("security.change")) { open(.email, security) }
                 }
             }
@@ -70,8 +70,8 @@ struct AccountSecuritySection: View {
             }
             LabeledContent(LocalizedString.string("security.removal")) {
                 HStack {
-                    Button(LocalizedString.string("security.disableAccount"), role: .destructive) { open(.disableAccount, security) }
-                    Button(LocalizedString.string("security.deleteAccount"), role: .destructive) { open(.deleteAccount, security) }
+                    Button(LocalizedString.string("security.disableAccount"), role: .destructive) { open(.disableAccount, security) }.tint(.red)
+                    Button(LocalizedString.string("security.deleteAccount"), role: .destructive) { open(.deleteAccount, security) }.tint(.red)
                 }
             }
         }

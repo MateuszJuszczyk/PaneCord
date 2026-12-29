@@ -20,7 +20,6 @@ struct AutoModerationView: View {
                 Text(LocalizedString.string("members.automod.title")).font(.headline)
                 Spacer()
                 Button(LocalizedString.string("members.automod.newRule"), systemImage: "plus") { creating = true }
-                    .controlSize(.small)
                     .disabled(loading)
                 Button(LocalizedString.string("members.automod.done")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
