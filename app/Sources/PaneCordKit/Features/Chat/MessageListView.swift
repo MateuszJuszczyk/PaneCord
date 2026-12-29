@@ -751,7 +751,9 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
 
     private func refreshFocusRing() {
         let selected = hasKeyboardFocus ? tableView.selectedRow : -1
-        for row in [ringRow ?? -1, selected] where row >= 0 {
+        // The ring may stand on a row a shorter list no longer has. Asking the table for it raises
+        // an exception, and one thrown through a SwiftUI update leaves the process corrupted.
+        for row in [ringRow ?? -1, selected] where row >= 0 && row < tableView.numberOfRows {
             guard let rowView = tableView.rowView(atRow: row, makeIfNecessary: false) as? MessageRowBackground else { continue }
             rowView.accent = NSColor(rowContext?.accent.color ?? AccentChoice.monochrome.color)
             rowView.showsFocusRing = row == selected
