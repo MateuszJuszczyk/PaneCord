@@ -100,6 +100,8 @@ struct VoiceVideoPane: View {
         }
         .formStyle(.grouped)
         .onChange(of: settings) { settings.save() }
+        // The own row of a call changes the input volume too. Saving an old copy would undo that.
+        .onReceive(NotificationCenter.default.publisher(for: .voiceDeviceSettingsChanged)) { _ in settings = .load() }
         .onChange(of: settings.inputUID) { microphoneTest.stop() }
         .onChange(of: settings.inputVolume) { microphoneTest.gain = settings.inputVolume }
         .onChange(of: settings.voiceActivity) { microphoneTest.activity = settings.voiceActivity }
