@@ -251,6 +251,7 @@ struct ChatView: View {
                     actions.canModerate = { [weak model] message in
                         message.author.id != model?.currentUser?.id && model?.canModerateMessages(in: channelID) == true
                     }
+                    actions.talksWithShift = { [weak model] in model?.voice.talksWithShift == true }
                     actions.canPin = { [weak model] _ in model?.canModerateMessages(in: channelID) == true }
                     actions.pin = { [weak model] message, pinned in
                         guard let model, model.selectedChannelID == channelID, message.channelID == channelID else { return }
