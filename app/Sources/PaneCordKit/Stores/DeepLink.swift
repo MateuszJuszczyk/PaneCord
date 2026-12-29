@@ -9,6 +9,8 @@ public enum DeepLink: Equatable, Sendable {
     case channel(guild: Snowflake, channel: Snowflake, message: Snowflake?)
     /// A direct-message channel, which the link names by channel rather than by user.
     case directMessageChannel(channel: Snowflake, message: Snowflake?)
+    /// A channel mentioned in a message, which does not say what server it is in.
+    case mentionedChannel(Snowflake)
     /// A user, which the app opens as a direct message.
     case user(Snowflake)
     /// A guild, which the app opens on its first readable channel.
