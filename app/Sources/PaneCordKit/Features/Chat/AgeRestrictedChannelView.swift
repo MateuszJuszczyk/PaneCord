@@ -22,7 +22,7 @@ struct AgeRestrictedChannelView: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 420)
             Button(LocalizedString.string("chat.ageGate.continue"), action: acknowledge)
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.mainAction)
                 .padding(.top, 4)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

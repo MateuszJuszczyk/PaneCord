@@ -39,7 +39,7 @@ struct BrowseChannelsSheet: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var sections: [(category: Channel?, channels: [Channel])] {
-        let all = (model.channelsByGuild[guild] ?? []).filter { $0.threadKind == nil }.sorted { $0.position < $1.position }
+        let all = (model.channelsByGuild[guild] ?? []).filter { $0.threadKind == nil }.sorted(by: Channel.listedBefore)
         var result: [(Channel?, [Channel])] = [(nil, all.filter { $0.kind != .category && $0.parentID == nil })]
         for category in all where category.kind == .category { result.append((category, all.filter { $0.parentID == category.id })) }
         return result.filter { $0.0 != nil || !$0.1.isEmpty }
@@ -65,9 +65,9 @@ struct BrowseChannelsSheet: View {
                 List {
                     ForEach(sections, id: \.category?.id) { section in
                         Section {
-                            ForEach(section.channels) { channel in row(channel) }
+                            ForEach(section.channels) { channel in row(channel).listRowSeparator(.hidden) }
                         } header: {
-                            if let category = section.category { row(category, isHeader: true) }
+                            if let category = section.category { row(category, isHeader: true).listRowSeparator(.hidden) }
                         }
                     }
                 }

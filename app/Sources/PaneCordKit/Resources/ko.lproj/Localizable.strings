@@ -283,8 +283,11 @@
 "chat.timeline.historyLimit" = "기록 한도(%lld개 메시지)에 도달했습니다. 최신 메시지를 보려면 채널을 다시 여세요.";
 "chat.timeline.updatingReactions" = "반응 업데이트 중…";
 "chat.timeline.noChannelTitle" = "선택한 채널 없음";
-"chat.timeline.emptyChannelTitle" = "아직 메시지 없음";
-"chat.timeline.emptyChannelDetail" = "%@에 메시지가 없습니다. 새 메시지가 여기에 표시됩니다.";
+"chat.start.title" = "%@에 오신 것을 환영합니다";
+"chat.start.channel" = "%@ 채널의 시작입니다.";
+"chat.start.thread" = "스레드의 시작입니다.";
+"chat.start.direct" = "%@ 님과 나눈 다이렉트 메시지의 시작입니다.";
+"chat.start.group" = "%@ 그룹의 시작입니다.";
 "chat.timeline.noChannelDetail" = "사이드바에서 채널을 선택하세요.";
 "chat.timeline.messagesLabelChannel" = "#%@의 메시지";
 "chat.timeline.messagesLabelDirect" = "%@의 메시지";
@@ -586,6 +589,8 @@
 "sidebar.webhooks.unnamed" = "이름 없는 웹후크";
 "sidebar.webhooks.showToken" = "토큰 보기";
 "sidebar.webhooks.hideToken" = "토큰 숨기기";
+"sidebar.webhooks.copyToken" = "토큰 복사";
+"sidebar.webhooks.copyURL" = "웹후크 URL 복사";
 "sidebar.webhooks.delete" = "삭제";
 "sidebar.webhooks.deleteTitle" = "%@을(를) 삭제할까요?";
 "sidebar.webhooks.deleteTitleFallback" = "웹후크를 삭제할까요?";
@@ -599,8 +604,6 @@
 "sidebar.guildWebhooks.loading" = "웹후크 불러오는 중…";
 "sidebar.guildWebhooks.empty" = "이 서버에는 아직 웹후크가 없습니다.";
 "sidebar.guildWebhooks.unnamed" = "이름 없는 웹후크";
-"sidebar.guildWebhooks.showToken" = "토큰 보기";
-"sidebar.guildWebhooks.hideToken" = "토큰 숨기기";
 "sidebar.guildWebhooks.edit" = "웹후크 편집";
 "sidebar.guildWebhooks.editTitle" = "웹후크 편집";
 "sidebar.guildWebhooks.nameField" = "웹후크 이름";
@@ -1211,6 +1214,7 @@
 "members.invites.done" = "완료";
 "members.invites.loading" = "초대 불러오는 중…";
 "members.invites.empty" = "아직 초대가 없습니다.";
+"members.invites.emptyHint" = "유효 기간을 선택해 만든 다음 링크를 보내세요.";
 "members.invites.tryAgain" = "다시 시도";
 "members.invites.copy" = "복사";
 "members.invites.copied" = "복사됨";
@@ -2028,6 +2032,8 @@
 "chat.media.openInBrowser" = "브라우저에서 열기";
 "chat.media.copyImage" = "이미지 복사";
 "chat.media.copyFailed" = "이미지를 복사할 수 없습니다.";
+"chat.media.previousImage" = "이전 이미지";
+"chat.media.nextImage" = "다음 이미지";
 "chat.pins.loading" = "고정 메시지 불러오는 중…";
 "chat.pins.jump" = "메시지로 이동";
 "chat.pins.unpin" = "고정 해제";

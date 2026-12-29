@@ -43,7 +43,6 @@ struct RolesView: View {
                 Text(LocalizedString.string("members.roles.title")).font(.headline)
                 Spacer()
                 Button(LocalizedString.string("members.roles.newRole"), systemImage: "plus") { startCreating() }
-                    .controlSize(.small)
                     .disabled(loading || creating)
                 Button(LocalizedString.string("members.roles.done")) { dismiss() }.keyboardShortcut(.cancelAction)
             }

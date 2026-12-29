@@ -36,3 +36,8 @@ archived thread coverage and effective visibility are not resolved here. REST
 fallback cannot discover all threads. No eager background REST reconciliation,
 prefetch, new gateway settings or persistence is introduced. Validation uses only
 synthetic offline fixtures and isolated Swift build outputs.
+
+Lists are ordered by `Channel.listedBefore`: voice and stage channels after the others, then position, then id.
+Text and voice channels are numbered separately, so equal positions are normal, and the REST and gateway lists
+arrive in different orders. A channel is dragged or stepped only among its own kind.
+

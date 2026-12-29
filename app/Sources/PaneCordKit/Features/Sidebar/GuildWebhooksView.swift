@@ -9,7 +9,6 @@ struct GuildWebhooksView: View {
     var guild: Snowflake
     @State private var editing: Webhook?
     @State private var confirming: Webhook?
-    @State private var revealed: Set<Snowflake> = []
 
     private var webhooks: [Webhook] { model.guildWebhooksByGuild[guild] ?? [] }
 
@@ -52,7 +51,7 @@ struct GuildWebhooksView: View {
             }
         }
         .padding(16)
-        .frame(width: 520)
+        .frame(width: 580)
         .task { await model.loadGuildWebhooks(guild: guild) }
         .sheet(item: $editing) { webhook in
             GuildWebhookEditView(guild: guild, webhook: webhook, targets: targets)
@@ -90,28 +89,13 @@ struct GuildWebhooksView: View {
                     .font(.system(size: 10.5))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                if let token = webhook.token, !token.isEmpty {
-                    HStack(spacing: 4) {
-                        Text(revealed.contains(webhook.id) ? token : (webhook.maskedToken ?? ""))
-                            .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(.tertiary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Button {
-                            if revealed.contains(webhook.id) { revealed.remove(webhook.id) }
-                            else { revealed.insert(webhook.id) }
-                        } label: {
-                            Image(systemName: revealed.contains(webhook.id) ? "eye.slash" : "eye")
-                        }
-                        .buttonStyle(.plain)
-                        .controlSize(.mini)
-                        .help(LocalizedString.string(revealed.contains(webhook.id)
-                                                     ? "sidebar.guildWebhooks.hideToken"
-                                                     : "sidebar.guildWebhooks.showToken"))
-                    }
-                }
+                WebhookTokenRow(webhook: webhook)
             }
             Spacer(minLength: 0)
+            if let url = webhook.url {
+                WebhookCopyButton(label: LocalizedString.string("sidebar.webhooks.copyURL"), value: url.absoluteString, systemImage: "link")
+                    .controlSize(.small)
+            }
             Button {
                 editing = webhook
             } label: {
@@ -157,7 +141,6 @@ struct GuildWebhooksView: View {
 
     private func delete(_ webhook: Webhook) {
         confirming = nil
-        revealed.remove(webhook.id)
         Task {
             await model.deleteWebhook(webhook.id, channel: webhook.channelID)
             await model.loadGuildWebhooks(guild: guild)

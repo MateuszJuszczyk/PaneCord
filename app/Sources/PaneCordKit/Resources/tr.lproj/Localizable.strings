@@ -283,8 +283,11 @@
 "chat.timeline.historyLimit" = "Geçmiş sınırına ulaşıldı (%lld mesaj). Yeni mesajları görmek için kanalı yeniden açın.";
 "chat.timeline.updatingReactions" = "Tepkiler güncelleniyor…";
 "chat.timeline.noChannelTitle" = "Kanal seçilmedi";
-"chat.timeline.emptyChannelTitle" = "Henüz mesaj yok";
-"chat.timeline.emptyChannelDetail" = "%@ içinde mesaj yok. Yeniler burada görünecek.";
+"chat.start.title" = "%@ kanalına hoş geldiniz";
+"chat.start.channel" = "Burası %@ kanalının başlangıcı.";
+"chat.start.thread" = "Burası alt başlığın başlangıcı.";
+"chat.start.direct" = "Burası %@ ile direkt mesajlarınızın başlangıcı.";
+"chat.start.group" = "Burası %@ grubunun başlangıcı.";
 "chat.timeline.noChannelDetail" = "Kenar çubuğundan bir kanal seçin.";
 "chat.timeline.messagesLabelChannel" = "#%@ mesajları";
 "chat.timeline.messagesLabelDirect" = "%@ mesajları";
@@ -586,6 +589,8 @@
 "sidebar.webhooks.unnamed" = "Adsız webhook";
 "sidebar.webhooks.showToken" = "Jetonu göster";
 "sidebar.webhooks.hideToken" = "Jetonu gizle";
+"sidebar.webhooks.copyToken" = "Jetonu kopyala";
+"sidebar.webhooks.copyURL" = "Webhook URL’sini kopyala";
 "sidebar.webhooks.delete" = "Sil";
 "sidebar.webhooks.deleteTitle" = "%@ silinsin mi?";
 "sidebar.webhooks.deleteTitleFallback" = "Webhook silinsin mi?";
@@ -599,8 +604,6 @@
 "sidebar.guildWebhooks.loading" = "Webhook’lar yükleniyor…";
 "sidebar.guildWebhooks.empty" = "Bu sunucuda henüz webhook yok.";
 "sidebar.guildWebhooks.unnamed" = "Adsız webhook";
-"sidebar.guildWebhooks.showToken" = "Jetonu göster";
-"sidebar.guildWebhooks.hideToken" = "Jetonu gizle";
 "sidebar.guildWebhooks.edit" = "Webhook’u düzenle";
 "sidebar.guildWebhooks.editTitle" = "Webhook’u düzenle";
 "sidebar.guildWebhooks.nameField" = "Webhook adı";
@@ -1211,6 +1214,7 @@
 "members.invites.done" = "Bitti";
 "members.invites.loading" = "Davetler yükleniyor…";
 "members.invites.empty" = "Henüz davet yok.";
+"members.invites.emptyHint" = "Ne kadar geçerli olacağını seçin, oluşturun ve bağlantıyı gönderin.";
 "members.invites.tryAgain" = "Yeniden dene";
 "members.invites.copy" = "Kopyala";
 "members.invites.copied" = "Kopyalandı";
@@ -2028,6 +2032,8 @@
 "chat.media.openInBrowser" = "Tarayıcıda aç";
 "chat.media.copyImage" = "Görseli kopyala";
 "chat.media.copyFailed" = "Görsel kopyalanamadı.";
+"chat.media.previousImage" = "Önceki görsel";
+"chat.media.nextImage" = "Sonraki görsel";
 "chat.pins.loading" = "Sabitler yükleniyor…";
 "chat.pins.jump" = "Mesaja git";
 "chat.pins.unpin" = "Sabitlemeyi kaldır";

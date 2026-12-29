@@ -98,7 +98,13 @@ struct LocalGameActivityTests {
         games.configure(account: 2, allowed: true)
         observed?("Chess")
         observed?("Go")
-        try await Task.sleep(for: .seconds(5.2))
+        // The update is due five seconds after the last one, and a busy machine runs it later.
+        // The departed account's update was due first, so it would be here by then too.
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(30)
+        while !published.contains("2 Go"), clock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
 
         #expect(!published.contains("1 Go"))
         #expect(published.contains("2 Chess"))

@@ -30,6 +30,7 @@ struct CreateServerView: View {
                 Spacer()
                 Button(isCreating ? LocalizedString.string("server.create.creating")
                                   : LocalizedString.string("server.create.submit")) { create() }
+                    .buttonStyle(.mainAction)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!isValid || isCreating)
             }
