@@ -84,6 +84,8 @@ final class RowActions {
         }
     }
 
+    /// The selected text when it touches this message, which "Copy Text" then copies.
+    @ObservationIgnored var selectedText: ((Message) -> String?)?
     /// Whether holding Shift talks in a call, which then keeps the key from the action wheel.
     @ObservationIgnored var talksWithShift: () -> Bool = { false }
     var gifFavorites: AccountGIFFavoriteStore?
@@ -537,7 +539,7 @@ private struct MessageRow: View {
                     if !message.content.isEmpty {
                         Button(LocalizedString.string("menu.message.copyText"), systemImage: "doc.on.doc") {
                             NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(message.content, forType: .string)
+                            NSPasteboard.general.setString(actions?.selectedText?(message) ?? message.content, forType: .string)
                         }
                     }
                     if let url = message.permalink(in: context.scope) {
