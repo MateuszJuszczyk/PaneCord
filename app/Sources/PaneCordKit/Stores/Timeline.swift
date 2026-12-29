@@ -1,17 +1,31 @@
 import Foundation
 
 /// A row in the message list: either a day separator or a message.
+/// What stands above the first message of a conversation once its history is loaded to the end.
+public struct ChannelStart: Hashable, Sendable {
+    public enum Kind: Hashable, Sendable {
+        case channel(symbol: String), thread, direct(User), group
+    }
+    public var channel: Snowflake
+    public var kind: Kind
+    public var name: String
+    public var topic: String?
+}
+
 public enum TimelineItem: Hashable, Sendable, Identifiable {
+    case start(ChannelStart)
     case day(Date)
     case message(Message, groupStart: Bool)
 
     public enum ID: Hashable, Sendable {
+        case start(Snowflake)
         case day(Date)
         case message(Snowflake)
     }
 
     public var id: ID {
         switch self {
+        case .start(let start): .start(start.channel)
         case .day(let date): .day(date)
         case .message(let message, _): .message(message.id)
         }

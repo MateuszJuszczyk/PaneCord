@@ -283,8 +283,11 @@
 "chat.timeline.historyLimit" = "Dosežena je omejitev zgodovine (št. sporočil: %lld). Ponovno odpri kanal, da se vrneš na nedavna sporočila.";
 "chat.timeline.updatingReactions" = "Posodabljanje odzivov…";
 "chat.timeline.noChannelTitle" = "Noben kanal ni izbran";
-"chat.timeline.emptyChannelTitle" = "Še ni sporočil";
-"chat.timeline.emptyChannelDetail" = "%@ še nima sporočil. Nova sporočila se bodo pojavila tukaj.";
+"chat.start.title" = "Dobrodošli v %@";
+"chat.start.channel" = "To je začetek kanala %@.";
+"chat.start.thread" = "To je začetek niti.";
+"chat.start.direct" = "To je začetek tvojih neposrednih sporočil z uporabnikom %@.";
+"chat.start.group" = "To je začetek skupine %@.";
 "chat.timeline.noChannelDetail" = "Izberi kanal v stranski vrstici.";
 "chat.timeline.messagesLabelChannel" = "Sporočila v #%@";
 "chat.timeline.messagesLabelDirect" = "Sporočila v %@";

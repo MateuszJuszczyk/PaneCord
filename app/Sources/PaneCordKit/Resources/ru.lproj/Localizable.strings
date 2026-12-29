@@ -283,8 +283,11 @@
 "chat.timeline.historyLimit" = "Достигнут предел истории (%lld сообщений). Откройте канал заново, чтобы увидеть свежие.";
 "chat.timeline.updatingReactions" = "Обновление реакций…";
 "chat.timeline.noChannelTitle" = "Канал не выбран";
-"chat.timeline.emptyChannelTitle" = "Сообщений пока нет";
-"chat.timeline.emptyChannelDetail" = "В %@ нет сообщений. Новые появятся здесь.";
+"chat.start.title" = "Добро пожаловать в %@";
+"chat.start.channel" = "Это начало канала %@.";
+"chat.start.thread" = "Это начало ветки.";
+"chat.start.direct" = "Это начало вашей личной переписки с %@.";
+"chat.start.group" = "Это начало группы %@.";
 "chat.timeline.noChannelDetail" = "Выберите канал на боковой панели.";
 "chat.timeline.messagesLabelChannel" = "Сообщения в #%@";
 "chat.timeline.messagesLabelDirect" = "Сообщения: %@";

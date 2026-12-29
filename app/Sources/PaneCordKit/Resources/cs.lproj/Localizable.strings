@@ -283,8 +283,11 @@
 "chat.timeline.historyLimit" = "Dosaženo limitu historie (%lld zpráv). Znovu otevřete kanál pro návrat k nedávným zprávám.";
 "chat.timeline.updatingReactions" = "Aktualizace reakcí…";
 "chat.timeline.noChannelTitle" = "Není vybrán žádný kanál";
-"chat.timeline.emptyChannelTitle" = "Zatím žádné zprávy";
-"chat.timeline.emptyChannelDetail" = "%@ nemá žádné zprávy. Zde se objeví nové zprávy.";
+"chat.start.title" = "Vítejte v kanálu %@";
+"chat.start.channel" = "Toto je začátek kanálu %@.";
+"chat.start.thread" = "Toto je začátek vlákna.";
+"chat.start.direct" = "Toto je začátek vašich přímých zpráv s uživatelem %@.";
+"chat.start.group" = "Toto je začátek skupiny %@.";
 "chat.timeline.noChannelDetail" = "Vyberte kanál z postranního panelu.";
 "chat.timeline.messagesLabelChannel" = "Zprávy v #%@";
 "chat.timeline.messagesLabelDirect" = "Zprávy v %@";
