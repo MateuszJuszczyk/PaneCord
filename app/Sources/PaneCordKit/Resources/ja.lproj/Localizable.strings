@@ -283,8 +283,11 @@
 "chat.timeline.historyLimit" = "履歴の上限（%lld件）に達しました。最新を見るにはチャンネルを開き直してください。";
 "chat.timeline.updatingReactions" = "リアクションを更新中…";
 "chat.timeline.noChannelTitle" = "チャンネルが選択されていません";
-"chat.timeline.emptyChannelTitle" = "まだメッセージはありません";
-"chat.timeline.emptyChannelDetail" = "%@にはメッセージがありません。新しいものはここに表示されます。";
+"chat.start.title" = "%@へようこそ";
+"chat.start.channel" = "ここが%@チャンネルの始まりです。";
+"chat.start.thread" = "ここがスレッドの始まりです。";
+"chat.start.direct" = "ここが%@とのダイレクトメッセージの始まりです。";
+"chat.start.group" = "ここがグループ「%@」の始まりです。";
 "chat.timeline.noChannelDetail" = "サイドバーからチャンネルを選んでください。";
 "chat.timeline.messagesLabelChannel" = "#%@のメッセージ";
 "chat.timeline.messagesLabelDirect" = "%@のメッセージ";
@@ -586,6 +589,8 @@
 "sidebar.webhooks.unnamed" = "名前のないWebhook";
 "sidebar.webhooks.showToken" = "トークンを表示";
 "sidebar.webhooks.hideToken" = "トークンを隠す";
+"sidebar.webhooks.copyToken" = "トークンをコピー";
+"sidebar.webhooks.copyURL" = "Webhook URLをコピー";
 "sidebar.webhooks.delete" = "削除";
 "sidebar.webhooks.deleteTitle" = "%@を削除しますか？";
 "sidebar.webhooks.deleteTitleFallback" = "Webhookを削除しますか？";
@@ -599,8 +604,6 @@
 "sidebar.guildWebhooks.loading" = "Webhookを読み込み中…";
 "sidebar.guildWebhooks.empty" = "このサーバーにはまだWebhookがありません。";
 "sidebar.guildWebhooks.unnamed" = "名前のないWebhook";
-"sidebar.guildWebhooks.showToken" = "トークンを表示";
-"sidebar.guildWebhooks.hideToken" = "トークンを隠す";
 "sidebar.guildWebhooks.edit" = "Webhookを編集";
 "sidebar.guildWebhooks.editTitle" = "Webhookを編集";
 "sidebar.guildWebhooks.nameField" = "Webhook名";
@@ -1211,6 +1214,7 @@
 "members.invites.done" = "完了";
 "members.invites.loading" = "招待を読み込み中…";
 "members.invites.empty" = "招待はまだありません。";
+"members.invites.emptyHint" = "有効期間を選んで作成し、リンクを送ってください。";
 "members.invites.tryAgain" = "再試行";
 "members.invites.copy" = "コピー";
 "members.invites.copied" = "コピーしました";
@@ -2028,6 +2032,8 @@
 "chat.media.openInBrowser" = "ブラウザで開く";
 "chat.media.copyImage" = "画像をコピー";
 "chat.media.copyFailed" = "画像をコピーできませんでした。";
+"chat.media.previousImage" = "前の画像";
+"chat.media.nextImage" = "次の画像";
 "chat.pins.loading" = "ピン留めを読み込み中…";
 "chat.pins.jump" = "メッセージへ移動";
 "chat.pins.unpin" = "ピン留めを解除";

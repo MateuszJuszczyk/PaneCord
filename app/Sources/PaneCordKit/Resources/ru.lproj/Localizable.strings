@@ -283,8 +283,11 @@
 "chat.timeline.historyLimit" = "Достигнут предел истории (%lld сообщений). Откройте канал заново, чтобы увидеть свежие.";
 "chat.timeline.updatingReactions" = "Обновление реакций…";
 "chat.timeline.noChannelTitle" = "Канал не выбран";
-"chat.timeline.emptyChannelTitle" = "Сообщений пока нет";
-"chat.timeline.emptyChannelDetail" = "В %@ нет сообщений. Новые появятся здесь.";
+"chat.start.title" = "Добро пожаловать в %@";
+"chat.start.channel" = "Это начало канала %@.";
+"chat.start.thread" = "Это начало ветки.";
+"chat.start.direct" = "Это начало вашей личной переписки с %@.";
+"chat.start.group" = "Это начало группы %@.";
 "chat.timeline.noChannelDetail" = "Выберите канал на боковой панели.";
 "chat.timeline.messagesLabelChannel" = "Сообщения в #%@";
 "chat.timeline.messagesLabelDirect" = "Сообщения: %@";
@@ -586,6 +589,8 @@
 "sidebar.webhooks.unnamed" = "Вебхук без имени";
 "sidebar.webhooks.showToken" = "Показать токен";
 "sidebar.webhooks.hideToken" = "Скрыть токен";
+"sidebar.webhooks.copyToken" = "Копировать токен";
+"sidebar.webhooks.copyURL" = "Копировать URL вебхука";
 "sidebar.webhooks.delete" = "Удалить";
 "sidebar.webhooks.deleteTitle" = "Удалить %@?";
 "sidebar.webhooks.deleteTitleFallback" = "Удалить вебхук?";
@@ -599,8 +604,6 @@
 "sidebar.guildWebhooks.loading" = "Загрузка вебхуков…";
 "sidebar.guildWebhooks.empty" = "На этом сервере пока нет вебхуков.";
 "sidebar.guildWebhooks.unnamed" = "Вебхук без имени";
-"sidebar.guildWebhooks.showToken" = "Показать токен";
-"sidebar.guildWebhooks.hideToken" = "Скрыть токен";
 "sidebar.guildWebhooks.edit" = "Изменить вебхук";
 "sidebar.guildWebhooks.editTitle" = "Изменить вебхук";
 "sidebar.guildWebhooks.nameField" = "Имя вебхука";
@@ -1211,6 +1214,7 @@
 "members.invites.done" = "Готово";
 "members.invites.loading" = "Загрузка приглашений…";
 "members.invites.empty" = "Приглашений пока нет.";
+"members.invites.emptyHint" = "Выберите срок действия, создайте приглашение и отправьте ссылку.";
 "members.invites.tryAgain" = "Повторить";
 "members.invites.copy" = "Копировать";
 "members.invites.copied" = "Скопировано";
@@ -2028,6 +2032,8 @@
 "chat.media.openInBrowser" = "Открыть в браузере";
 "chat.media.copyImage" = "Копировать изображение";
 "chat.media.copyFailed" = "Не удалось скопировать изображение.";
+"chat.media.previousImage" = "Предыдущее изображение";
+"chat.media.nextImage" = "Следующее изображение";
 "chat.pins.loading" = "Загрузка закреплённых…";
 "chat.pins.jump" = "Перейти к сообщению";
 "chat.pins.unpin" = "Открепить";

@@ -199,7 +199,7 @@ private struct ScreenShareSourcePicker: View {
                     confirm(source, selection.includeAudio, effectiveQuality(for: source))
                     dismiss()
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.mainAction)
                 .keyboardShortcut(.defaultAction)
                 .disabled(!canStart)
             }

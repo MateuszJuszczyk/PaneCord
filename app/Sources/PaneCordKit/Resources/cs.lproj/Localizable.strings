@@ -283,8 +283,11 @@
 "chat.timeline.historyLimit" = "Dosaženo limitu historie (%lld zpráv). Znovu otevřete kanál pro návrat k nedávným zprávám.";
 "chat.timeline.updatingReactions" = "Aktualizace reakcí…";
 "chat.timeline.noChannelTitle" = "Není vybrán žádný kanál";
-"chat.timeline.emptyChannelTitle" = "Zatím žádné zprávy";
-"chat.timeline.emptyChannelDetail" = "%@ nemá žádné zprávy. Zde se objeví nové zprávy.";
+"chat.start.title" = "Vítejte v kanálu %@";
+"chat.start.channel" = "Toto je začátek kanálu %@.";
+"chat.start.thread" = "Toto je začátek vlákna.";
+"chat.start.direct" = "Toto je začátek vašich přímých zpráv s uživatelem %@.";
+"chat.start.group" = "Toto je začátek skupiny %@.";
 "chat.timeline.noChannelDetail" = "Vyberte kanál z postranního panelu.";
 "chat.timeline.messagesLabelChannel" = "Zprávy v #%@";
 "chat.timeline.messagesLabelDirect" = "Zprávy v %@";
@@ -586,6 +589,8 @@
 "sidebar.webhooks.unnamed" = "Nejmenovaný webhook";
 "sidebar.webhooks.showToken" = "Zobrazit token";
 "sidebar.webhooks.hideToken" = "Skrýt token";
+"sidebar.webhooks.copyToken" = "Kopírovat token";
+"sidebar.webhooks.copyURL" = "Kopírovat URL webhooku";
 "sidebar.webhooks.delete" = "Smazat";
 "sidebar.webhooks.deleteTitle" = "Smazat %@?";
 "sidebar.webhooks.deleteTitleFallback" = "Smazat webhook?";
@@ -599,8 +604,6 @@
 "sidebar.guildWebhooks.loading" = "Načítání webhooků…";
 "sidebar.guildWebhooks.empty" = "Tento server zatím nemá žádné webhooky.";
 "sidebar.guildWebhooks.unnamed" = "Nejmenovaný webhook";
-"sidebar.guildWebhooks.showToken" = "Zobrazit token";
-"sidebar.guildWebhooks.hideToken" = "Skrýt token";
 "sidebar.guildWebhooks.edit" = "Upravit webhook";
 "sidebar.guildWebhooks.editTitle" = "Upravit webhook";
 "sidebar.guildWebhooks.nameField" = "Název webhooku";
@@ -1211,6 +1214,7 @@
 "members.invites.done" = "Hotovo";
 "members.invites.loading" = "Načítání pozvánek…";
 "members.invites.empty" = "Zatím žádné pozvánky.";
+"members.invites.emptyHint" = "Zvolte, jak dlouho má platit, vytvořte ji a pošlete odkaz.";
 "members.invites.tryAgain" = "Zkuste to znovu";
 "members.invites.copy" = "Kopírovat";
 "members.invites.copied" = "Zkopírováno";
@@ -2028,6 +2032,8 @@
 "chat.media.openInBrowser" = "Otevřít v prohlížeči";
 "chat.media.copyImage" = "Kopírovat obrázek";
 "chat.media.copyFailed" = "Obrázek se nepodařilo zkopírovat.";
+"chat.media.previousImage" = "Předchozí obrázek";
+"chat.media.nextImage" = "Další obrázek";
 "chat.pins.loading" = "Načítání připnutých zpráv…";
 "chat.pins.jump" = "Přejít na zprávu";
 "chat.pins.unpin" = "Odepnout";

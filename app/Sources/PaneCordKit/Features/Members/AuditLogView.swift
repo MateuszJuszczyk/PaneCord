@@ -78,7 +78,7 @@ struct AuditLogView: View {
             }
             .menuStyle(.borderlessButton)
             .controlSize(.small)
-            .frame(maxWidth: 150)
+            .fixedSize()
             .accessibilityLabel(LocalizedString.string("members.audit.filter.actor"))
 
             Menu {
@@ -185,7 +185,7 @@ struct AuditLogView: View {
                 .font(.system(size: 10.5, design: .monospaced))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-            Text(change.oldValue ?? LocalizedString.string("members.audit.missingValue"))
+            Text(Self.shown(change.oldValue, key: change.key) ?? LocalizedString.string("members.audit.missingValue"))
                 .font(.system(size: 10.5))
                 .foregroundStyle(change.oldValue == nil ? Color.secondary : Color.red)
                 .strikethrough(change.oldValue != nil)
@@ -193,11 +193,17 @@ struct AuditLogView: View {
             Text(LocalizedString.string("members.audit.changeArrow"))
                 .font(.system(size: 10.5))
                 .foregroundStyle(.secondary)
-            Text(change.newValue ?? LocalizedString.string("members.audit.missingValue"))
+            Text(Self.shown(change.newValue, key: change.key) ?? LocalizedString.string("members.audit.missingValue"))
                 .font(.system(size: 10.5))
                 .foregroundStyle(change.newValue == nil ? Color.secondary : Color.green)
                 .lineLimit(1)
         }
+    }
+
+    /// Discord sends a colour as a plain number, and zero for none.
+    static func shown(_ value: String?, key: String) -> String? {
+        guard key == "color", let value, let number = UInt32(value) else { return value }
+        return number == 0 ? nil : String(format: "#%06X", number)
     }
 
     /// Well-known change keys get a readable label; anything else keeps the raw key.

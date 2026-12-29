@@ -30,11 +30,12 @@ struct ChatView: View {
                 ForumView(parent: forum, service: model.service).id(forum.id)
             } else if let channelID = model.selectedChannelID {
                 let timeline = model.timeline(for: channelID)
+                let start = model.channelStart(timeline)
                 // Which top banners the safe-area inset is showing, so they slide in and
                 // out as one stack instead of pushing the timeline down in a jump.
                 let topInsetSignature = "\(model.selectedPrivateChannel.map { $0.id == channelID && (model.voice.channel == $0.id || model.voice.failedChannel == $0.id || model.dmCall(channel: $0.id) != nil) } ?? false)|\(model.selectedChannel?.kind == .stage)|\(timeline.contextTarget ?? 0)|\(timeline.isLoadingContext)|\(timeline.isHistoryCapped)|\(timeline.lastError ?? "")|\(model.isMessageRequest(channelID))"
                 ZStack(alignment: .bottom) {
-                    MessageListView(channelID: channelID, items: timeline.items, revision: timeline.revision, change: timeline.lastChange, appendBase: timeline.tailAppendBase,
+                    MessageListView(channelID: channelID, items: timeline.items.isEmpty ? [] : (start.map { [.start($0)] } ?? []) + timeline.items, revision: timeline.revision, change: timeline.lastChange, appendBase: timeline.tailAppendBase,
                                     context: rowContext, topInset: 0, bottomInset: composerInset, actions: actions, focus: timeline.focus, focusSource: timeline,
                                     lastReadID: model.lastReadID(for: channelID),
                                     hasUnread: model.selectedChannel?.hasUnread ?? model.selectedPrivateChannel?.hasUnread ?? false,
@@ -61,11 +62,9 @@ struct ChatView: View {
                     .paneMotion(value: timeline.showsInitialLoading, duration: 0.2)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .overlay(alignment: .bottomLeading) {
-                        if let channel = model.selectedChannel,
-                           channel.kind == .text || channel.kind == .announcement,
-                           timeline.isLoaded, !timeline.hasMoreOlder, timeline.items.isEmpty,
-                           timeline.contextTarget == nil, timeline.lastError == nil {
-                            EmptyChannelIntro(channel: channel)
+                        if let start, timeline.items.isEmpty, timeline.contextTarget == nil {
+                            ChannelStartRow(start: start)
+                                .allowsHitTesting(false)
                                 .padding(.bottom, composerInset)
                                 .transition(.opacity)
                         }
@@ -107,15 +106,9 @@ struct ChatView: View {
                         : LocalizedString.string("chat.timeline.deleteOtherMessageTitle", message.author.displayName)
                 } ?? LocalizedString.string("chat.timeline.deleteOwnMessageTitle"), isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
                     Button(LocalizedString.string("chat.common.deleteMessage"), role: .destructive) {
-                        guard let message = deleting, model.selectedChannelID == channelID, let user = model.currentUser else { return }
+                        guard let message = deleting else { return }
                         deleting = nil
-                        Task {
-                            if message.author.id == user.id {
-                                await timeline.delete(id: message.id, authorID: user.id)
-                            } else {
-                                await timeline.moderateDelete(id: message.id)
-                            }
-                        }
+                        actions.deleteAtOnce?(message)
                     }
                     Button(LocalizedString.string("chat.common.cancel"), role: .cancel) { deleting = nil }
                 } message: { Text(LocalizedString.string("chat.common.thisCannotBeUndone")) }
@@ -248,9 +241,19 @@ struct ChatView: View {
                               message.author.id == model.currentUser?.id || model.canModerateMessages(in: channelID) else { return }
                         target.wrappedValue = message
                     }
+                    actions.deleteAtOnce = { [weak model, weak timeline = timeline, channel = channelID] message in
+                        guard let model, let timeline, let user = model.currentUser,
+                              model.selectedChannelID == channel, message.channelID == channel else { return }
+                        if message.author.id == user.id {
+                            Task { await timeline.delete(id: message.id, authorID: user.id) }
+                        } else if model.canModerateMessages(in: channel) {
+                            Task { await timeline.moderateDelete(id: message.id) }
+                        }
+                    }
                     actions.canModerate = { [weak model] message in
                         message.author.id != model?.currentUser?.id && model?.canModerateMessages(in: channelID) == true
                     }
+                    actions.talksWithShift = { [weak model] in model?.voice.talksWithShift == true }
                     actions.canPin = { [weak model] _ in model?.canModerateMessages(in: channelID) == true }
                     actions.pin = { [weak model] message, pinned in
                         guard let model, model.selectedChannelID == channelID, message.channelID == channelID else { return }
@@ -380,34 +383,6 @@ struct ChatView: View {
         context.pluginDisplayLandings = PluginHost.shared.landedDisplayMessageIDs
         _ = PluginHost.shared.displayLandingRevision
         return context
-    }
-}
-
-private struct EmptyChannelIntro: View {
-    let channel: Channel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Image(systemName: channel.threadKind == nil
-                  ? (channel.kind == .announcement ? "megaphone" : "number")
-                  : "text.bubble")
-                .font(.title2.weight(.medium))
-                .foregroundStyle(.secondary)
-                .frame(width: 44, height: 44)
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
-                .padding(.bottom, 4)
-                .accessibilityHidden(true)
-            Text(LocalizedString.string("chat.timeline.emptyChannelTitle"))
-                .font(.title2.weight(.semibold))
-                .accessibilityAddTraits(.isHeader)
-            Text(LocalizedString.string("chat.timeline.emptyChannelDetail",
-                                        channel.threadKind == nil ? "#\(channel.name)" : channel.name))
-                .font(.callout)
-                .foregroundStyle(.secondary)
-        }
-        .padding(.horizontal, LayoutMetrics.columnInset)
-        .padding(.bottom, 16)
-        .allowsHitTesting(false)
     }
 }
 
@@ -615,6 +590,7 @@ struct Composer: View {
                     .lineLimit(1...6)
                     .focused($focused)
                     .background(ComposerPasteMonitor(isActive: focused && acceptsAttachments) { paste($0) })
+                    .background(ComposerTextWidth())
                     // Never disabled while sending: a disabled field resigns first responder and
                     // the next message would need a click. `canSend` already blocks a double send.
                     .padding(.vertical, 6)
@@ -1560,8 +1536,11 @@ struct TypingIndicator: View {
         }
         .onAppear { if !users.isEmpty { shown = users } }
         .onChange(of: users) { if !users.isEmpty { shown = users } }
-        .frame(height: 16)
-        .padding(.horizontal, 6)
+        .padding(.leading, 9)
+        .padding(.trailing, 11)
+        .frame(height: LayoutMetrics.typingIndicatorHeight)
+        // It floats over the messages when the list is scrolled up, so it needs its own ground.
+        .background { if !users.isEmpty { Capsule().fill(.regularMaterial) } }
         .opacity(users.isEmpty ? 0 : 1)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: users.isEmpty)
         .allowsHitTesting(false)

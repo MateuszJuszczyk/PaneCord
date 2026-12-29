@@ -40,7 +40,6 @@ struct MessageListView: NSViewRepresentable {
         controller.onNearTop = onNearTop
         controller.onVisibleNewest = onVisibleNewest
         controller.actions = actions
-        controller.actions.hover = { [weak controller] message, inside in controller?.rowHover(message, inside: inside) }
         controller.actions.spoilers.didRevealMessage = { [weak controller] identity in controller?.spoilerDidReveal(identity) }
         controller.selectOptions = selectOptions
         controller.update(channelID: channelID, items: items, revision: revision, change: change, appendBase: appendBase, rowContext: self.context, topInset: topInset, bottomInset: bottomInset, lastReadID: lastReadID, hasUnread: hasUnread)
@@ -70,6 +69,20 @@ final class AnchoredScrollView: NSScrollView {
         super.viewDidEndLiveResize()
         onEndLiveResize?()
     }
+
+    /// The pointer came, moved or left.
+    var onPointer: (() -> Void)?
+    private var pointerArea: NSTrackingArea?
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        guard pointerArea == nil else { return }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        pointerArea = area
+    }
+    override func mouseMoved(with event: NSEvent) { onPointer?() }
+    override func mouseEntered(with event: NSEvent) { onPointer?() }
+    override func mouseExited(with event: NSEvent) { onPointer?() }
 }
 
 /// Table that owns the list's keyboard path: it takes first responder so the list joins the
@@ -231,16 +244,32 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             self.isLiveWidthResizing = false
             self.relayout(full: true)
         }
+        scrollView.onPointer = { [weak self] in self?.updateHover() }
+        pointer = { [weak self] in self?.pointerOverList() }
         scrollView.onWindowChange = { [weak self] in
             self?.queueVisibilityReport()
             self?.joinKeyViewLoop()
             self?.scheduleResultFocus()
+            guard let self else { return }
+            if scrollView.window != nil, !isDismantled { wheel.install() } else { wheel.uninstall() }
+        }
+        wheel.view = tableView
+        wheel.actions = { [weak self] in self?.quickActions(at: $0) ?? [] }
+        wheel.isSuspended = { [weak self] in self?.actions.talksWithShift() == true }
+        wheel.willOpen = { [weak self] in
+            guard let self else { return }
+            hideHoverBar()
         }
 
         NotificationCenter.default.addObserver(self, selector: #selector(boundsChanged), name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
         for name in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification,
                      NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification, NSWindow.didChangeOcclusionStateNotification] {
             NotificationCenter.default.addObserver(self, selector: #selector(visibilityChanged), name: name, object: nil)
+        }
+        // Notifications instead of a `scrollWheel` override, which would opt the list out of
+        // responsive scrolling. A wheel without phases only posts the second one.
+        for name in [NSScrollView.willStartLiveScrollNotification, NSScrollView.didLiveScrollNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(readerScrolled), name: name, object: scrollView)
         }
         NotificationCenter.default.addObserver(self, selector: #selector(frameChanged), name: NSView.frameDidChangeNotification, object: scrollView.contentView)
     }
@@ -273,11 +302,14 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         NotificationCenter.default.removeObserver(self)
         scrollView.onEndLiveResize = nil
         scrollView.onWindowChange = nil
+        scrollView.onPointer = nil
+        hoverSettle?.cancel()
         tableView.onNavigate = nil
         tableView.onDeleteSelection = nil
         tableView.onShowActions = nil
         tableView.onFocusChange = nil
         tableView.onLeave = nil
+        wheel.uninstall()
         onNearTop = {}
         onVisibleNewest = { _, _ in }
         actions = RowActions()
@@ -328,7 +360,12 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         // Before the spoiler table is pruned to the next channel, so revealed rows are known.
         if let channelID, channelID != newChannel { saveHeights(channel: channelID) }
         rowContext = newContext
-        defer { refreshHoverBar() } // The hovered message may have changed or gone.
+        wheel.accent = newContext.accent
+        defer {
+            // The hovered message may have changed or gone, or another one be under the pointer.
+            refreshHoverBar()
+            settleHover()
+        }
         let divider = MessageListPlan.unreadDividerIndex(items: newItems, lastRead: lastReadID, hasUnread: hasUnread)
         let dividerChanged = divider != dividerIndex
         if newInset != bottomInset || newTop != topInset {
@@ -347,6 +384,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             }))
         }
         if channelID != newChannel {
+            wheel.close()
             channelID = newChannel
             revision = newRevision
             items = newItems
@@ -366,7 +404,8 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         }
         defer { debugScrollToTopIfRequested(); debugScrollUpIfRequested() }
 
-        if newRevision == revision {
+        // The start of the channel can appear without a change to the messages.
+        if newRevision == revision, newItems.count == items.count {
             if layoutChanged {
                 let atBottom = pinnedToBottom
                 let anchor = captureAnchor()
@@ -394,13 +433,15 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         }
 
         let wasAtBottom = pinnedToBottom
+        let wasAnimating = isAnimatingToBottom
         var anchor = captureAnchor()
-        let wasEmpty = items.isEmpty
+        let oldCount = items.count
+        let oldLastID = items.last?.id
         // A tail append straight onto the revision on screen leaves every old row alone
         // (grouping only looks back), so no scan of the old rows is needed. Skipped
         // revisions, a moved divider or a context/layout change take the full diff.
         let directAppend = appendBase == revision && !dividerChanged && !contextChanged && !layoutChanged
-            && newItems.count > items.count && rowVersions.count == items.count
+            && newItems.count > items.count && rowVersions.count == items.count && newItems.first?.id == items.first?.id
         revision = newRevision
         let plan = change == .reload ? nil
             : directAppend ? MessageListPlan.tailAppend(oldCount: items.count, newCount: newItems.count)
@@ -410,7 +451,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
            let oldIndex = items.firstIndex(where: { $0.id == captured.itemID }) {
             let survivors = Set(newItems.map(\.id))
             let candidates = Array(items.indices.suffix(from: oldIndex)) + Array(items.indices.prefix(oldIndex).reversed())
-            if let row = candidates.first(where: { survivors.contains(items[$0].id) }) {
+            if let row = candidates.first(where: { items[$0].message != nil && survivors.contains(items[$0].id) }) {
                 let offset = tableView.rect(ofRow: row).minY - clip.bounds.minY - topInset
                 anchor = ScrollAnchor(itemID: items[row].id, offset: Double(offset))
             }
@@ -485,7 +526,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             if !reloads.isEmpty {
                 let operation = PerformanceTrace.begin(.rowReload)
                 tableView.reloadData(forRowIndexes: reloads, columnIndexes: IndexSet(integer: 0))
-                tableView.noteHeightOfRows(withIndexesChanged: reloads)
+                noteHeights(reloads)
                 PerformanceTrace.end(.rowReload, operation)
             }
             PerformanceTrace.end(.tableDiff, trace)
@@ -509,11 +550,15 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         case .reload:
             scrollToBottom(animated: false)
         case .append(let fromMe):
-            if fromMe || wasAtBottom { scrollToBottom(animated: !wasEmpty) } else { restore(anchor) }
+            // SwiftUI can deliver a page and a live message in one update. Only rows added
+            // straight below the ones on screen may slide in; anything else is a new window.
+            let extendsTail = oldCount > 0 && plan?.removals.isEmpty == true && plan?.insertions.first == oldCount
+            if fromMe || wasAtBottom { scrollToBottom(animated: extendsTail) } else { restoreOrShowNewest(anchor) }
         case .update:
-            if wasAtBottom { scrollToBottom(animated: false) } else { restore(anchor) }
+            if wasAtBottom { scrollToBottom(animated: false) } else { restoreOrShowNewest(anchor) }
         case .prepend:
-            restore(anchor)
+            // A row that arrived with the page, or is still sliding in, must stay followed.
+            if wasAtBottom, wasAnimating || items.last?.id != oldLastID { scrollToBottom(animated: false) } else { restore(anchor) }
         }
     }
 
@@ -586,7 +631,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         guard !rows.isEmpty else { return }
         for row in rows { heights.removeValue(forKey: items[row].id) }
         tableView.reloadData(forRowIndexes: rows, columnIndexes: IndexSet(integer: 0))
-        tableView.noteHeightOfRows(withIndexesChanged: rows)
+        noteHeights(rows)
     }
 
     /// Reloads and re-measures only the rows whose plugin display transform just landed.
@@ -600,6 +645,16 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         guard !rows.isEmpty else { return }
         for row in rows { heights.removeValue(forKey: items[row].id) }
         tableView.reloadData(forRowIndexes: rows, columnIndexes: IndexSet(integer: 0))
+        noteHeights(rows)
+    }
+
+    /// Applies new row heights at once. AppKit otherwise slides the rows to their new place
+    /// while the scroll position has already moved, so the conversation jumps and drifts back.
+    private func noteHeights(_ rows: IndexSet) {
+        NSAnimationContext.beginGrouping()
+        defer { NSAnimationContext.endGrouping() }
+        NSAnimationContext.current.duration = 0
+        NSAnimationContext.current.allowsImplicitAnimation = false
         tableView.noteHeightOfRows(withIndexesChanged: rows)
     }
 
@@ -619,7 +674,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         if reloadCells {
             tableView.reloadData(forRowIndexes: rows, columnIndexes: IndexSet(integer: 0))
         }
-        tableView.noteHeightOfRows(withIndexesChanged: rows)
+        noteHeights(rows)
     }
 
     /// A row is its message plus, for the first unread one, the divider above it. Keeping the
@@ -755,7 +810,9 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
 
     private func refreshFocusRing() {
         let selected = hasKeyboardFocus ? tableView.selectedRow : -1
-        for row in [ringRow ?? -1, selected] where row >= 0 {
+        // The ring may stand on a row a shorter list no longer has. Asking the table for it raises
+        // an exception, and one thrown through a SwiftUI update leaves the process corrupted.
+        for row in [ringRow ?? -1, selected] where row >= 0 && row < tableView.numberOfRows {
             guard let rowView = tableView.rowView(atRow: row, makeIfNecessary: false) as? MessageRowBackground else { continue }
             rowView.accent = NSColor(rowContext?.accent.color ?? AccentChoice.monochrome.color)
             rowView.showsFocusRing = row == selected
@@ -780,6 +837,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         } else {
             return
         }
+        stopAnimatingToBottom()
         isAdjusting = true
         let maxY = documentHeight + bottomInset - clip.bounds.height
         clip.scroll(to: NSPoint(x: 0, y: min(max(target, minOriginY), max(maxY, minOriginY))))
@@ -861,6 +919,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         guard let request, let row = items.firstIndex(where: {
             if case .message(let message, _) = $0 { return message.id == request.id }; return false
         }) else { return }
+        stopAnimatingToBottom()
         tableView.layoutSubtreeIfNeeded()
         tableView.scrollRowToVisible(row)
         pinnedToBottom = false
@@ -879,9 +938,33 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         }
     }
 
+    /// A running animation keeps writing its own positions over every later scroll, so each
+    /// other scroll ends it first.
+    private func stopAnimatingToBottom() {
+        guard isAnimatingToBottom else { return }
+        isAnimatingToBottom = false
+        bottomAnimation += 1
+        let wasAdjusting = isAdjusting
+        isAdjusting = true
+        defer { isAdjusting = wasAdjusting }
+        let origin = clip.bounds.origin
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0
+            clip.animator().setBoundsOrigin(origin)
+        }
+        // The superseded slide no longer reports when it ends.
+        queueVisibilityReport()
+    }
+
+    @objc private func readerScrolled() {
+        guard !isDismantled, isAnimatingToBottom else { return }
+        stopAnimatingToBottom()
+        pinnedToBottom = isAtBottom
+    }
+
     func scrollToBottom(animated: Bool) {
         pinnedToBottom = true
-        isAnimatingToBottom = false
+        if !animated { stopAnimatingToBottom() }
         tableView.layoutSubtreeIfNeeded()
         let y = max(minOriginY, documentHeight + bottomInset - clip.bounds.height)
         if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
@@ -901,6 +984,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
                 }
             }
         } else {
+            stopAnimatingToBottom()
             isAdjusting = true
             clip.scroll(to: NSPoint(x: 0, y: y))
             scrollView.reflectScrolledClipView(clip)
@@ -914,25 +998,47 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         visible.size.height = max(1, visible.height - topInset)
         let range = tableView.rows(in: visible)
         guard range.length > 0 else { return nil }
-        // Prefer the first message row that starts inside the viewport.
+        // Prefer the first message row that starts inside the viewport. A day separator is no
+        // place to hold on to: older rows of the same day move it to the top of their page.
         var row = range.location
-        for candidate in range.location..<NSMaxRange(range) where tableView.rect(ofRow: candidate).minY >= visible.minY {
+        for candidate in range.location..<NSMaxRange(range) where candidate < items.count
+            && items[candidate].message != nil && tableView.rect(ofRow: candidate).minY >= visible.minY {
             row = candidate; break
         }
         guard row < items.count else { return nil }
         return ScrollAnchor(itemID: items[row].id, offset: Double(tableView.rect(ofRow: row).minY - visible.minY))
     }
 
-    private func restore(_ anchor: ScrollAnchor?) {
-        guard let anchor else { return }
+    /// Keeps the reader's place, or shows the newest message when none of the rows they were
+    /// looking at survived: the old offset would point at an arbitrary row of the new window.
+    private func restoreOrShowNewest(_ anchor: ScrollAnchor?) {
+        if !restore(anchor) { scrollToBottom(animated: false) }
+    }
+
+    @discardableResult private func restore(_ anchor: ScrollAnchor?) -> Bool {
+        guard let anchor else { return false }
+        stopAnimatingToBottom()
         isAdjusting = true
         defer { isAdjusting = false; pinnedToBottom = isAtBottom }
         tableView.layoutSubtreeIfNeeded()
-        guard let restored = anchor.restoredOrigin(items: items, rowTop: { Double(self.tableView.rect(ofRow: $0).minY) }) else { return }
+        guard let restored = anchor.restoredOrigin(items: items, rowTop: { Double(self.tableView.rect(ofRow: $0).minY) }) else { return false }
         let y = restored - Double(topInset)
         let maxY = documentHeight + bottomInset - clip.bounds.height
         clip.scroll(to: NSPoint(x: 0, y: min(max(CGFloat(y), minOriginY), max(maxY, minOriginY))))
         scrollView.reflectScrolledClipView(clip)
+        return true
+    }
+
+    // MARK: Action wheel
+
+    let wheel = MessageActionWheel()
+
+    /// The actions of the message at a point of the window, unless something floats above it.
+    private func quickActions(at location: NSPoint) -> [MessageQuickAction] {
+        guard let rowContext, !isDismantled, let message = message(at: tableView.convert(location, from: nil)),
+              let content = tableView.window?.contentView,
+              content.hitTest(content.superview?.convert(location, from: nil) ?? location)?.isDescendant(of: tableView) == true else { return [] }
+        return MessageQuickAction.available(for: message, context: rowContext, actions: actions)
     }
 
     // MARK: Floating action bar
@@ -947,23 +1053,55 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         return host
     }()
     private var hoveredID: Snowflake?
-    private var barHovered = false
+    /// The pointer in the scroll view, or nil while it is not over the list.
+    var pointer: () -> NSPoint? = { nil }
 
-    func rowHover(_ message: Message, inside: Bool) {
-        // Deferred a tick: entering the bar also enters the row under its top half, and the
-        // bar's own hover must win so the pointer can reach it.
-        DispatchQueue.main.async { [weak self] in
-            guard let self, !self.isDismantled, !self.barHovered else { return }
-            if inside { self.showHoverBar(for: message.id) }
-            else if self.hoveredID == message.id { self.hideHoverBarSoon() }
-        }
+    private func pointerOverList() -> NSPoint? {
+        // Another window, such as a popover, may lie over the list.
+        guard let window = scrollView.window,
+              NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0) == window.windowNumber else { return nil }
+        let point = scrollView.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        return scrollView.bounds.contains(point) ? point : nil
     }
 
-    private func hideHoverBarSoon() {
-        let id = hoveredID
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
-            guard let self, !self.isDismantled, self.hoveredID == id, !self.barHovered else { return }
-            self.hideHoverBar()
+    /// Shows the bar of the message under the pointer. It goes by where the pointer is, not by
+    /// what it entered and left: the bar lies half over the row above, so the pointer can leave
+    /// it into a row it was in all along, and a bar that is taken away never hears it was left.
+    func updateHover() {
+        guard !isDismantled else { return }
+        let point = pointer()
+        if let point, !hoverHost.isHidden, hoverHost.frame.contains(point) { return }
+        guard let point, let message = message(at: tableView.convert(point, from: scrollView)) else { hideHoverBar(); return }
+        if message.id != hoveredID { showHoverBar(for: message.id) }
+    }
+
+    /// The sent message at a point of the table, unless the composer or a header covers it.
+    /// Notices such as "joined the server" have no actions.
+    private func message(at point: NSPoint) -> Message? {
+        var visible = clip.bounds
+        visible.origin.y += topInset
+        visible.size.height -= topInset + bottomInset
+        guard visible.contains(point), tableView.numberOfRows == items.count else { return nil }
+        let row = tableView.row(at: point)
+        guard items.indices.contains(row), let message = items[row].message, message.delivery == .sent, message.systemText == nil else { return nil }
+        return message
+    }
+
+    private var hoverSettle: Task<Void, Never>?
+    private var hoverMoved = ContinuousClock.now
+    private var hoverRest: Duration { .milliseconds(120) - (ContinuousClock.now - hoverMoved) }
+
+    /// The rows moved and the pointer did not. Once they rest, the bar goes to the message that
+    /// is under it now.
+    private func settleHover() {
+        hoverMoved = .now
+        guard hoverSettle == nil, !isDismantled else { return }
+        hoverSettle = Task { [weak self] in
+            while let rest = self?.hoverRest, rest > .zero {
+                do { try await Task.sleep(for: rest) } catch { return }
+            }
+            self?.hoverSettle = nil
+            self?.updateHover()
         }
     }
 
@@ -993,11 +1131,6 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         hoveredID = id
         hoverHost.rootView = AnyView(
             MessageHoverBar(message: message, context: rowContext, actions: actions)
-                .onHover { [weak self] inside in
-                    guard let self else { return }
-                    self.barHovered = inside
-                    if !inside { self.hideHoverBarSoon() }
-                }
         )
         hoverHost.isHidden = false
         positionHoverBar(row: row)
@@ -1030,6 +1163,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         guard !isDismantled else { return }
         queueVisibilityReport()
         if let id = hoveredID, let (row, _) = hoveredRow(id) { positionHoverBar(row: row) }
+        settleHover()
         if !isAdjusting && !isAnimatingToBottom && !scrollView.isSizingContent {
             pinnedToBottom = isAtBottom
         }
@@ -1080,11 +1214,11 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             measuredWidth = clip.bounds.width
         }
         if full {
-            tableView.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<items.count))
+            noteHeights(IndexSet(integersIn: 0..<items.count))
         } else {
             let range = tableView.rows(in: clip.bounds)
             if range.length > 0 {
-                tableView.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: range.location..<NSMaxRange(range)))
+                noteHeights(IndexSet(integersIn: range.location..<NSMaxRange(range)))
             }
         }
         applyInsets()
@@ -1167,7 +1301,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             }
         }
         lastRemeasuredRows = rows
-        tableView.noteHeightOfRows(withIndexesChanged: rows)
+        noteHeights(rows)
         applyInsets()
         if atBottom { scrollToBottom(animated: false) } else { restore(anchor) }
     }

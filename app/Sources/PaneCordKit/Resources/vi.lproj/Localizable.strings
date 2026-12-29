@@ -283,8 +283,11 @@
 "chat.timeline.historyLimit" = "Đã đạt đến giới hạn lịch sử (%lld tin nhắn). Mở lại kênh để quay lại các tin nhắn gần đây.";
 "chat.timeline.updatingReactions" = "Đang cập nhật phản ứng…";
 "chat.timeline.noChannelTitle" = "Không có kênh nào được chọn";
-"chat.timeline.emptyChannelTitle" = "Chưa có tin nhắn nào";
-"chat.timeline.emptyChannelDetail" = "%@ không có tin nhắn nào. Tin nhắn mới sẽ xuất hiện ở đây.";
+"chat.start.title" = "Chào mừng bạn đến với %@";
+"chat.start.channel" = "Đây là phần đầu của kênh %@.";
+"chat.start.thread" = "Đây là phần đầu của chủ đề.";
+"chat.start.direct" = "Đây là phần đầu của tin nhắn trực tiếp với %@.";
+"chat.start.group" = "Đây là phần đầu của nhóm %@.";
 "chat.timeline.noChannelDetail" = "Chọn một kênh từ thanh bên.";
 "chat.timeline.messagesLabelChannel" = "Tin nhắn trong #%@";
 "chat.timeline.messagesLabelDirect" = "Tin nhắn trong %@";
@@ -586,6 +589,8 @@
 "sidebar.webhooks.unnamed" = "Webhook chưa được đặt tên";
 "sidebar.webhooks.showToken" = "Hiển thị mã thông báo";
 "sidebar.webhooks.hideToken" = "Ẩn mã thông báo";
+"sidebar.webhooks.copyToken" = "Sao chép mã thông báo";
+"sidebar.webhooks.copyURL" = "Sao chép URL webhook";
 "sidebar.webhooks.delete" = "Xóa";
 "sidebar.webhooks.deleteTitle" = "Xóa %@?";
 "sidebar.webhooks.deleteTitleFallback" = "Xóa webhook?";
@@ -599,8 +604,6 @@
 "sidebar.guildWebhooks.loading" = "Đang tải webhook…";
 "sidebar.guildWebhooks.empty" = "Máy chủ này chưa có webhook.";
 "sidebar.guildWebhooks.unnamed" = "Webhook chưa được đặt tên";
-"sidebar.guildWebhooks.showToken" = "Hiển thị mã thông báo";
-"sidebar.guildWebhooks.hideToken" = "Ẩn mã thông báo";
 "sidebar.guildWebhooks.edit" = "Chỉnh sửa webhook";
 "sidebar.guildWebhooks.editTitle" = "Chỉnh sửa webhook";
 "sidebar.guildWebhooks.nameField" = "Tên webhook";
@@ -1211,6 +1214,7 @@
 "members.invites.done" = "Xong";
 "members.invites.loading" = "Đang tải lời mời…";
 "members.invites.empty" = "Chưa có lời mời nào.";
+"members.invites.emptyHint" = "Chọn thời hạn, tạo lời mời rồi gửi liên kết.";
 "members.invites.tryAgain" = "Thử lại";
 "members.invites.copy" = "Sao chép";
 "members.invites.copied" = "Đã sao chép";
@@ -2028,6 +2032,8 @@
 "chat.media.openInBrowser" = "Mở trong trình duyệt";
 "chat.media.copyImage" = "Sao chép hình ảnh";
 "chat.media.copyFailed" = "Không thể sao chép hình ảnh.";
+"chat.media.previousImage" = "Ảnh trước";
+"chat.media.nextImage" = "Ảnh tiếp theo";
 "chat.pins.loading" = "Đang tải tin nhắn được ghim…";
 "chat.pins.jump" = "Chuyển đến tin nhắn";
 "chat.pins.unpin" = "Bỏ ghim";

@@ -1,3 +1,5 @@
+import AppKit
+import SwiftUI
 import Foundation
 import Testing
 @testable import PaneCordKit
@@ -229,5 +231,32 @@ private struct BareService: DiscordClientService {
         #expect(masked?.count == 12)
         #expect(Webhook(id: 1, name: "Build bot", channelID: 2).maskedToken == nil)
         #expect(Webhook(id: 1, name: "Build bot", channelID: 2, token: "").maskedToken == nil)
+    }
+
+    /// The token could be seen, but neither selected nor copied.
+    @Test func theURLAndTheTokenCanBeCopied() throws {
+        let webhook = Webhook(id: 1, name: "Build bot", channelID: 2, token: "abc-DEF_1234")
+        #expect(webhook.url?.absoluteString == "https://discord.com/api/webhooks/1/abc-DEF_1234")
+        // A channel follower has no token, so there is nothing to post with.
+        #expect(Webhook(id: 1, name: "News", channelID: 2).url == nil)
+        #expect(Webhook(id: 1, name: "News", channelID: 2, token: "").url == nil)
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        WebhookCopyButton(label: "Copy", value: try #require(webhook.url).absoluteString, pasteboard: pasteboard).copy()
+        #expect(pasteboard.string(forType: .string) == "https://discord.com/api/webhooks/1/abc-DEF_1234")
+    }
+
+    /// A shown token used to be cut in the middle, however long it was looked at.
+    @Test func aRevealedAddressIsShownWhole() throws {
+        let webhook = Webhook(id: 1_234_567_890_123_456_789, name: "Build bot", channelID: 2, token: String(repeating: "aB3-_xYz", count: 8) + "1234")
+        func height(revealed: Bool, width: CGFloat) -> CGFloat {
+            NSHostingView(rootView: WebhookTokenRow(webhook: webhook, isRevealed: revealed).frame(width: width)).fittingSize.height
+        }
+        #expect(height(revealed: false, width: 260) < 20)
+        let font = NSFont.monospacedSystemFont(ofSize: 10.5, weight: .regular)
+        let length = try #require(webhook.url).absoluteString.size(withAttributes: [.font: font]).width
+        // As many lines as the address needs beside the two buttons.
+        #expect(height(revealed: true, width: 260) >= (length / 215).rounded(.up) * 12)
+        #expect(height(revealed: true, width: length + 60) < 20)
     }
 }
