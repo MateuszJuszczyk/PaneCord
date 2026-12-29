@@ -401,7 +401,7 @@ private struct SettingsRoot: View {
     @State private var localization = LocalizationStore.shared
 
     var body: some View {
-        SettingsView(shortcuts: shortcuts).environment(mockModel ?? session.model)
+        SettingsView.root(model: mockModel ?? session.model, shortcuts: shortcuts)
             .environment(\.accountSession, mockModel == nil ? session : nil)
             .id(localization.language)
     }

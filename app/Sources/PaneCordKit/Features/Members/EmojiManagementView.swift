@@ -81,7 +81,6 @@ struct EmojiManagementView: View {
                 Button(uploading
                        ? LocalizedString.string("members.emoji.uploading")
                        : LocalizedString.string("members.emoji.upload"), systemImage: "plus") { chooseFile() }
-                    .controlSize(.small)
                     .disabled(loading || uploading || busy != nil)
                 Button(LocalizedString.string("members.emoji.done")) { dismiss() }.keyboardShortcut(.cancelAction)
             }

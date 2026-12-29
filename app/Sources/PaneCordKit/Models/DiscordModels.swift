@@ -922,6 +922,19 @@ public struct ChannelFollower: Identifiable, Hashable, Sendable {
     }
 }
 
+extension Channel {
+    /// The order Discord lists channels in: voice and stage channels after the others, then by
+    /// position, then by id. Positions repeat (text and voice channels are numbered separately),
+    /// so sorting by position alone leaves ties to whatever order the list arrived in.
+    static func listedBefore(_ a: Channel, _ b: Channel) -> Bool {
+        (a.kind.isVoiceLike ? 1 : 0, a.position, a.id) < (b.kind.isVoiceLike ? 1 : 0, b.position, b.id)
+    }
+}
+
+extension ChannelKind {
+    var isVoiceLike: Bool { self == .voice || self == .stage }
+}
+
 /// DM or group DM.
 public struct PrivateChannel: Identifiable, Hashable, Sendable {
     public let id: Snowflake

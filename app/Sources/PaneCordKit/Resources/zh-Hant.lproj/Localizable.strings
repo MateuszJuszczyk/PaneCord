@@ -283,8 +283,11 @@
 "chat.timeline.historyLimit" = "達到歷史限制（%lld 訊息）。重新開啟頻道以返回最近的訊息。";
 "chat.timeline.updatingReactions" = "正在更新反應...";
 "chat.timeline.noChannelTitle" = "未選擇頻道";
-"chat.timeline.emptyChannelTitle" = "還沒有消息";
-"chat.timeline.emptyChannelDetail" = "%@ 沒有消息。新消息將出現在這裡。";
+"chat.start.title" = "歡迎來到 %@";
+"chat.start.channel" = "這裡是 %@ 頻道的開頭。";
+"chat.start.thread" = "這裡是討論串的開頭。";
+"chat.start.direct" = "這裡是你與 %@ 私訊的開頭。";
+"chat.start.group" = "這裡是 %@ 群組的開頭。";
 "chat.timeline.noChannelDetail" = "從側邊欄中選擇一個頻道。";
 "chat.timeline.messagesLabelChannel" = "#%@ 中的消息";
 "chat.timeline.messagesLabelDirect" = "%@ 中的消息";
@@ -587,6 +590,8 @@
 "sidebar.webhooks.unnamed" = "未命名的網路鉤子";
 "sidebar.webhooks.showToken" = "显示令牌";
 "sidebar.webhooks.hideToken" = "隐藏令牌";
+"sidebar.webhooks.copyToken" = "複製權杖";
+"sidebar.webhooks.copyURL" = "複製網路鉤子 URL";
 "sidebar.webhooks.delete" = "刪除";
 "sidebar.webhooks.deleteTitle" = "删除%@？";
 "sidebar.webhooks.deleteTitleFallback" = "删除网络钩子？";
@@ -600,8 +605,6 @@
 "sidebar.guildWebhooks.loading" = "正在加載網路鉤子...";
 "sidebar.guildWebhooks.empty" = "該伺服器還沒有 webhook。";
 "sidebar.guildWebhooks.unnamed" = "未命名的網路鉤子";
-"sidebar.guildWebhooks.showToken" = "显示令牌";
-"sidebar.guildWebhooks.hideToken" = "隐藏令牌";
 "sidebar.guildWebhooks.edit" = "编辑网络钩子";
 "sidebar.guildWebhooks.editTitle" = "编辑网络钩子";
 "sidebar.guildWebhooks.nameField" = "网络钩子名称";
@@ -1212,6 +1215,7 @@
 "members.invites.done" = "完成";
 "members.invites.loading" = "正在加載邀請...";
 "members.invites.empty" = "還沒邀請。";
+"members.invites.emptyHint" = "選擇有效期限，建立邀請並傳送連結。";
 "members.invites.tryAgain" = "再試一次";
 "members.invites.copy" = "複製";
 "members.invites.copied" = "已複製";
@@ -2029,6 +2033,8 @@
 "chat.media.openInBrowser" = "在瀏覽器中開啟";
 "chat.media.copyImage" = "複製影像";
 "chat.media.copyFailed" = "無法複製圖像。";
+"chat.media.previousImage" = "上一張圖片";
+"chat.media.nextImage" = "下一張圖片";
 "chat.pins.loading" = "正在加載固定訊息...";
 "chat.pins.jump" = "跳轉至訊息";
 "chat.pins.unpin" = "取消固定";

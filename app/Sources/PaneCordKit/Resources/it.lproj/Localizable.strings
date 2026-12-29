@@ -283,8 +283,11 @@
 "chat.timeline.historyLimit" = "Limite cronologia raggiunto (%lld messaggi). Riapri il canale per tornare ai messaggi recenti.";
 "chat.timeline.updatingReactions" = "Aggiornamento delle reazioni…";
 "chat.timeline.noChannelTitle" = "Nessun canale selezionato";
-"chat.timeline.emptyChannelTitle" = "Nessun messaggio ancora";
-"chat.timeline.emptyChannelDetail" = "%@ non ha messaggi. I nuovi messaggi appariranno qui.";
+"chat.start.title" = "Ti diamo il benvenuto in %@";
+"chat.start.channel" = "Questo è l’inizio del canale %@.";
+"chat.start.thread" = "Questo è l’inizio del thread.";
+"chat.start.direct" = "Questo è l’inizio dei tuoi messaggi diretti con %@.";
+"chat.start.group" = "Questo è l’inizio del gruppo %@.";
 "chat.timeline.noChannelDetail" = "Scegli un canale dalla barra laterale.";
 "chat.timeline.messagesLabelChannel" = "Messaggi in #%@";
 "chat.timeline.messagesLabelDirect" = "Messaggi in %@";
@@ -587,6 +590,8 @@
 "sidebar.webhooks.unnamed" = "Webhook senza nome";
 "sidebar.webhooks.showToken" = "Mostra gettone";
 "sidebar.webhooks.hideToken" = "Nascondi gettone";
+"sidebar.webhooks.copyToken" = "Copia gettone";
+"sidebar.webhooks.copyURL" = "Copia URL del webhook";
 "sidebar.webhooks.delete" = "Elimina";
 "sidebar.webhooks.deleteTitle" = "Eliminare %@?";
 "sidebar.webhooks.deleteTitleFallback" = "Eliminare il webhook?";
@@ -600,8 +605,6 @@
 "sidebar.guildWebhooks.loading" = "Caricamento webhook…";
 "sidebar.guildWebhooks.empty" = "Questo server non ha ancora webhook.";
 "sidebar.guildWebhooks.unnamed" = "Webhook senza nome";
-"sidebar.guildWebhooks.showToken" = "Mostra gettone";
-"sidebar.guildWebhooks.hideToken" = "Nascondi gettone";
 "sidebar.guildWebhooks.edit" = "Modifica webhook";
 "sidebar.guildWebhooks.editTitle" = "Modifica webhook";
 "sidebar.guildWebhooks.nameField" = "Nome del webhook";
@@ -1212,6 +1215,7 @@
 "members.invites.done" = "Fatto";
 "members.invites.loading" = "Caricamento inviti…";
 "members.invites.empty" = "Nessun invito ancora.";
+"members.invites.emptyHint" = "Scegli la durata, crealo e invia il link.";
 "members.invites.tryAgain" = "Riprova";
 "members.invites.copy" = "Copia";
 "members.invites.copied" = "Copiato";
@@ -2029,6 +2033,8 @@
 "chat.media.openInBrowser" = "Apri nel browser";
 "chat.media.copyImage" = "Copia immagine";
 "chat.media.copyFailed" = "Impossibile copiare l'immagine.";
+"chat.media.previousImage" = "Immagine precedente";
+"chat.media.nextImage" = "Immagine successiva";
 "chat.pins.loading" = "Caricamento dei messaggi appuntati…";
 "chat.pins.jump" = "Vai al messaggio";
 "chat.pins.unpin" = "Sblocca";

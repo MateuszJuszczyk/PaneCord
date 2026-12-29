@@ -155,7 +155,7 @@ struct InviteCard: View {
                 failed = !ok
             }
         }
-        .buttonStyle(.borderedProminent)
+        .buttonStyle(.mainAction)
         .controlSize(.regular)
         .disabled(member || joining || actions?.joinInvite == nil)
     }
