@@ -155,7 +155,7 @@ fn shop(body: &Value) -> Option<Vec<ShopCollection>> {
                     Some(ShopItem {
                         id: id(&product["sku_id"])?,
                         name: (!name.is_empty()).then_some(name)?,
-                        summary: text(&product["summary"], 300),
+                        summary: summary(product),
                         cosmetics: cosmetics(product),
                     })
                 })
@@ -173,6 +173,29 @@ fn shop(body: &Value) -> Option<Vec<ShopCollection>> {
         .take(MAX_COLLECTIONS)
         .collect();
     understood(raw, rows)
+}
+
+/// A bundle's summary is a template: `{joinedItems}` stands for the names of its products. One
+/// that cannot be filled in is left out rather than shown as code.
+fn summary(product: &Value) -> String {
+    const JOINED_ITEMS: &str = "{joinedItems}";
+    const MAX_BUNDLED: usize = 16;
+    let summary = text(&product["summary"], 300);
+    if !summary.contains(JOINED_ITEMS) {
+        return summary;
+    }
+    let names: Vec<_> = product["bundled_products"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|product| text(&product["name"], 100))
+        .filter(|name| !name.is_empty())
+        .take(MAX_BUNDLED)
+        .collect();
+    if names.is_empty() {
+        return String::new();
+    }
+    summary.replace(JOINED_ITEMS, &names.join(", "))
 }
 
 /// Progress across the tasks: any one of them completes an `or` quest, an `and`
@@ -450,5 +473,17 @@ mod tests {
             client.shop_collections().await,
             Err(Error::Http { status: 500, .. })
         ));
+    }
+
+    #[test]
+    fn a_bundle_summary_names_its_products_and_never_shows_the_template() {
+        let bundle = json!({
+            "summary": "{joinedItems}",
+            "bundled_products": [{"name": "Halo"}, {"name": ""}, {"name": "Glow"}]
+        });
+        assert_eq!(summary(&bundle), "Halo, Glow");
+        assert_eq!(summary(&json!({"summary": "Includes {joinedItems}"})), "");
+        let plain = json!({"summary": "Give your avatar a new look."});
+        assert_eq!(summary(&plain), "Give your avatar a new look.");
     }
 }

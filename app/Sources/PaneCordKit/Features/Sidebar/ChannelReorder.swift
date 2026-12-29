@@ -18,7 +18,7 @@ enum ChannelReorder {
     /// Only channels whose slot or category changes appear, numbered densely within their
     /// container, so one call carries the smallest change that keeps the list consistent.
     static func plan(moving id: Snowflake, to destination: Destination, channels: [Channel]) -> [ChannelPlacement]? {
-        let all = channels.filter { $0.threadKind == nil }.sorted { ($0.position, $0.id) < ($1.position, $1.id) }
+        let all = channels.filter { $0.threadKind == nil }.sorted(by: Channel.listedBefore)
         guard let moving = all.first(where: { $0.id == id }) else { return nil }
         let categoryIDs = Set(all.filter { $0.kind == .category }.map(\.id))
         func parent(of channel: Channel) -> Snowflake? { channel.parentID.flatMap { categoryIDs.contains($0) ? $0 : nil } }
@@ -47,7 +47,11 @@ enum ChannelReorder {
         // Containers keyed by category id; 0 is the uncategorized block.
         var containers: [Snowflake: [Snowflake]] = [0: []]
         for category in all where category.kind == .category { containers[category.id] = [] }
-        for channel in all where channel.kind != .category { containers[parent(of: channel) ?? 0, default: []].append(channel.id) }
+        // Voice channels are listed after the others and numbered on their own, so a channel only
+        // moves among its own kind; anything else would tell Discord about a move nobody can see.
+        for channel in all where channel.kind != .category && channel.kind.isVoiceLike == moving.kind.isVoiceLike {
+            containers[parent(of: channel) ?? 0, default: []].append(channel.id)
+        }
         let source = parent(of: moving) ?? 0
         containers[source]?.removeAll { $0 == id }
         let destinationKey: Snowflake
@@ -59,7 +63,9 @@ enum ChannelReorder {
                 containers[destinationKey, default: []].append(id)
             } else {
                 destinationKey = parent(of: anchor) ?? 0
-                let index = containers[destinationKey]?.firstIndex(of: target) ?? 0
+                let siblings = containers[destinationKey] ?? []
+                // Dropped among the other kind, it stops at the edge nearest to them.
+                let index = siblings.firstIndex(of: target) ?? (moving.kind.isVoiceLike ? 0 : siblings.count)
                 containers[destinationKey, default: []].insert(id, at: index)
             }
         case .endOf(let category):
@@ -83,7 +89,7 @@ enum ChannelReorder {
     /// The destination that moves a channel or category one step up or down among its
     /// neighbours, for the keyboard and VoiceOver, which cannot drag.
     static func step(_ id: Snowflake, up: Bool, channels: [Channel]) -> Destination? {
-        let all = channels.filter { $0.threadKind == nil }.sorted { ($0.position, $0.id) < ($1.position, $1.id) }
+        let all = channels.filter { $0.threadKind == nil }.sorted(by: Channel.listedBefore)
         guard let moving = all.first(where: { $0.id == id }) else { return nil }
         let categoryIDs = Set(all.filter { $0.kind == .category }.map(\.id))
         let siblings: [Channel]
@@ -91,7 +97,7 @@ enum ChannelReorder {
             siblings = all.filter { $0.kind == .category }
         } else {
             let parent = moving.parentID.flatMap { categoryIDs.contains($0) ? $0 : nil }
-            siblings = all.filter { $0.kind != .category && ($0.parentID.flatMap { categoryIDs.contains($0) ? $0 : nil }) == parent }
+            siblings = all.filter { $0.kind != .category && $0.kind.isVoiceLike == moving.kind.isVoiceLike && ($0.parentID.flatMap { categoryIDs.contains($0) ? $0 : nil }) == parent }
         }
         guard let index = siblings.firstIndex(where: { $0.id == id }) else { return nil }
         if up { return index > 0 ? .before(siblings[index - 1].id) : nil }

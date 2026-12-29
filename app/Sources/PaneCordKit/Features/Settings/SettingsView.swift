@@ -10,6 +10,16 @@ public struct SettingsView: View {
     @FocusState private var isSearchFocused: Bool
     let shortcuts: NavigationShortcuts
 
+    /// The settings of the signed-in account, or the few that need none. Each keeps its own view:
+    /// taking the model out from under a pane that needs it would end the process.
+    @ViewBuilder public static func root(model: AppModel?, shortcuts: NavigationShortcuts = NavigationShortcuts()) -> some View {
+        if let model {
+            SettingsView(shortcuts: shortcuts).environment(model).id(ObjectIdentifier(model))
+        } else {
+            SettingsView(shortcuts: shortcuts)
+        }
+    }
+
     public init(shortcuts: NavigationShortcuts = NavigationShortcuts()) {
         self.shortcuts = shortcuts
     }
@@ -26,7 +36,7 @@ public struct SettingsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .frame(width: 780, height: 540)
-        .tint(accent.tint(palette: palette, scheme: scheme))
+        .accentTint(accent, palette: palette, scheme: scheme)
         .onChange(of: availablePanes) { _, panes in
             if !panes.contains(selection) { selection = .account }
         }

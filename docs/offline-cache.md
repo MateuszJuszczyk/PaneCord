@@ -42,7 +42,9 @@ the background; a READY resets and refreshes the projection.
 Opening a channel is cache first: `ChannelTimeline.loadInitial` shows
 `cached_channel_messages` (disk only, no request) at once, then replaces it with the
 live newest page. Cached rows the gateway has not changed meanwhile give way to the
-live page, so a message deleted while away does not survive. `channel_messages`
+live page, so a message deleted while away does not survive. A list at the newest message stays
+there; a reader who already scrolled up keeps their place as long as the live page
+shares a message with the cached one, and otherwise lands on the newest message. `channel_messages`
 still falls back to the cached newest page only when the transport fails, so
 permission and HTTP errors are not hidden.
 
