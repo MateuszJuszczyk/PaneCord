@@ -206,6 +206,7 @@ struct EmojiPickerView: View {
     @State private var tab = Tab.emoji
     @State private var scope = Scope.server
     @State private var sending: Snowflake?
+    @State private var hovered: FrequentEmoji?
     /// The server whose emoji and stickers are listed. Only a plugin that unlocks other
     /// servers' emoji lets it differ from `guild`.
     @State private var sourceGuild: Snowflake?
@@ -333,7 +334,7 @@ struct EmojiPickerView: View {
             }
         }
         .padding(12)
-        .frame(width: 320, height: 360)
+        .frame(width: 440, height: 500)
         .task(id: EmojiPickerKey(guild: shownGuild, revision: shownGuild.map { model.emojiRevisions[$0] ?? 0 } ?? 0)) {
             picker.load(guild: shownGuild,
                         service: model.service,
@@ -361,7 +362,33 @@ struct EmojiPickerView: View {
         VStack(alignment: .leading, spacing: 8) {
             categoryStrip
             emojiGrid
+            Divider()
+            preview
         }
+    }
+
+    /// The emoji under the pointer, larger and with its name.
+    private var preview: some View {
+        HStack(spacing: 10) {
+            switch hovered {
+            case .custom(let emoji):
+                EmojiArtwork(emoji: emoji, size: 40)
+                Text(verbatim: ":\(emoji.name):").font(.headline).lineLimit(1).truncationMode(.middle)
+            case .unicode(let entry):
+                Text(entry.character).font(.system(size: 34)).frame(width: 40, height: 40)
+                Text(verbatim: ":\(entry.name):").font(.headline).lineLimit(1).truncationMode(.middle)
+            case nil:
+                EmptyView()
+            }
+            Spacer(minLength: 0)
+        }
+        // The pointer is over the emoji itself, which already says its name.
+        .accessibilityHidden(true)
+        .frame(height: 40)
+    }
+
+    private func hover(_ item: FrequentEmoji, _ inside: Bool) {
+        if inside { hovered = item } else if hovered?.id == item.id { hovered = nil }
     }
 
     private var categoryStrip: some View {
@@ -388,9 +415,9 @@ struct EmojiPickerView: View {
             query = ""
         } label: {
             Image(systemName: systemImage)
-                .font(.system(size: 13))
+                .font(.system(size: 16))
                 .foregroundStyle(selected ? Color.primary : Color.secondary)
-                .frame(width: 28, height: 22)
+                .frame(width: 36, height: 30)
                 .hoverHighlight(cornerRadius: 5, isSelected: selected, selectedFill: Color.secondary.opacity(0.18))
         }
         .buttonStyle(.plain)
@@ -408,7 +435,7 @@ struct EmojiPickerView: View {
                 placeholder("No matches", "Try another name or keyword.")
             } else {
                 ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 34), spacing: 4)], spacing: 4) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: EmojiCellMetrics.cell), spacing: 2)], spacing: 2) {
                         ForEach(serverEmojis, id: \.id) { emoji in customEmojiButton(emoji) }
                         ForEach(unicodeEmojis) { entry in unicodeEmojiButton(entry) }
                     }
@@ -421,7 +448,7 @@ struct EmojiPickerView: View {
                             LocalizedString.string("chat.emoji.frequentEmptyHint"))
             } else {
                 ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 34), spacing: 4)], spacing: 4) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: EmojiCellMetrics.cell), spacing: 2)], spacing: 2) {
                         ForEach(frequentEmojis) { item in
                             switch item {
                             case .custom(let emoji): customEmojiButton(emoji)
@@ -434,7 +461,7 @@ struct EmojiPickerView: View {
             }
         } else if let category = scope.category {
             ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 34), spacing: 4)], spacing: 4) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: EmojiCellMetrics.cell), spacing: 2)], spacing: 2) {
                     ForEach(UnicodeEmoji.entries(in: category)) { entry in unicodeEmojiButton(entry) }
                 }
                 .padding(.vertical, 2)
@@ -447,7 +474,7 @@ struct EmojiPickerView: View {
             placeholder("No emoji", "This server has no custom emoji.")
         } else {
             ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 34), spacing: 4)], spacing: 4) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: EmojiCellMetrics.cell), spacing: 2)], spacing: 2) {
                     ForEach(serverEmojis, id: \.id) { emoji in customEmojiButton(emoji) }
                 }
                 .padding(.vertical, 2)
@@ -493,7 +520,7 @@ struct EmojiPickerView: View {
     }
 
     private func stickerGrid(_ list: [Sticker]) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: 8)], spacing: 8) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 8)], spacing: 8) {
             ForEach(list) { sticker in
                 Button { send(sticker) } label: { StickerCell(sticker: sticker, sending: sending == sticker.id) }
                     .buttonStyle(.plain)
@@ -519,6 +546,7 @@ struct EmojiPickerView: View {
         } label: { EmojiCell(emoji: emoji, enabled: isPickable(emoji)) }
             .buttonStyle(.plain)
             .disabled(!isPickable(emoji))
+            .onHover { hover(.custom(emoji), $0) }
             .help(isPickable(emoji) ? ":\(emoji.name):" : ":\(emoji.name): is unavailable")
             .accessibilityLabel(isPickable(emoji) ? "Emoji \(emoji.name)" : "Emoji \(emoji.name), unavailable")
     }
@@ -529,6 +557,7 @@ struct EmojiPickerView: View {
             if onSticker != nil { Task { await model.recordEmojiUse(entry.name, reaction: false) } }
         } label: { UnicodeEmojiCell(character: entry.character) }
             .buttonStyle(.plain)
+            .onHover { hover(.unicode(entry), $0) }
             .help(":\(entry.name):")
             .accessibilityLabel(LocalizedString.string("chat.emoji.emojiLabel", entry.name))
     }
@@ -550,27 +579,39 @@ struct EmojiPickerView: View {
     }
 }
 
+enum EmojiCellMetrics {
+    static let cell: CGFloat = 46
+    static let emoji: CGFloat = 34
+}
+
+/// A custom emoji at a size, moving when it is animated and the account lets emoji move.
+private struct EmojiArtwork: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var emoji: CustomEmoji
+    var size: CGFloat
+
+    var body: some View {
+        if let url = emoji.url {
+            let moves = emoji.animated && !reduceMotion && model.userSettings?.animateEmoji != false
+            RemoteImage(request: MediaRequest(url: url, maxPixel: 96, animated: moves), fill: false, placeholder: .clear)
+                .frame(width: size, height: size)
+        } else {
+            Text(String(emoji.name.prefix(2)))
+                .font(.system(size: size / 2, weight: .semibold))
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
 private struct EmojiCell: View {
     var emoji: CustomEmoji
     var enabled: Bool
     var body: some View {
-        let store = EmojiStore.shared
-        _ = store.revision
-        return Group {
-            if emoji.url != nil {
-                Image(nsImage: store.image(emoji, points: 22))
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: 22, height: 22)
-            } else {
-                Text(String(emoji.name.prefix(2)))
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .frame(width: 34, height: 34)
-        .opacity(enabled ? 1 : 0.35)
-        .hoverHighlight(cornerRadius: 6)
+        EmojiArtwork(emoji: emoji, size: EmojiCellMetrics.emoji)
+            .frame(width: EmojiCellMetrics.cell, height: EmojiCellMetrics.cell)
+            .opacity(enabled ? 1 : 0.35)
+            .hoverHighlight(cornerRadius: 8)
     }
 }
 
@@ -578,9 +619,9 @@ private struct UnicodeEmojiCell: View {
     var character: String
     var body: some View {
         Text(character)
-            .font(.system(size: 22))
-            .frame(width: 34, height: 34)
-            .hoverHighlight(cornerRadius: 6)
+            .font(.system(size: 32))
+            .frame(width: EmojiCellMetrics.cell, height: EmojiCellMetrics.cell)
+            .hoverHighlight(cornerRadius: 8)
     }
 }
 
@@ -590,13 +631,13 @@ private struct StickerCell: View {
     var body: some View {
         Group {
             if let url = sticker.url {
-                RemoteImage(request: MediaRequest(url: url, maxPixel: 144, animated: sticker.format != .png),
+                RemoteImage(request: MediaRequest(url: url, maxPixel: 184, animated: sticker.format != .png),
                             fill: false, placeholder: .clear)
             } else {
                 Image(systemName: "seal").font(.system(size: 24, weight: .light)).foregroundStyle(.secondary)
             }
         }
-        .frame(width: 72, height: 72)
+        .frame(width: 92, height: 92)
         .overlay {
             if sending { ProgressView().controlSize(.small) }
         }
