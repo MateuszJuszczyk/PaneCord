@@ -586,6 +586,8 @@
 "sidebar.webhooks.unnamed" = "Webhook chưa được đặt tên";
 "sidebar.webhooks.showToken" = "Hiển thị mã thông báo";
 "sidebar.webhooks.hideToken" = "Ẩn mã thông báo";
+"sidebar.webhooks.copyToken" = "Sao chép mã thông báo";
+"sidebar.webhooks.copyURL" = "Sao chép URL webhook";
 "sidebar.webhooks.delete" = "Xóa";
 "sidebar.webhooks.deleteTitle" = "Xóa %@?";
 "sidebar.webhooks.deleteTitleFallback" = "Xóa webhook?";
@@ -599,8 +601,6 @@
 "sidebar.guildWebhooks.loading" = "Đang tải webhook…";
 "sidebar.guildWebhooks.empty" = "Máy chủ này chưa có webhook.";
 "sidebar.guildWebhooks.unnamed" = "Webhook chưa được đặt tên";
-"sidebar.guildWebhooks.showToken" = "Hiển thị mã thông báo";
-"sidebar.guildWebhooks.hideToken" = "Ẩn mã thông báo";
 "sidebar.guildWebhooks.edit" = "Chỉnh sửa webhook";
 "sidebar.guildWebhooks.editTitle" = "Chỉnh sửa webhook";
 "sidebar.guildWebhooks.nameField" = "Tên webhook";

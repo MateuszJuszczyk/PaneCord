@@ -586,6 +586,8 @@
 "sidebar.webhooks.unnamed" = "Webhook sin nombre";
 "sidebar.webhooks.showToken" = "Mostrar token";
 "sidebar.webhooks.hideToken" = "Ocultar token";
+"sidebar.webhooks.copyToken" = "Copiar token";
+"sidebar.webhooks.copyURL" = "Copiar URL del webhook";
 "sidebar.webhooks.delete" = "Eliminar";
 "sidebar.webhooks.deleteTitle" = "¿Eliminar %@?";
 "sidebar.webhooks.deleteTitleFallback" = "¿Eliminar webhook?";
@@ -599,8 +601,6 @@
 "sidebar.guildWebhooks.loading" = "Cargando webhooks…";
 "sidebar.guildWebhooks.empty" = "Este servidor aún no tiene webhooks.";
 "sidebar.guildWebhooks.unnamed" = "Webhook sin nombre";
-"sidebar.guildWebhooks.showToken" = "Mostrar token";
-"sidebar.guildWebhooks.hideToken" = "Ocultar token";
 "sidebar.guildWebhooks.edit" = "Editar webhook";
 "sidebar.guildWebhooks.editTitle" = "Editar webhook";
 "sidebar.guildWebhooks.nameField" = "Nombre del webhook";

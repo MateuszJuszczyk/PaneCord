@@ -586,6 +586,8 @@
 "sidebar.webhooks.unnamed" = "未命名的網路鉤子";
 "sidebar.webhooks.showToken" = "显示令牌";
 "sidebar.webhooks.hideToken" = "隐藏令牌";
+"sidebar.webhooks.copyToken" = "複製權杖";
+"sidebar.webhooks.copyURL" = "複製網路鉤子 URL";
 "sidebar.webhooks.delete" = "刪除";
 "sidebar.webhooks.deleteTitle" = "删除%@？";
 "sidebar.webhooks.deleteTitleFallback" = "删除网络钩子？";
@@ -599,8 +601,6 @@
 "sidebar.guildWebhooks.loading" = "正在加載網路鉤子...";
 "sidebar.guildWebhooks.empty" = "該伺服器還沒有 webhook。";
 "sidebar.guildWebhooks.unnamed" = "未命名的網路鉤子";
-"sidebar.guildWebhooks.showToken" = "显示令牌";
-"sidebar.guildWebhooks.hideToken" = "隐藏令牌";
 "sidebar.guildWebhooks.edit" = "编辑网络钩子";
 "sidebar.guildWebhooks.editTitle" = "编辑网络钩子";
 "sidebar.guildWebhooks.nameField" = "网络钩子名称";
