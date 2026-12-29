@@ -1,3 +1,5 @@
+import AppKit
+import SwiftUI
 import Foundation
 import Testing
 @testable import PaneCordKit
@@ -104,6 +106,57 @@ private actor PerUserVoiceService: VoiceClientService {
         #expect(loaded.isMuted(9))
         #expect(loaded.volume(for: 11) == 1)
         #expect(!loaded.isMuted(11))
+    }
+
+    /// Every row of a call holds a copy of the settings. Saving an old one undid the other rows.
+    @Test func changingOnePersonKeepsWhatWasSetForAnother() {
+        let defaults = scratchDefaults()
+        let first = VoiceUserAudioSettings.change(in: defaults) { $0.setVolume(0.5, for: 1) }
+        let second = VoiceUserAudioSettings.change(in: defaults) { $0.setMuted(true, for: 2) }
+        #expect(first.volume(for: 1) == 0.5)
+        #expect(second.volume(for: 1) == 0.5 && second.isMuted(2))
+        #expect(VoiceUserAudioSettings.load(from: defaults) == second)
+    }
+
+    /// The own row of a call sets the microphone, and nothing else about it.
+    @Test @MainActor func theOwnRowChangesOnlyTheInputVolume() {
+        let defaults = scratchDefaults()
+        var settings = VoiceDeviceSettings()
+        settings.inputUID = "usb-microphone"
+        settings.outputVolume = 0.4
+        settings.save(to: defaults)
+        VoiceInputVolumeControl.set(1.5, in: defaults)
+        settings.inputVolume = 1.5
+        #expect(VoiceDeviceSettings.load(from: defaults) == settings)
+    }
+
+    /// Voice & Video shows the same setting, so moving its slider moves this one too.
+    @Test @MainActor func theOwnRowFollowsTheSliderInSettings() async throws {
+        let defaults = scratchDefaults()
+        VoiceInputVolumeControl.set(0.5, in: defaults)
+        let window = NSWindow(contentRect: NSRect(x: -9000, y: -9000, width: 220, height: 80), styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: VoiceInputVolumeControl(defaults: defaults))
+        window.contentView = host
+        window.orderBack(nil)
+        try #require(!NSScreen.screens.contains { $0.frame.intersects(window.frame) })
+        defer { window.contentView = nil; window.close() }
+        func slider(_ view: NSView) -> NSSlider? { (view as? NSSlider) ?? view.subviews.lazy.compactMap(slider).first }
+        func shows(_ value: Double) async throws -> Bool {
+            for _ in 0..<300 {
+                host.layoutSubtreeIfNeeded()
+                // SwiftUI gives the control its own range.
+                if let slider = slider(host), slider.maxValue > 0,
+                   abs(slider.doubleValue / slider.maxValue - value / VoiceDeviceSettings.maximumLevel) < 0.01 { return true }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            return false
+        }
+        #expect(try await shows(0.5))
+        var settings = VoiceDeviceSettings.load(from: defaults)
+        settings.inputVolume = 1.6
+        settings.save(to: defaults)
+        #expect(try await shows(1.6))
     }
 
     @Test func settingsTolerantDecode() throws {

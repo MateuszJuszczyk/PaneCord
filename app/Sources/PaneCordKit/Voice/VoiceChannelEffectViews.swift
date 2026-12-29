@@ -26,7 +26,7 @@ struct VoiceEffectPicker: View {
                 }
             }
         } label: {
-            Image(systemName: "sparkles")
+            Image(systemName: "face.smiling")
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.primary)
                 .frame(width: 30, height: 30)
@@ -36,7 +36,9 @@ struct VoiceEffectPicker: View {
                 )
         }
         .menuIndicator(.hidden)
-        .menuStyle(.borderlessButton)
+        // A borderless menu draws only the symbol, in the accent, and drops the button around it.
+        .menuStyle(.button)
+        .buttonStyle(.plain)
         .fixedSize()
         .onHover { hovering = $0 }
         .help(LocalizedString.string("voice.effect.send"))
