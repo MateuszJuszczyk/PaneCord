@@ -203,6 +203,27 @@ private func link(_ text: String) -> DeepLink? {
         #expect(model.deepLinkError != nil)
     }
 
+    /// A mention names only the channel, in whichever server or conversation it is.
+    @Test func aMentionedChannelOpensWhereverItIs() async {
+        let model = AppModel(service: DeepLinkFixture(), persistsAppearance: false)
+        await model.bootstrap()
+
+        await model.open(link: .mentionedChannel(DeepLinkFixture.random))
+        #expect(model.scope == .guild(DeepLinkFixture.guild))
+        #expect(model.selectedChannelID == DeepLinkFixture.random)
+        await model.open(link: .mentionedChannel(DeepLinkFixture.dm))
+        #expect(model.scope == .home)
+        #expect(model.selectedChannelID == DeepLinkFixture.dm)
+        await model.open(link: .mentionedChannel(DeepLinkFixture.general))
+        #expect(model.scope == .guild(DeepLinkFixture.guild))
+        #expect(model.selectedChannelID == DeepLinkFixture.general)
+        #expect(model.deepLinkError == nil)
+
+        await model.open(link: .mentionedChannel(999))
+        #expect(model.deepLinkError != nil)
+        #expect(model.selectedChannelID == DeepLinkFixture.general)
+    }
+
     @Test func linkToAGuildSelectsIt() async {
         let service = DeepLinkFixture()
         let model = AppModel(service: service, persistsAppearance: false)

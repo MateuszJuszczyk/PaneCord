@@ -107,15 +107,9 @@ struct ChatView: View {
                         : LocalizedString.string("chat.timeline.deleteOtherMessageTitle", message.author.displayName)
                 } ?? LocalizedString.string("chat.timeline.deleteOwnMessageTitle"), isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
                     Button(LocalizedString.string("chat.common.deleteMessage"), role: .destructive) {
-                        guard let message = deleting, model.selectedChannelID == channelID, let user = model.currentUser else { return }
+                        guard let message = deleting else { return }
                         deleting = nil
-                        Task {
-                            if message.author.id == user.id {
-                                await timeline.delete(id: message.id, authorID: user.id)
-                            } else {
-                                await timeline.moderateDelete(id: message.id)
-                            }
-                        }
+                        actions.deleteAtOnce?(message)
                     }
                     Button(LocalizedString.string("chat.common.cancel"), role: .cancel) { deleting = nil }
                 } message: { Text(LocalizedString.string("chat.common.thisCannotBeUndone")) }
@@ -247,6 +241,15 @@ struct ChatView: View {
                         guard let model, model.selectedChannelID == channelID, message.channelID == channelID,
                               message.author.id == model.currentUser?.id || model.canModerateMessages(in: channelID) else { return }
                         target.wrappedValue = message
+                    }
+                    actions.deleteAtOnce = { [weak model, weak timeline = timeline, channel = channelID] message in
+                        guard let model, let timeline, let user = model.currentUser,
+                              model.selectedChannelID == channel, message.channelID == channel else { return }
+                        if message.author.id == user.id {
+                            Task { await timeline.delete(id: message.id, authorID: user.id) }
+                        } else if model.canModerateMessages(in: channel) {
+                            Task { await timeline.moderateDelete(id: message.id) }
+                        }
                     }
                     actions.canModerate = { [weak model] message in
                         message.author.id != model?.currentUser?.id && model?.canModerateMessages(in: channelID) == true

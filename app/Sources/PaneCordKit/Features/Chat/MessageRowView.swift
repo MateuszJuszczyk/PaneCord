@@ -101,7 +101,13 @@ final class RowActions {
     var retry: (String) -> Void = { _ in }
     var reply: (Message) -> Void = { _ in }
     var edit: (Message) -> Void = { _ in }
+    /// Asks first.
     var delete: (Message) -> Void = { _ in }
+    var deleteAtOnce: ((Message) -> Void)?
+    /// A click with Shift held skips the question, like in Discord.
+    func clickedDelete(_ message: Message, shift: Bool = NSEvent.modifierFlags.contains(.shift)) {
+        if shift, let deleteAtOnce { deleteAtOnce(message) } else { delete(message) }
+    }
     var pollVote: (@MainActor (Message, [UInt64]) async throws -> Void)?
     var pollEnd: (@MainActor (Message) async throws -> Void)?
     var createThread: ((Message) -> Void)?
@@ -597,12 +603,12 @@ private struct MessageRow: View {
                         .help(actions == nil ? LocalizedString.string("chat.common.notAvailableInThisView") : "")
                     }
                     if message.delivery == .sent || message.delivery == .failed {
-                        Button(LocalizedString.string("chat.common.deleteMessage"), systemImage: "trash", role: .destructive) { actions?.delete(message) }
+                        Button(LocalizedString.string("chat.common.deleteMessage"), systemImage: "trash", role: .destructive) { actions?.clickedDelete(message) }
                         .disabled(actions == nil)
                         .help(actions == nil ? LocalizedString.string("chat.common.notAvailableInThisView") : "")
                     }
                 } else if message.delivery == .sent && actions?.canModerate(message) == true {
-                    Button(LocalizedString.string("chat.common.deleteMessage"), systemImage: "trash", role: .destructive) { actions?.delete(message) }
+                    Button(LocalizedString.string("chat.common.deleteMessage"), systemImage: "trash", role: .destructive) { actions?.clickedDelete(message) }
                         .help(LocalizedString.string("chat.row.deleteOther"))
                 }
                 if message.delivery == .sent, message.author.id != context.meID, let report = actions?.report {
@@ -1019,6 +1025,8 @@ struct MessageQuickAction: Identifiable {
     var symbol: String
     var isDestructive = false
     var perform: () -> Void
+    /// A click in the bar, where Shift can change what it does. In the wheel Shift is always held.
+    var click: (() -> Void)?
     var title: String { LocalizedString.string(id) }
 
     @MainActor static func available(for message: Message, context: RowContext, actions: RowActions) -> [MessageQuickAction] {
@@ -1052,7 +1060,8 @@ struct MessageQuickAction: Identifiable {
             result.append(.init(id: "chat.row.edit", symbol: "pencil") { actions.edit(message) })
         }
         if message.author.id == context.meID || actions.canModerate(message) {
-            result.append(.init(id: "chat.common.deleteMessage", symbol: "trash", isDestructive: true) { actions.delete(message) })
+            result.append(.init(id: "chat.common.deleteMessage", symbol: "trash", isDestructive: true, perform: { actions.delete(message) },
+                                click: { actions.clickedDelete(message) }))
         }
         return result
     }
@@ -1067,7 +1076,7 @@ struct MessageHoverBar: View {
     var body: some View {
         HStack(spacing: 2) {
             ForEach(MessageQuickAction.available(for: message, context: context, actions: actions)) { action in
-                Button(role: action.isDestructive ? .destructive : nil, action: action.perform) {
+                Button(role: action.isDestructive ? .destructive : nil, action: action.click ?? action.perform) {
                     Image(systemName: action.symbol)
                         .font(.system(size: 13, weight: .medium))
                         .frame(width: 26, height: 20)
