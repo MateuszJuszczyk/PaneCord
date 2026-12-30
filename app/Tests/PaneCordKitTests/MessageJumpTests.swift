@@ -224,4 +224,35 @@ private actor JumpService: DiscordClientService {
         controller.focusMessage(nil)
         #expect(controller.tableView.selectedRow == -1)
     }
+
+    @Test func comingBackToTheChannelDoesNotRepeatTheJump() async throws {
+        let timeline = ChannelTimeline(channelID: 3, service: JumpService())
+        await timeline.open(target: 10)
+        let list = MessageListController()
+        defer { list.dismantle() }
+        func show(_ channel: Snowflake, in list: MessageListController) {
+            let items = channel == 3 ? timeline.items : Timeline.build([jumpMessage(20, channel: channel)])
+            list.update(channelID: channel, items: items, revision: 1, change: .reload,
+                        rowContext: RowContext(density: .cozy, accent: .monochrome, meID: nil, roleColors: [:], displayNames: [:]), topInset: 0, bottomInset: 0)
+            list.focusMessage(channel == 3 ? timeline.focus : nil, source: channel == 3 ? timeline : nil)
+        }
+        show(3, in: list)
+        try #require(list.tableView.selectedRow == 2)
+        try #require(!list.pinnedToBottom)
+        show(4, in: list)
+        show(3, in: list)
+        #expect(list.pinnedToBottom)
+        #expect(list.tableView.selectedRow == -1)
+        // Another server or the friends list takes the table away.
+        let rebuilt = MessageListController()
+        defer { rebuilt.dismantle() }
+        show(3, in: rebuilt)
+        #expect(rebuilt.pinnedToBottom)
+        #expect(rebuilt.tableView.selectedRow == -1)
+        // Asking for the same message again is a new jump.
+        await timeline.open(target: 10)
+        show(3, in: rebuilt)
+        #expect(!rebuilt.pinnedToBottom)
+        #expect(rebuilt.tableView.selectedRow == 2)
+    }
 }
