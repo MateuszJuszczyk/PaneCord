@@ -42,7 +42,12 @@ public enum AppIcon {
         for index in 0..<CGImageSourceGetCount(source) {
             let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
             guard properties?[kCGImagePropertyPixelWidth] as? Int == 512, let picture = CGImageSourceCreateImageAtIndex(source, index, nil) else { continue }
-            return NSImage(cgImage: picture, size: NSSize(width: 256, height: 256))
+            // Unlike the one `NSImage(cgImage:size:)` makes, this one has its size on every screen.
+            let drawn = NSBitmapImageRep(cgImage: picture)
+            drawn.size = NSSize(width: 256, height: 256)
+            let icon = NSImage(size: drawn.size)
+            icon.addRepresentation(drawn)
+            return icon
         }
         return image()
     }
