@@ -25,6 +25,7 @@ struct GuildTagChip: View {
             chip
                 .contentShape(.rect)
                 .onTapGesture { isPresented = true }
+                .handPointer()
                 .help(LocalizedString.string("profile.tag.help"))
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(LocalizedString.string("profile.tag.accessibility", tag.tag))

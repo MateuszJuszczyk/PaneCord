@@ -28,10 +28,12 @@ import Testing
             window.close()
         }
 
-        func show(_ contents: [String], channel: Snowflake = 9) async throws {
+        func show(_ contents: [String], channel: Snowflake = 9, reactions: [Reaction] = []) async throws {
             messages = contents.enumerated().map { index, content in
-                Message(id: Snowflake(index + 1), channelID: channel, author: User(id: 1, username: "synthetic", displayName: "Synthetic", avatarHue: 0),
-                        content: content, timestamp: Date(timeIntervalSince1970: 1_700_000_000 + Double(index)))
+                var message = Message(id: Snowflake(index + 1), channelID: channel, author: User(id: 1, username: "synthetic", displayName: "Synthetic", avatarHue: 0),
+                                      content: content, timestamp: Date(timeIntervalSince1970: 1_700_000_000 + Double(index)))
+                message.reactions = reactions
+                return message
             }
             revision += 1
             controller.update(channelID: channel, items: Timeline.build(messages), revision: revision, change: .reload,
@@ -154,7 +156,28 @@ import Testing
         #expect(list.selection.cursor(at: try list.point(before: "Look")) == .iBeam)
         #expect(list.selection.cursor(at: try list.point(before: "now")) == .iBeam)
         let text = try #require(list.texts().first), frame = text.convert(text.bounds, to: list.table)
-        #expect(list.selection.cursor(at: NSPoint(x: frame.minX - 20, y: frame.midY)) == nil)
+        // Between the avatar, which opens the profile, and the text.
+        #expect(list.selection.cursor(at: NSPoint(x: frame.minX - 3, y: frame.midY)) == nil)
+    }
+
+    /// The list sets the pointer at every move, so what is clickable in a row says where it is.
+    @Test func thePointerIsAHandOverReactionsAndTheAuthor() async throws {
+        let list = HostedList()
+        defer { list.close() }
+        list.controller.actions.react = { _, _ in }
+        try await list.show(["Hello"], reactions: [Reaction(emoji: "👍", count: 2, me: false)])
+        func areas(_ view: NSView) -> [NSView] { (view is HandAreaView ? [view] : []) + view.subviews.flatMap(areas) }
+        let places = areas(list.table).map { $0.convert($0.bounds, to: list.table) }
+        // The avatar, the name and the reaction.
+        #expect(places.count >= 3)
+        for place in places {
+            #expect(list.selection.cursor(at: NSPoint(x: place.midX, y: place.midY)) == .pointingHand)
+        }
+        #expect(list.selection.cursor(at: try list.point(before: "Hello")) == .iBeam)
+        let lowest = try #require(places.max { $0.maxY < $1.maxY })
+        let text = try #require(list.texts().last { $0.content.text == "Hello" })
+        #expect(lowest.minY >= text.convert(text.bounds, to: list.table).maxY - 1, "The reaction is under the text")
+        #expect(list.selection.cursor(at: NSPoint(x: lowest.maxX + 60, y: lowest.midY)) != .pointingHand)
     }
 
     @Test func theSelectionOutlivesRowsThatScrollAway() async throws {

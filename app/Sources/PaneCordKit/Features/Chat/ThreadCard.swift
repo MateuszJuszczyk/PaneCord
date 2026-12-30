@@ -28,6 +28,7 @@ struct ThreadCard: View {
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
+        .handPointer()
         .accessibilityLabel(LocalizedString.string("thread.card.label", info.name))
         .accessibilityHint(LocalizedString.string("thread.card.hint"))
     }

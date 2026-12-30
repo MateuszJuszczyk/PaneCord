@@ -239,12 +239,10 @@ final class SelectableTextView: NSView {
     private weak var owner: MessageTextSelection?
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        var ancestor = superview
-        while let view = ancestor, !(view is MessageTable) { ancestor = view.superview }
-        let table = window == nil ? nil : ancestor as? MessageTable
-        guard owner !== table?.textSelection else { return }
+        let next = MessageTextSelection.owner(of: self)
+        guard owner !== next else { return }
         owner?.remove(self)
-        owner = table?.textSelection
+        owner = next
         owner?.add(self)
     }
 
@@ -254,6 +252,42 @@ final class SelectableTextView: NSView {
         (active ? NSColor.selectedTextBackgroundColor : .unemphasizedSelectedTextBackgroundColor).setFill()
         for rect in geometry.rects(for: selection, width: bounds.width) { rect.fill() }
     }
+}
+
+/// The place of something in a message that can be clicked.
+final class HandAreaView: NSView {
+    private weak var owner: MessageTextSelection?
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        let next = MessageTextSelection.owner(of: self)
+        guard owner !== next else { return }
+        owner?.remove(self)
+        owner = next
+        owner?.add(self)
+    }
+}
+
+private struct HandArea: NSViewRepresentable {
+    func makeNSView(context: Context) -> HandAreaView { HandAreaView() }
+    func updateNSView(_ view: HandAreaView, context: Context) {}
+}
+
+private struct HandPointer: ViewModifier {
+    let active: Bool
+    @Environment(\.selectsAcrossMessages) private var inList
+
+    func body(content: Content) -> some View {
+        content
+            .background { if active, inList { HandArea().accessibilityHidden(true) } }
+            .pointerStyle(active ? .link : nil)
+    }
+}
+
+extension View {
+    /// The hand over something in a message that can be clicked. The message list sets the pointer
+    /// itself at every move, so there `pointerStyle` alone would lose to the arrow.
+    func handPointer(_ active: Bool = true) -> some View { modifier(HandPointer(active: active)) }
 }
 
 private struct SelectionLayer: NSViewRepresentable {
@@ -316,6 +350,7 @@ final class MessageTextSelection {
     var scroll: (CGFloat) -> Void = { _ in }
 
     private let blocks = NSHashTable<SelectableTextView>.weakObjects()
+    private let hands = NSHashTable<HandAreaView>.weakObjects()
     /// Where the drag began and where it is now. Both cover a whole word after a double click.
     private var anchor: Span?
     private var head: Span?
@@ -329,6 +364,16 @@ final class MessageTextSelection {
 
     func add(_ view: SelectableTextView) { blocks.add(view); queueRefresh() }
     func remove(_ view: SelectableTextView) { blocks.remove(view); view.selection = nil }
+    func add(_ view: HandAreaView) { hands.add(view) }
+    func remove(_ view: HandAreaView) { hands.remove(view) }
+
+    /// The selection of the message list a view is drawn in, once it is in a window.
+    static func owner(of view: NSView) -> MessageTextSelection? {
+        guard view.window != nil else { return nil }
+        var ancestor = view.superview
+        while let view = ancestor, !(view is MessageTable) { ancestor = view.superview }
+        return (ancestor as? MessageTable)?.textSelection
+    }
 
     func clear() {
         stopAutoscroll()
@@ -353,12 +398,13 @@ final class MessageTextSelection {
         }
     }
 
-    /// A hand over a link, the text cursor over other text, and nil elsewhere. The list asks for it
+    /// A hand over a link or a button, the text cursor over other text, and nil elsewhere. The list asks for it
     /// at every move: SwiftUI only looks again when the pointer enters another view, and a link is
     /// part of the text around it.
     func cursor(at point: NSPoint) -> NSCursor? {
-        guard let table, visibleRect().contains(point), let view = block(near: point),
-              view.convert(view.bounds, to: table).contains(point) else { return nil }
+        guard let table, visibleRect().contains(point) else { return nil }
+        if hands.allObjects.contains(where: { $0.window != nil && $0.convert($0.bounds, to: table).contains(point) }) { return .pointingHand }
+        guard let view = block(near: point), view.convert(view.bounds, to: table).contains(point) else { return nil }
         return view.link(at: view.convert(point, from: table)) != nil ? .pointingHand : .iBeam
     }
 
