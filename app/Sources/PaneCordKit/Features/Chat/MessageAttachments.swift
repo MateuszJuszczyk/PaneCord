@@ -286,7 +286,7 @@ struct ReactionsRow: View {
                     Text("\(reaction.count)").font(.system(size: 12, weight: .semibold)).monospacedDigit()
                         .foregroundStyle(mine(reaction) ? accent : .secondary)
                 }
-                .padding(.horizontal, 8)
+                .padding(.leading, 5).padding(.trailing, 10)
                 .frame(height: 26)
                 .background(Capsule().fill(mine(reaction) ? accent.opacity(0.16) : Color.primary.opacity(0.06)))
                 .overlay(Capsule().strokeBorder(mine(reaction) ? accent.opacity(0.7) : .clear, lineWidth: 1))
