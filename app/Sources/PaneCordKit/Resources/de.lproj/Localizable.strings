@@ -2939,10 +2939,12 @@
 "pulse.summary.waiting" = "%d warten auf dich";
 "pulse.summary.voice" = "%d Sprachkanäle aktiv";
 "pulse.summary.mentions" = "%d Erwähnungen ohne Ping";
+"pulse.summary.unread" = "Ungelesene Kanäle: %d";
 "pulse.summary.calm" = "Alles erledigt";
 "pulse.collecting" = "Nur lokal · gesammelt seit %@";
 "pulse.localOnly" = "Nur lokal";
 "pulse.waiting.title" = "Wartet auf dich";
+"pulse.continue.title" = "Weitermachen";
 "pulse.about.title" = "Über dich";
 "pulse.about.week" = "%d diese Woche";
 "pulse.voice.title" = "Gerade im Sprachkanal";

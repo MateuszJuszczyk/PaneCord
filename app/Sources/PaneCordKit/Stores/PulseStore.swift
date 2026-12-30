@@ -220,6 +220,12 @@ public final class PulseStore {
         save()
     }
 
+    /// What the user opened, the last one first.
+    public var lastOpened: [(channel: Snowflake, at: Date)] {
+        channelStats.compactMap { channel, stat in stat.lastOpened.map { (channel, $0) } }
+            .sorted { ($0.at, $0.channel) > ($1.at, $1.channel) }
+    }
+
     // MARK: Nicknames
 
     public func addNickname(_ raw: String) {

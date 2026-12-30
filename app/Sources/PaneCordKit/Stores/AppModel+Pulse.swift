@@ -11,25 +11,38 @@ struct PulseVoiceRoom: Identifiable, Hashable {
     var liveStreams: [ChannelLiveStream]
 }
 
+/// A channel or conversation to go back to.
+struct PulsePlace: Identifiable, Hashable {
+    enum Icon: Hashable { case channel(ChannelKind), person(User), group }
+    var id: Snowflake
+    var title: String
+    var subtitle: String
+    var icon: Icon
+    var openedAt: Date
+    /// The newest message of an unread server channel. Unread conversations wait at the top instead.
+    var unread: Snowflake?
+}
+
 /// Everything the Pulse screen derives from `AppModel` plus `PulseStore`. The view reads this
 /// once per render, so the screen and its summary line never disagree.
 struct PulseSnapshot {
     var waiting: [PulseWaitingCandidate] = []
     var aboutYou: [PulseMention] = []
+    var recent: [PulsePlace] = []
     var voice: [PulseVoiceRoom] = []
     var active: [User] = []
     var noisy: [PulseNoisyChannel] = []
     var fading: [Snowflake] = []
 
-    var isCalm: Bool { waiting.isEmpty && aboutYou.isEmpty && voice.isEmpty }
-
     /// The one-line hero summary, built only from counts that are on screen.
     var summary: String {
         let voicePeople = voice.count
+        let unread = recent.count { $0.unread != nil }
         var parts: [String] = []
         if !waiting.isEmpty { parts.append(LocalizedString.string("pulse.summary.waiting", waiting.count)) }
         if voicePeople > 0 { parts.append(LocalizedString.string("pulse.summary.voice", voicePeople)) }
         if !aboutYou.isEmpty { parts.append(LocalizedString.string("pulse.summary.mentions", aboutYou.count)) }
+        if unread > 0 { parts.append(LocalizedString.string("pulse.summary.unread", unread)) }
         return parts.isEmpty ? LocalizedString.string("pulse.summary.calm") : parts.joined(separator: " · ")
     }
 }
@@ -87,6 +100,74 @@ extension AppModel {
         return people.filter { !$0.value.isBot }
     }
 
+    /// Where the user was last, leaving out what is gone, hidden or already waiting above.
+    func pulsePlaces(excluding shown: Set<Snowflake>, limit: Int = 6) -> [PulsePlace] {
+        let conversations = Dictionary(acceptedPrivateChannels.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var places: [PulsePlace] = []
+        // Looking for a channel that is gone goes through every server, so not for all of them.
+        for (id, openedAt) in pulse.lastOpened.prefix(limit * 5) where !shown.contains(id) {
+            if places.count == limit { break }
+            if let dm = conversations[id] {
+                let person = dm.isGroup ? nil : dm.recipients.first
+                places.append(PulsePlace(id: id, title: dm.displayName,
+                                         subtitle: LocalizedString.string("sidebar.title.directMessages"),
+                                         icon: person.map { .person($0) } ?? .group, openedAt: openedAt))
+            } else if let guild = guild(owningChannel: id), visibilityByGuild[guild]?[id] != .denied, let channel = pulseChannel(id) {
+                let quiet = notificationChoice(guild: guild, channel: id).isMuted()
+                places.append(PulsePlace(id: id, title: channel.name, subtitle: self.guild(guild)?.name ?? "", icon: .channel(channel.kind),
+                                         openedAt: openedAt, unread: channel.hasUnread && !quiet ? channel.latestMessageID : nil))
+            }
+        }
+        return places
+    }
+
+    /// Sends the draft of a waiting conversation without leaving Pulse, which also reads it. The
+    /// text stays the draft until it is on its way: what cannot go out from here is in the composer
+    /// of the conversation, and what was not delivered is in its list, where it can be sent again.
+    func answerFromPulse(_ item: PulseWaitingCandidate) async {
+        let channel = item.channel, typed = draft(for: channel)
+        guard let me = currentUser, privateChannels.contains(where: { $0.id == channel }),
+              !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        if let text = Self.pulseAnswer(typed) {
+            // A plugin may rewrite the message or cancel it, as in the composer.
+            guard let outgoing = await applyPluginSendHooks(OutgoingMessage(content: text, attachments: []), channel: channel),
+                  currentUser?.id == me.id else { return }
+            let timeline = timeline(for: channel)
+            if timeline.contextTarget != nil { await timeline.returnToLatest() }
+            guard currentUser?.id == me.id, draft(for: channel) == typed else { return }
+            let sent = await timeline.send(outgoing.content, author: me, files: outgoing.attachments,
+                                           ttsAllowed: userSettings?.enableTtsCommand ?? true,
+                                           onEnqueued: { self.clearDraft(ifMatching: typed, for: channel) })
+            guard currentUser?.id == me.id else { return }
+            if sent {
+                recordPulseOutgoing(channel: channel)
+                // Something that came in meanwhile was not seen here, so it goes on waiting.
+                let missed = timeline.messages.contains { $0.id > item.latestMessage && $0.author.id != me.id }
+                let read = missed ? item.latestMessage : timeline.messages.last { $0.delivery == .sent }?.id
+                await markRead([(channel, read)])
+                return
+            }
+        }
+        if showingPulse { await open(channel: channel) }
+    }
+
+    /// The text of an answer. Nil is a command that only the composer can carry out.
+    private static func pulseAnswer(_ typed: String) -> String? {
+        guard let invocation = LocalSlashCommand.parse(typed) else { return LinkCleaner.cleanIfEnabled(typed) }
+        guard case .success(.send(let expanded)) = LocalSlashCommand.action(for: invocation) else { return nil }
+        return LinkCleaner.cleanIfEnabled(expanded)
+    }
+
+    /// Games first, then what people watch and listen to, then a plain status.
+    nonisolated static func pulseRank(_ user: User) -> Int {
+        switch user.richActivities.first?.type {
+        case .playing, .streaming, .competing: 0
+        case .watching: 1
+        case .listening: 2
+        default: 3
+        }
+    }
+
     var pulseSnapshot: PulseSnapshot {
         let waiting = pulse.waiting(pulseWaitingCandidates)
         let contacts = pulseContacts
@@ -96,12 +177,16 @@ extension AppModel {
         })
         let active = contacts.values
             .filter { $0.status != .offline && $0.status != .unknown && (!$0.richActivities.isEmpty || !$0.activities.isEmpty) }
-            .sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+            .sorted {
+                let ranks = (Self.pulseRank($0), Self.pulseRank($1))
+                return ranks.0 == ranks.1 ? $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending : ranks.0 < ranks.1
+            }
         return PulseSnapshot(
             waiting: waiting,
             aboutYou: pulse.aboutYou(excluding: Set(waiting.map(\.channel))),
+            recent: pulsePlaces(excluding: Set(waiting.map(\.channel))),
             voice: pulseVoiceRooms,
-            active: Array(active.prefix(12)),
+            active: Array(active.prefix(8)),
             noisy: pulse.noisyChannels(unmuted: unmuted),
             fading: pulse.fading(known: Set(contacts.keys))
         )

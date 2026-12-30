@@ -2909,10 +2909,12 @@
 "pulse.summary.waiting" = "%d waiting on you";
 "pulse.summary.voice" = "%d voice rooms live";
 "pulse.summary.mentions" = "%d unpinged mentions";
+"pulse.summary.unread" = "Canales sin leer: %d";
 "pulse.summary.calm" = "All caught up";
 "pulse.collecting" = "Local only · collecting since %@";
 "pulse.localOnly" = "Local only";
 "pulse.waiting.title" = "Waiting for you";
+"pulse.continue.title" = "Continuar";
 "pulse.about.title" = "About you";
 "pulse.about.week" = "%d this week";
 "pulse.voice.title" = "In voice now";

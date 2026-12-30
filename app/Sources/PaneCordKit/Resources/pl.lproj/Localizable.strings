@@ -2936,10 +2936,12 @@
 "pulse.summary.waiting" = "Czeka na Ciebie: %d";
 "pulse.summary.voice" = "Aktywne kanały głosowe: %d";
 "pulse.summary.mentions" = "Wzmianki bez pingu: %d";
+"pulse.summary.unread" = "Nieprzeczytane kanały: %d";
 "pulse.summary.calm" = "Wszystko nadrobione";
 "pulse.collecting" = "Tylko lokalnie · zbierane od %@";
 "pulse.localOnly" = "Tylko lokalnie";
 "pulse.waiting.title" = "Czeka na Ciebie";
+"pulse.continue.title" = "Kontynuuj";
 "pulse.about.title" = "O Tobie";
 "pulse.about.week" = "%d w tym tygodniu";
 "pulse.voice.title" = "Teraz na głosowym";
