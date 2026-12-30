@@ -348,14 +348,10 @@ public struct RootView: View {
 
     /// Collapses multi-line Discord channel topics into one line so macOS's unified titlebar
     /// never expands vertically or overlaps the trailing panel header.
-    static func singleLineSubtitle(_ raw: String?) -> String? {
+    static func singleLineSubtitle(_ raw: String?, mentions: [MentionRef] = []) -> String? {
         guard let raw else { return nil }
-        let lines = raw
-            .components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        guard !lines.isEmpty else { return nil }
-        return lines.joined(separator: " · ")
+        let line = MessageContentRenderer.plain(raw, mentions: mentions, separator: " · ")
+        return line.isEmpty ? nil : line
     }
 
     private var title: String {
@@ -372,7 +368,10 @@ public struct RootView: View {
     }
 
     private var subtitle: String {
-        if let channel = model.selectedChannel { return Self.singleLineSubtitle(channel.topic) ?? model.selectedGuild?.name ?? "" }
+        if let channel = model.selectedChannel {
+            let mentions = model.mentionRefs(in: channel.topic ?? "", guild: channel.guildID)
+            return Self.singleLineSubtitle(channel.topic, mentions: mentions) ?? model.selectedGuild?.name ?? ""
+        }
         if let dm = model.selectedPrivateChannel { return dm.isGroup ? LocalizedString.string("chat.header.memberCount", dm.recipients.count + 1) : dm.recipients.first?.status.label ?? "" }
         return ""
     }

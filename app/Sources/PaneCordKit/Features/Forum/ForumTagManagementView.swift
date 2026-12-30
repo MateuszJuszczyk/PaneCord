@@ -73,6 +73,23 @@ struct ForumTagChip: View {
     }
 }
 
+/// The tags of one post.
+struct ForumPostTags: View {
+    let tags: [ForumTag]
+
+    var body: some View {
+        WrapLayout(spacing: 6) {
+            ForEach(tags) { tag in
+                ForumTagChip(tag: tag)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(.primary.opacity(0.08), in: Capsule())
+            }
+        }
+        .font(.caption)
+    }
+}
+
 /// Replaces a forum channel's whole tag set: rename, reorder, add, delete and mark a tag
 /// moderator-only. Discord has no per-tag route, so every edit is one save.
 struct ForumTagManagementSheet: View {

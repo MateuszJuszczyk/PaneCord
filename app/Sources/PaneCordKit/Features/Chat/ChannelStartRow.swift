@@ -82,7 +82,10 @@ extension AppModel {
         guard let channel = selectedChannel, channel.id == id else { return nil }
         if channel.threadKind != nil { return ChannelStart(channel: id, kind: .thread, name: channel.name) }
         let isText = channel.kind == .text
+        let topic = channel.topic.map {
+            MessageContentRenderer.plain($0, mentions: mentionRefs(in: $0, guild: channel.guildID), separator: "\n")
+        }
         return ChannelStart(channel: id, kind: .channel(symbol: isText ? "number" : channel.kind.symbol),
-                            name: isText ? "#\(channel.name)" : channel.name, topic: channel.topic)
+                            name: isText ? "#\(channel.name)" : channel.name, topic: topic)
     }
 }

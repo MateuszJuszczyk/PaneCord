@@ -537,7 +537,10 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         let end = min(first + 25, posts.count)
         let pinned = await navigationState.pinned
         return ActiveForumPostPage(threads: Array(posts[first..<end]), nextOffset: end < posts.count ? UInt32(end) : nil,
-                                   pinnedThreadIDs: Set(posts.map(\.id)).intersection(pinned))
+                                   pinnedThreadIDs: Set(posts.map(\.id)).intersection(pinned),
+                                   starterMessages: Dictionary(uniqueKeysWithValues: posts[first..<end].compactMap { post in
+                                       messageCache[post.id]?.first { $0.id == post.id }.map { (post.id, $0) }
+                                   }))
     }
 
     public func forumDetails(guild: UInt64, channel: UInt64) async throws -> ForumDetails {

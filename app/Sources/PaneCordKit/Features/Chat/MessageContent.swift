@@ -312,6 +312,39 @@ enum MessageContentRenderer {
         return refs
     }
 
+    /// The text for a place that draws no formatting: names for the ids, no Markdown marks, and
+    /// what a spoiler hides left out.
+    static func plain(_ raw: String, mentions: [MentionRef], separator: String = " ") -> String {
+        let hidden = "[\(LocalizedString.string("composer.format.spoiler"))]"
+        func words(_ text: RichText) -> String {
+            guard text.segments.isEmpty else {
+                return text.segments.map { $0.concealed ? hidden : words($0.text) }.joined()
+            }
+            var result = ""
+            for (index, part) in text.parts.enumerated() {
+                result += String(part.characters)
+                if index < text.emoji.count { result += ":\(text.emoji[index].name):" }
+            }
+            return result
+        }
+        func words(_ block: MessageBlock) -> String {
+            switch block {
+            case .paragraph(let text), .heading(let text, _), .subtext(let text), .quote(let text, _): words(text)
+            case .listItem(let text, let marker, _): "\(marker) \(words(text))"
+            case .code(_, let body): body
+            case .spoiler: hidden
+            }
+        }
+        return blocks(raw, mentions: mentions, emoji: [], accent: .monochrome)
+            .map(words).joined(separator: "\n")
+            // The thin spaces that pad a pill.
+            .replacing("\u{2009}", with: "")
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .joined(separator: separator)
+    }
+
     /// Maximum spoiler nesting the recursive parse will follow. Past this depth the
     /// inner text is parsed as ordinary blocks, so adversarial nesting cannot grow
     /// the call stack (or the block tree) without bound.

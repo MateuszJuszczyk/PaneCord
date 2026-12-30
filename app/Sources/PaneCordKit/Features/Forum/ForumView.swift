@@ -23,7 +23,7 @@ struct ForumView: View {
         VStack(alignment: .leading, spacing: 12) {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) {
-                    modePicker.frame(width: 210)
+                    modePicker.fixedSize()
                     Spacer(minLength: 0)
                     headerActions.fixedSize(horizontal: true, vertical: false)
                 }
@@ -77,7 +77,7 @@ struct ForumView: View {
             if let notice = forum.list.paginationNotice { Text(notice).font(.caption).foregroundStyle(.secondary).transition(.opacity) }
         }
         .paneMotion(value: "\(composing)|\(forum.error ?? "")|\(forum.list.error ?? "")|\(forum.list.paginationNotice ?? "")|\(canLoadMore)|\(forum.loading && posts.isEmpty)|\(forum.details?.tags.isEmpty == false)|\(attachments.attachments.count)|\(forum.isFiltering)", duration: 0.2)
-        .padding(20).surface(.content)
+        .padding(Self.margin)
         .task(id: kind) {
             app.attachForum(forum)
             await forum.load(kind)
@@ -110,22 +110,34 @@ struct ForumView: View {
         }
     }
 
+    /// Around the page. The scroll bar runs in it, next to the posts.
+    private static let margin: CGFloat = 20
     private var isMedia: Bool { forum.parent.kind == .media }
     private var showsMediaFailure: Bool { isMedia && posts.isEmpty && !forum.loading && (forum.error ?? forum.list.error) != nil }
 
     private func postList(_ display: MessageDisplayPreferences) -> some View {
-        List(posts) { post in
-            postButton(post) {
-                ForumPostCard(post: post, tags: appliedTags(post),
-                              isPinned: forum.list.pinnedThreadIDs.contains(post.id),
-                              starter: forum.list.starterMessages[post.id], display: display)
+        ScrollView {
+            LazyVStack(spacing: 8) {
+                ForEach(posts) { post in
+                    postButton(post) {
+                        ForumPostCard(post: post, tags: appliedTags(post),
+                                      isPinned: forum.list.pinnedThreadIDs.contains(post.id),
+                                      starter: forum.list.starterMessages[post.id], excerpt: excerpt(post), display: display)
+                    }
+                }
             }
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+            .padding(.trailing, Self.margin)
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
+        .padding(.trailing, -Self.margin)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// The start of the first message, in words.
+    private func excerpt(_ post: Channel) -> String {
+        guard let starter = forum.list.starterMessages[post.id], !starter.hideContent, !starter.content.isEmpty else { return "" }
+        let mentions = app.mentionRefs(in: starter.content, guild: forum.parent.guildID,
+                                       known: MessageContentRenderer.mentionTable(starter))
+        return MessageContentRenderer.plain(starter.content, mentions: mentions)
     }
 
     private func mediaGrid(_ display: MessageDisplayPreferences) -> some View {
@@ -308,6 +320,7 @@ private struct ForumPostCard: View {
     let tags: [ForumTag]
     let isPinned: Bool
     let starter: Message?
+    let excerpt: String
     let display: MessageDisplayPreferences
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -322,19 +335,11 @@ private struct ForumPostCard: View {
                 .accessibilityHidden(!isPinned)
             VStack(alignment: .leading, spacing: 4) {
                 Text(post.name).font(.headline).lineLimit(2)
-                if let starter, !starter.hideContent {
-                    let excerpt = SpoilerParser.preview(starter.content).trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !excerpt.isEmpty {
-                        Text(excerpt).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-                    }
+                if !excerpt.isEmpty {
+                    Text(excerpt).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                 }
                 postMetadata
-                if !tags.isEmpty {
-                    HStack(spacing: 6) {
-                        ForEach(tags) { tag in ForumTagChip(tag: tag) }
-                    }
-                    .font(.caption)
-                }
+                if !tags.isEmpty { ForumPostTags(tags: tags).padding(.top, 4) }
             }
             Spacer(minLength: 8)
             if let starter, let source = ForumPostPreview.source(starter, display: display, reduceMotion: reduceMotion) {
@@ -354,7 +359,8 @@ private struct ForumPostCard: View {
                 .accessibilityHidden(true)
         }
         .padding(12)
-        .background(.quaternary, in: .rect(cornerRadius: LayoutMetrics.rowRadius))
+        // Not `.quaternary`, which turns light over the window's material.
+        .background(.primary.opacity(0.05), in: .rect(cornerRadius: LayoutMetrics.rowRadius))
         .contentShape(.rect(cornerRadius: LayoutMetrics.rowRadius))
         .accessibilityElement(children: .combine)
     }
@@ -365,13 +371,21 @@ private struct ForumPostCard: View {
         if post.threadReplyCount != nil || latest != nil || reaction != nil {
             WrapLayout(spacing: 8) {
                 if let reaction {
-                    Text("\(reaction.custom.map { ":\($0.name):" } ?? reaction.emoji) \(reaction.count.formatted())")
-                        .contentTransition(.numericText())
+                    HStack(spacing: 4) {
+                        if let url = reaction.custom?.url {
+                            RemoteImage(request: MediaRequest(url: url, maxPixel: 32, animated: false), fill: false, placeholder: .clear)
+                                .frame(width: 14, height: 14)
+                        } else {
+                            EmojiGlyph(emoji: reaction.emoji, size: 14)
+                        }
+                        Text(reaction.count.formatted()).contentTransition(.numericText())
+                    }
                         .paneMotion(value: reaction.count, duration: 0.15)
                         .monospacedDigit()
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(.quaternary, in: Capsule())
+                        .background(.primary.opacity(0.08), in: Capsule())
+                        .accessibilityElement(children: .ignore)
                         .accessibilityLabel(LocalizedString.string("chat.reaction.label",
                                                                    reaction.custom?.name ?? reaction.emoji, reaction.count))
                 }
