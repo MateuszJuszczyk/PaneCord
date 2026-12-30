@@ -288,7 +288,7 @@ struct ReactionsRow: View {
                     Text("\(reaction.count)").font(.system(size: 12, weight: .semibold)).monospacedDigit()
                         .foregroundStyle(mine(reaction) ? accent : .secondary)
                 }
-                .padding(.horizontal, 8)
+                .padding(.leading, 5).padding(.trailing, 10)
                 .frame(height: 26)
                 .background(Capsule().fill(mine(reaction) ? accent.opacity(0.16) : Color.primary.opacity(0.06)))
                 .overlay(Capsule().strokeBorder(mine(reaction) ? accent.opacity(0.7) : .clear, lineWidth: 1))
@@ -815,6 +815,10 @@ struct PollView: View {
         guard let expiry = poll.expiry else { return false }
         return PollExpiry.date(from: expiry).map { $0 <= Date() } == true
     }
+    /// The end of the poll as a date in the reader's own format; Discord sends an ISO 8601 string.
+    static func expiryText(_ expiry: String) -> String {
+        PollExpiry.date(from: expiry)?.formatted(date: .abbreviated, time: .shortened) ?? expiry
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text([poll.question.emoji?.name, poll.question.text].compactMap { $0 }.joined(separator: " ")).font(.headline)
@@ -832,11 +836,11 @@ struct PollView: View {
                         Spacer()
                         if let count = poll.count(for: answer) { if count.meVoted { Image(systemName: "checkmark.circle.fill").accessibilityLabel(LocalizedString.string("chat.poll.youVoted")) }; Text("\(count.count)").monospacedDigit() }
                         else { Text(LocalizedString.string("chat.poll.resultsUnavailable")).foregroundStyle(.secondary) }
-                    }.padding(8).background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+                    }.padding(8).background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: LayoutMetrics.rowRadius))
                 }.buttonStyle(.plain).handPointer(vote != nil && !ended && !pending && poll.layoutType == 1)
                     .disabled(vote == nil || ended || pending || poll.layoutType != 1)
             }
-            if ended { Text(LocalizedString.string("chat.poll.ended")) } else if let expiry = poll.expiry { Text(LocalizedString.string("chat.poll.expires", expiry)) }
+            if ended { Text(LocalizedString.string("chat.poll.ended")).foregroundStyle(.secondary) } else if let expiry = poll.expiry { Text(LocalizedString.string("chat.poll.expires", Self.expiryText(expiry))).foregroundStyle(.secondary) }
             if let vote, !ended, poll.layoutType == 1 {
                 HStack {
                     Button(LocalizedString.string("chat.poll.vote")) { perform { try await vote(selected.sorted()) } }.disabled(selected.isEmpty || pending)
