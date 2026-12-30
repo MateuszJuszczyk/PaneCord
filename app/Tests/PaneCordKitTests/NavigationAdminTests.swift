@@ -164,6 +164,11 @@ private let layout = [
         #expect(all.contains(tickets.id))
         #expect(await headings(holding: .administrator) == all)
         #expect(await headings(holding: .viewChannel) == all.filter { $0 != tickets.id })
+        // With a channel in it that only others see, it is not empty but private.
+        let secret = Channel(id: 880_003, guildID: guild, name: "staff", kind: .text, parentID: tickets.id, position: 0)
+        model.unfilteredChannelsByGuild[guild, default: []].append(secret)
+        #expect(await headings(holding: .manageChannels) == all.filter { $0 != tickets.id })
+        model.unfilteredChannelsByGuild[guild]?.removeAll { $0.id == secret.id }
         // One channel it sees brings the heading back.
         model.channelsByGuild[guild, default: []].append(Channel(id: 880_002, guildID: guild, name: "ticket-1", kind: .text, parentID: tickets.id, position: 0))
         #expect(await headings(holding: .viewChannel) == all)

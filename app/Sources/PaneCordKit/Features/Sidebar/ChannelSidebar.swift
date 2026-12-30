@@ -62,7 +62,8 @@ struct ChannelList: View {
                             ChannelRow(channel: channel, isSelected: channel.id == selectedID, height: metrics.sidebarRow, reorderable: false)
                         }
                     }
-                    ForEach(sections, id: \.category?.id) { section in
+                    // A category whose channels are all among the favourites has nothing left to head.
+                    ForEach(sections.filter { $0.channels.isEmpty || !$0.channels.allSatisfy { favouriteIDs.contains($0.id) } }, id: \.category?.id) { section in
                         if let category = section.category {
                             CategoryHeader(category: category, collapsed: model.collapsedCategories.contains(category.id))
                         }
