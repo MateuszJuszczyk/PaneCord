@@ -3076,3 +3076,8 @@
 "updates.manual" = "Tải phiên bản mới. Nếu đã cài bằng Homebrew, hãy chạy brew upgrade panecord.";
 "session.previousLogin" = "PaneCord không thể dùng thông tin đăng nhập từ phiên bản trước. Hãy đăng nhập lại vào từng tài khoản đã lưu.";
 "session.unlockKeychain" = "Mở khóa chuỗi khóa rồi thử lại. Thông tin đăng nhập của bạn chưa bị xóa.";
+
+"chat.composer.lockedPermission" = "Bạn không có quyền gửi tin nhắn trong kênh này.";
+"chat.composer.lockedThread" = "Chủ đề này đã bị khóa. Chỉ người điều hành mới có thể viết ở đây.";
+
+"forum.newPostDenied" = "Bạn không có quyền đăng bài ở đây.";

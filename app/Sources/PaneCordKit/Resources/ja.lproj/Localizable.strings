@@ -3076,3 +3076,8 @@
 "updates.manual" = "新しいバージョンをダウンロードしてください。Homebrew でインストールした場合は brew upgrade panecord を実行してください。";
 "session.previousLogin" = "以前のバージョンで保存したログイン情報は使えません。保存済みの各アカウントに再度ログインしてください。";
 "session.unlockKeychain" = "キーチェーンのロックを解除して、もう一度お試しください。ログイン情報は削除されていません。";
+
+"chat.composer.lockedPermission" = "このチャンネルでメッセージを送信する権限がありません。";
+"chat.composer.lockedThread" = "このスレッドはロックされています。書き込めるのはモデレーターだけです。";
+
+"forum.newPostDenied" = "ここに投稿する権限がありません。";

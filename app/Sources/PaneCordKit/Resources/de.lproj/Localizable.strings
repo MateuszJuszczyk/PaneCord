@@ -3106,3 +3106,8 @@
 "updates.manual" = "Lade die neue Version herunter. Wenn du Homebrew verwendest, führe brew upgrade panecord aus.";
 "session.previousLogin" = "PaneCord kann die Anmeldung aus der vorherigen Version nicht verwenden. Melde dich für jedes gespeicherte Konto erneut an.";
 "session.unlockKeychain" = "Entsperre deinen Schlüsselbund und versuche es erneut. Deine Anmeldedaten wurden nicht gelöscht.";
+
+"chat.composer.lockedPermission" = "Du hast keine Berechtigung, in diesem Kanal Nachrichten zu senden.";
+"chat.composer.lockedThread" = "Dieser Thread ist gesperrt. Nur Moderatoren können hier schreiben.";
+
+"forum.newPostDenied" = "Du hast keine Berechtigung, hier Beiträge zu erstellen.";

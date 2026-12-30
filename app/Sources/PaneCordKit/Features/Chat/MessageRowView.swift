@@ -101,6 +101,7 @@ final class RowActions {
     /// reacted" entry on the pill.
     var reactionUsers: (@MainActor (Message, Reaction, Snowflake?) async -> [User])?
     var retry: (String) -> Void = { _ in }
+    var canReply: () -> Bool = { true }
     var reply: (Message) -> Void = { _ in }
     var edit: (Message) -> Void = { _ in }
     /// Asks first.
@@ -426,7 +427,7 @@ struct MessageRowQuickActions: View {
 
     var body: some View {
         if message.delivery == .sent, let actions {
-            Button(LocalizedString.string("chat.row.reply")) { actions.reply(message) }
+            if actions.canReply() { Button(LocalizedString.string("chat.row.reply")) { actions.reply(message) } }
             if let choose = actions.chooseReaction {
                 Button(LocalizedString.string("chat.row.moreReactions")) {
                     beginKeyboardAction?(.reactions)
@@ -579,7 +580,7 @@ private struct MessageRow: View {
                     Button(LocalizedString.string("chat.row.createThread"), systemImage: "number.square") { actions?.createThread?(message) }
                         .disabled(actions?.canCreateThread(message) != true)
                     Button(LocalizedString.string("chat.row.reply"), systemImage: "arrowshape.turn.up.left") { actions?.reply(message) }
-                        .disabled(actions == nil)
+                        .disabled(actions?.canReply() != true)
                         .help(actions == nil ? LocalizedString.string("chat.common.notAvailableInThisView") : "")
                     Button(message.pinned ? LocalizedString.string("chat.row.unpin") : LocalizedString.string("chat.row.pin"), systemImage: message.pinned ? "pin.slash" : "pin") {
                         actions?.pin?(message, !message.pinned)
@@ -1055,7 +1056,9 @@ struct MessageQuickAction: Identifiable {
         if let choose = actions.chooseReaction {
             result.append(.init(id: "chat.row.addReaction", symbol: "face.smiling") { choose(message) })
         }
-        result.append(.init(id: "chat.row.reply", symbol: "arrowshape.turn.up.left") { actions.reply(message) })
+        if actions.canReply() {
+            result.append(.init(id: "chat.row.reply", symbol: "arrowshape.turn.up.left") { actions.reply(message) })
+        }
         if let forward = actions.forward, actions.canForward(message) {
             result.append(.init(id: "chat.row.forward", symbol: "arrowshape.turn.up.right") { forward(message) })
         }

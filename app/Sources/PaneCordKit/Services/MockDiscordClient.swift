@@ -431,6 +431,8 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
               let seeded = world.members[guild]?.first(where: { $0.id == world.me.id }) else {
             return .unknown
         }
+        // What everyone may do in the seeded servers.
+        if flag == .sendMessages || flag == .sendMessagesInThreads { return .allowed }
         let member = applyingMuteMembers(seeded, guild: guild)
         return member.roles.contains { $0.permissions & flag.bit != 0 } ? .allowed : .denied
     }
