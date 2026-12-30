@@ -11,7 +11,7 @@ struct MentionInboxView: View {
             HStack {
                 Text(LocalizedString.string("chat.inbox.title")).font(.headline)
                 Spacer()
-                if model.inbox.unreadCount > 0 {
+                if model.unreadMentions > 0 {
                     Button(LocalizedString.string("chat.inbox.markAllRead")) { model.inbox.markAllRead() }
                         .buttonStyle(.plain)
                         .font(.caption)
@@ -21,7 +21,7 @@ struct MentionInboxView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
             Divider()
-            if model.inbox.entries.isEmpty {
+            if model.inboxEntries.isEmpty {
                 Text(LocalizedString.string("chat.inbox.empty"))
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -30,7 +30,7 @@ struct MentionInboxView: View {
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
-                        ForEach(model.inbox.entries) { entry in
+                        ForEach(model.inboxEntries) { entry in
                             row(entry)
                         }
                     }
@@ -43,11 +43,11 @@ struct MentionInboxView: View {
             }
             Divider()
             HStack {
-                Text("\(model.inbox.entries.count) of \(MentionInboxStore.limit)")
+                Text("\(model.inboxEntries.count) of \(MentionInboxStore.limit)")
                 Spacer()
                 Button(LocalizedString.string("common.clear")) { model.inbox.clear() }
                     .buttonStyle(.plain)
-                    .disabled(model.inbox.entries.isEmpty)
+                    .disabled(model.inboxEntries.isEmpty)
             }
             .font(.caption)
             .foregroundStyle(.secondary)

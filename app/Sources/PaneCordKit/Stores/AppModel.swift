@@ -4240,7 +4240,7 @@ public final class AppModel {
         guard let history else { return }
         await history.value
         guard selectionGeneration == generation, case .guild(let guild) = scope else { return }
-        inbox.backfill(timeline.messages, channel: id, guild: guild)
+        inbox.backfill(timeline.messages, channel: id, guild: guild, isQuiet: isQuiet(channel: id, guild: guild))
     }
 
     enum ThreadCreationStatus: Equatable { case pending, created(Channel), failed(String) }
@@ -6151,7 +6151,28 @@ public final class AppModel {
         }
     }
 
-    /// Records inbox entries independently of server settings and the local desktop switches.
+    /// The rows of the inbox. Those for everyone or a role are left out while their channel is muted.
+    var inboxEntries: [MentionInboxEntry] {
+        var quiet: [Snowflake: Bool] = [:]
+        return inbox.entries.filter { entry in
+            guard entry.isForMany, let guild = entry.guild else { return true }
+            if let known = quiet[entry.channel] { return !known }
+            let isQuiet = isQuiet(channel: entry.channel, guild: guild)
+            quiet[entry.channel] = isQuiet
+            return !isQuiet
+        }
+    }
+    var unreadMentions: Int { inboxEntries.count(where: \.isUnread) }
+
+    /// Whether the account muted a channel or its category. A muted server still lets everyone be
+    /// pinged, as Discord does, unless that is suppressed too; the core decides that for new messages.
+    private func isQuiet(channel: Snowflake, guild: Snowflake) -> Bool {
+        if notificationChoice(guild: guild, channel: channel).isMuted() { return true }
+        let known = (unfilteredChannelsByGuild[guild] ?? channelsByGuild[guild] ?? []).first { $0.id == channel }
+        return known?.parentID.map { notificationChoice(guild: guild, channel: $0).isMuted() } ?? false
+    }
+
+    /// Records inbox entries independently of the local desktop switches.
     public func handleNotification(_ event: IncomingNotification) {
         handleNotification(event, reading: WindowModelRegistry.shared.readingChannel(for: self))
     }

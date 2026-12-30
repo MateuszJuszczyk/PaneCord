@@ -54,6 +54,10 @@ pub struct Notification {
     pub author_name: String,
     pub content: String,
     pub mentions_me: bool,
+    /// By name, and not only as part of everyone or of a role.
+    pub mentions_directly: bool,
+    /// Pinged everyone or a role in a place the account muted, or whose pings it suppressed.
+    pub is_quiet: bool,
     /// Whether the account’s guild and channel settings permit a desktop alert.
     pub desktop_eligible: bool,
     pub is_dm: bool,
@@ -947,6 +951,8 @@ mod typing_state_tests {
                     author_name: "two".into(),
                     content: "hi".into(),
                     mentions_me: true,
+                    mentions_directly: true,
+                    is_quiet: false,
                     desktop_eligible: true,
                     is_dm: true,
                 },

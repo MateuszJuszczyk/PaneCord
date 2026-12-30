@@ -230,7 +230,7 @@ private final class AlwaysFailingWs: WsTransport, @unchecked Sendable {
     let session = AppSession(credentials: MemoryCredentials())
     let model = AppModel(service: MockDiscordClient(), persistsAppearance: false)
     let event = NotificationView(channel: 9, message: 42, guild: 2, author: 7, authorName: "Ada",
-                                 content: "Hi", mentionsMe: true, isDm: false, desktopEligible: false)
+                                 content: "Hi", mentionsMe: true, mentionsDirectly: false, isQuiet: false, isDm: false, desktopEligible: false)
     session.consume(ChangeBatch(epoch: 1, seq: 1, changes: [.notification(event: event)]), model: model)
     #expect(model.inbox.entries.map(\.message) == [42])
 }

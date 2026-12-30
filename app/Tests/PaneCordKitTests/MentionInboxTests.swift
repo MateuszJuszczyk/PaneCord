@@ -26,6 +26,52 @@ private func suiteDefaults() -> UserDefaults {
 @MainActor
 @Suite("Mention inbox")
 struct MentionInboxTests {
+    /// A ping for everyone in a muted channel is what muting is for. One that names the account stays.
+    @Test func aMutedChannelKeepsQuietAboutEveryone() async throws {
+        let model = AppModel(service: MockDiscordClient(), persistsAppearance: false, persistsDrafts: false)
+        await model.bootstrap()
+        let guild = try #require(model.guildNodes.first?.allGuilds.first?.id), me = try #require(model.currentUser?.id)
+        let news = Channel(id: 10, guildID: guild, name: "news", kind: .text, parentID: 9, position: 0)
+        model.channelsByGuild[guild] = [Channel(id: 9, guildID: guild, name: "Info", kind: .category, position: 0), news]
+        model.unfilteredChannelsByGuild[guild] = nil
+        model.inbox.clear()
+        // Clearing also shuts out everything older than what was there.
+        let base: Snowflake = 1 << 62
+        // Recorded before the channel was muted: one with what is known now, one from an older version.
+        model.inbox.record(mention(message: base + 1, guild: guild, content: "@everyone live"))
+        var named = mention(message: base + 2, guild: guild, content: "@everyone and you")
+        named.mentionsDirectly = true
+        model.inbox.record(named)
+        #expect(model.inboxEntries.count == 2 && model.unreadMentions == 2)
+        for muted in [Snowflake(10), 9] {
+            await model.setMuted(channel: muted, guild: guild, for: .untilTurnedBackOn)
+            #expect(model.inboxEntries.map(\.message) == [base + 2])
+            #expect(model.unreadMentions == 1)
+            // History of the muted channel adds only what names the account.
+            let author = User(id: 99, username: "ada", displayName: "Ada", avatarHue: 0)
+            let history = [Message(id: base + 3, channelID: 10, author: author, content: "@everyone", timestamp: .now, mentionsMe: true),
+                           Message(id: base + 20 + muted, channelID: 10, author: author, content: "@you", timestamp: .now, mentionsMe: true,
+                                   mentionRefs: [MentionRef(kind: .user, id: me, name: "you")])]
+            model.inbox.backfill(history, channel: 10, guild: guild, isQuiet: true)
+            #expect(model.inboxEntries.map(\.message) == [base + 20 + muted, base + 2])
+            model.inbox.dismiss(base + 20 + muted)
+            await model.setMuted(channel: muted, guild: guild, for: nil)
+            #expect(model.inboxEntries.count == 2)
+        }
+        // The core says so for a new message.
+        var quiet = mention(message: base + 5, guild: guild, content: "@everyone again")
+        quiet.isQuiet = true
+        model.inbox.record(quiet)
+        #expect(!model.inbox.entries.contains { $0.message == base + 5 })
+    }
+
+    @Test func rowsOfOlderVersionsAreJudgedByTheirText() throws {
+        let old = Data(#"[{"channel":10,"message":20,"guild":1,"authorID":2,"authorName":"Ada","preview":"@here now","isUnread":true}]"#.utf8)
+        #expect(try JSONDecoder().decode([MentionInboxEntry].self, from: old).first?.isForMany == true)
+        let named = Data(#"[{"channel":10,"message":20,"guild":1,"authorID":2,"authorName":"Ada","preview":"@you","isUnread":true}]"#.utf8)
+        #expect(try JSONDecoder().decode([MentionInboxEntry].self, from: named).first?.isForMany == false)
+    }
+
     @Test func previewRequiresCurrentAccessAndAgeConfirmation() async throws {
         let model = AppModel(service: MockDiscordClient(), persistsAppearance: false, persistsDrafts: false)
         await model.bootstrap()
