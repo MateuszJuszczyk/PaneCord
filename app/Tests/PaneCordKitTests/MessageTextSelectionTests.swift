@@ -82,6 +82,24 @@ import Testing
         #expect(list.texts().filter { $0.selection != nil }.count == 3)
     }
 
+    @Test func anEmptyLineIsDrawnAndCopied() async throws {
+        let list = HostedList()
+        defer { list.close() }
+        func distance() throws -> CGFloat { try list.point(before: "Title").y - list.point(before: "item").y }
+        try await list.show(["- item\n# Title"])
+        let close = try distance()
+        try await list.show(["- item\n\n# Title\n\n```code```"], channel: 10)
+        #expect(try distance() > close + 14)
+        list.select(from: try list.point(before: "item"), to: try list.point(before: "de"))
+        #expect(list.selection.text == "• item\n\nTitle\n\nco")
+        // A selection that starts under an empty line does not begin with it.
+        list.select(from: try list.point(before: "Title"), to: try list.point(before: "de"))
+        #expect(list.selection.text == "Title\n\nco")
+        // The same text for a message that is not drawn.
+        let blocks = MessageContentRenderer.blocks("- item\n\n# Title\n\n```code```", mentions: [], emoji: [], accent: .monochrome)
+        #expect(SelectableContent.contents(of: blocks).map(\.marker) == ["• ", "\n", "\n"])
+    }
+
     @Test func aDragRunsAcrossMessagesInBothDirections() async throws {
         let list = HostedList()
         defer { list.close() }

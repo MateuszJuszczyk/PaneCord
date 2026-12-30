@@ -13,6 +13,26 @@ import Testing
         #expect(MessageBlockParser.parse("one\n\ntwo") == [.paragraph("one\n\ntwo")])
     }
 
+    @Test func emptyLinesBesideOtherBlocksStay() {
+        #expect(MessageBlockParser.parse("1. one\n\n## Title\n\n\ntext\n\n> quoted\n\n- two") == [
+            .listItem(marker: "1.", depth: 0, text: "one"), .blank(lines: 1), .heading(level: 2, text: "Title"), .blank(lines: 2),
+            .paragraph("text"), .blank(lines: 1), .quote(depth: 1, text: "quoted"), .blank(lines: 1), .listItem(marker: "•", depth: 0, text: "two"),
+        ])
+    }
+
+    @Test func theLineOfAFenceIsNotAnEmptyOne() {
+        #expect(MessageBlockParser.parse("one\n```a```\ntwo") == [.paragraph("one"), .code(language: "", body: "a"), .paragraph("two")])
+        #expect(MessageBlockParser.parse("one\n\n```a```\n\ntwo") == [
+            .paragraph("one"), .blank(lines: 1), .code(language: "", body: "a"), .blank(lines: 1), .paragraph("two"),
+        ])
+        #expect(MessageBlockParser.parse("```a```\n```b```") == [.code(language: "", body: "a"), .code(language: "", body: "b")])
+    }
+
+    @Test func emptyLinesAroundTheMessageGo() {
+        #expect(MessageBlockParser.parse("\n\n- one\n\n") == [.listItem(marker: "•", depth: 0, text: "one")])
+        #expect(MessageBlockParser.parse("\n```a```\n\n") == [.code(language: "", body: "a")])
+    }
+
     @Test func anEmptyMessageHasNoBlocks() {
         #expect(MessageBlockParser.parse("") == [])
         #expect(MessageBlockParser.parse("\n\n") == [])

@@ -9,6 +9,8 @@ enum RawMessageBlock: Equatable {
     case quote(depth: Int, text: String)
     case code(language: String, body: String)
     case listItem(marker: String, depth: Int, text: String)
+    /// Empty lines beside anything that is not a paragraph. Inside a paragraph they are part of its text.
+    case blank(lines: Int)
 }
 
 /// Discord's block-level Markdown: fenced code, headings, `-#` subtext, quotes, and bullet and
@@ -17,20 +19,24 @@ enum RawMessageBlock: Equatable {
 ///
 /// The rules follow Discord rather than CommonMark: a list marker is only a marker at the start
 /// of a line, nesting is two spaces per level, `>>>` quotes the rest of the message, and an
-/// ordered marker keeps the number the author typed.
+/// ordered marker keeps the number the author typed. Empty lines stay, except around the message.
 enum MessageBlockParser {
     /// The deepest list or quote nesting the renderer indents for.
     static let maximumDepth = 5
 
-    static func parse(_ raw: String) -> [RawMessageBlock] {
+    /// `continues` and `goesOn` say that another block of the same message stands before or after.
+    static func parse(_ raw: String, continues: Bool = false, goesOn: Bool = false) -> [RawMessageBlock] {
         var result: [RawMessageBlock] = []
-        for (index, part) in raw.components(separatedBy: "```").enumerated() {
+        let parts = raw.components(separatedBy: "```")
+        for (index, part) in parts.enumerated() {
             if index % 2 == 1 {
                 result.append(codeBlock(part))
             } else {
-                result.append(contentsOf: textBlocks(part))
+                result.append(contentsOf: textBlocks(part, afterBlock: index > 0 || continues, beforeBlock: index < parts.count - 1 || goesOn))
             }
         }
+        if !continues, case .blank = result.first { result.removeFirst() }
+        if !goesOn, case .blank = result.last { result.removeLast() }
         return result
     }
 
@@ -41,16 +47,28 @@ enum MessageBlockParser {
         return .code(language: language, body: lines.joined(separator: "\n").trimmingCharacters(in: .newlines))
     }
 
-    private static func textBlocks(_ part: String) -> [RawMessageBlock] {
+    private static func textBlocks(_ part: String, afterBlock: Bool, beforeBlock: Bool) -> [RawMessageBlock] {
+        var lines = part.components(separatedBy: "\n")
+        // Beside a fence this is the rest of its own line, not an empty one.
+        if afterBlock, lines.first?.isEmpty == true { lines.removeFirst() }
+        if beforeBlock, lines.last?.isEmpty == true { lines.removeLast() }
         var result: [RawMessageBlock] = []
         var paragraph: [String] = []
         var quote: [String] = []
         var quoteDepth = 0
         var quoteRest = false
 
+        func keepBlank(_ lines: some Sequence<String>) {
+            let count = lines.prefix { $0.isEmpty }.reduce(0) { count, _ in count + 1 }
+            if count > 0 { result.append(.blank(lines: count)) }
+        }
         func flushParagraph() {
             let text = paragraph.joined(separator: "\n").trimmingCharacters(in: .newlines)
-            if !text.isEmpty { result.append(.paragraph(text)) }
+            keepBlank(paragraph)
+            if !text.isEmpty {
+                result.append(.paragraph(text))
+                keepBlank(paragraph.reversed())
+            }
             paragraph = []
         }
         func flushQuote() {
@@ -59,7 +77,7 @@ enum MessageBlockParser {
             quoteDepth = 0
         }
 
-        for line in part.components(separatedBy: "\n") {
+        for line in lines {
             if quoteRest {
                 quote.append(line)
                 continue
