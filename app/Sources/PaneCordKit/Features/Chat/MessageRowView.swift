@@ -333,6 +333,11 @@ struct MessageRowView: View {
     /// hover/context menus, profile popovers, and VoiceOver text synthesis without changing layout.
     var isMeasuring: Bool = false
 
+    private var gifFavorites: GIFFavorites? {
+        guard !isMeasuring, let account = context.meID, let store = actions?.gifFavorites, store.account == account else { return nil }
+        return GIFFavorites(account: account, store: store)
+    }
+
     var body: some View {
         Group {
             switch item {
@@ -362,6 +367,7 @@ struct MessageRowView: View {
         }
         .environment(\.openURL, ExternalURLRouter.shared.action(inApp: actions?.openLink))
         .environment(\.openDiscordLink, actions?.openLink)
+        .environment(\.gifFavorites, gifFavorites)
     }
 }
 

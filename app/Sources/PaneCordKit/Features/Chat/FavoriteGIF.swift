@@ -28,15 +28,66 @@ struct FavoriteGIF: Identifiable, Hashable, Sendable {
         guard let url = URL(string: link), url.port == nil || url.port == 443,
               Self.pageRoots[host] != nil || GIFSearchPreviewLoader.allowed(url) else { return nil }
         if let embed = embeds.first(where: { $0.url?.absoluteString == link }) {
-            for media in [embed.video, embed.image, embed.thumbnail].compactMap({ $0 }) {
-                if let url = [media.url, media.proxyURL].compactMap({ $0 }).first(where: GIFSearchPreviewLoader.favoriteSource) {
-                    source = url
-                    width = UInt32(exactly: media.width ?? 0) ?? 0
-                    height = UInt32(exactly: media.height ?? 0) ?? 0
-                    break
-                }
-            }
+            takeSource(from: [embed.video, embed.image, embed.thumbnail])
         }
+    }
+
+    /// A GIF a message shows: `page` is what Discord knows it by, and the first of the media that
+    /// can be shown again is its preview. Nil when neither the account nor this Mac could keep it.
+    init?(page: URL?, name: String? = nil, media: [EmbedMedia?]) {
+        guard let page = page.map(Self.lasting), page.scheme?.lowercased() == "https", page.user == nil, page.password == nil,
+              page.port == nil, page.fragment == nil, let host = page.host?.lowercased(), host.contains("."),
+              page.absoluteString.utf8.count <= 2000 else { return nil }
+        link = page.absoluteString
+        self.host = host
+        let name = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.name = String((name.isEmpty ? page.deletingPathExtension().lastPathComponent : name).prefix(80))
+        takeSource(from: media)
+        guard source != nil || fitsThisMac else { return nil }
+    }
+
+    init?(shownBy embed: Embed) {
+        let picture = embed.image ?? embed.thumbnail
+        guard embed.isGIF || picture?.isAnimated == true else { return nil }
+        self.init(page: embed.url ?? picture?.url, name: embed.title, media: [embed.video, embed.image, embed.thumbnail])
+    }
+
+    init?(_ media: EmbedMedia) {
+        guard media.isAnimated else { return nil }
+        self.init(page: media.url, media: [media])
+    }
+
+    init?(_ attachment: Attachment) {
+        guard attachment.isAnimated, attachment.isImage else { return nil }
+        self.init(page: attachment.url, name: (attachment.filename as NSString).deletingPathExtension,
+                  media: [EmbedMedia(url: attachment.url, proxyURL: attachment.proxyURL, width: attachment.width, height: attachment.height)])
+    }
+
+    /// The list on this Mac keeps only the link and the name, and reads each again with stricter rules.
+    var fitsThisMac: Bool { FavoriteGIF(link: link) != nil }
+
+    private mutating func takeSource(from media: [EmbedMedia?]) {
+        for media in media.compactMap(\.self) {
+            guard let url = [media.url, media.proxyURL].compactMap(\.self).first(where: GIFSearchPreviewLoader.favoriteSource) else { continue }
+            source = url
+            width = UInt32(exactly: media.width ?? 0) ?? 0
+            height = UInt32(exactly: media.height ?? 0) ?? 0
+            return
+        }
+    }
+
+    /// The link of a file on Discord without its signature, which is only valid for a day. Discord
+    /// signs such a link again wherever it is shown.
+    private static func lasting(_ url: URL) -> URL {
+        guard MediaPipeline.isAttachment(url), var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        parts.query = nil
+        return parts.url ?? url
+    }
+
+    /// The same for every link to one file: Discord serves it from two hosts, with a new signature each time.
+    var file: String {
+        guard let url = URL(string: link), MediaPipeline.isAttachment(url) else { return link }
+        return url.path
     }
 
     private static let pageRoots = [

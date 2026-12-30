@@ -15,16 +15,20 @@ struct MessageGIFFavoriteButton: View {
 
     var body: some View {
         if let store, store.account == account {
-            let saved = store.collection?.favorites.contains { $0.id == favorite.id } == true
+            let known = store.saved(favorite), saved = known != nil
             let generation = store.generation
             if favorite.source != nil || saved {
                 Button(LocalizedString.string(saved ? "chat.favoriteGIF.discordRemove" : "chat.favoriteGIF.discordStar", favorite.name),
                        systemImage: saved ? "star.slash" : "star") {
-                    Task { await store.set(favorite, saved: !saved, account: account, generation: generation) }
+                    Task { await store.set(known ?? favorite, saved: !saved, account: account, generation: generation) }
                 }
                 .disabled(store.busy || store.status == .failed)
             }
         }
+        if favorite.fitsThisMac { onThisMac }
+    }
+
+    @ViewBuilder private var onThisMac: some View {
         let local = library.favorites.contains { $0.id == favorite.id }
         let localGeneration = store?.generation
         Button(LocalizedString.string(local ? "chat.favoriteGIF.localRemove" : "chat.favoriteGIF.localStar", favorite.name),
@@ -97,7 +101,7 @@ struct FavoriteGIFPicker: View {
                 HStack(spacing: 8) {
                     Picker(LocalizedString.string("chat.favoriteGIF.pickerTitle"), selection: $tab) {
                         Text(LocalizedString.string("common.search")).tag(Tab.search)
-                        Text(LocalizedString.string("chat.favoriteGIF.discord")).tag(Tab.favorites)
+                        Text(LocalizedString.string("chat.favoriteGIF.title")).tag(Tab.favorites)
                         Text(LocalizedString.string("chat.favoriteGIF.local")).tag(Tab.local)
                     }
                     .pickerStyle(.segmented)
@@ -218,27 +222,9 @@ struct FavoriteGIFPicker: View {
         }
     }
 
-    /// Saves to the Discord account, or on this Mac when the account cannot take the GIF.
     private func star(_ favorite: FavoriteGIF) -> GIFStar {
-        let onDiscord = store.collection?.favorites.contains { $0.id == favorite.id } == true
-        let fallsBack = tab == .search && (store.status == .failed || (favorite.source == nil && !onDiscord))
-        if tab == .local || fallsBack {
-            let saved = library.favorites.contains { $0.id == favorite.id }
-            return GIFStar(saved: saved, label: LocalizedString.string(saved ? "chat.favoriteGIF.localRemove" : "chat.favoriteGIF.localStar", favorite.name),
-                           asks: fallsBack) {
-                guard store.account == account else { return }
-                error = nil
-                if saved { library.remove(favorite) }
-                else if !library.save(favorite) { error = LocalizedString.string("chat.favoriteGIF.full") }
-            }
-        }
-        let generation = store.generation
-        return GIFStar(saved: onDiscord, label: LocalizedString.string(onDiscord ? "chat.favoriteGIF.discordRemove" : "chat.favoriteGIF.discordStar", favorite.name),
-                       isDisabled: store.busy || store.status == .failed) {
-            guard store.account == account, store.generation == generation else { return }
-            error = nil
-            Task { await store.set(favorite, saved: !onDiscord, account: account, generation: generation) }
-        }
+        let place: GIFStar.Place = switch tab { case .search: .discordOrThisMac; case .favorites: .discord; case .local: .thisMac }
+        return GIFStar(favorite, place: place, account: account, store: store, library: $library, onError: { error = $0 })
     }
 
     private func submitSearch() {
@@ -290,15 +276,6 @@ struct FavoriteGIFPicker: View {
     }
 }
 
-struct GIFStar {
-    let saved: Bool
-    let label: String
-    var isDisabled = false
-    /// Names what it does in a menu first, as it is not the place the star usually saves to.
-    var asks = false
-    let action: () -> Void
-}
-
 struct GIFCell: View {
     let favorite: FavoriteGIF
     let previewURL: URL?
@@ -324,29 +301,8 @@ struct GIFCell: View {
         .help(label)
         .accessibilityLabel(label)
         // The star waits for the pointer, so it does not cover the picture.
-        .overlay(alignment: .topTrailing) { starButton.padding(6).opacity(isHovered ? 1 : 0) }
+        .overlay(alignment: .topTrailing) { GIFStarButton(star: star).padding(6).opacity(isHovered ? 1 : 0) }
         .onHover { isHovered = $0 }
         .contextMenu { Button(star.label, systemImage: star.saved ? "star.slash" : "star", action: star.action).disabled(star.isDisabled) }
-    }
-
-    @ViewBuilder private var starButton: some View {
-        let icon = Image(systemName: star.saved ? "star.fill" : "star")
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(star.saved ? .yellow : .white)
-            .frame(width: 28, height: 28)
-            .background(Circle().fill(.black.opacity(0.55)))
-            .contentShape(Circle())
-        Group {
-            if star.asks {
-                Menu { Button(star.label, action: star.action) } label: { icon }
-                    .menuStyle(.button).menuIndicator(.hidden).fixedSize()
-            } else {
-                Button(action: star.action) { icon }
-            }
-        }
-        .buttonStyle(.plain)
-        .disabled(star.isDisabled)
-        .help(star.label)
-        .accessibilityLabel(star.label)
     }
 }
