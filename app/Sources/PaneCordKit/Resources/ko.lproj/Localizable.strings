@@ -280,6 +280,7 @@
 "chat.timeline.deleteOtherMessageTitle" = "%@의 메시지를 삭제할까요?";
 "chat.timeline.contextBanner" = "메시지 맥락 보기: 보내려면 최신으로 돌아가세요";
 "chat.timeline.returnToLatest" = "최신으로 돌아가기";
+"chat.timeline.newMessages" = "새 메시지: %lld";
 "chat.timeline.historyLimit" = "기록 한도(%lld개 메시지)에 도달했습니다. 최신 메시지를 보려면 채널을 다시 여세요.";
 "chat.timeline.updatingReactions" = "반응 업데이트 중…";
 "chat.timeline.noChannelTitle" = "선택한 채널 없음";

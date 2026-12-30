@@ -280,6 +280,7 @@
 "chat.timeline.deleteOtherMessageTitle" = "Xóa tin nhắn của %@?";
 "chat.timeline.contextBanner" = "Ngữ cảnh tin nhắn - quay lại tin nhắn mới nhất để gửi";
 "chat.timeline.returnToLatest" = "Trở về mới nhất";
+"chat.timeline.newMessages" = "Tin nhắn mới: %lld";
 "chat.timeline.historyLimit" = "Đã đạt đến giới hạn lịch sử (%lld tin nhắn). Mở lại kênh để quay lại các tin nhắn gần đây.";
 "chat.timeline.updatingReactions" = "Đang cập nhật phản ứng…";
 "chat.timeline.noChannelTitle" = "Không có kênh nào được chọn";

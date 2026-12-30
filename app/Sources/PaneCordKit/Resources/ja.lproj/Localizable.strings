@@ -280,6 +280,7 @@
 "chat.timeline.deleteOtherMessageTitle" = "%@のメッセージを削除しますか？";
 "chat.timeline.contextBanner" = "メッセージ周辺を表示中：送信するには最新に戻ってください";
 "chat.timeline.returnToLatest" = "最新に戻る";
+"chat.timeline.newMessages" = "新着メッセージ：%lld";
 "chat.timeline.historyLimit" = "履歴の上限（%lld件）に達しました。最新を見るにはチャンネルを開き直してください。";
 "chat.timeline.updatingReactions" = "リアクションを更新中…";
 "chat.timeline.noChannelTitle" = "チャンネルが選択されていません";

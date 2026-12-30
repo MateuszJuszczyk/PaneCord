@@ -280,6 +280,7 @@
 "chat.timeline.deleteOtherMessageTitle" = "Smazat zprávu %@?";
 "chat.timeline.contextBanner" = "Kontext zprávy — návrat k nejnovější k odeslání";
 "chat.timeline.returnToLatest" = "Návrat na nejnovější";
+"chat.timeline.newMessages" = "Nové zprávy: %lld";
 "chat.timeline.historyLimit" = "Dosaženo limitu historie (%lld zpráv). Znovu otevřete kanál pro návrat k nedávným zprávám.";
 "chat.timeline.updatingReactions" = "Aktualizace reakcí…";
 "chat.timeline.noChannelTitle" = "Není vybrán žádný kanál";

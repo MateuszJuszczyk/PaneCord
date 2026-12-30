@@ -280,6 +280,7 @@
 "chat.timeline.deleteOtherMessageTitle" = "Delete %@'s message?";
 "chat.timeline.contextBanner" = "Message context — return to latest to send";
 "chat.timeline.returnToLatest" = "Return to latest";
+"chat.timeline.newMessages" = "New messages: %lld";
 "chat.timeline.historyLimit" = "History limit reached (%lld messages). Reopen the channel to return to recent messages.";
 "chat.timeline.updatingReactions" = "Updating reactions…";
 "chat.timeline.noChannelTitle" = "No channel selected";

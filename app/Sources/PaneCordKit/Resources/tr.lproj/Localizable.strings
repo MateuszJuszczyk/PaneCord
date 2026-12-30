@@ -280,6 +280,7 @@
 "chat.timeline.deleteOtherMessageTitle" = "%@ kullanıcısının mesajı silinsin mi?";
 "chat.timeline.contextBanner" = "Mesaj bağlamı: göndermek için en yenilere dönün";
 "chat.timeline.returnToLatest" = "En yenilere dön";
+"chat.timeline.newMessages" = "Yeni mesajlar: %lld";
 "chat.timeline.historyLimit" = "Geçmiş sınırına ulaşıldı (%lld mesaj). Yeni mesajları görmek için kanalı yeniden açın.";
 "chat.timeline.updatingReactions" = "Tepkiler güncelleniyor…";
 "chat.timeline.noChannelTitle" = "Kanal seçilmedi";

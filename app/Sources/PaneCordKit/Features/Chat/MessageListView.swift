@@ -24,6 +24,9 @@ struct MessageListView: NSViewRepresentable {
     var selectOptions: MessageSelectOptions = .none
     var onNearTop: () -> Void
     var onVisibleNewest: (Snowflake?, NSWindow?) -> Void = { _, _ in }
+    /// Counts how often the reader asked for the newest message.
+    var newestRequest = 0
+    var onDistance: (MessageListController.Distance) -> Void = { _ in }
 
     func makeCoordinator() -> MessageListController { MessageListController() }
 
@@ -39,12 +42,14 @@ struct MessageListView: NSViewRepresentable {
         let controller = context.coordinator
         controller.onNearTop = onNearTop
         controller.onVisibleNewest = onVisibleNewest
+        controller.onDistance = onDistance
         controller.actions = actions
         controller.actions.selectedText = { [weak controller] message in controller?.tableView.textSelection.text(touching: message) }
         controller.actions.spoilers.didRevealMessage = { [weak controller] identity in controller?.spoilerDidReveal(identity) }
         controller.selectOptions = selectOptions
         controller.update(channelID: channelID, items: items, revision: revision, change: change, appendBase: appendBase, rowContext: self.context, topInset: topInset, bottomInset: bottomInset, lastReadID: lastReadID, hasUnread: hasUnread)
         controller.focusMessage(focus, source: focusSource)
+        controller.scrollToNewest(request: newestRequest)
         controller.queueVisibilityReport()
     }
 }
@@ -201,6 +206,16 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     private var rowParts = RowParts()
     var selectOptions: MessageSelectOptions = .none
     var onVisibleNewest: (Snowflake?, NSWindow?) -> Void = { _, _ in }
+
+    /// How far the reader is from the newest message.
+    struct Distance: Equatable {
+        var isAtNewest = true
+        /// More than half the height of the list away.
+        var isFar = false
+    }
+    var onDistance: (Distance) -> Void = { _ in }
+    private var distance = Distance()
+    private var newestRequest: Int?
 
     private(set) var items: [TimelineItem] = []
     /// Row that carries the unread divider above its content; nil when there is none.
@@ -371,6 +386,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         wheel.uninstall()
         onNearTop = {}
         onVisibleNewest = { _, _ in }
+        onDistance = { _ in }
         actions = RowActions()
         if hoveredID != nil { hideHoverBar() }
     }
@@ -378,7 +394,18 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     @objc private func visibilityChanged() { queueVisibilityReport() }
     func queueVisibilityReport() {
         guard !isDismantled else { return }
-        DispatchQueue.main.async { [weak self] in self?.reportVisibility() }
+        DispatchQueue.main.async { [weak self] in
+            self?.reportVisibility()
+            self?.reportDistance()
+        }
+    }
+    private func reportDistance() {
+        guard !isDismantled, clip.bounds.height > 0 else { return }
+        let left = documentHeight + bottomInset - clip.bounds.maxY
+        let next = Distance(isAtNewest: pinnedToBottom || isAtBottom, isFar: !pinnedToBottom && left > max(240, clip.bounds.height / 2))
+        guard next != distance else { return }
+        distance = next
+        onDistance(next)
     }
     private func reportVisibility() {
         guard !isDismantled else { return }
@@ -1021,6 +1048,13 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         guard !isDismantled, isAnimatingToBottom else { return }
         stopAnimatingToBottom()
         pinnedToBottom = isAtBottom
+    }
+
+    /// Slides there from nearby. From far away the rows on the way would all have to be built.
+    func scrollToNewest(request: Int) {
+        defer { newestRequest = request }
+        guard let newestRequest, newestRequest != request else { return }
+        scrollToBottom(animated: documentHeight + bottomInset - clip.bounds.maxY < 3 * clip.bounds.height)
     }
 
     func scrollToBottom(animated: Bool) {

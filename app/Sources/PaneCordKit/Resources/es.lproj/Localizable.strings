@@ -280,6 +280,7 @@
 "chat.timeline.deleteOtherMessageTitle" = "¿Eliminar el mensaje de %@?";
 "chat.timeline.contextBanner" = "Contexto del mensaje: vuelve a lo último para enviar";
 "chat.timeline.returnToLatest" = "Volver a lo último";
+"chat.timeline.newMessages" = "Mensajes nuevos: %lld";
 "chat.timeline.historyLimit" = "Se ha alcanzado el límite del historial (%lld mensajes). Vuelve a abrir el canal para ver los mensajes recientes.";
 "chat.timeline.updatingReactions" = "Actualizando reacciones…";
 "chat.timeline.noChannelTitle" = "Ningún canal seleccionado";
