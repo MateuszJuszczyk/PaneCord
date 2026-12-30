@@ -283,6 +283,7 @@ struct ChatView: View {
                     actions.gifFavorites = model.gifFavorites
                     actions.loadProfile = { [weak model] id in await model?.loadProfile(user: id) }
                     actions.openLink = { [weak model] link in Task { await model?.open(link: link) } }
+                    actions.openMessage = { [weak timeline = timeline] id in Task { await timeline?.open(target: id) } }
                     actions.threadCard = { [weak model] message in model?.threadCard(for: message) }
                     actions.openThread = { [weak model] id in Task { await model?.openThreadCard(id) } }
                     actions.invitePreview = { [weak model] code in await model?.invitePreviewCached(code) }
