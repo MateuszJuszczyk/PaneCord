@@ -81,7 +81,7 @@ final class PoolTestProtocol: URLProtocol, @unchecked Sendable {
         let medium = MediaRequest(url: url, maxPixel: 64, animated: false)
         #expect(small.key == medium.key)
         #expect(small.maxPixel == 64)
-        #expect(MediaRequest(url: url, maxPixel: 80, animated: false).maxPixel == 128)
+        #expect(MediaRequest(url: url, maxPixel: 80, animated: false).maxPixel == 96)
         #expect(MediaRequest(url: url, maxPixel: 1000, animated: false).maxPixel == 1024)
         #expect(small.expiry == MediaPipeline.expiry(url))
         #expect(!small.key.contains("hm="))

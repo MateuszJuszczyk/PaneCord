@@ -46,10 +46,10 @@ final class MediaLayerNSView: NSView {
             transition.duration = 0.15
             layer.add(transition, forKey: "fade")
         }
-        layer.contents = new?.first
+        layer.contents = new?.contents[0]
         if let new, new.isAnimated, new.duration > 0 {
             let animation = CAKeyframeAnimation(keyPath: "contents")
-            animation.values = new.frames
+            animation.values = new.contents
             var time = 0.0
             animation.keyTimes = new.delays.map { delay in
                 defer { time += delay }
@@ -122,21 +122,29 @@ struct RemoteImage: View {
     var still: NSImage? = nil
     @State private var loaded: DecodedImage?
     @State private var loadedKey: String?
+    /// What the cache had when the view appeared, as the cache may be emptied while the view is on
+    /// screen. Changing it does not draw the view again.
+    private final class Held { var image: DecodedImage?; var key: String? }
+    @State private var held = Held()
 
     var body: some View {
         let key = request?.key
-        let image = cached ?? request.flatMap { MediaPipeline.shared.cached($0) } ?? (loadedKey == key ? loaded : nil)
+        let image = cached ?? request.flatMap { MediaPipeline.shared.cached($0) } ?? (loadedKey == key ? loaded : nil) ?? (held.key == key ? held.image : nil)
         ZStack {
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(placeholder)
             if image == nil, let still { Image(nsImage: still).resizable() }
             MediaLayer(image: image, fill: fill, cornerRadius: cornerRadius)
         }
-        .onDisappear { loaded = nil; loadedKey = nil }
+        .onDisappear { loaded = nil; loadedKey = nil; held.image = nil; held.key = nil }
         .task(id: key) {
             loaded = nil
             loadedKey = nil
+            held.image = nil
+            held.key = nil
             guard let request else { return }
             if let hit = MediaPipeline.shared.cached(request) {
+                held.image = hit
+                held.key = request.key
                 // Another view loaded it after this one was drawn without it.
                 if image == nil { loaded = hit; loadedKey = request.key }
                 return

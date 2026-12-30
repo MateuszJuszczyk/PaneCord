@@ -1,6 +1,7 @@
 import AppKit
 import CryptoKit
 import ImageIO
+import IOSurface
 import os
 
 /// Reservations follow decoded objects, including objects retained outside NSCache.
@@ -65,18 +66,73 @@ private actor MediaDownloadSlots {
     }
 }
 
+/// A picture in memory that a layer shows as it is. Core Animation makes a copy of a `CGImage` it
+/// shows and keeps it as long as the image, so every picture took its size twice.
+struct SharedPicture: @unchecked Sendable {
+    let surface: IOSurface
+    /// The same memory as an image, for everything that is not a layer.
+    let image: CGImage
+
+    /// Nil for a picture that cannot be drawn into such memory.
+    init?(_ picture: CGImage) {
+        guard let space = picture.colorSpace.flatMap({ $0.model == .rgb && $0.supportsOutput ? $0 : nil }) ?? CGColorSpace(name: CGColorSpace.sRGB),
+              let surface = IOSurface(properties: [.width: picture.width, .height: picture.height, .bytesPerElement: 4,
+                                                   .pixelFormat: kCVPixelFormatType_32BGRA]) else { return nil }
+        if let colors = space.copyPropertyList() { IOSurfaceSetValue(surface, kIOSurfaceColorSpace, colors) }
+        let layout = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue).union(.byteOrder32Little)
+        surface.lock(options: [], seed: nil)
+        let context = CGContext(data: surface.baseAddress, width: surface.width, height: surface.height, bitsPerComponent: 8,
+                                bytesPerRow: surface.bytesPerRow, space: space, bitmapInfo: layout.rawValue)
+        context?.setBlendMode(.copy)
+        context?.draw(picture, in: CGRect(x: 0, y: 0, width: surface.width, height: surface.height))
+        surface.unlock(options: [], seed: nil)
+        // The image holds the surface, and locks it while its pixels are read.
+        var callbacks = CGDataProviderDirectCallbacks(version: 0, getBytePointer: { info in
+            guard let info else { return nil }
+            let surface = Unmanaged<IOSurface>.fromOpaque(info).takeUnretainedValue()
+            surface.lock(options: .readOnly, seed: nil)
+            return UnsafeRawPointer(surface.baseAddress)
+        }, releaseBytePointer: { info, _ in
+            if let info { Unmanaged<IOSurface>.fromOpaque(info).takeUnretainedValue().unlock(options: .readOnly, seed: nil) }
+        }, getBytesAtPosition: nil, releaseInfo: { info in
+            if let info { Unmanaged<IOSurface>.fromOpaque(info).release() }
+        })
+        let info = Unmanaged.passRetained(surface)
+        guard context != nil else { info.release(); return nil }
+        guard let provider = CGDataProvider(directInfo: info.toOpaque(), size: off_t(surface.bytesPerRow * surface.height), callbacks: &callbacks) else {
+            info.release()
+            return nil
+        }
+        guard let image = CGImage(width: surface.width, height: surface.height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: surface.bytesPerRow,
+                                  space: space, bitmapInfo: layout, provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        else { return nil }
+        self.surface = surface
+        self.image = image
+    }
+}
+
 /// A decoded, display-ready image: one frame (static) or several with per-frame delays.
 /// Frames are already downsampled and decoded, so the main thread only hands them to a layer.
 final class DecodedImage: @unchecked Sendable {
     let frames: [CGImage]
+    /// The frames for a layer: surfaces, or the images themselves when there are none.
+    let contents: [Any]
     let delays: [Double]
     private let frameLeases: [AnimationFrameBudget.Lease]
+    /// What the image takes in memory once it is shown.
+    let cost: Int
     var isAnimated: Bool { frames.count > 1 }
     var first: CGImage { frames[0] }
     var duration: Double { delays.reduce(0, +) }
     var pixelSize: CGSize { CGSize(width: first.width, height: first.height) }
-    var cost: Int { frames.reduce(0) { $0 + $1.bytesPerRow * $1.height } }
-    init(frames: [CGImage], delays: [Double], leases: [AnimationFrameBudget.Lease] = []) { self.frames = frames; self.delays = delays; self.frameLeases = leases }
+    init(frames: [CGImage], delays: [Double], leases: [AnimationFrameBudget.Lease] = []) {
+        let shared = frames.compactMap(SharedPicture.init)
+        let isShared = shared.count == frames.count
+        self.frames = isShared ? shared.map(\.image) : frames
+        contents = isShared ? shared.map(\.surface) : frames
+        cost = self.frames.reduce(0) { $0 + $1.bytesPerRow * $1.height * (isShared ? 1 : 2) }
+        self.delays = delays; self.frameLeases = leases
+    }
 }
 
 /// What to load: URL, longest-edge pixel budget, and whether animation should be kept.
@@ -97,9 +153,9 @@ struct MediaRequest: Hashable, Sendable {
         expiry = MediaPipeline.expiry(url)
     }
 
-    /// Small sizes snap up to 64/128/256/512; larger ones round up to a multiple of 128.
+    /// Small sizes snap up to 64/96/128/256/512; larger ones round up to a multiple of 128.
     static func bucket(_ pixels: Int) -> Int {
-        for step in [64, 128, 256, 512] where pixels <= step { return step }
+        for step in [64, 96, 128, 256, 512] where pixels <= step { return step }
         return (pixels + 127) / 128 * 128
     }
 
