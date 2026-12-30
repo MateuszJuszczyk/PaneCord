@@ -81,7 +81,7 @@ struct RailTooltipOverlay: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .contentTransition(.opacity)
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 14)
                 .frame(height: 30)
                 .glassEffect(.regular, in: .capsule)
                 .scaleEffect(visible || reduceMotion ? 1 : 0.88, anchor: .leading)
