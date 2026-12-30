@@ -195,7 +195,10 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     let scrollView = AnchoredScrollView()
     let tableView = MessageTable()
     var onNearTop: () -> Void = {}
-    var actions = RowActions()
+    var actions = RowActions() {
+        didSet { if actions !== oldValue { followRowParts() } }
+    }
+    private var rowParts = RowParts()
     var selectOptions: MessageSelectOptions = .none
     var onVisibleNewest: (Snowflake?, NSWindow?) -> Void = { _, _ in }
 
@@ -1364,6 +1367,32 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             guard !rows.isEmpty else { return }
             self.remeasure(rows: rows, clearAll: false)
         }
+    }
+
+    /// The parts that only show once the chat has set their action, each making its row taller.
+    private struct RowParts: Equatable {
+        var polls = false
+        var invites = false
+        var threads = false
+    }
+
+    /// A new chat sets its actions after the list has measured its first rows. Those with a poll,
+    /// an invite or a thread then grow, and would be cut off at their old height.
+    private func followRowParts() {
+        guard !isDismantled else { return }
+        let parts = withObservationTracking {
+            RowParts(polls: actions.pollVote != nil, invites: actions.invitePreview != nil, threads: actions.threadCard != nil)
+        } onChange: { [weak self] in
+            // The new value is not in place yet, and the other actions follow it.
+            Task { @MainActor in self?.followRowParts() }
+        }
+        guard parts != rowParts else { return }
+        rowParts = parts
+        let rows = IndexSet(items.indices.filter {
+            guard case .message(let message, _) = items[$0] else { return false }
+            return message.poll != nil || !InviteLinks.codes(in: message.content).isEmpty || actions.threadCard?(message) != nil
+        })
+        if !rows.isEmpty { remeasure(rows: rows, clearAll: false) }
     }
 
     /// Rows whose height `spoilerDidReveal` dropped last, for tests.

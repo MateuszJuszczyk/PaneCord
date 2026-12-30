@@ -218,6 +218,8 @@ struct RemoteImage: View {
     var placeholder: Color = Color.primary.opacity(0.06)
     /// A memory-cache hit the caller already looked up, so it is not looked up twice.
     var cached: DecodedImage? = nil
+    /// Stands in until the image is there.
+    var still: NSImage? = nil
     /// An animation plays once, and then while the pointer is over it.
     var playsOnce = false
     @State private var loaded: DecodedImage?
@@ -228,13 +230,19 @@ struct RemoteImage: View {
         let image = cached ?? request.flatMap { MediaPipeline.shared.cached($0) } ?? (loadedKey == key ? loaded : nil)
         ZStack {
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(placeholder)
+            if image == nil, let still { Image(nsImage: still).resizable() }
             MediaLayer(image: image, fill: fill, cornerRadius: cornerRadius, playsOnce: playsOnce)
         }
         .onDisappear { loaded = nil; loadedKey = nil }
         .task(id: key) {
             loaded = nil
             loadedKey = nil
-            guard let request, MediaPipeline.shared.cached(request) == nil else { return }
+            guard let request else { return }
+            if let hit = MediaPipeline.shared.cached(request) {
+                // Another view loaded it after this one was drawn without it.
+                if image == nil { loaded = hit; loadedKey = request.key }
+                return
+            }
             let result = await MediaPipeline.shared.image(request)
             guard !Task.isCancelled else { return }
             loaded = result
@@ -681,6 +689,7 @@ struct PlayBadge: View {
         Image(systemName: "play.fill")
             .font(.system(size: 20, weight: .semibold))
             .foregroundStyle(.white)
+            .offset(x: 1)
             .frame(width: 52, height: 52)
             .background(Circle().fill(.black.opacity(0.55)))
             .accessibilityHidden(true)
