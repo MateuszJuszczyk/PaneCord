@@ -138,6 +138,8 @@ private struct CategoryHeader: View {
 struct SidebarRowChrome: ViewModifier {
     var selected: Bool
     var height: CGFloat
+    /// Set while the pointer is over something that covers the row.
+    var covered = false
     @State private var hovering = false
     @Environment(AppModel.self) private var model
 
@@ -148,7 +150,7 @@ struct SidebarRowChrome: ViewModifier {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
                 RoundedRectangle(cornerRadius: LayoutMetrics.rowRadius, style: .continuous)
-                    .fill(selected ? AnyShapeStyle(model.appearance.accent.selectionFill) : AnyShapeStyle(.primary.opacity(hovering ? 0.07 : 0)))
+                    .fill(selected ? AnyShapeStyle(model.appearance.accent.selectionFill) : AnyShapeStyle(.primary.opacity(hovering || covered ? 0.07 : 0)))
             }
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
@@ -236,7 +238,7 @@ private struct ChannelRow: View {
                 if !channel.liveStreams.isEmpty { LiveStreamBadge(streams: channel.liveStreams).transition(.opacity) }
                 if channel.mentionCount > 0 { MentionBadge(count: channel.mentionCount).transition(.paneBadge) }
             }
-            .modifier(SidebarRowChrome(selected: selected, height: height))
+            .modifier(SidebarRowChrome(selected: selected, height: height, covered: hovering))
             .overlay(alignment: .leading) {
                 if unread && !selected {
                     Capsule().fill(.primary).frame(width: 4, height: 8).offset(x: -10)
@@ -250,7 +252,6 @@ private struct ChannelRow: View {
         .accessibilityLabel(ChannelAnnouncement.text(for: channel))
         .accessibilityHint(channel.kind == .voice ? LocalizedString.string("a11y.channel.joinVoice") : "")
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .onHover { hovering = $0 }
         .overlay(alignment: .trailing) {
             // A voice row joins the call; its text chat opens from here without joining.
             if channel.kind == .voice, hovering || selected {
@@ -269,6 +270,9 @@ private struct ChannelRow: View {
                 .transition(.opacity)
             }
         }
+        // Around the button too: over it the pointer is no longer over the row it covers, and a
+        // button that hides then would come and go under the pointer.
+        .onHover { hovering = $0 }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovering)
         .animation(reduceMotion ? nil : .paneStandard, value: channel.liveStreams.isEmpty)
         .paneMotion(value: channel.mentionCount, duration: 0.15)
