@@ -38,21 +38,27 @@ struct PinnedMessagesView: View {
                                 .transition(.opacity)
                         }
                         ForEach(messages) { message in
-                            MessageRowView(item: .message(message, groupStart: true), context: RowContext(
-                                density: model.appearance.density, accent: model.appearance.accent,
-                                meID: model.currentUser?.id, roleColors: [:], displayNames: [:],
-                                display: MessageDisplayPreferences(model.userSettings), developerMode: model.developerMode, scope: model.scope,
-                                type: Typography.shared.style), actions: nil)
-                            .padding(.bottom, 8)
-                            .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
-                            HStack(spacing: 12) {
-                                Button(LocalizedString.string("chat.pins.jump"), systemImage: "arrow.turn.down.right") {
-                                    dismiss()
-                                    Task { await model.openSearchResult(message) }
+                            VStack(alignment: .leading, spacing: 8) {
+                                MessageRowView(item: .message(Self.pinned(message), groupStart: true), context: RowContext(
+                                    density: model.appearance.density, accent: model.appearance.accent,
+                                    meID: model.currentUser?.id, roleColors: [:], displayNames: [:],
+                                    display: MessageDisplayPreferences(model.userSettings), developerMode: model.developerMode, scope: model.scope,
+                                    type: Typography.shared.style), actions: nil)
+                                HStack(spacing: 8) {
+                                    Button(LocalizedString.string("chat.pins.jump"), systemImage: "arrow.turn.down.right") {
+                                        dismiss()
+                                        Task { await model.openSearchResult(message) }
+                                    }
+                                    Button(LocalizedString.string("chat.pins.unpin"), systemImage: "pin.slash") { unpin(message) }
+                                        .disabled(unpinning.contains(message.id))
                                 }
-                                Button(LocalizedString.string("chat.pins.unpin"), systemImage: "pin.slash") { unpin(message) }
-                                    .disabled(unpinning.contains(message.id))
+                                .controlSize(.small)
+                                .padding(.leading, LayoutMetrics.columnInset + DensityMetrics(model.appearance.density).avatar + 12)
                             }
+                            .padding(.bottom, 12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(.primary.opacity(0.04))
+                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                         }
                     }.padding()
                     .paneMotion(value: actionError, duration: 0.18)
@@ -70,6 +76,14 @@ struct PinnedMessagesView: View {
             if let pins { messages = pins } else { error = model.pinError }
             loading = false
         }
+    }
+
+    /// A pin as its card shows it: without the band that marks a mention of you in the chat,
+    /// which would run across the card.
+    private static func pinned(_ message: Message) -> Message {
+        var shown = message
+        shown.mentionsMe = false
+        return shown
     }
 
     /// Removes the row only once the service confirms the unpin.

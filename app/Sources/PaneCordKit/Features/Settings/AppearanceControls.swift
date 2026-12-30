@@ -55,14 +55,14 @@ private struct AppearanceModeButton: View {
             }
             .padding(8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.primary.opacity(isSelected ? 0.07 : 0.035), in: .rect(cornerRadius: 9))
-            .hairline(cornerRadius: 9)
+            .background(.primary.opacity(isSelected ? 0.07 : 0.035), in: .rect(cornerRadius: 12))
+            .hairline(cornerRadius: 12)
             .overlay {
                 if isSelected {
-                    RoundedRectangle(cornerRadius: 9).strokeBorder(.tint, lineWidth: 1.5)
+                    RoundedRectangle(cornerRadius: 12).strokeBorder(.tint, lineWidth: 1.5)
                 }
             }
-            .contentShape(.rect(cornerRadius: 9))
+            .contentShape(.rect(cornerRadius: 12))
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -126,7 +126,7 @@ struct AppearanceAccentPicker: View {
     private var pickerColor: Binding<Color> {
         let palette = communityTheme?.palette(for: scheme, contrast: contrast)
         return Binding(
-            get: { selection.tint(palette: palette, scheme: scheme) },
+            get: { selection.picked(palette: palette, scheme: scheme) },
             set: { value in
                 guard let rgb = AccentChoice.rgb(from: value) else { return }
                 selection = .custom(rgb)

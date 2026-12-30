@@ -99,7 +99,7 @@ struct SessionsPane: View {
             }
             Spacer(minLength: 0)
             if !session.isCurrent {
-                Button(LocalizedString.string("sessions.revoke")) { confirming = .session(session) }
+                Button(LocalizedString.string("sessions.revoke")) { confirming = .session(session) }.tint(.red)
                     .controlSize(.small)
                     .disabled(model.isLoadingSessions)
             }
@@ -129,12 +129,12 @@ struct SessionsPane: View {
                 if let scopes = application.scopeSummary {
                     Text(LocalizedString.string("sessions.scopes", scopes))
                         .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
             }
             Spacer(minLength: 0)
-            Button(LocalizedString.string("sessions.revoke")) { confirming = .application(application) }
+            Button(LocalizedString.string("sessions.revoke")) { confirming = .application(application) }.tint(.red)
                 .controlSize(.small)
                 .disabled(model.isLoadingSessions)
         }

@@ -935,6 +935,8 @@ struct RichTextView: View {
     var size: CGFloat = MessageContentRenderer.bodySize
     var weight: Font.Weight = .regular
     var suffix: Text?
+    /// What stands before the text in a list, for copying.
+    var marker = ""
     var lineSpacing: CGFloat = 2
 
     var body: some View {
@@ -955,29 +957,28 @@ struct RichTextView: View {
             .font(type.text(size: size, weight: weight))
             .lineSpacing(lineSpacing)
             .fixedSize(horizontal: false, vertical: true)
-            .textSelection(.enabled)
+            .modifier(SelectableText(source: .rich(text, marker: marker), openLink: { open($0, in: text) }))
             .environment(\.openURL, OpenURLAction { url in
-                if let index = self.text.segments.indices.first(where: { RichText.revealURL($0) == url }),
-                   self.text.segments[index].concealed {
-                    if let context = spoilerContext { context.state.reveal(context.key(self.text, segment: index)) }
-                    else { localRevealed.insert(index) }
-                    return .handled
-                }
-                if let id = text.mentionedUser(at: url) {
-                    openMentionProfile?(id)
-                    return .handled
-                }
-                if let id = text.mentionedChannel(at: url) {
-                    openDiscordLink?(.mentionedChannel(id))
-                    return .handled
-                }
-                ExternalURLRouter.shared.open(url, labels: text.linkLabels[url] ?? [], inApp: openDiscordLink)
+                open(url, in: text)
                 return .handled
             })
             .onChange(of: self.text) { localRevealed = [] }
     }
 
-
+    /// Follows a link of the drawn text.
+    private func open(_ url: URL, in text: RichText) {
+        if let index = self.text.segments.indices.first(where: { RichText.revealURL($0) == url }),
+           self.text.segments[index].concealed {
+            if let context = spoilerContext { context.state.reveal(context.key(self.text, segment: index)) }
+            else { localRevealed.insert(index) }
+        } else if let id = text.mentionedUser(at: url) {
+            openMentionProfile?(id)
+        } else if let id = text.mentionedChannel(at: url) {
+            openDiscordLink?(.mentionedChannel(id))
+        } else {
+            ExternalURLRouter.shared.open(url, labels: text.linkLabels[url] ?? [], inApp: openDiscordLink)
+        }
+    }
 }
 
 /// Renders message blocks (shared by message content, embeds, forwards and components).
@@ -1016,7 +1017,8 @@ struct MarkdownBlocks: View {
                             .font(Typography.shared.style.text(size: size))
                             .foregroundStyle(dimmed ? .secondary : .primary)
                             .frame(minWidth: 14, alignment: .trailing)
-                        RichTextView(text: text, size: size, suffix: last ? suffix : nil, lineSpacing: lineSpacing)
+                        RichTextView(text: text, size: size, suffix: last ? suffix : nil,
+                                     marker: SelectableContent.marker(marker, depth: depth), lineSpacing: lineSpacing)
                             .id(text)
                             .foregroundStyle(dimmed ? .secondary : .primary)
                     }
@@ -1052,7 +1054,7 @@ struct CodeBlock: View {
                 .font(Typography.shared.style.code(size: 12.5))
                 .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
+                .modifier(SelectableText(source: .code(code)))
                 .padding(.horizontal, 12)
                 .padding(.vertical, 9)
         }

@@ -89,7 +89,13 @@ extension AccentChoice {
         case .monochrome:
             palette?.tint(for: scheme) ?? Self.monochromeTint(for: scheme)
         case .custom(let rgb):
-            Color(rgb: rgb & 0xFF_FF_FF)
+            Self.readable(rgb & 0xFF_FF_FF)
         }
+    }
+
+    /// The colour as it was picked, for the colour well. In light mode `tint` can be darker, and
+    /// the well would hand that back as the new choice.
+    func picked(palette: ThemePalette?, scheme: ColorScheme) -> Color {
+        if case .custom(let rgb) = self { Color(rgb: rgb & 0xFF_FF_FF) } else { tint(palette: palette, scheme: scheme) }
     }
 }

@@ -1373,16 +1373,17 @@ struct Composer: View {
                             .lineLimit(1)
                         Spacer(minLength: 0)
                     }
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, 8)
                     .padding(.vertical, 5)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(index == slash.selected ? model.appearance.accent.selectionFill : .clear)
+                    .background(index == slash.selected ? model.appearance.accent.selectionFill : .clear, in: .rect(cornerRadius: LayoutMetrics.innerRadius(12, inset: 4)))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(LocalizedString.string("chat.composer.commandLabel", command.name, command.description))
             }
         }
+        .padding(4)
         .frame(maxWidth: 340, alignment: .leading)
         .glassEffect(.regular, in: .rect(cornerRadius: 12))
     }
@@ -1438,16 +1439,17 @@ struct Composer: View {
                         }
                         Spacer(minLength: 0)
                     }
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, 8)
                     .padding(.vertical, 5)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(index == autocomplete.selected ? model.appearance.accent.selectionFill : .clear)
+                    .background(index == autocomplete.selected ? model.appearance.accent.selectionFill : .clear, in: .rect(cornerRadius: LayoutMetrics.innerRadius(12, inset: 4)))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(accessibilityLabel(for: suggestion))
             }
         }
+        .padding(4)
         .frame(maxWidth: 340, alignment: .leading)
         .glassEffect(.regular, in: .rect(cornerRadius: 12))
     }
@@ -1536,8 +1538,11 @@ struct TypingIndicator: View {
         }
         .onAppear { if !users.isEmpty { shown = users } }
         .onChange(of: users) { if !users.isEmpty { shown = users } }
-        .frame(height: 16)
-        .padding(.horizontal, 6)
+        .padding(.leading, 9)
+        .padding(.trailing, 11)
+        .frame(height: LayoutMetrics.typingIndicatorHeight)
+        // It floats over the messages when the list is scrolled up, so it needs its own ground.
+        .background { if !users.isEmpty { Capsule().fill(.regularMaterial) } }
         .opacity(users.isEmpty ? 0 : 1)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: users.isEmpty)
         .allowsHitTesting(false)

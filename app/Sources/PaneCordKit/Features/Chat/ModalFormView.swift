@@ -72,7 +72,7 @@ struct ModalFormView: View {
                     .accessibilityLabel(input.label)
             }
             if let placeholder = input.placeholder, input.style == .paragraph {
-                Text(placeholder).font(.caption2).foregroundStyle(.tertiary)
+                Text(placeholder).font(.caption2).foregroundStyle(.secondary)
             }
         }
     }

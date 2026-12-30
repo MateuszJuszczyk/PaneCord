@@ -13,6 +13,11 @@ enum LayoutMetrics {
     static let sidebarRow: CGFloat = 44
     static let rowRadius: CGFloat = 8
     static let columnInset: CGFloat = 16
+    /// The corner of a shape inside another one: their curves run in parallel when the inner
+    /// radius is smaller by the inset. With a large inset it stays at half, or it looks square.
+    static func innerRadius(_ outer: CGFloat, inset: CGFloat) -> CGFloat { max(outer - inset, outer / 2) }
+    /// Cards in a message or a sheet, and what lies in them at their usual inset of 12.
+    static let cardRadius: CGFloat = 16
     static let control: CGFloat = 32
     /// The sidebar user panel and the chat composer form one line across the window:
     /// same single-line height, same distance from the window's bottom edge.
@@ -39,7 +44,26 @@ public extension AccentChoice {
     var color: Color {
         switch self {
         case .monochrome: .primary
-        case .custom(let rgb): Color(rgb: rgb & 0xFF_FF_FF)
+        case .custom(let rgb): Self.readable(rgb & 0xFF_FF_FF)
+        }
+    }
+
+    nonisolated(unsafe) private static var readableColors: [UInt32: Color] = [:]
+    private static let readableLock = NSLock()
+    /// The accent, darkened in light mode until it reads on white at 4.6:1.
+    static func readable(_ rgb: UInt32) -> Color {
+        readableLock.withLock {
+            if let known = readableColors[rgb] { return known }
+            var parts = [16, 8, 0].map { Double((rgb >> UInt32($0)) & 0xFF) }
+            func value() -> UInt32 { parts.reduce(0) { $0 << 8 | UInt32($1) } }
+            while 1.05 / ((ThemePalette.luminance(value()) ?? 0) + 0.05) < 4.6 { parts = parts.map { $0 * 0.98 } }
+            func color(_ rgb: UInt32) -> NSColor {
+                NSColor(srgbRed: CGFloat((rgb >> 16) & 0xFF) / 255, green: CGFloat((rgb >> 8) & 0xFF) / 255, blue: CGFloat(rgb & 0xFF) / 255, alpha: 1)
+            }
+            let light = color(value()), dark = color(rgb)
+            let result = Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light })
+            readableColors[rgb] = result
+            return result
         }
     }
 
@@ -55,7 +79,8 @@ public extension AccentChoice {
     var contrastingForeground: Color {
         guard case .custom(let rgb) = self else { return .primary }
         let luminance = ThemePalette.luminance(rgb & 0xFF_FF_FF) ?? 0
-        return luminance > 0.42 ? .black : .white
+        // In light mode a bright accent is drawn darker, so what stands on it is white.
+        return luminance > 0.42 ? Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .black : .white }) : .white
     }
 
     /// Neutral graphite tint for system controls (toggles, prominent buttons) when monochrome is active.
@@ -544,7 +569,7 @@ struct MentionBadge: View {
             .font(.system(size: 10, weight: .bold, design: .rounded))
             .monospacedDigit()
             .foregroundStyle(.white)
-            .padding(.horizontal, 4)
+            .padding(.horizontal, count < 10 ? 4 : 5.5)
             .frame(minWidth: 16, minHeight: 16)
             .fixedSize()
             .background(Capsule().fill(Color(nsColor: .systemRed)))

@@ -84,6 +84,8 @@ final class RowActions {
         }
     }
 
+    /// The selected text when it touches this message, which "Copy Text" then copies.
+    @ObservationIgnored var selectedText: ((Message) -> String?)?
     /// Whether holding Shift talks in a call, which then keeps the key from the action wheel.
     @ObservationIgnored var talksWithShift: () -> Bool = { false }
     var gifFavorites: AccountGIFFavoriteStore?
@@ -466,7 +468,7 @@ private struct MessageRow: View {
     }
 
     /// The row's stack, built once per render. The measuring host gets no interactive
-    /// modifiers and no actions; the thread and invite cards, which add height, still come
+    /// modifiers and no actions; the cards and poll buttons, which add height, still come
     /// from `cards` so the sizer measures what the row draws.
     private var stack: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -537,7 +539,7 @@ private struct MessageRow: View {
                     if !message.content.isEmpty {
                         Button(LocalizedString.string("menu.message.copyText"), systemImage: "doc.on.doc") {
                             NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(message.content, forType: .string)
+                            NSPasteboard.general.setString(actions?.selectedText?(message) ?? message.content, forType: .string)
                         }
                     }
                     if let url = message.permalink(in: context.scope) {
@@ -664,7 +666,7 @@ private struct MessageRow: View {
                     Text(RowTimeFormat.shortTime(message.timestamp))
                         .font(.system(size: 10, weight: .medium))
                         .monospacedDigit()
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                         .frame(width: metrics.avatar, alignment: .trailing)
                         .padding(.top, 3)
                         .accessibilityHidden(true)
@@ -797,8 +799,9 @@ private struct MessageBody: View {
     var message: Message
     var context: RowContext
     var actions: RowActions?
-    /// Decides which thread and invite cards the body shows. Set in the measuring host too
-    /// (where `actions` is nil): a card left out of the measurement would overflow the row.
+    /// Decides which thread and invite cards and which poll buttons the body shows. Set in the
+    /// measuring host too (where `actions` is nil): whatever is left out of the measurement
+    /// would overflow the row.
     var cards: RowActions?
     var components: MessageComponents
     var selectOptions: MessageSelectOptions = .none
@@ -875,7 +878,7 @@ private struct MessageBody: View {
                 MessageComponentsView(components: components, message: message, options: selectOptions,
                                       send: actions?.componentInteraction)
             }
-            if let poll = message.poll { PollMessageView(poll: poll, message: message, meID: context.meID, actions: actions) }
+            if let poll = message.poll { PollMessageView(poll: poll, message: message, meID: context.meID, actions: cards) }
             if let forward = message.forward { ForwardedView(forward: forward, mentions: mentions, emoji: message.customEmoji, accent: accent, display: context.display) }
             if !message.reactions.isEmpty { ReactionsRow(reactions: message.reactions, accent: accent.color, onToggle: actions?.react == nil ? nil : { actions?.react?(message, $0) }, onToggleBurst: actions?.reactBurst == nil ? nil : { actions?.reactBurst?(message, $0) }, isPending: { actions?.reactionPending(message, $0) == true }, users: actions?.reactionUsers == nil ? nil : { reaction, after in await actions?.reactionUsers?(message, reaction, after) ?? [] }, me: context.meID) }
             if message.delivery == .failed, let nonce = message.nonce {
@@ -893,7 +896,7 @@ private struct MessageBody: View {
     }
 
     private var editedSuffix: Text? {
-        message.editedAt == nil ? nil : Text(LocalizedString.string("chat.row.editedSuffix")).font(.system(size: 10.5)).foregroundStyle(.tertiary)
+        message.editedAt == nil ? nil : Text(LocalizedString.string("chat.row.editedSuffix")).font(.system(size: 10.5)).foregroundStyle(.secondary)
     }
 
     private func blocksView(mentions: [MentionRef], accent: AccentChoice) -> some View {
@@ -952,7 +955,7 @@ private struct SystemMessageRow: View {
         let notice = Text(SystemMessageNotice.text(message, names: context.displayNames, links: actions?.loadProfile != nil))
             .font(.system(size: 14)).foregroundStyle(.secondary)
         let time = Text(message.timestamp.formatted(date: .omitted, time: .shortened))
-            .font(.system(size: 11)).foregroundStyle(.tertiary)
+            .font(.system(size: 11)).foregroundStyle(.secondary)
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Image(systemName: symbol)
                 .font(.system(size: 13, weight: .semibold))
