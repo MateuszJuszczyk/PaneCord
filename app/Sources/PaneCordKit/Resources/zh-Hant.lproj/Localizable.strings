@@ -3076,3 +3076,7 @@
 "updates.manual" = "請下載新版本。若是透過 Homebrew 安裝，請執行 brew upgrade panecord。";
 "session.previousLogin" = "PaneCord 無法使用上一版儲存的登入資訊。請重新登入每個已儲存的帳號。";
 "session.unlockKeychain" = "請解鎖鑰匙圈後再試一次。已儲存的登入資訊並未刪除。";
+
+"chat.mention.channelsAndRoles" = "頻道與身分組";
+"chat.mention.serverGuide" = "伺服器指南";
+"chat.mention.linkedRoles" = "連結身分組";

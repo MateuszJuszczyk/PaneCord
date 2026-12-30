@@ -528,7 +528,6 @@ struct PlayBadge: View {
         Image(systemName: "play.fill")
             .font(.system(size: 20, weight: .semibold))
             .foregroundStyle(.white)
-            .offset(x: 1)
             .frame(width: 52, height: 52)
             .background(Circle().fill(.black.opacity(0.55)))
             .accessibilityHidden(true)

@@ -13,11 +13,6 @@ enum LayoutMetrics {
     static let sidebarRow: CGFloat = 44
     static let rowRadius: CGFloat = 8
     static let columnInset: CGFloat = 16
-    /// The corner of a shape inside another one: their curves run in parallel when the inner
-    /// radius is smaller by the inset. With a large inset it stays at half, or it looks square.
-    static func innerRadius(_ outer: CGFloat, inset: CGFloat) -> CGFloat { max(outer - inset, outer / 2) }
-    /// Cards in a message or a sheet, and what lies in them at their usual inset of 12.
-    static let cardRadius: CGFloat = 16
     static let control: CGFloat = 32
     /// The sidebar user panel and the chat composer form one line across the window:
     /// same single-line height, same distance from the window's bottom edge.
@@ -569,7 +564,7 @@ struct MentionBadge: View {
             .font(.system(size: 10, weight: .bold, design: .rounded))
             .monospacedDigit()
             .foregroundStyle(.white)
-            .padding(.horizontal, count < 10 ? 4 : 5.5)
+            .padding(.horizontal, 4)
             .frame(minWidth: 16, minHeight: 16)
             .fixedSize()
             .background(Capsule().fill(Color(nsColor: .systemRed)))

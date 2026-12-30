@@ -3106,3 +3106,7 @@
 "updates.manual" = "Download the new version. If you installed with Homebrew, run brew upgrade panecord.";
 "session.previousLogin" = "PaneCord can’t use the login saved by the previous version. Sign in again for each saved account.";
 "session.unlockKeychain" = "Unlock your keychain and try again. Your saved login hasn’t been removed.";
+
+"chat.mention.channelsAndRoles" = "Channels & Roles";
+"chat.mention.serverGuide" = "Server Guide";
+"chat.mention.linkedRoles" = "Linked Roles";
