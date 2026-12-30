@@ -988,10 +988,15 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         }
         return scopes
     }
-    /// The mock account owns its servers.
+    /// The mock account owns its servers, unless a test says otherwise.
     public func guildPermissions() async -> [Snowflake: UInt64] {
         let owned = (world.nodes + createdGuilds.map(GuildNode.guild)).flatMap(\.allGuilds)
         return Dictionary(owned.map { ($0.id, UInt64.max) }, uniquingKeysWith: { first, _ in first })
+            .merging(setPermissions) { $1 }
+    }
+    private var setPermissions: [Snowflake: UInt64] = [:]
+    func mockSetPermissions(_ flags: [PermissionFlag], guild: Snowflake) {
+        setPermissions[guild] = flags.reduce(0) { $0 | $1.bit }
     }
 
     public func readGuildNotifications(guild: Snowflake) async throws -> GuildNotificationSettings {

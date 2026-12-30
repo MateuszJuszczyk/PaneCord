@@ -3746,13 +3746,16 @@ public final class AppModel {
         // Children grouped once (order kept), instead of one full scan per category.
         var childrenByParent: [Snowflake: [Channel]] = [:]
         for channel in all { if let parent = channel.parentID { childrenByParent[parent, default: []].append(channel) } }
+        let managesChannels = can(.manageChannels, in: guild)
         for category in all where category.kind == .category {
             // A category the list leaves out takes its channels with it, but one holding the
             // open channel stays so the way back to it is visible.
             let children = childrenByParent[category.id] ?? []
             guard isListed(category, category: nil) || children.contains(where: { $0.id == selectedChannelID }) else { continue }
             let listed = children.filter { isListed($0, category: category) }
-            if listed.isEmpty && !children.isEmpty { continue }
+            // A category without a channel the account sees is private, or empty. Like in Discord
+            // only those who can put a channel in it get the bare heading.
+            if listed.isEmpty && !(children.isEmpty && managesChannels) { continue }
             sections.append((category, listed))
         }
         return sections.filter { $0.0 != nil || !$0.1.isEmpty }
@@ -3814,7 +3817,8 @@ public final class AppModel {
         scopeReadRequest = nil
         scopeReadAction = .idle
         notificationScopes = [:]
-        guildPermissionBits = [:]
+        // The channel list follows them, so on a reconnect they stay until they are read again.
+        if !reconcilingSameAccount { guildPermissionBits = [:] }
         guildStandings = [:]
         menuRequest = nil
         projectedRail = nil
