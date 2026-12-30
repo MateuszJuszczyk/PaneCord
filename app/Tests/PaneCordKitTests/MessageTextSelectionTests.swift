@@ -82,6 +82,21 @@ import Testing
         #expect(list.texts().filter { $0.selection != nil }.count == 3)
     }
 
+    @Test func theTextOfANumberedListStartsAtOneLine() async throws {
+        let list = HostedList()
+        defer { list.close() }
+        try await list.show(["8. eight\n9. nine\n\n10. ten\n  - deeper\n111. more\n\ntext\n1. again"])
+        func start(_ part: String) throws -> CGFloat {
+            let view = try #require(list.texts().first { $0.content.text == part })
+            return view.convert(NSPoint(x: try #require(view.geometry?.rect(of: 0)).minX, y: 0), to: list.table).x
+        }
+        let ten = try start("ten")
+        for part in ["eight", "nine", "more"] { #expect(abs(try start(part) - ten) < 0.5, "\(part)") }
+        // Another list, and a deeper one, have their own.
+        #expect(try start("again") < ten - 4)
+        #expect(try start("deeper") != ten)
+    }
+
     @Test func anEmptyLineIsDrawnAndCopied() async throws {
         let list = HostedList()
         defer { list.close() }

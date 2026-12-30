@@ -275,6 +275,32 @@ extension [MessageBlock] {
         guard index > 0, case .blank(let lines) = self[index - 1] else { return "" }
         return String(repeating: "\n", count: lines)
     }
+
+    /// For each list item the longest marker beside its neighbours of the same depth, whose width all
+    /// of them take. A list goes on over empty lines and deeper items.
+    var listMarkers: [Int: String] {
+        var markers: [Int: String] = [:]
+        var open: [Int: [Int]] = [:]
+        func close(from depth: Int) {
+            for items in open.filter({ $0.key >= depth }).values {
+                let longest = items.compactMap { markers[$0] }.max { $0.count < $1.count }
+                for item in items { markers[item] = longest }
+            }
+            open = open.filter { $0.key < depth }
+        }
+        for (index, block) in enumerated() {
+            switch block {
+            case .listItem(_, let marker, let depth):
+                close(from: depth + 1)
+                markers[index] = marker
+                open[depth, default: []].append(index)
+            case .blank: break
+            default: close(from: 0)
+            }
+        }
+        close(from: 0)
+        return markers
+    }
 }
 
 /// Minimal Discord-markdown renderer. The real parser is planned in Rust (`pc-markdown`, D9);
@@ -1061,6 +1087,7 @@ struct MarkdownBlocks: View {
     var dimmed = false
 
     var body: some View {
+        let listMarkers = blocks.listMarkers
         VStack(alignment: .leading, spacing: 4) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
                 let last = index == blocks.count - 1
@@ -1085,10 +1112,12 @@ struct MarkdownBlocks: View {
                     .padding(.leading, CGFloat(depth - 1) * 12)
                 case .listItem(let text, let marker, let depth):
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(marker)
+                        // Digits of one width, so that the longest number is also the widest.
+                        Text(listMarkers[index] ?? marker).hidden()
+                            .frame(minWidth: 14)
+                            .overlay(alignment: .trailing) { Text(marker).foregroundStyle(dimmed ? .secondary : .primary) }
                             .font(Typography.shared.style.text(size: size))
-                            .foregroundStyle(dimmed ? .secondary : .primary)
-                            .frame(minWidth: 14, alignment: .trailing)
+                            .monospacedDigit()
                         RichTextView(text: text, size: size, suffix: last ? suffix : nil,
                                      marker: above + SelectableContent.marker(marker, depth: depth), lineSpacing: lineSpacing)
                             .id(text)
