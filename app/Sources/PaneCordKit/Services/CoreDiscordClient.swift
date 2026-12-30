@@ -921,7 +921,8 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
                 MessageComponent(parent: c.parent.map(Int.init), kind: Int(c.kind), isAccessory: c.accessory, content: c.content, accentColor: c.accentColor,
                                  spoiler: c.spoiler, media: c.media.map { m in
                                      ComponentMedia(media: EmbedMedia(url: URL(string: m.url), proxyURL: m.proxyUrl.flatMap(URL.init(string:)),
-                                                                      width: m.width.map(Int.init), height: m.height.map(Int.init)),
+                                                                      width: m.width.map(Int.init), height: m.height.map(Int.init),
+                                                                      isAnimated: isGIF(m)),
                                                     altText: m.description, spoiler: m.spoiler)
                                  },
                                  divider: c.divider, spacing: Int(c.spacing), label: c.label, url: c.url.flatMap(URL.init(string:)), style: Int(c.style),
@@ -953,6 +954,10 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
         Attachment(id: a.id, filename: a.filename, width: a.width.map(Int.init), height: a.height.map(Int.init), placeholderHue: 0,
                    url: URL(string: a.url), proxyURL: URL(string: a.proxyUrl), contentType: a.contentType, size: Int(clamping: a.size),
                    altText: a.description, isSpoiler: a.isSpoiler, isAnimated: a.isAnimated, durationSecs: a.durationSecs, waveform: Array(a.waveform))
+    }
+    /// The picture of a component names its type, or else its file does.
+    nonisolated static func isGIF(_ m: ComponentMediaView) -> Bool {
+        m.contentType == "image/gif" || URL(string: m.url)?.pathExtension.lowercased() == "gif"
     }
     nonisolated static func media(_ m: EmbedMediaView?) -> EmbedMedia? {
         m.map { EmbedMedia(url: URL(string: $0.url), proxyURL: $0.proxyUrl.flatMap(URL.init(string:)), width: $0.width.map(Int.init), height: $0.height.map(Int.init),
