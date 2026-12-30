@@ -932,6 +932,16 @@ struct RichTextView: View {
     /// Where the moving emoji go, by their place among the text's emoji. A `Text` can only draw
     /// stills, so they are laid over it, and the still shows until their place is known.
     @State private var movingEmoji: [Int: CGRect] = [:]
+    @Environment(\.selectsAcrossMessages) private var inList
+
+    /// In the message list the view behind the text draws the background of mentions, which can
+    /// round its corners and keep to the height of the letters.
+    private func drawn(_ part: AttributedString) -> Text {
+        guard inList else { return Text(part) }
+        var part = part
+        part.swiftUI.backgroundColor = nil
+        return Text(part)
+    }
 
     private var revealed: Set<Int> {
         guard let context = spoilerContext else { return localRevealed }
@@ -954,12 +964,12 @@ struct RichTextView: View {
         let type = Typography.shared.style
         let emojiSize = (size * 1.45 * type.scale).rounded()
         let moves = animatesEmoji && !reduceMotion && text.emoji.contains { $0.animated && $0.url != nil }
-        var result = Text(text.parts[0])
+        var result = drawn(text.parts[0])
         for (index, emoji) in text.emoji.enumerated() {
             let isLaidOver = moves && movingEmoji[index] != nil
             let image = Text(Image(nsImage: isLaidOver ? store.placeholder(emojiSize) : store.image(emoji, points: emojiSize)))
                 .baselineOffset(-emojiSize * 0.22)
-            result = Text("\(result)\(image)\(Text(text.parts[index + 1]))")
+            result = Text("\(result)\(image)\(drawn(text.parts[index + 1]))")
         }
         if let suffix { result = Text("\(result)\(suffix)") }
         return result
@@ -976,7 +986,8 @@ struct RichTextView: View {
                     }
                 }
             }
-            .modifier(SelectableText(source: .rich(text, marker: marker), openLink: { open($0, in: text) }))
+            .modifier(SelectableText(source: .rich(text, marker: marker), openLink: { open($0, in: text) },
+                                     hasPills: inList && text.parts.contains { $0.runs.contains { $0.swiftUI.backgroundColor != nil } }))
             .environment(\.openURL, OpenURLAction { url in
                 open(url, in: text)
                 return .handled
