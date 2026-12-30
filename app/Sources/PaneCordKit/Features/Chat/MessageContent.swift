@@ -901,7 +901,8 @@ final class EmojiStore {
         cachedCost += value.cost
     }
 
-    private func placeholder(_ points: CGFloat) -> NSImage {
+    /// An empty image that keeps an emoji's room in a text.
+    func placeholder(_ points: CGFloat) -> NSImage {
         if let image = placeholders[points] { return image }
         let image = NSImage(size: NSSize(width: points, height: points))
         if placeholders.count >= 16 { placeholders.removeAll() }
@@ -926,6 +927,11 @@ struct RichTextView: View {
     @Environment(\.openDiscordLink) private var openDiscordLink
     @Environment(\.spoilerContext) private var spoilerContext
     @State private var localRevealed: Set<Int> = []
+    @Environment(\.animatesInlineEmoji) private var animatesEmoji
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Where the moving emoji go, by their place among the text's emoji. A `Text` can only draw
+    /// stills, so they are laid over it, and the still shows until their place is known.
+    @State private var movingEmoji: [Int: CGRect] = [:]
 
     private var revealed: Set<Int> {
         guard let context = spoilerContext else { return localRevealed }
@@ -947,9 +953,12 @@ struct RichTextView: View {
         if !text.emoji.isEmpty { _ = store.revision }
         let type = Typography.shared.style
         let emojiSize = (size * 1.45 * type.scale).rounded()
+        let moves = animatesEmoji && !reduceMotion && text.emoji.contains { $0.animated && $0.url != nil }
         var result = Text(text.parts[0])
         for (index, emoji) in text.emoji.enumerated() {
-            let image = Text(Image(nsImage: store.image(emoji, points: emojiSize))).baselineOffset(-emojiSize * 0.22)
+            let isLaidOver = moves && movingEmoji[index] != nil
+            let image = Text(Image(nsImage: isLaidOver ? store.placeholder(emojiSize) : store.image(emoji, points: emojiSize)))
+                .baselineOffset(-emojiSize * 0.22)
             result = Text("\(result)\(image)\(Text(text.parts[index + 1]))")
         }
         if let suffix { result = Text("\(result)\(suffix)") }
@@ -957,6 +966,16 @@ struct RichTextView: View {
             .font(type.text(size: size, weight: weight))
             .lineSpacing(lineSpacing)
             .fixedSize(horizontal: false, vertical: true)
+            .overlayPreferenceValue(Text.LayoutKey.self) { texts in
+                if moves, let drawn = texts.first {
+                    GeometryReader { geometry in
+                        MovingEmoji(emoji: text.emoji, places: movingEmoji, still: { store.image($0, points: emojiSize) })
+                            .onChange(of: drawn.layout, initial: true) {
+                                movingEmoji = MovingEmoji.places(of: text, layout: drawn.layout, origin: geometry[drawn.origin])
+                            }
+                    }
+                }
+            }
             .modifier(SelectableText(source: .rich(text, marker: marker), openLink: { open($0, in: text) }))
             .environment(\.openURL, OpenURLAction { url in
                 open(url, in: text)
@@ -978,6 +997,45 @@ struct RichTextView: View {
         } else {
             ExternalURLRouter.shared.open(url, labels: text.linkLabels[url] ?? [], inApp: openDiscordLink)
         }
+    }
+}
+
+/// The animated custom emoji of a text, over the places the text keeps free for them.
+private struct MovingEmoji: View {
+    var emoji: [CustomEmoji]
+    var places: [Int: CGRect]
+    /// Shown until the moving picture has loaded, or for good when it cannot.
+    var still: (CustomEmoji) -> NSImage
+
+    static func places(of text: RichText, layout: Text.Layout, origin: CGPoint) -> [Int: CGRect] {
+        let content = SelectableContent(text)
+        guard let geometry = TextGeometry(layout, text: content.text, origin: origin) else { return [:] }
+        var places: [Int: CGRect] = [:]
+        for (index, offset) in content.emoji.keys.sorted().enumerated() where text.emoji[index].animated && text.emoji[index].url != nil {
+            places[index] = geometry.rect(of: offset)
+        }
+        return places
+    }
+
+    var body: some View {
+        ForEach(places.keys.filter(emoji.indices.contains).sorted(), id: \.self) { index in
+            if let place = places[index], let url = emoji[index].url {
+                RemoteImage(request: MediaRequest(url: url, maxPixel: 96, animated: true), fill: false, placeholder: .clear, still: still(emoji[index]))
+                    .frame(width: place.width, height: place.height)
+                    .offset(x: place.minX, y: place.minY)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct AnimatesInlineEmojiKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    /// Whether animated custom emoji inside a text move, which is the account's own setting.
+    var animatesInlineEmoji: Bool {
+        get { self[AnimatesInlineEmojiKey.self] }
+        set { self[AnimatesInlineEmojiKey.self] = newValue }
     }
 }
 

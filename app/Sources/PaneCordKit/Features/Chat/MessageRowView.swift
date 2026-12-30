@@ -349,6 +349,7 @@ struct MessageRowView: View {
                     let rows = components.isEmpty ? MessageComponents.from(message.components) : components
                     let row = MessageRow(message: message, groupStart: groupStart, context: context, actions: actions,
                                          components: rows, selectOptions: selectOptions, isMeasuring: isMeasuring)
+                        .environment(\.animatesInlineEmoji, context.display.animatesEmoji && !isMeasuring)
                         .environment(\.spoilerContext, SpoilerContext(state: actions?.spoilers ?? SpoilerRevealState.fallback,
                             message: .init(channelID: message.channelID, messageID: message.id)))
                     if isMeasuring {
