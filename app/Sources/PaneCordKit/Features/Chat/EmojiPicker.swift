@@ -632,7 +632,7 @@ private struct StickerCell: View {
         Group {
             if let url = sticker.url {
                 RemoteImage(request: MediaRequest(url: url, maxPixel: 184, animated: sticker.format != .png),
-                            fill: false, placeholder: .clear)
+                            fill: false, placeholder: .clear, playsOnce: true)
             } else {
                 Image(systemName: "seal").font(.system(size: 24, weight: .light)).foregroundStyle(.secondary)
             }

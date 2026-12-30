@@ -559,6 +559,7 @@ final class MediaPipeline: @unchecked Sendable {
 
     static func decode(_ data: Data, maxPixel: Int, animated: Bool, frameBudget: AnimationFrameBudget = .shared,
                        keptBytes: Int = keptAnimationBytes) -> DecodedImage? {
+        if let lottie = LottieAnimation(data) { return decoded(lottie, bytes: data.count, pixels: max(16, min(maxImagePixels, maxPixel)), animated: animated) }
         guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -599,6 +600,15 @@ final class MediaPipeline: @unchecked Sendable {
             leases.append(lease); frames.append(frame)
         }
         return DecodedImage(frames: frames, delays: delays, leases: leases)
+    }
+
+    /// Discord's own stickers, drawn anew for every frame. What was read of the file takes a few times its size.
+    private static func decoded(_ lottie: LottieAnimation, bytes: Int, pixels: Int, animated: Bool) -> DecodedImage? {
+        guard let first = lottie.image(at: 0, pixels: pixels) else { return nil }
+        guard animated, lottie.count > 1 else { return DecodedImage(frames: [first], delays: [0]) }
+        return DecodedImage(frames: [first], delays: [0], stream: AnimationStream(delays: Array(repeating: lottie.delay, count: lottie.count), encodedBytes: 4 * bytes) {
+            AnimationStream.Drawer { lottie.image(at: $0, pixels: pixels) }
+        })
     }
 
     /// Emoji and other short, small animations keep their decoded frames, which costs nothing

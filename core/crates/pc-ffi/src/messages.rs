@@ -124,7 +124,7 @@ pub struct StickerView {
     pub tags: String,
     /// 1 PNG, 2 APNG, 3 Lottie, 4 GIF.
     pub format: u8,
-    /// None for Lottie and unknown formats.
+    /// None for unknown formats. A Lottie sticker is a JSON file.
     pub url: Option<String>,
 }
 /// One global sticker pack. Packs are not tied to a guild, so they are the only stickers a
@@ -330,7 +330,9 @@ pub(crate) fn sticker_url(id: u64, format: StickerFormat) -> Option<String> {
         StickerFormat::Gif => Some(format!(
             "https://media.discordapp.net/stickers/{id}.gif?size=320"
         )),
-        StickerFormat::Lottie | StickerFormat::Unknown(_) => None,
+        // Not a picture: a description of one, which the app draws itself.
+        StickerFormat::Lottie => Some(format!("https://cdn.discordapp.com/stickers/{id}.json")),
+        StickerFormat::Unknown(_) => None,
     }
 }
 
@@ -1297,7 +1299,7 @@ mod tests {
                 Some(
                     "https://media.discordapp.net/stickers/1500000000000000002.gif?size=320".into()
                 ),
-                None,
+                Some("https://cdn.discordapp.com/stickers/1500000000000000003.json".into()),
                 None
             ]
         );
