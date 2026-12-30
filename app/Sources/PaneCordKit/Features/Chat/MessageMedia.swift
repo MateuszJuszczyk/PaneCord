@@ -665,10 +665,13 @@ final class PlayerLayerNSView: NSView, PointerWatching {
             MainActor.assumeIsolated { self?.isHovered = false }
         })
         if waitsForSight { observers += observeScrolling { [weak self] in self?.updateSight() } }
-        if file == nil {
+        if file != nil {
+            player?.play()
+        } else if !isLoading {
+            // Its source can be set before it is in a window, and then the video is on its way already.
             hasStarted = false
             updateSight()
-        } else { player?.play() }
+        }
     }
 
     /// The view gets its size after its place in the list, which is final once this pass is over.

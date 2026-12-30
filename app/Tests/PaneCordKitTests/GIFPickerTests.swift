@@ -106,18 +106,19 @@ import Testing
         window.isReleasedWhenClosed = false
         defer { window.close() }
         window.contentView = host
-        func players(in view: NSView) -> [URL] { ((view as? PlayerLayerNSView)?.source).map { [$0] } ?? view.subviews.flatMap(players) }
-        var seen = Set<URL>(), now: [URL] = [], most = 0
+        func players(in view: NSView) -> [PlayerLayerNSView] { (view as? PlayerLayerNSView).map { [$0] } ?? view.subviews.flatMap(players) }
+        var played = Set<URL>(), now: [PlayerLayerNSView] = [], most = 0
         let limit = ContinuousClock.now + .seconds(20)
         // A turn ends a moment before SwiftUI takes its player away.
-        while seen.count < favorites.count || !turns.playing.isEmpty || !now.isEmpty, ContinuousClock.now < limit {
+        while played.count < favorites.count || !turns.playing.isEmpty || !now.isEmpty, ContinuousClock.now < limit {
             host.layoutSubtreeIfNeeded()
             now = players(in: host)
-            seen.formUnion(now)
+            // A view alone says nothing: a video that failed to load has one for a moment too.
+            played.formUnion(now.filter(\.isPlaying).compactMap(\.source))
             most = max(most, now.count)
             try await Task.sleep(for: .milliseconds(10))
         }
-        #expect(seen.count == favorites.count)
+        #expect(played.count == favorites.count)
         #expect(most <= GIFTurns.limit)
         #expect(turns.playing.isEmpty && players(in: host).isEmpty)
     }
