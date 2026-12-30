@@ -78,7 +78,8 @@ struct SharedPicture: @unchecked Sendable {
         guard let space = picture.colorSpace.flatMap({ $0.model == .rgb && $0.supportsOutput ? $0 : nil }) ?? CGColorSpace(name: CGColorSpace.sRGB),
               let surface = IOSurface(properties: [.width: picture.width, .height: picture.height, .bytesPerElement: 4,
                                                    .pixelFormat: kCVPixelFormatType_32BGRA]) else { return nil }
-        if let colors = space.copyPropertyList() { IOSurfaceSetValue(surface, kIOSurfaceColorSpace, colors) }
+        // The class and the reference are the same object, but Swift 6.3 does not convert between them.
+        if let colors = space.copyPropertyList() { IOSurfaceSetValue(unsafeBitCast(surface, to: IOSurfaceRef.self), kIOSurfaceColorSpace, colors) }
         let layout = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue).union(.byteOrder32Little)
         surface.lock(options: [], seed: nil)
         let context = CGContext(data: surface.baseAddress, width: surface.width, height: surface.height, bitsPerComponent: 8,
