@@ -17,6 +17,9 @@ struct MessageListView: NSViewRepresentable {
     var actions: RowActions
     var focus: ChannelTimeline.Focus? = nil
     var focusSource: ChannelTimeline? = nil
+    /// The message the composer edits, and how often it was to be brought into view.
+    var editing: Snowflake? = nil
+    var editReveal = 0
     /// Last-read message id for this channel; nil when read state is unknown.
     var lastReadID: Snowflake? = nil
     var hasUnread: Bool = false
@@ -45,6 +48,7 @@ struct MessageListView: NSViewRepresentable {
         controller.selectOptions = selectOptions
         controller.update(channelID: channelID, items: items, revision: revision, change: change, appendBase: appendBase, rowContext: self.context, topInset: topInset, bottomInset: bottomInset, lastReadID: lastReadID, hasUnread: hasUnread)
         controller.focusMessage(focus, source: focusSource)
+        controller.revealEdited(editing, request: editReveal)
         controller.queueVisibilityReport()
     }
 }
@@ -907,6 +911,20 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         pinnedToBottom = isAtBottom
     }
 
+    private var editRequest = 0
+    private var revealsEdited = false
+
+    /// Keeps the edited message in view while the composer grows and messages arrive, until the
+    /// reader scrolls. A new request brings it back.
+    func revealEdited(_ id: Snowflake?, request: Int) {
+        if request != editRequest { editRequest = request; revealsEdited = true }
+        guard let id else { revealsEdited = false; return }
+        guard revealsEdited, !isDismantled, let row = items.firstIndex(where: {
+            if case .message(let message, _) = $0 { return message.id == id }; return false
+        }) else { return }
+        scrollRowIntoView(row)
+    }
+
     /// Tab leaves through the window's key view loop; without a neighbour the list gives the
     /// focus back to the window so the key is never swallowed.
     private func leaveList(backwards: Bool) {
@@ -1018,6 +1036,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     }
 
     @objc private func readerScrolled() {
+        revealsEdited = false
         guard !isDismantled, isAnimatingToBottom else { return }
         stopAnimatingToBottom()
         pinnedToBottom = isAtBottom
