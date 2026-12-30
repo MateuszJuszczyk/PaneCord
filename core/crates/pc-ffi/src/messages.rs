@@ -770,7 +770,8 @@ fn attachment(a: &Attachment) -> AttachmentView {
         url: a.url.clone(),
         proxy_url: a.proxy_url.clone(),
         is_animated: a.has_flag(attachment_flags::IS_ANIMATED)
-            || content_type.as_deref() == Some("image/gif"),
+            || content_type.as_deref() == Some("image/gif")
+            || (content_type.is_none() && is_gif_link(&a.filename)),
         content_type,
         size: a.size,
         width: dimension(a.width),
@@ -837,7 +838,7 @@ fn media(m: &EmbedMedia) -> Option<EmbedMediaView> {
             || is_gif_link(&m.url),
     })
 }
-/// Older embeds carry neither a content type nor flags, so the file name has to tell.
+/// Older attachments and embeds carry neither a content type nor flags, so the file name has to tell.
 fn is_gif_link(url: &str) -> bool {
     let path = url.split(['?', '#']).next().unwrap_or(url);
     path.len() > 4
@@ -1148,6 +1149,23 @@ mod tests {
         );
         assert!(v.reply.is_none() && v.forward.is_none());
     }
+    /// Files uploaded some years ago have no content type.
+    #[test]
+    fn an_uploaded_gif_without_a_type_is_known_by_its_name() {
+        let moves = |value: serde_json::Value| {
+            let mut file = serde_json::json!({"id":"1","size":1,"url":"https://a.example/f","proxy_url":"https://a.example/f"});
+            file.as_object_mut()
+                .unwrap()
+                .extend(value.as_object().unwrap().clone());
+            attachment(&serde_json::from_value(file).unwrap()).is_animated
+        };
+        assert!(moves(serde_json::json!({"filename":"rabbit.GIF"})));
+        assert!(!moves(serde_json::json!({"filename":"rabbit.png"})));
+        assert!(!moves(
+            serde_json::json!({"filename":"rabbit.gif","content_type":"image/png"})
+        ));
+    }
+
     #[test]
     fn animated_embed_pictures_are_marked() {
         let picture = |value: serde_json::Value| {

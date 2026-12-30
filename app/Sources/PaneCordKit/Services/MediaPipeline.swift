@@ -65,31 +65,43 @@ private actor MediaDownloadSlots {
     }
 }
 
-/// The frames of a longer animation, decoded one at a time while it is on screen. It costs the
+/// The frames of a longer animation, drawn one at a time while it is on screen. It costs the
 /// encoded file and the frame being shown, where keeping every decoded frame takes tens of
 /// megabytes for one GIF.
 final class AnimationStream: @unchecked Sendable {
+    struct Drawer {
+        let draw: (Int) -> CGImage?
+        /// Lets go of what drawing the next frame would need.
+        var pause: () -> Void = {}
+    }
     let delays: [Double]
     let encodedBytes: Int
-    private let source: CGImageSource
-    private let options: CFDictionary
+    private let makeDrawer: () -> Drawer
+    /// Only used on the queue.
+    private lazy var drawer = makeDrawer()
     private let queue = DispatchQueue(label: "PaneCord.media.animation", qos: .userInitiated)
 
-    init(source: CGImageSource, options: [CFString: Any], delays: [Double], encodedBytes: Int) {
-        self.source = source; self.options = options as CFDictionary
-        self.delays = delays; self.encodedBytes = encodedBytes
+    init(delays: [Double], encodedBytes: Int, drawer: @escaping () -> Drawer) {
+        self.delays = delays; self.encodedBytes = encodedBytes; makeDrawer = drawer
     }
 
-    /// Decodes off the main thread, one frame at a time.
+    /// For one view. Two that show the same GIF are not at the same frame, and each keeps what it
+    /// needs for its next one.
+    func copy() -> AnimationStream { AnimationStream(delays: delays, encodedBytes: encodedBytes, drawer: makeDrawer) }
+
+    /// No frame is needed for now.
+    func rest() { queue.async { self.drawer.pause() } }
+
+    /// Draws off the main thread.
     func frame(_ index: Int) async -> CGImage? {
         await withCheckedContinuation { continuation in
-            queue.async { continuation.resume(returning: CGImageSourceCreateThumbnailAtIndex(self.source, index, self.options)) }
+            queue.async { continuation.resume(returning: self.drawer.draw(index)) }
         }
     }
 }
 
 /// A decoded, display-ready image: one frame (static), several with per-frame delays, or the
-/// first frame of an animation that is decoded while it plays.
+/// first frame of an animation that is drawn while it plays.
 /// Frames are already downsampled and decoded, so the main thread only hands them to a layer.
 final class DecodedImage: @unchecked Sendable {
     let frames: [CGImage]
@@ -545,7 +557,8 @@ final class MediaPipeline: @unchecked Sendable {
         }
     }
 
-    static func decode(_ data: Data, maxPixel: Int, animated: Bool, frameBudget: AnimationFrameBudget = .shared) -> DecodedImage? {
+    static func decode(_ data: Data, maxPixel: Int, animated: Bool, frameBudget: AnimationFrameBudget = .shared,
+                       keptBytes: Int = keptAnimationBytes) -> DecodedImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -559,22 +572,29 @@ final class MediaPipeline: @unchecked Sendable {
             guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
             return DecodedImage(frames: [image], delays: [0])
         }
-        guard let first = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        let webP = AnimatedWebP(data, maxPixel: max(16, min(maxImagePixels, maxPixel))).flatMap { $0.count == count ? $0 : nil }
+        // Holds on to one of the two, not to the file twice.
+        let draw: (Int) -> CGImage? = if let webP { { webP.image(at: $0) } }
+            else { { CGImageSourceCreateThumbnailAtIndex(source, $0, options as CFDictionary) } }
+        guard let first = draw(0) else { return nil }
         let frameBytes = max(1, first.bytesPerRow * first.height)
         let delays = (0..<count).map { frameDelay(source, $0) }
         // Everything that does not fit plays from a stream. It must never end up as a still picture:
         // that one would stay in the cache after the others let go of their frames.
         func streamed() -> DecodedImage {
-            DecodedImage(frames: [first], delays: [0],
-                         stream: AnimationStream(source: source, options: options, delays: delays, encodedBytes: data.count))
+            webP?.reset()
+            return DecodedImage(frames: [first], delays: [0], stream: AnimationStream(delays: delays, encodedBytes: data.count) {
+                guard let own = webP?.copy() else { return AnimationStream.Drawer(draw: draw) }
+                return AnimationStream.Drawer(draw: { own.image(at: $0) }, pause: { own.reset() })
+            })
         }
-        guard count <= keptAnimationBytes / frameBytes else { return streamed() }
+        guard count <= keptBytes / frameBytes else { return streamed() }
         var leases: [AnimationFrameBudget.Lease] = []
         var frames: [CGImage] = []
         for index in 0..<count {
             // Reserve before allocating another decoded frame, including concurrent decoders.
             guard let lease = frameBudget.reserve(frameBytes),
-                  let frame = index == 0 ? first : CGImageSourceCreateThumbnailAtIndex(source, index, options as CFDictionary),
+                  let frame = index == 0 ? first : draw(index),
                   frame.bytesPerRow * frame.height <= frameBytes else { return streamed() }
             leases.append(lease); frames.append(frame)
         }
@@ -583,7 +603,7 @@ final class MediaPipeline: @unchecked Sendable {
 
     /// Emoji and other short, small animations keep their decoded frames, which costs nothing
     /// while they play. A larger one is decoded as it plays.
-    private static let keptAnimationBytes = 6 << 20
+    static let keptAnimationBytes = 6 << 20
 
     private static func frameDelay(_ source: CGImageSource, _ index: Int) -> Double {
         guard let props = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any] else { return 0.1 }

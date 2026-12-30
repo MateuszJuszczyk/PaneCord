@@ -814,7 +814,7 @@ private struct MessageBody: View {
         let hidesContent = message.hideContent && context.display.showsEmbeds
         VStack(alignment: .leading, spacing: 6) {
             if message.usesComponentsV2 {
-                ComponentsView(message: message, accent: accent, options: selectOptions, send: actions?.componentInteraction)
+                ComponentsView(message: message, accent: accent, options: selectOptions, playsGIFs: context.display.playsGIFs, send: actions?.componentInteraction)
             } else {
                 if message.tts && !hidesContent && !message.content.isEmpty {
                     Text(LocalizedString.string("chat.row.tts"))

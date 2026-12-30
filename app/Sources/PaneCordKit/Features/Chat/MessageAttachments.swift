@@ -106,8 +106,7 @@ private struct VisualAttachment: View {
         } else {
             target = pixelBox
         }
-        let url = MediaPipeline.resized(source, width: Int(target.width), height: Int(target.height),
-                                        format: animates ? nil : "webp", animated: animates)
+        let url = MediaPipeline.resized(source, width: Int(target.width), height: Int(target.height), animated: animates)
         return MediaRequest(url: url, maxPixel: Int(max(target.width, target.height)), animated: animates)
     }
     private var posterRequest: MediaRequest? {
@@ -139,7 +138,7 @@ enum AttachmentGallery {
         let natural = CGSize(width: attachment.width ?? 400, height: attachment.height ?? 300)
         let screen = (NSScreen.main?.visibleFrame.size ?? CGSize(width: 1440, height: 900))
         let box = AspectFitLayout.fit(natural, in: CGSize(width: screen.width * 0.8 * mediaScale, height: screen.height * 0.8 * mediaScale), minSide: 1)
-        let url = MediaPipeline.resized(source, width: Int(box.width), height: Int(box.height), format: attachment.isAnimated ? nil : "webp", animated: attachment.isAnimated)
+        let url = MediaPipeline.resized(source, width: Int(box.width), height: Int(box.height), animated: attachment.isAnimated)
         return ViewerItem(request: MediaRequest(url: url, maxPixel: Int(max(box.width, box.height)), animated: attachment.isAnimated),
                           original: attachment.url, natural: natural, title: attachment.filename)
     }
@@ -483,7 +482,7 @@ private struct EmbedCard: View {
                     if !moves {
                         VideoBox(poster: request(still, box: box), video: video, natural: natural, maxSize: MediaMetrics.embedImageMax)
                     } else {
-                        LoopingVideo(url: video, cornerRadius: MediaMetrics.radius) { gifFailed = true }
+                        LoopingVideo(url: video, cornerRadius: MediaMetrics.radius, waitsForSight: true) { gifFailed = true }
                     }
                 }
             }
@@ -704,7 +703,10 @@ struct ComponentsView: View {
     var message: Message
     var accent: AccentChoice
     var options: MessageSelectOptions
+    /// Let animated images play; when false the first frame is drawn.
+    var playsGIFs = true
     var send: (@MainActor (ComponentInteraction) async -> Void)?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -759,7 +761,7 @@ struct ComponentsView: View {
         case 11: // thumbnail
             let media = c.media.first?.media
             return AnyView(SpoilerCover(isSpoiler: false, cornerRadius: 6, identity: c) {
-                RemoteImage(request: media?.loadURL.map { MediaRequest(url: MediaPipeline.resized($0, width: 160, height: 160), maxPixel: 160, animated: false) }, cornerRadius: 6)
+                RemoteImage(request: media.flatMap { request($0, CGSize(width: MediaMetrics.thumbnail, height: MediaMetrics.thumbnail)) }, cornerRadius: 6, playsOnce: true)
             }
             .frame(width: MediaMetrics.thumbnail, height: MediaMetrics.thumbnail))
         case 12: // media gallery
@@ -769,14 +771,14 @@ struct ComponentsView: View {
                 let box = AspectFitLayout.fit(natural, in: MediaMetrics.embedImageMax)
                 return AnyView(AspectFitLayout(natural: natural, maxSize: MediaMetrics.embedImageMax) {
                     SpoilerCover(isSpoiler: item.spoiler, cornerRadius: MediaMetrics.radius, identity: item) {
-                        RemoteImage(request: galleryRequest(item.media, box), cornerRadius: MediaMetrics.radius)
+                        RemoteImage(request: request(item.media, box), cornerRadius: MediaMetrics.radius, playsOnce: true)
                     }
                 })
             }
             return AnyView(MediaGridLayout(maxWidth: MediaMetrics.embedWidth - 28) {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                     SpoilerCover(isSpoiler: item.spoiler, cornerRadius: 6, identity: item) {
-                        RemoteImage(request: galleryRequest(item.media, CGSize(width: 250, height: 250)), cornerRadius: 6)
+                        RemoteImage(request: request(item.media, CGSize(width: 250, height: 250)), cornerRadius: 6, playsOnce: true)
                     }
                 }
             })
@@ -804,10 +806,10 @@ struct ComponentsView: View {
             return AnyView(EmptyView())
         }
     }
-    private func galleryRequest(_ media: EmbedMedia, _ box: CGSize) -> MediaRequest? {
+    private func request(_ media: EmbedMedia, _ box: CGSize) -> MediaRequest? {
         media.loadURL.map {
-            let w = Int(box.width * mediaScale), h = Int(box.height * mediaScale)
-            return MediaRequest(url: MediaPipeline.resized($0, width: w, height: h), maxPixel: max(w, h), animated: false)
+            let w = Int(box.width * mediaScale), h = Int(box.height * mediaScale), moves = media.isAnimated && playsGIFs && !reduceMotion
+            return MediaRequest(url: MediaPipeline.resized($0, width: w, height: h, animated: moves), maxPixel: max(w, h), animated: moves)
         }
     }
 }

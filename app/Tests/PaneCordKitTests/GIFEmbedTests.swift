@@ -160,4 +160,115 @@ import Testing
         try await wait { !view.isPlaying }
         view.configure(source: nil, cornerRadius: 0)
     }
+
+    /// A list whose second half is below the window, with `view` in it.
+    private func list(_ view: NSView) -> (window: NSWindow, scroll: NSScrollView) {
+        let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 240, height: 300), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 240, height: 300))
+        final class Document: NSView { override var isFlipped: Bool { true } }
+        let document = Document(frame: NSRect(x: 0, y: 0, width: 240, height: 1200))
+        view.frame = NSRect(x: 0, y: 600, width: 240, height: 180)
+        document.addSubview(view)
+        scroll.documentView = document
+        window.contentView?.addSubview(scroll)
+        return (window, scroll)
+    }
+
+    /// The list prepares rows below the ones on screen. A GIF played its only round there, and stood
+    /// still by the time it was scrolled to.
+    @Test func aGIFWaitsUntilItIsScrolledTo() async throws {
+        let image = try #require(MediaPipeline.decode(try largeGIF(frames: 12), maxPixel: 480, animated: true))
+        let view = MediaLayerNSView(frame: .zero)
+        view.playsOnlyWhileVisible = false
+        view.playsOnce = true
+        let (window, scroll) = list(view)
+        defer { window.close() }
+        view.set(image, fade: false)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(!view.isPlaying && view.frameIndex == 0)
+        // Less than half of it.
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: 360))
+        #expect(!view.isPlaying)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: 480))
+        #expect(view.isPlaying)
+        let limit = ContinuousClock.now + .seconds(10)
+        while view.isPlaying, ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(5)) }
+        // Once is enough, however often it is scrolled past.
+        scroll.contentView.scroll(to: .zero)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: 480))
+        #expect(!view.isPlaying)
+    }
+
+    /// Eight videos can be kept at the same time. The ninth GIF of a channel found no place and stayed a still.
+    @Test func aVideoGIFTakesAPlaceOnlyWhileItIsSeen() async throws {
+        MediaPipeline.mockSchemeEnabled = true
+        let view = PlayerLayerNSView(frame: .zero)
+        view.waitsForSight = true
+        let (window, scroll) = list(view)
+        defer { window.close() }
+        view.configure(source: MockMedia.url("video", "sight", ["w": "160", "h": "120"]), cornerRadius: 0)
+        func wait(_ until: () -> Bool) async throws {
+            let limit = ContinuousClock.now + .seconds(20)
+            while !until(), ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(20)) }
+            #expect(until())
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!view.isPlaying && !view.hasFile)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: 480))
+        try await wait { view.isPlaying }
+        try await wait { !view.isPlaying }
+        #expect(view.hasFile)
+        scroll.contentView.scroll(to: .zero)
+        #expect(!view.hasFile)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: 480))
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!view.isPlaying)
+        // It is there again for the pointer. Leaving and coming back does not start the loading anew.
+        view.hover(true)
+        view.hover(false)
+        view.hover(true)
+        try await wait { view.isPlaying }
+        view.configure(source: nil, cornerRadius: 0)
+    }
+
+    /// Scrolled past while it was still loading, it has not played yet.
+    @Test func aVideoGIFThatWasNotSeenPlaysLater() async throws {
+        MediaPipeline.mockSchemeEnabled = true
+        let view = PlayerLayerNSView(frame: .zero)
+        view.waitsForSight = true
+        let (window, scroll) = list(view)
+        defer { window.close() }
+        view.configure(source: MockMedia.url("video", "passed", ["w": "160", "h": "120"]), cornerRadius: 0)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: 480))
+        scroll.contentView.scroll(to: .zero)
+        try await Task.sleep(for: .milliseconds(800))
+        #expect(!view.isPlaying && !view.hasFile)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: 480))
+        let limit = ContinuousClock.now + .seconds(20)
+        while !view.isPlaying, ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(view.isPlaying)
+        view.configure(source: nil, cornerRadius: 0)
+    }
+
+    /// Bots that make GIFs send them in a gallery, which only ever showed the first frame.
+    @Test(arguments: [true, false]) func aGIFInAGalleryPlays(plays: Bool) async throws {
+        MediaPipeline.mockSchemeEnabled = true
+        let media = EmbedMedia(url: MockMedia.url("emoji", "gallery-\(plays)", ["animated": "1"]), width: 96, height: 96, isAnimated: true)
+        let message = Message(id: 1, channelID: 9, author: User(id: 1, username: "bot", displayName: "Bot", avatarHue: 0), content: "", timestamp: .now,
+                              components: [MessageComponent(parent: nil, kind: 12, media: [ComponentMedia(media: media)])])
+        let host = NSHostingView(rootView: ComponentsView(message: message, accent: .monochrome, options: .none, playsGIFs: plays).frame(width: 200, height: 200))
+        let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 200, height: 200), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+        func layer(_ view: NSView) -> MediaLayerNSView? { view as? MediaLayerNSView ?? view.subviews.lazy.compactMap(layer).first }
+        let limit = ContinuousClock.now + .seconds(5)
+        while layer(host)?.image == nil, ContinuousClock.now < limit {
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        // A machine that reduces motion shows the still.
+        #expect(try #require(layer(host)?.image).isAnimated == (plays && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion))
+    }
 }
