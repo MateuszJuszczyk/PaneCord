@@ -243,6 +243,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     /// Height a plain-text row adds around its paragraph, measured once per layout.
     private var fastChrome: [ChromeKey: (chrome: CGFloat, step: CGFloat, natural: CGFloat)] = [:]
     private static let cellID = NSUserInterfaceItemIdentifier("MessageCell")
+    private static let rowID = NSUserInterfaceItemIdentifier("MessageRow")
 
     override init() {
         super.init()
@@ -1527,7 +1528,9 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     }
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
-        let rowView = MessageRowBackground()
+        // The table never lets go of a view it cannot use again.
+        let rowView = tableView.makeView(withIdentifier: Self.rowID, owner: nil) as? MessageRowBackground ?? MessageRowBackground()
+        rowView.identifier = Self.rowID
         rowView.accent = NSColor(rowContext?.accent.color ?? AccentChoice.monochrome.color)
         rowView.showsFocusRing = hasKeyboardFocus && row == tableView.selectedRow
         return rowView
