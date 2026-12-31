@@ -1,4 +1,5 @@
-import Foundation
+import AppKit
+import SwiftUI
 import Testing
 @testable import PaneCordKit
 
@@ -84,6 +85,42 @@ private let speech = [Int16](repeating: 4_000, count: 1_920)
         // Keeps talking, so a slow machine cannot miss the ring.
         #expect(try await eventually { deliver(speech); return speakers(controller) == [11] })
         #expect(try await eventually { speakers(controller).isEmpty })
+    }
+
+    @Test func theAccountPanelShowsTheOwnRingToo() async throws {
+        let client = MockDiscordClient(messagesPerChannel: 1)
+        let me = try await client.currentUser().id
+        let service = TalkingVoiceService(roster: [VoiceParticipant(user: me), VoiceParticipant(user: 12)])
+        let voice = VoiceController(service: service, permission: { true }, makeAudio: { _ in TalkingAudio() })
+        let model = AppModel(service: client, persistsAppearance: false, persistsDrafts: false, sharedVoice: voice)
+        await model.bootstrap()
+        defer { voice.stop() }
+
+        let size = CGSize(width: 300, height: LayoutMetrics.bottomBarHeight)
+        let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -4000, y: -4000), size: size), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: UserPanel().environment(model).frame(width: size.width, height: size.height))
+        window.contentView = host
+        defer { window.contentView = nil; window.close() }
+        /// The ring's left edge, one point outside the avatar.
+        func ringIsDrawn() -> Bool {
+            host.layoutSubtreeIfNeeded()
+            guard let image = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return false }
+            host.cacheDisplay(in: host.bounds, to: image)
+            let scale = CGFloat(image.pixelsWide) / size.width
+            guard let color = image.colorAt(x: Int(7 * scale), y: image.pixelsHigh / 2)?.usingColorSpace(.sRGB) else { return false }
+            return color.alphaComponent > 0.5 && color.greenComponent > color.redComponent + 0.2 && color.greenComponent > color.blueComponent + 0.2
+        }
+
+        voice.join(guild: 1, channel: 2, name: "Lounge")
+        try #require(try await eventually { voice.participants.count == 2 })
+        await service.talk(12)
+        try #require(try await eventually { speakers(voice) == [12] })
+        #expect(!ringIsDrawn(), "somebody else talks")
+        await service.talk(me)
+        #expect(try await eventually { ringIsDrawn() })
+        await service.talk(nil)
+        #expect(try await eventually { !ringIsDrawn() })
     }
 
     @Test func pausesBetweenWordsKeepTheRingAndSilenceEndsIt() {

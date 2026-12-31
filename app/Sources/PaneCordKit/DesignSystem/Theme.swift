@@ -264,6 +264,8 @@ struct AvatarView: View {
     /// surfaces) cuts the ring out of the avatar instead, so the background shows through.
     var statusRing: Color = .clear
     var animatesDecoration = true
+    /// Draws the green ring of somebody who is talking in a call.
+    var isSpeaking = false
 
     private var showsDot: Bool { showsStatus && user.status != .unknown }
     private var dotSize: CGFloat { max(9, size * 0.3) }
@@ -288,6 +290,13 @@ struct AvatarView: View {
                         .accessibilityHidden(true)
                 }
             }
+            .overlay {
+                if isSpeaking {
+                    dotCutOut(Circle().strokeBorder(.green, lineWidth: 2).padding(-2))
+                        .transition(.opacity)
+                        .allowsHitTesting(false)
+                }
+            }
             .overlay(alignment: .bottomTrailing) {
                 if showsDot {
                     StatusDot(status: user.status, size: dotSize, ring: statusRing)
@@ -300,14 +309,18 @@ struct AvatarView: View {
 
     /// The cut-out for the status dot needs an offscreen compositing pass; plain avatars
     /// (every chat row) skip it.
-    @ViewBuilder private var avatar: some View {
-        let clipped = MediaImage(url: user.avatarURL, size: size, initials: user.initials)
+    private var avatar: some View {
+        dotCutOut(MediaImage(url: user.avatarURL, size: size, initials: user.initials)
             .clipShape(Circle())
-            .frame(width: size, height: size)
+            .frame(width: size, height: size))
+    }
+
+    @ViewBuilder private func dotCutOut(_ content: some View) -> some View {
         if showsDot {
-            clipped.mask {
+            content.mask {
                 ZStack(alignment: .bottomTrailing) {
-                    Rectangle()
+                    // Also covers the speaking ring, which lies outside the avatar.
+                    Rectangle().padding(-2)
                     Circle()
                         .frame(width: dotSize * 1.32, height: dotSize * 1.32)
                         .offset(x: dotOffset, y: dotOffset)
@@ -316,7 +329,7 @@ struct AvatarView: View {
                 .compositingGroup()
             }
         } else {
-            clipped
+            content
         }
     }
 }

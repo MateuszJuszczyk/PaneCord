@@ -554,7 +554,7 @@ struct UserPanel: View {
                     showingStatusMenu.toggle()
                 } label: {
                     HStack(spacing: 8) {
-                        AvatarView(user: me, size: LayoutMetrics.sidebarAvatar, showsStatus: true, statusRing: .clear)
+                        OwnAvatar(user: me)
                             .layoutPriority(1)
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 2) {
@@ -649,6 +649,19 @@ struct UserPanel: View {
             await model.setPresence(model.currentUser?.status ?? .online,
                                     customStatus: value.isEmpty ? nil : value)
         }
+    }
+}
+
+/// The own avatar with the same speaking ring as the own row of the call card. A view of its
+/// own, so that talking redraws nothing else in the panel.
+private struct OwnAvatar: View {
+    @Environment(AppModel.self) private var model
+    let user: User
+
+    var body: some View {
+        let speaking = model.voice.participants.contains { $0.user == user.id && $0.speaking }
+        AvatarView(user: user, size: LayoutMetrics.sidebarAvatar, showsStatus: true, statusRing: .clear, isSpeaking: speaking)
+            .voiceMotion(value: speaking, duration: 0.12)
     }
 }
 
