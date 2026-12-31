@@ -1163,8 +1163,23 @@ pub struct AccountSnapshot {
     /// event that names other members; the per-channel `member` object names the account
     /// alone.
     pub thread_rosters: BTreeMap<String, ThreadRoster>,
+    /// Whether Discord has said which contacts are around. It names only those who are not
+    /// offline.
+    pub contact_presences_received: bool,
 }
 impl AccountSnapshot {
+    /// A friend or somebody in a conversation. Discord does not say that such a person is
+    /// offline: they are only missing from the presences it sends at the start.
+    fn contact(&self, id: &str) -> Option<User> {
+        let mut user = self.users.get(id)?.clone();
+        if user.status.is_none()
+            && self.contact_presences_received
+            && self.current_user_id.as_deref() != Some(id)
+        {
+            user.status = Some("offline".into());
+        }
+        Some(user)
+    }
     /// Clones only this guild's known channels. None means the guild is not current.
     /// Positions are ascending, missing positions last, then numeric snowflake (or text).
     /// Parent links remain explicit: this does not flatten categories or infer visibility.
@@ -2830,11 +2845,12 @@ impl AccountState {
         if let Some(a) = v.get("private_channels").and_then(Value::as_array) {
             channels(&mut s, a);
         }
-        if let Some(p) = v.get("presences") {
+        for p in ["presences", "merged_presences"]
+            .iter()
+            .filter_map(|k| v.get(k))
+        {
             presences(&mut s, p);
-        }
-        if let Some(p) = v.get("merged_presences") {
-            presences(&mut s, p);
+            s.contact_presences_received |= !p.is_null();
         }
         if let Some(relationships) = v.get("relationships").and_then(Value::as_array) {
             for relationship in relationships {
@@ -2896,6 +2912,7 @@ impl AccountState {
             "READY_SUPPLEMENTAL" => {
                 if let Some(p) = v.get("merged_presences") {
                     presences(&mut s, p);
+                    s.contact_presences_received |= !p.is_null();
                 }
                 if let Some(gs) = v.get("guilds").and_then(Value::as_array) {
                     for g in gs {
@@ -3161,9 +3178,15 @@ impl AccountState {
             relationships: s.relationships.clone(),
             ..Default::default()
         };
-        for id in result.relationships.keys() {
-            if let Some(user) = s.users.get(id) {
-                result.users.insert(id.clone(), user.clone());
+        for (id, relationship) in &result.relationships {
+            // Discord does not share the presence of anybody else on this list.
+            let user = if relationship.kind == Some(RelationshipKind::Friend) {
+                s.contact(id)
+            } else {
+                s.users.get(id).cloned()
+            };
+            if let Some(user) = user {
+                result.users.insert(id.clone(), user);
             }
         }
         result
@@ -3301,8 +3324,8 @@ impl AccountState {
         };
         for channel in &result.private_channels {
             for id in &channel.recipient_ids {
-                if let Some(user) = s.users.get(id) {
-                    result.users.insert(id.clone(), user.clone());
+                if let Some(user) = s.contact(id) {
+                    result.users.insert(id.clone(), user);
                 }
             }
         }
@@ -3886,6 +3909,54 @@ mod fidelity_tests {
         assert_eq!(user.status.as_deref(), Some("online"));
         assert_eq!(user.activities[0].name.as_deref(), Some("Game"));
         assert_eq!(user.avatar.as_deref(), Some("avatar"));
+    }
+    #[test]
+    fn contacts_discord_does_not_name_as_present_are_offline() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({
+                "user":{"id":"1"},
+                "users":[{"id":"2","username":"away"},{"id":"3","username":"gone"},
+                    {"id":"4","username":"stranger"},{"id":"5","username":"blocked"}],
+                "relationships":[{"id":"2","type":1},{"id":"3","type":1},{"id":"5","type":2}],
+                "private_channels":[{"id":"20","type":1,"recipient_ids":["2"]},
+                    {"id":"40","type":1,"recipient_ids":["4"]}]
+            }))
+            .unwrap();
+        let friend = |id: &str| state.relationships_snapshot().users[id].status.clone();
+        let partner = |id: &str| state.private_channel_snapshot().users[id].status.clone();
+        // READY itself says nothing about presences here.
+        assert_eq!((friend("3"), partner("4")), (None, None));
+
+        state
+            .apply_dispatch(
+                "READY_SUPPLEMENTAL",
+                json!({"merged_presences":{"friends":[{"user_id":"2","status":"idle"}],"guilds":[]}}),
+            )
+            .unwrap();
+        assert_eq!(friend("2").as_deref(), Some("idle"));
+        assert_eq!(partner("2").as_deref(), Some("idle"));
+        assert_eq!(friend("3").as_deref(), Some("offline"));
+        assert_eq!(partner("4").as_deref(), Some("offline"));
+        // Nothing is known about somebody whose presence Discord does not share.
+        assert_eq!(friend("5"), None);
+        assert_eq!(state.user("4").unwrap().status, None);
+
+        state
+            .apply_dispatch(
+                "PRESENCE_UPDATE",
+                json!({"user":{"id":"4"},"status":"online"}),
+            )
+            .unwrap();
+        assert_eq!(partner("4").as_deref(), Some("online"));
+        // A conversation opened later.
+        state
+            .apply_dispatch(
+                "CHANNEL_CREATE",
+                json!({"id":"60","type":1,"recipients":[{"id":"6","username":"new"}]}),
+            )
+            .unwrap();
+        assert_eq!(partner("6").as_deref(), Some("offline"));
     }
     #[test]
     fn an_equipped_avatar_decoration_is_read_and_a_broken_one_is_dropped() {
