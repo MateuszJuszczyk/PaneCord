@@ -6,6 +6,8 @@ struct RingtoneRequests {
     private var owners: Set<UUID> = []
     private(set) var ticket: UUID?
 
+    func contains(_ window: UUID) -> Bool { owners.contains(window) }
+
     mutating func update(_ window: UUID, ringing: Bool) {
         if ringing {
             if owners.isEmpty { ticket = UUID() }
@@ -20,13 +22,14 @@ struct RingtoneRequests {
 /// macOS alert sounds stay on the system volume.
 @MainActor
 enum DiscordSound: CaseIterable {
-    case message, incomingCall, userJoin, userLeave, disconnect, mute, unmute, deafen, undeafen
+    case message, incomingCall, outgoingCall, userJoin, userLeave, disconnect, mute, unmute, deafen, undeafen
 
-    /// Base name of the system AIFF file.
+    /// Base name of the system AIFF file, or the computed ringback tone.
     var asset: String {
         switch self {
         case .message: "Ping"
         case .incomingCall: "Hero"
+        case .outgoingCall: Self.ringback
         case .userJoin: "Glass"
         case .userLeave: "Pop"
         case .disconnect: "Basso"
@@ -37,6 +40,7 @@ enum DiscordSound: CaseIterable {
         }
     }
 
+    private nonisolated static let ringback = "Ringback"
     private static var loaded: [DiscordSound: NSSound] = [:]
     /// One load per sound at a time, shared by prefetch and play.
     private static var loading: [DiscordSound: Task<Data?, Never>] = [:]
@@ -66,24 +70,27 @@ enum DiscordSound: CaseIterable {
         }
     }
 
-    private static var ringtone = RingtoneRequests()
+    private static var ringtones: [DiscordSound: RingtoneRequests] = [:]
 
-    static func setRinging(_ enabled: Bool, for window: UUID) {
-        guard isAudible else { return }
-        let previous = ringtone.ticket
-        ringtone.update(window, ringing: enabled)
-        guard previous != ringtone.ticket else { return }
-        guard let ticket = ringtone.ticket else {
-            loaded[.incomingCall]?.loops = false
-            loaded[.incomingCall]?.stop()
+    /// Repeats this sound for as long as any window asks for it.
+    func setRinging(_ enabled: Bool, for window: UUID) {
+        let previous = Self.ringtones[self]?.ticket
+        Self.ringtones[self, default: RingtoneRequests()].update(window, ringing: enabled)
+        let current = Self.ringtones[self]?.ticket
+        guard Self.isAudible, previous != current else { return }
+        guard let ticket = current else {
+            Self.loaded[self]?.loops = false
+            Self.loaded[self]?.stop()
             return
         }
         Task {
-            guard let sound = await incomingCall.load(), ringtone.ticket == ticket else { return }
+            guard let sound = await load(), Self.ringtones[self]?.ticket == ticket else { return }
             sound.loops = true
             sound.play()
         }
     }
+
+    func isRinging(for window: UUID) -> Bool { Self.ringtones[self]?.contains(window) == true }
 
     /// Fetches raw bytes off the main actor, then constructs `NSSound` on `@MainActor`.
     /// Concurrent `NSSound` initialization off the main thread races inside AVFAudio's
@@ -112,6 +119,7 @@ enum DiscordSound: CaseIterable {
     }
 
     private nonisolated static func fetch(_ asset: String) async -> Data? {
+        if asset == ringback { return RingbackTone.wav() }
         let file = URL(fileURLWithPath: "/System/Library/Sounds/\(asset).aiff")
         return try? Data(contentsOf: file)
     }

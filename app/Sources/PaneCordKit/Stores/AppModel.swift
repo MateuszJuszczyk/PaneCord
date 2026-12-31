@@ -1169,19 +1169,23 @@ public final class AppModel {
                 self?.syncIncomingCallAlert()
             }
         }
+        followOutgoingRing()
     }
 
     /// Notification tokens removed in `deinit`, so a discarded model (account switch,
     /// logout) leaves no observer behind.
     @ObservationIgnored nonisolated(unsafe) private var observers: [any NSObjectProtocol] = []
     @ObservationIgnored private let incomingRingOwner = UUID()
+    @ObservationIgnored let outgoingRingOwner = UUID()
     @ObservationIgnored private var notifiedIncomingCallIDs: Set<Snowflake> = []
 
     deinit {
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        let caller = outgoingRingOwner
+        Task { @MainActor in DiscordSound.outgoingCall.setRinging(false, for: caller) }
         if ownsSessionServices {
             let owner = incomingRingOwner
-            Task { @MainActor in DiscordSound.setRinging(false, for: owner) }
+            Task { @MainActor in DiscordSound.incomingCall.setRinging(false, for: owner) }
         }
     }
 
@@ -1190,8 +1194,9 @@ public final class AppModel {
     func retireWindow(sendVoiceLeave: Bool = true) {
         guard !isRetired else { return }
         isRetired = true
+        DiscordSound.outgoingCall.setRinging(false, for: outgoingRingOwner)
         if ownsSessionServices {
-            DiscordSound.setRinging(false, for: incomingRingOwner)
+            DiscordSound.incomingCall.setRinging(false, for: incomingRingOwner)
             notifiedIncomingCallIDs.removeAll()
             voice.stop(sendLeave: sendVoiceLeave)
             pulse.flush()
@@ -1546,7 +1551,7 @@ public final class AppModel {
         guard ownsSessionServices, !isRetired else { return }
         let activeIncoming = incomingCallChannel
         let shouldRing = activeIncoming.map { ringsAloud($0.id) } ?? false
-        DiscordSound.setRinging(shouldRing, for: incomingRingOwner)
+        DiscordSound.incomingCall.setRinging(shouldRing, for: incomingRingOwner)
         let activeIDs = Set(dmCalls.filter { isIncomingCall($0) }.map(\.channelID))
         notifiedIncomingCallIDs.formIntersection(activeIDs)
         if let channel = activeIncoming, shouldRing, notifiedIncomingCallIDs.insert(channel.id).inserted {
@@ -3819,7 +3824,7 @@ public final class AppModel {
         menuRequest = nil
         projectedRail = nil
         if ownsSessionServices {
-            DiscordSound.setRinging(false, for: incomingRingOwner)
+            DiscordSound.incomingCall.setRinging(false, for: incomingRingOwner)
             notifiedIncomingCallIDs.removeAll()
             voice.stop(sendLeave: false)
         }
@@ -5795,6 +5800,23 @@ public final class AppModel {
     }
 
     public func isRinging(_ channel: Snowflake) -> Bool { ringingChannels.contains(channel) }
+
+    /// Whether the caller hears it ring: while the caller waits alone and Discord still rings
+    /// somebody. In a group it is quiet as soon as one person has joined, though others still ring.
+    private var hearsOutgoingRing: Bool {
+        guard !isRetired, let channel = voice.channel, isRinging(channel), !voice.outputBlocked,
+              let me = currentUser?.id, let call = dmCall(channel: channel) else { return false }
+        return !call.unavailable && call.ringing.contains { $0 != me }
+            && !voice.participants.contains { $0.user != me }
+    }
+
+    /// Follows the state itself, so the tone also stops with no window open.
+    private func followOutgoingRing() {
+        let rings = withObservationTracking { hearsOutgoingRing } onChange: { [weak self] in
+            Task { @MainActor in self?.followOutgoingRing() }
+        }
+        DiscordSound.outgoingCall.setRinging(rings, for: outgoingRingOwner)
+    }
 
     private func canCall(_ channel: PrivateChannel) -> Bool {
         channel.isGroup || (!channel.isMessageRequest && relationship(of: channel)?.kind != RelationshipKind.blocked.rawValue)
