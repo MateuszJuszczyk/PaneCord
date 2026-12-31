@@ -889,6 +889,8 @@ fn voice_state(s: &mut AccountSnapshot, guild: Option<&str>, v: &Value) {
     if entry.channel_id.as_deref() != Some(channel_id.as_str()) {
         entry.speaking = false;
         entry.speaking_soundboard = false;
+        // A private call names no guild, so the one of the channel before must not stay.
+        entry.guild_id = None;
     }
     entry.channel_id = Some(channel_id);
     if guild_id.is_some() {
@@ -6333,6 +6335,37 @@ mod voice_state_tests {
         let snapshot = state.snapshot();
         assert_eq!(snapshot.voice_states.len(), 1);
         assert!(snapshot.voice_states["2"].speaking);
+    }
+
+    #[test]
+    fn moving_from_a_server_to_a_private_call_forgets_the_server() {
+        let state = AccountState::default();
+        let guild = || state.voice_states("20").first().map(|s| s.guild_id.clone());
+        state
+            .apply_dispatch(
+                "VOICE_STATE_UPDATE",
+                json!({"guild_id":"1","channel_id":"10","user_id":"2"}),
+            )
+            .unwrap();
+        let states = json!([{"user_id":"2","channel_id":"20","self_stream":true}]);
+        state
+            .apply_dispatch(
+                "CALL_CREATE",
+                json!({"channel_id":"20","voice_states":states}),
+            )
+            .unwrap();
+        assert_eq!(guild(), Some(None));
+        assert!(state.voice_states("10").is_empty());
+
+        // An update that names neither changes nothing else.
+        for id in [Some("3"), None] {
+            let mut update = json!({"channel_id":"20","user_id":"2","self_mute":true});
+            if let Some(id) = id {
+                update["guild_id"] = json!(id);
+            }
+            state.apply_dispatch("VOICE_STATE_UPDATE", update).unwrap();
+            assert_eq!(guild(), Some(Some("3".into())));
+        }
     }
 
     #[test]
