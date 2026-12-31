@@ -466,7 +466,8 @@ public struct VoiceParticipant: Identifiable, Equatable, Sendable {
     public var suppressed: Bool
     /// Whether the member asked for the microphone on a stage channel.
     public var requestedToSpeak: Bool
-    /// Microphone activity reported by the gateway's speaking opcode.
+    /// Microphone activity. The service only knows Discord's announcement of a first word;
+    /// `VoiceController` replaces it with what is heard in the call.
     public var speaking: Bool
     /// Soundboard activity reported by the gateway's speaking opcode.
     public var speakingSoundboard: Bool
