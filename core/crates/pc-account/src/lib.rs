@@ -1170,7 +1170,7 @@ pub struct AccountSnapshot {
 impl AccountSnapshot {
     /// A friend or somebody in a conversation. Discord does not say that such a person is
     /// offline: they are only missing from the presences it sends at the start.
-    fn contact(&self, id: &str) -> Option<User> {
+    pub fn contact(&self, id: &str) -> Option<User> {
         let mut user = self.users.get(id)?.clone();
         if user.status.is_none()
             && self.contact_presences_received
@@ -3308,11 +3308,27 @@ impl AccountState {
     pub fn user(&self, id: &str) -> Option<User> {
         self.inner.read().ok()?.users.get(id).cloned()
     }
-    /// Clone only requested users; absent IDs are omitted.
+    /// Clone only requested users; absent IDs are omitted. They take the place of the people in
+    /// the lists, so a contact has the same status here as there.
     pub fn users(&self, ids: &[String]) -> Vec<User> {
         let s = self.inner.read_recover();
+        let partners: std::collections::HashSet<&String> = s
+            .private_channels
+            .iter()
+            .flat_map(|channel| &channel.recipient_ids)
+            .collect();
         ids.iter()
-            .filter_map(|id| s.users.get(id).cloned())
+            .filter_map(|id| {
+                let friend = s
+                    .relationships
+                    .get(id)
+                    .is_some_and(|r| r.kind == Some(RelationshipKind::Friend));
+                if friend || partners.contains(id) {
+                    s.contact(id)
+                } else {
+                    s.users.get(id).cloned()
+                }
+            })
             .collect()
     }
     /// Clone ordered private channels and only their known recipients.
@@ -3940,6 +3956,14 @@ mod fidelity_tests {
         assert_eq!(partner("4").as_deref(), Some("offline"));
         // Nothing is known about somebody whose presence Discord does not share.
         assert_eq!(friend("5"), None);
+        // The same people, read one by one when they change.
+        let ids: Vec<String> = ["2", "3", "4", "5"].map(Into::into).into();
+        let read = state.users(&ids);
+        let statuses: Vec<_> = read.iter().map(|user| user.status.as_deref()).collect();
+        assert_eq!(
+            statuses,
+            [Some("idle"), Some("offline"), Some("offline"), None]
+        );
         assert_eq!(state.user("4").unwrap().status, None);
 
         state
