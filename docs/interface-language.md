@@ -40,8 +40,37 @@ ignored, so the picker cannot leave the app on a missing catalog. Passing `nil` 
 distinguishable from "never chose".
 
 Every string is resolved while a body is evaluated, so a switch has to rebuild the tree
-rather than wait for the next redraw. The app root and the settings window both carry
-`.id(localization.language)`, which forces that rebuild.
+rather than wait for the next redraw. Every window carries `.interfaceLanguage(_:)`, which
+forces that rebuild and puts the matching locale into the environment for date pickers.
+
+What outlives the rebuild is told about the switch by `setLanguage`: the cached dates and
+spoken texts, the names of the built-in plugins and the buttons of a notification. Parsed
+messages and measured rows have the language in their cache key, and the title of the
+settings window follows the store. A text must not be kept in a `static let`.
+
+## Dates, numbers and sizes
+
+`LocalizedString.locale` is the interface language with the region, the first weekday and the
+12- or 24-hour clock of the system. `Date.formatted()` and the formatters of Foundation use
+the language of the system instead, so the app goes through `localized(date:time:)`,
+`localizedRelative()`, `localized` and `localizedFileSize` in `LocalizedFormat.swift`.
+
+## Menus and panels of macOS
+
+File, Edit, Window, the open panel and the standard buttons are translated by macOS, for the
+languages `scripts/bundle-app.sh` lists in `CFBundleLocalizations`. macOS picks one when the
+app starts, from `AppleLanguages` in the app's own defaults. `nameSystemMenus` stores the
+interface language there before the first menu is built, so a switch reaches these menus at
+the next start; the pane says so.
+
+With nothing chosen the interface is English, and English is stored too; otherwise a Polish
+Mac would show Polish menus around English texts. This replaces a language chosen for PaneCord
+in System Settings. While the interface follows the system the key is left alone, so there such
+a choice counts.
+
+The sign-in and the gateway do not use this language. Requests that macOS itself completes do,
+through `Accept-Language`: media downloads and the page of a captcha, which then appears in the
+language of the interface. A GIF search asks for results in it.
 
 `LanguagePane` is a tab in the settings window. The language names are endonyms — English,
 Polski, Deutsch — and are deliberately not in the catalog, because a language is named in
@@ -58,7 +87,10 @@ shipped language having a catalog and a distinct name, one key resolving differe
 three catalogs, an unknown key coming back as itself, and a language with no catalog falling
 back to the source.
 
-The suite uses a scratch `UserDefaults` domain per test, so it never touches the domain the
+`InterfaceLocaleTests` covers the locale of dates, what a switch stores for macOS, and that a
+row measured in one language is measured again in another.
+
+The suites use a scratch `UserDefaults` domain per test, so they never touch the domain the
 app runs on.
 
 ## Not verified

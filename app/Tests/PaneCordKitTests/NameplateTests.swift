@@ -1,5 +1,7 @@
+import AppKit
 import Foundation
 import PaneCordCore
+import SwiftUI
 import Testing
 @testable import PaneCordKit
 
@@ -119,5 +121,17 @@ import Testing
         // Discord right-aligns the artwork at row height with a 16:3 ratio. The comparison is
         // widened to Double: a CGFloat and a Double literal do not compare equal directly.
         #expect(Double(NameplateBackdrop.aspect) == 16.0 / 3.0)
+    }
+
+    /// The artwork is wider than a short row, so the backdrop has to stay as wide as the row.
+    @MainActor @Test func the_backdrop_never_draws_outside_its_row() throws {
+        let url = try #require(URL(string: "https://cdn.discordapp.com/static.png"))
+        let plate = Nameplate(asset: "wide", sku: 0, label: "", palette: .white, url: url)
+        let row = Color.clear.frame(width: 60, height: 40).background { NameplateBackdrop(nameplate: plate) }
+        let renderer = ImageRenderer(content: row.frame(width: 300, height: 40, alignment: .trailing))
+        let image = NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+        let drawn = (0..<image.pixelsWide).filter { (image.colorAt(x: $0, y: 20)?.alphaComponent ?? 0) > 0.01 }
+        #expect(try #require(drawn.last) > 240, "the tint is drawn in the row")
+        #expect(try #require(drawn.first) >= 240, "nothing is drawn left of the row")
     }
 }

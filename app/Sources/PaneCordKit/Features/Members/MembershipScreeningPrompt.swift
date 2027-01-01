@@ -27,7 +27,7 @@ struct MembershipScreeningPrompt: View {
                         .font(.callout)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                ScrollView {
+                SheetScrollView(margin: 18) {
                     VStack(alignment: .leading, spacing: 12) {
                         ForEach(form.fields) { field in
                             row(field)
