@@ -378,6 +378,10 @@ pub struct NotificationView {
     pub author_name: String,
     pub content: String,
     pub mentions_me: bool,
+    /// By name, and not only as part of everyone or of a role.
+    pub mentions_directly: bool,
+    /// Pinged everyone or a role in a place the account muted, or whose pings it suppressed.
+    pub is_quiet: bool,
     pub is_dm: bool,
     pub desktop_eligible: bool,
 }
@@ -8414,6 +8418,28 @@ fn unsuppressed_pings(
     (broadcast && !everyone_off, role && !roles_off)
 }
 
+/// Whether the settings silence a ping, by the same rules as on the desktop. A mention of the
+/// account itself never is: the inbox is where it can still be found.
+fn is_quiet_mention(
+    context: &pc_account::GuildNotificationContext<'_>,
+    personal: bool,
+    broadcast: bool,
+    role: bool,
+) -> bool {
+    if personal || !(broadcast || role) {
+        return false;
+    }
+    let muted = [context.channel, context.category]
+        .into_iter()
+        .flatten()
+        .any(|c| notification_mute_active(c.muted, c.mute_config.as_ref()));
+    let guild_muted = context
+        .guild
+        .is_some_and(|g| notification_mute_active(g.muted, g.mute_config.as_ref()));
+    let (broadcast_ping, role_ping) = unsuppressed_pings(context, broadcast, role);
+    muted || !(broadcast_ping || role_ping && !guild_muted)
+}
+
 fn guild_allows_desktop_notification(
     context: &pc_account::GuildNotificationContext<'_>,
     personal: bool,
@@ -8559,7 +8585,7 @@ fn notification_event(
             .is_some_and(|users| users.iter().any(|user| id(user, "id") == Some(me)))
     });
     let guild = id(data, "guild_id");
-    let (role, desktop_eligible) = if let Some(guild) = guild.filter(|_| !is_dm) {
+    let (role, desktop_eligible, is_quiet) = if let Some(guild) = guild.filter(|_| !is_dm) {
         let mentioned_roles = data
             .get("mention_roles")
             .and_then(serde_json::Value::as_array)
@@ -8581,6 +8607,7 @@ fn notification_event(
                 (
                     role,
                     guild_allows_desktop_notification(&context, personal, broadcast, role),
+                    is_quiet_mention(&context, personal, broadcast, role),
                 )
             },
         )
@@ -8591,7 +8618,7 @@ fn notification_event(
             None,
             |context| direct_allows_desktop_notification(context.channel, personal || broadcast),
         );
-        (false, allowed)
+        (false, allowed, false)
     };
     let content: String = pc_markdown::parse(
         data.get("content")
@@ -8612,6 +8639,8 @@ fn notification_event(
         author_name,
         content,
         mentions_me: personal || broadcast || role,
+        mentions_directly: personal,
+        is_quiet,
         desktop_eligible,
         is_dm,
     })
@@ -11216,6 +11245,12 @@ mod tests {
         assert!(event("22", true, false, false).desktop_eligible);
         assert!(event("23", false, false, false).desktop_eligible);
         assert!(!event("24", true, true, false).desktop_eligible);
+        // A muted channel keeps quiet about everyone, but not about the account itself.
+        assert!(event("24", false, true, false).is_quiet);
+        let direct = event("24", true, true, false);
+        assert!(direct.mentions_directly && !direct.is_quiet);
+        assert!(!event("24", false, false, false).is_quiet);
+        assert!(!event("22", false, true, false).is_quiet);
         account
             .apply_dispatch(
                 "USER_GUILD_SETTINGS_UPDATE",
@@ -11227,7 +11262,9 @@ mod tests {
         assert!(!event("20", false, false, false).desktop_eligible);
         assert!(!event("22", true, false, false).desktop_eligible);
         assert!(event("22", false, true, false).desktop_eligible);
+        assert!(!event("22", false, true, false).is_quiet);
         assert!(event("24", true, false, true).desktop_eligible);
+        assert!(!event("24", true, false, true).is_quiet);
         account
             .apply_dispatch(
                 "USER_GUILD_SETTINGS_UPDATE",
@@ -11238,7 +11275,7 @@ mod tests {
             .unwrap();
         let suppressed = event("22", false, true, false);
         assert!(!suppressed.desktop_eligible);
-        assert!(suppressed.mentions_me);
+        assert!(suppressed.mentions_me && suppressed.is_quiet);
         account
             .apply_dispatch(
                 "USER_GUILD_SETTINGS_UPDATE",
@@ -18775,6 +18812,8 @@ fn convert_change(v: pc_store::Change, p: &Projector<'_>) -> Change {
                 author_name: event.author_name,
                 content: event.content,
                 mentions_me: event.mentions_me,
+                mentions_directly: event.mentions_directly,
+                is_quiet: event.is_quiet,
                 is_dm: event.is_dm,
                 desktop_eligible: event.desktop_eligible,
             },

@@ -11,7 +11,12 @@ public struct MentionInboxEntry: Identifiable, Hashable, Codable, Sendable {
     public var authorName: String
     public var preview: String
     public var isUnread: Bool
+    /// The account was named itself. Nil in rows saved before this was known.
+    var isDirect: Bool?
     public var id: Snowflake { message }
+
+    /// Whether the mention is one for everyone or a role, which a muted place keeps quiet about.
+    var isForMany: Bool { isDirect.map { !$0 } ?? (preview.contains("@everyone") || preview.contains("@here")) }
 
     /// Discord snowflakes encode the creation time in the high bits.
     public var timestamp: Date {
@@ -111,9 +116,9 @@ public final class MentionInboxStore {
 
     public var unreadCount: Int { entries.reduce(0) { $0 + ($1.isUnread ? 1 : 0) } }
 
-    /// Records a mention candidate. Non-mentions, DMs and duplicates are ignored.
+    /// Records a mention candidate. Non-mentions, DMs, duplicates and what was muted are ignored.
     public func record(_ event: IncomingNotification) {
-        guard event.mentionsMe, !event.isDM, event.message != 0, event.channel != 0 else { return }
+        guard event.mentionsMe, !event.isQuiet, !event.isDM, event.message != 0, event.channel != 0 else { return }
         guard !exclusions.contains(event.message, channel: event.channel), !entries.contains(where: { $0.message == event.message }) else { return }
         insert(MentionInboxEntry(
             channel: event.channel,
@@ -122,16 +127,19 @@ public final class MentionInboxStore {
             authorID: event.authorID,
             authorName: event.authorName,
             preview: Self.preview(event.content),
-            isUnread: true
+            isUnread: true,
+            isDirect: event.mentionsDirectly
         ))
         save()
     }
 
     /// Adds mentions already present in a loaded timeline as read rows, so history
-    /// never inflates the unread badge.
-    public func backfill(_ messages: [Message], channel: Snowflake, guild: Snowflake?) {
+    /// never inflates the unread badge. A quiet channel only adds those that name the account.
+    public func backfill(_ messages: [Message], channel: Snowflake, guild: Snowflake?, isQuiet: Bool = false) {
         var added = false
         for message in messages where message.mentionsMe && message.id != 0 {
+            let isDirect = message.mentionRefs.contains { $0.kind == .user && $0.id == account } || message.mentions.contains { $0.id == account }
+            if isQuiet, !isDirect { continue }
             guard !exclusions.contains(message.id, channel: channel), !entries.contains(where: { $0.message == message.id }) else { continue }
             insert(MentionInboxEntry(
                 channel: channel,
@@ -140,7 +148,8 @@ public final class MentionInboxStore {
                 authorID: message.author.id,
                 authorName: message.author.displayName,
                 preview: Self.preview(message.content),
-                isUnread: false
+                isUnread: false,
+                isDirect: isDirect
             ))
             added = true
         }

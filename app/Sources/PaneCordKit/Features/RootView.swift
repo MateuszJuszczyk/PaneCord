@@ -130,8 +130,8 @@ public struct RootView: View {
             } label: {
                 Image(systemName: "tray")
                     .overlay(alignment: .topTrailing) {
-                        if model.inbox.unreadCount > 0 {
-                            MentionBadge(count: model.inbox.unreadCount)
+                        if model.unreadMentions > 0 {
+                            MentionBadge(count: model.unreadMentions)
                                 .scaleEffect(0.85, anchor: .topTrailing)
                                 .offset(x: 6, y: -5)
                                 .allowsHitTesting(false)
@@ -140,8 +140,8 @@ public struct RootView: View {
                     }
                     .accessibilityLabel(LocalizedString.string("chat.inbox.title"))
             }
-            .help(model.inbox.unreadCount > 0 ? LocalizedString.string("root.inboxUnread", model.inbox.unreadCount) : LocalizedString.string("chat.inbox.title"))
-            .paneMotion(value: model.inbox.unreadCount, duration: 0.15)
+            .help(model.unreadMentions > 0 ? LocalizedString.string("root.inboxUnread", model.unreadMentions) : LocalizedString.string("chat.inbox.title"))
+            .paneMotion(value: model.unreadMentions, duration: 0.15)
             .popover(isPresented: $showingInbox, arrowEdge: .bottom) { MentionInboxView() }
         }
         ToolbarSpacer(.fixed, placement: .primaryAction)

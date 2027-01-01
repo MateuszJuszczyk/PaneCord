@@ -1022,16 +1022,22 @@ public struct IncomingNotification: Hashable, Sendable {
     public var content: String
     public var mentionsMe: Bool
     public var desktopEligible: Bool
+    /// By name, and not only as part of everyone or of a role.
+    public var mentionsDirectly: Bool
+    /// Pinged everyone or a role in a place the account muted, or whose pings it suppressed.
+    public var isQuiet: Bool
     public var isDM: Bool
     /// The account this notification belongs to, stamped when it is delivered so an
     /// action can never be applied as a different account after a switch.
     public var account: Snowflake?
     public init(channel: Snowflake, message: Snowflake, guild: Snowflake?, authorID: Snowflake,
                 authorName: String, content: String, mentionsMe: Bool, isDM: Bool, desktopEligible: Bool = true,
+                mentionsDirectly: Bool = false, isQuiet: Bool = false,
                 account: Snowflake? = nil) {
         self.channel = channel; self.message = message; self.guild = guild; self.authorID = authorID
         self.authorName = authorName; self.content = content; self.mentionsMe = mentionsMe; self.isDM = isDM
         self.desktopEligible = desktopEligible
+        self.mentionsDirectly = mentionsDirectly; self.isQuiet = isQuiet
         self.account = account
     }
 }
