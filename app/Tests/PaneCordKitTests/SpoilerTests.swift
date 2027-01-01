@@ -55,6 +55,17 @@ import Testing
         #expect(visible.linkLabels[URL(string: "https://example.com/private")!] == ["public secret label"])
     }
 
+    @Test func emptyLinesBesideASpoilerOfSeveralLinesStay() {
+        func shape(_ raw: String) -> [String] {
+            MessageContentRenderer.blocks(raw, mentions: [], emoji: [], accent: .monochrome).map {
+                switch $0 { case .spoiler: "spoiler"; case .blank(let lines): "\(lines) blank"; default: "text" }
+            }
+        }
+        #expect(shape("one\n\n||two\nthree||\n\n\nfour") == ["text", "1 blank", "spoiler", "2 blank", "text"])
+        #expect(shape("one\n||two\nthree||\nfour") == ["text", "spoiler", "text"])
+        #expect(shape("||two\nthree||\n\n") == ["spoiler"])
+    }
+
     @Test func multilineSpoilerIsGatedBeforeBlockParsing() throws {
         let blocks = MessageContentRenderer.blocks("||hidden\n# heading\n```swift\nsecret\n```\nhttps://example.com||", mentions: [], emoji: [], accent: .monochrome)
         #expect(blocks.count == 1)

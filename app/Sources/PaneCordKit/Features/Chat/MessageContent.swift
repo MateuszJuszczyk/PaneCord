@@ -270,6 +270,15 @@ enum MessageBlock: Hashable {
     case code(language: String, body: String)
     case listItem(RichText, marker: String, depth: Int)
     case spoiler([MessageBlock])
+    case blank(lines: Int)
+}
+
+extension [MessageBlock] {
+    /// The empty lines above a block, for copying it together with the one before.
+    func blankLines(above index: Int) -> String {
+        guard index > 0, case .blank(let lines) = self[index - 1] else { return "" }
+        return String(repeating: "\n", count: lines)
+    }
 }
 
 /// Minimal Discord-markdown renderer. The real parser is planned in Rust (`pc-markdown`, D9);
@@ -325,7 +334,8 @@ enum MessageContentRenderer {
         blocks(raw, mentions: mentions, emoji: emoji, accent: accent, spoilerDepth: 0)
     }
 
-    static func blocks(_ raw: String, mentions: [MentionRef], emoji: [CustomEmoji], accent: AccentChoice, spoilerDepth: Int) -> [MessageBlock] {
+    static func blocks(_ raw: String, mentions: [MentionRef], emoji: [CustomEmoji], accent: AccentChoice, spoilerDepth: Int,
+                       continues: Bool = false, goesOn: Bool = false) -> [MessageBlock] {
         let key = CacheKey(raw: raw, mentions: mentions, emoji: emoji, accent: accent, language: LocalizedString.override)
         // A relative timestamp is worded against the current time, so a cached parse would
         // keep the first rendering's wording forever. Such a body is re-parsed on each tick.
@@ -337,15 +347,16 @@ enum MessageContentRenderer {
         let spans = SpoilerParser.spans(raw)
         if spoilerDepth < maxSpoilerDepth,
            spans.contains(where: { $0.concealed && ($0.text.contains("\n") || $0.text.contains("```")) }) {
-            let result = spans.flatMap { span -> [MessageBlock] in
-                let inner = blocks(span.text, mentions: mentions, emoji: emoji, accent: accent, spoilerDepth: spoilerDepth + 1)
+            let result = spans.enumerated().flatMap { index, span -> [MessageBlock] in
+                let inner = blocks(span.text, mentions: mentions, emoji: emoji, accent: accent, spoilerDepth: spoilerDepth + 1,
+                                   continues: !span.concealed && index > 0, goesOn: !span.concealed && index < spans.count - 1)
                 return span.concealed ? [.spoiler(inner)] : inner
             }
             if !live, spoilerDepth == 0 { store(key, result) }
             return result
         }
         var result: [MessageBlock] = []
-        for block in MessageBlockParser.parse(raw) {
+        for block in MessageBlockParser.parse(raw, continues: continues, goesOn: goesOn) {
             switch block {
             case .paragraph(let text):
                 result.append(.paragraph(rich(text, mentions, emoji, accent)))
@@ -359,6 +370,8 @@ enum MessageContentRenderer {
                 result.append(.code(language: language, body: body))
             case .listItem(let marker, let depth, let text):
                 result.append(.listItem(rich(text, mentions, emoji, accent), marker: marker, depth: depth))
+            case .blank(let lines):
+                result.append(.blank(lines: lines))
             }
         }
         if !live, spoilerDepth == 0 { store(key, result) }
@@ -1082,21 +1095,22 @@ struct MarkdownBlocks: View {
         VStack(alignment: .leading, spacing: 4) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
                 let last = index == blocks.count - 1
+                let above = blocks.blankLines(above: index)
                 switch block {
                 case .paragraph(let text):
-                    RichTextView(text: text, size: size, suffix: last ? suffix : nil, lineSpacing: lineSpacing)
+                    RichTextView(text: text, size: size, suffix: last ? suffix : nil, marker: above, lineSpacing: lineSpacing)
                         .id(text)
                         .foregroundStyle(dimmed ? .secondary : .primary)
                 case .heading(let text, let level):
-                    RichTextView(text: text, size: [0, 22, 19, 16.5][min(level, 3)], weight: .bold, suffix: last ? suffix : nil)
+                    RichTextView(text: text, size: [0, 22, 19, 16.5][min(level, 3)], weight: .bold, suffix: last ? suffix : nil, marker: above)
                         .id(text)
                         .padding(.top, 2)
                 case .subtext(let text):
-                    RichTextView(text: text, size: 12, suffix: last ? suffix : nil).id(text).foregroundStyle(.secondary)
+                    RichTextView(text: text, size: 12, suffix: last ? suffix : nil, marker: above).id(text).foregroundStyle(.secondary)
                 case .quote(let text, let depth):
                     HStack(alignment: .top, spacing: 8) {
                         RoundedRectangle(cornerRadius: 2).fill(.primary.opacity(0.25)).frame(width: 3)
-                        RichTextView(text: text, size: size, suffix: last ? suffix : nil, lineSpacing: lineSpacing).id(text)
+                        RichTextView(text: text, size: size, suffix: last ? suffix : nil, marker: above, lineSpacing: lineSpacing).id(text)
                     }
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.leading, CGFloat(depth - 1) * 12)
@@ -1107,14 +1121,22 @@ struct MarkdownBlocks: View {
                             .foregroundStyle(dimmed ? .secondary : .primary)
                             .frame(minWidth: 14, alignment: .trailing)
                         RichTextView(text: text, size: size, suffix: last ? suffix : nil,
-                                     marker: SelectableContent.marker(marker, depth: depth), lineSpacing: lineSpacing)
+                                     marker: above + SelectableContent.marker(marker, depth: depth), lineSpacing: lineSpacing)
                             .id(text)
                             .foregroundStyle(dimmed ? .secondary : .primary)
                     }
                     .padding(.leading, CGFloat(depth) * 14)
                     .fixedSize(horizontal: false, vertical: true)
                 case .code(let language, let body):
-                    CodeBlock(language: language, code: body)
+                    CodeBlock(language: language, code: body, marker: above)
+                case .blank(let lines):
+                    // As tall as inside a paragraph, where the lines have their own spacing and not the stack's.
+                    Text(String(repeating: "\n", count: lines - 1) + " ")
+                        .font(Typography.shared.style.text(size: size))
+                        .lineSpacing(lineSpacing)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.vertical, lineSpacing - 4)
+                        .accessibilityHidden(true)
                 case .spoiler(let concealed):
                     SpoilerCover(isSpoiler: true, cornerRadius: MediaMetrics.radius, identity: block) {
                         // Type erasure breaks the recursive View type.
@@ -1130,6 +1152,7 @@ struct MarkdownBlocks: View {
 struct CodeBlock: View {
     var language: String
     var code: String
+    var marker = ""
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if !language.isEmpty {
@@ -1143,7 +1166,7 @@ struct CodeBlock: View {
                 .font(Typography.shared.style.code(size: 12.5))
                 .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
-                .modifier(SelectableText(source: .code(code)))
+                .modifier(SelectableText(source: .code(code, marker: marker)))
                 .padding(.horizontal, 12)
                 .padding(.vertical, 9)
         }

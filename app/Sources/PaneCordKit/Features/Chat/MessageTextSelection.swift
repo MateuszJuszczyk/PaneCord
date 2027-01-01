@@ -17,13 +17,17 @@ struct SelectableContent {
     private(set) var pills: [(range: Range<Int>, color: NSColor)] = []
     /// Names of the custom emoji by their place in the text.
     private(set) var emoji: [Int: String] = [:]
-    /// The bullet or number drawn beside a list item, with its indentation.
+    /// What copying puts before the text: the empty lines above it, and the bullet or number drawn
+    /// beside a list item, with its indentation.
     var marker = ""
 
     /// In UTF-16 units, like every offset into a text here and in the layout.
     var length: Int { text.utf16.count }
 
-    init(code: String) { text = code }
+    init(code: String, marker: String = "") {
+        text = code
+        self.marker = marker
+    }
 
     init(_ rich: RichText, marker: String = "") {
         self.marker = marker
@@ -43,14 +47,15 @@ struct SelectableContent {
 
     /// What a message says when no row draws it, for a selection that passed over it.
     static func contents(of blocks: [MessageBlock]) -> [SelectableContent] {
-        blocks.compactMap { block in
-            switch block {
+        blocks.enumerated().compactMap { index, block in
+            let above = blocks.blankLines(above: index)
+            return switch block {
             case .paragraph(let text), .heading(let text, _), .subtext(let text), .quote(let text, _):
-                SelectableContent(text.presentation(revealed: []))
+                SelectableContent(text.presentation(revealed: []), marker: above)
             case .listItem(let text, let marker, let depth):
-                SelectableContent(text.presentation(revealed: []), marker: Self.marker(marker, depth: depth))
-            case .code(_, let body): SelectableContent(code: body)
-            case .spoiler: nil
+                SelectableContent(text.presentation(revealed: []), marker: above + Self.marker(marker, depth: depth))
+            case .code(_, let body): SelectableContent(code: body, marker: above)
+            case .spoiler, .blank: nil
             }
         }
     }
@@ -205,9 +210,9 @@ struct TextGeometry {
 final class SelectableTextView: NSView {
     enum Source: Equatable {
         case rich(RichText, marker: String)
-        case code(String)
+        case code(String, marker: String)
     }
-    private(set) var source = Source.code("")
+    private(set) var source = Source.code("", marker: "")
     private var layout: Text.Layout?
     private var origin = CGPoint.zero
     var openLink: (URL) -> Void = { _ in }
@@ -234,7 +239,7 @@ final class SelectableTextView: NSView {
         if let parsed { return parsed }
         let content = switch source {
         case .rich(let text, let marker): SelectableContent(text, marker: marker)
-        case .code(let code): SelectableContent(code: code)
+        case .code(let code, let marker): SelectableContent(code: code, marker: marker)
         }
         parsed = content
         return content
@@ -596,6 +601,8 @@ final class MessageTextSelection {
             }
         }
         guard !lines.isEmpty else { return nil }
+        // The empty lines above the first text are not selected.
+        markers[0] = String(markers[0].drop(while: \.isNewline))
         // A single item is copied as its text. In a list, each one keeps its bullet or number.
         return lines.count == 1 ? lines[0] : zip(markers, lines).map { $0 + $1 }.joined(separator: "\n")
     }
