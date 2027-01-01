@@ -53,9 +53,28 @@ public final class LocalizationStore {
             next = nil
         }
         guard next != language else { return }
-        language = next
         defaults.set(next ?? LocalizedString.followSystem,
                      forKey: LocalizedString.languageDefaultsKey)
+        if next == nil { defaults.removeObject(forKey: Self.systemLanguagesKey) }
         LocalizedString.invalidateLanguageCache()
+        language = next
+        nameSystemMenus(defaults: defaults)
+        // A store of a test is not the language of the app.
+        guard self === Self.shared else { return }
+        ChatRenderCaches.languageChanged()
+        PluginHost.shared.languageChanged()
+        NotificationService.shared.languageChanged()
+    }
+
+    /// Where macOS looks for the language of one app.
+    static let systemLanguagesKey = "AppleLanguages"
+
+    /// macOS names its own menus (File, Edit, Window) and buttons once, when the app starts.
+    /// They follow the interface language when it is stored here before the first menu exists.
+    /// Following the system leaves the key alone, so a choice made for PaneCord in System
+    /// Settings still counts.
+    public func nameSystemMenus(defaults: UserDefaults = .standard) {
+        guard let language, defaults.stringArray(forKey: Self.systemLanguagesKey)?.first != language else { return }
+        defaults.set([language], forKey: Self.systemLanguagesKey)
     }
 }

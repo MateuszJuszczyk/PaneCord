@@ -54,7 +54,7 @@ struct OnboardingView: View {
                     .frame(maxWidth: .infinity, alignment: .center)
             } else {
                 stateLine
-                ScrollView {
+                SheetScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         Toggle(LocalizedString.string("members.onboarding.enabledToggle"), isOn: $enabled)
                             .toggleStyle(.checkbox)

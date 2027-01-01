@@ -54,6 +54,11 @@ app="$stage/PaneCord.app"
 build_number="${PANECORD_BUILD_NUMBER:-$(git rev-list --count HEAD)}"
 [[ "$build_number" =~ ^[1-9][0-9]*$ ]] || { echo "Invalid build number" >&2; exit 2; }
 mkdir -p "$app/Contents/"{MacOS,Resources}
+# macOS translates its own menus and panels only for the languages listed here.
+localizations=""
+for catalog in app/Sources/PaneCordKit/Resources/*.lproj; do
+  localizations+="<string>$(basename "$catalog" .lproj)</string>"
+done
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -67,6 +72,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleURLSchemes</key><array><string>panecord</string><string>discord</string></array>
 </dict></array>
 <key>CFBundleDisplayName</key><string>PaneCord</string>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>CFBundleLocalizations</key><array>$localizations</array>
 <key>CFBundleExecutable</key><string>PaneCord</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>

@@ -68,7 +68,7 @@ struct GroupDMRecipientsView: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
             } else {
-                ScrollView {
+                SheetScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(recipients) { user in
                             row(user)

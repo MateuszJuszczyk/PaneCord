@@ -44,7 +44,7 @@ Then sign in with a QR code from your phone, or with your email and password.
 - **Get around fast.** Press <kbd>⌘</kbd><kbd>K</kbd> to jump anywhere. Search messages, see your mentions in one place and set your own shortcuts.
 - **Run your server.** Roles, bans, AutoMod, audit log, invites, webhooks and events.
 - **Use several accounts.** Switch between them without signing in again.
-- **Make it yours.** Light and dark mode, Liquid Glass, themes, accent colours and message density. Available in 15 languages.
+- **Make it yours.** Light and dark mode, Liquid Glass, themes, accent colours and message density. Available in 16 languages.
 
 There are no ads, no paywall and no telemetry. Your login stays in the macOS Keychain.
 

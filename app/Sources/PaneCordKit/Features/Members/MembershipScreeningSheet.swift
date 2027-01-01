@@ -30,7 +30,7 @@ struct MembershipScreeningSheet: View {
                 ProgressView(LocalizedString.string("members.screening.loading"))
                     .frame(maxWidth: .infinity, alignment: .center)
             } else {
-                ScrollView {
+                SheetScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(LocalizedString.string("members.screening.descriptionLabel"))

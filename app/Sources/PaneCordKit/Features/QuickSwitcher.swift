@@ -67,7 +67,7 @@ struct QuickSwitcher: View {
                                 .padding(.horizontal, 10)
                                 .frame(height: 34)
                                 .hoverHighlight(
-                                    cornerRadius: LayoutMetrics.innerRadius(20, inset: 8),
+                                    cornerRadius: LayoutMetrics.rowRadius,
                                     isSelected: index == highlighted,
                                     selectedFill: model.appearance.accent.selectionFill
                                 )

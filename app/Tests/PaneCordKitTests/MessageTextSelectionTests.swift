@@ -28,11 +28,12 @@ import Testing
             window.close()
         }
 
-        func show(_ contents: [String], channel: Snowflake = 9, reactions: [Reaction] = []) async throws {
+        func show(_ contents: [String], channel: Snowflake = 9, reactions: [Reaction] = [], mentions: [MentionRef] = []) async throws {
             messages = contents.enumerated().map { index, content in
                 var message = Message(id: Snowflake(index + 1), channelID: channel, author: User(id: 1, username: "synthetic", displayName: "Synthetic", avatarHue: 0),
                                       content: content, timestamp: Date(timeIntervalSince1970: 1_700_000_000 + Double(index)))
                 message.reactions = reactions
+                message.mentionRefs = mentions
                 return message
             }
             revision += 1
@@ -178,6 +179,23 @@ import Testing
         let text = try #require(list.texts().last { $0.content.text == "Hello" })
         #expect(lowest.minY >= text.convert(text.bounds, to: list.table).maxY - 1, "The reaction is under the text")
         #expect(list.selection.cursor(at: NSPoint(x: lowest.maxX + 60, y: lowest.midY)) != .pointingHand)
+    }
+
+    /// An emoji is taller than the letters and made the whole mention look like a block.
+    @Test func theBackgroundOfAMentionIsAsTallAsItsLetters() async throws {
+        let list = HostedList()
+        defer { list.close() }
+        let names = [MentionRef(kind: .channel, id: 102, name: "pictures"), MentionRef(kind: .channel, id: 103, name: "🎨・pictures")]
+        try await list.show(["See <#102> now", "See <#103> now"], mentions: names)
+        let heights = try list.texts().filter { $0.content.text.contains("now") }.map { view in
+            let text = view.content.text as NSString
+            let start = text.range(of: "#").location, end = text.range(of: "now").location - 1
+            let rects = try #require(view.geometry).pillRects(for: start..<end)
+            #expect(rects.count == 1)
+            return try #require(rects.first).height
+        }
+        try #require(heights.count == 2)
+        #expect(abs(heights[0] - heights[1]) < 0.5)
     }
 
     @Test func theSelectionOutlivesRowsThatScrollAway() async throws {

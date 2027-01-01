@@ -170,7 +170,7 @@ private struct MultiSelectPopover: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(select.title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            ScrollView {
+            SheetScrollView(margin: 12) {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(Array(choices.enumerated()), id: \.offset) { _, option in
                         Toggle(isOn: binding(option)) {

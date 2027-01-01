@@ -63,6 +63,7 @@ struct LocalizationStoreTests {
         #expect(LocalizationStore.resolve(LocalizedString.followSystem) == nil)
         #expect(LocalizationStore.resolve("pl") == "pl")
         #expect(LocalizationStore.resolve("de") == "de")
+        #expect(LocalizationStore.resolve("sl") == "sl")
         #expect(LocalizationStore.resolve("nl") == "en")
     }
 
@@ -89,14 +90,16 @@ struct LocalizationStoreTests {
     }
 
     @Test func aKeyResolvesInTheLanguageAskedFor() {
-        // The same key, three catalogs, three different strings.
+        // The same key, four catalogs, distinct strings.
         let english = LocalizedString.string("settings.tab.language", language: "en")
         let polish = LocalizedString.string("settings.tab.language", language: "pl")
         let german = LocalizedString.string("settings.tab.language", language: "de")
+        let slovenian = LocalizedString.string("settings.tab.language", language: "sl")
         #expect(english == "Language")
         #expect(polish == "Język")
         #expect(german == "Sprache")
-        #expect(Set([english, polish, german]).count == 3)
+        #expect(slovenian == "Jezik")
+        #expect(Set([english, polish, german, slovenian]).count == 4)
     }
 
     @Test func anUnknownKeyComesBackAsItself() {
@@ -118,7 +121,7 @@ struct LocalizationStoreTests {
         for key in keys {
             let english = LocalizedString.string(key, language: "en")
             #expect(english != key, "\(key) is missing from the English catalog")
-            for language in ["pl", "de"] {
+            for language in ["pl", "de", "sl"] {
                 let value = LocalizedString.string(key, language: language)
                 #expect(value != key, "\(key) is missing from the \(language) catalog")
                 #expect(value != english, "\(key) is untranslated in \(language)")

@@ -17,19 +17,40 @@ const QUESTS_MAX_BYTES: usize = 2 * 1024 * 1024;
 const MAX_COLLECTIONS: usize = 100;
 const MAX_ITEMS: usize = 100;
 const MAX_QUESTS: usize = 100;
+const MAX_COSMETICS: usize = 16;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// One piece of profile artwork inside a product. Assets are as sent: whoever turns
+/// one into an address validates it first.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CatalogCosmetic {
+    Decoration {
+        sku: u64,
+        asset: String,
+    },
+    Nameplate(pc_model::Nameplate),
+    Effect {
+        sku: u64,
+        /// A still or animated thumbnail on Discord's CDN.
+        preview: Option<String>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct ShopItem {
     pub id: u64,
     pub name: String,
     pub summary: String,
+    /// More than one for a bundle, none for a kind this app does not draw.
+    pub cosmetics: Vec<CatalogCosmetic>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ShopCollection {
     pub id: u64,
     pub name: String,
     pub summary: String,
+    /// The collection's wide artwork on Discord's CDN.
+    pub banner: Option<String>,
     pub items: Vec<ShopItem>,
 }
 
@@ -64,6 +85,58 @@ fn text(value: &Value, limit: usize) -> String {
         .to_owned()
 }
 
+/// An address on Discord's CDN. Any other host would learn who looks at the Shop.
+fn cdn(value: &Value) -> Option<String> {
+    let url = value.as_str()?;
+    (url.len() <= 512
+        && url.starts_with("https://cdn.discordapp.com/")
+        && !url.contains("..")
+        && url.bytes().all(|b| b.is_ascii_graphic()))
+    .then(|| url.to_owned())
+}
+
+/// The kinds are Discord's: 0 decoration, 1 profile effect, 2 nameplate.
+fn cosmetic(item: &Value) -> Option<CatalogCosmetic> {
+    let sku = id(&item["sku_id"])?;
+    match item["type"].as_u64()? {
+        0 => Some(CatalogCosmetic::Decoration {
+            sku,
+            asset: item["asset"].as_str()?.to_owned(),
+        }),
+        1 => Some(CatalogCosmetic::Effect {
+            sku,
+            preview: cdn(&item["staticFrameSrc"]).or_else(|| cdn(&item["thumbnailPreviewSrc"])),
+        }),
+        2 => serde_json::from_value(item.clone())
+            .ok()
+            .map(CatalogCosmetic::Nameplate),
+        _ => None,
+    }
+}
+
+/// A product's own items, or those of its variants when it only groups them.
+fn cosmetics(product: &Value) -> Vec<CatalogCosmetic> {
+    let own = product["items"].as_array().into_iter().flatten();
+    let variants = product["variants"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|variant| variant["items"].as_array())
+        .flatten();
+    own.chain(variants)
+        .filter_map(cosmetic)
+        .take(MAX_COSMETICS)
+        .collect()
+}
+
+/// The widest artwork a collection has. Only the last one is always sent.
+fn banner(category: &Value) -> Option<String> {
+    cdn(&category["wide_banner_asset"]["static"])
+        .or_else(|| cdn(&category["hero_banner_asset"]["static"]))
+        .or_else(|| cdn(&category["catalog_banner_asset"]["static"]))
+        .or_else(|| cdn(&category["pdp_bg_url"]))
+}
+
 /// A list that had entries but none we understand has changed shape.
 fn understood<T>(raw: &[Value], rows: Vec<T>) -> Option<Vec<T>> {
     (raw.is_empty() || !rows.is_empty()).then_some(rows)
@@ -83,6 +156,7 @@ fn shop(body: &Value) -> Option<Vec<ShopCollection>> {
                         id: id(&product["sku_id"])?,
                         name: (!name.is_empty()).then_some(name)?,
                         summary: summary(product),
+                        cosmetics: cosmetics(product),
                     })
                 })
                 .take(MAX_ITEMS)
@@ -92,6 +166,7 @@ fn shop(body: &Value) -> Option<Vec<ShopCollection>> {
                 id: id(&category["sku_id"])?,
                 name: (!name.is_empty()).then_some(name)?,
                 summary: text(&category["summary"], 300),
+                banner: banner(category),
                 items: understood(products, items)?,
             })
         })
@@ -275,9 +350,11 @@ mod tests {
             [ShopItem {
                 id: 11,
                 name: "Halo".into(),
-                summary: "Gold".into()
+                summary: "Gold".into(),
+                cosmetics: vec![]
             }]
         );
+        assert_eq!(shop[0].banner, None);
         let quests = client.current_quests().await.unwrap().unwrap();
         assert_eq!(quests.len(), 2);
         assert_eq!(quests[0].percent, Some(50));
@@ -304,6 +381,47 @@ mod tests {
                 "https://discord.com/api/v9/users/@me/virtual-currency/balance",
             ]
         );
+    }
+
+    #[test]
+    fn products_carry_the_artwork_this_app_can_draw() {
+        let decoration = json!({"type": 0, "sku_id": "11", "asset": "a_1f", "label": "Halo"});
+        let effect = json!({"type": 1, "sku_id": "12", "title": "Fall",
+            "thumbnailPreviewSrc": "https://cdn.discordapp.com/assets/content/ab"});
+        let nameplate =
+            json!({"type": 2, "sku_id": "13", "asset": "nameplates/fox/", "palette": "sky"});
+        let body = json!([{"sku_id": "10", "name": "Fantasy",
+        "wide_banner_asset": {"static": "https://example.com/tracker.png"},
+        "pdp_bg_url": "https://cdn.discordapp.com/app-assets/1/bg.png",
+        "products": [
+            {"sku_id": "20", "name": "Bundle", "type": 1000, "items": [decoration, effect]},
+            {"sku_id": "21", "name": "Colours", "type": 2000, "items": [], "variants": [{"items": [nameplate]}]},
+            {"sku_id": "22", "name": "Frame", "type": 3, "items": [{"type": 3, "sku_id": "22"}, {"type": 0}, 7]}
+        ]}]);
+        let shop = shop(&body).unwrap();
+        assert_eq!(
+            shop[0].banner.as_deref(),
+            Some("https://cdn.discordapp.com/app-assets/1/bg.png"),
+            "artwork on another host is skipped"
+        );
+        assert_eq!(
+            shop[0].items[0].cosmetics,
+            [
+                CatalogCosmetic::Decoration {
+                    sku: 11,
+                    asset: "a_1f".into()
+                },
+                CatalogCosmetic::Effect {
+                    sku: 12,
+                    preview: Some("https://cdn.discordapp.com/assets/content/ab".into())
+                },
+            ]
+        );
+        assert!(matches!(
+            &shop[0].items[1].cosmetics[..],
+            [CatalogCosmetic::Nameplate(plate)] if plate.asset == "nameplates/fox/" && plate.palette.as_deref() == Some("sky")
+        ));
+        assert!(shop[0].items[2].cosmetics.is_empty());
     }
 
     #[test]

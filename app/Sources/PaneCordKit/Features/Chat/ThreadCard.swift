@@ -37,7 +37,7 @@ struct ThreadCard: View {
     private var detail: String? {
         var parts: [String] = []
         if let count = info.messageCount {
-            parts.append(LocalizedString.string(count == 1 ? "thread.card.messageOne" : "thread.card.messages", count.formatted()))
+            parts.append(LocalizedString.string(count == 1 ? "thread.card.messageOne" : "thread.card.messages", count.localized))
         }
         if let last = info.lastActivity { parts.append(Self.relative(last)) }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
@@ -45,6 +45,7 @@ struct ThreadCard: View {
 
     static func relative(_ date: Date, now: Date = Date()) -> String {
         let formatter = RelativeDateTimeFormatter()
+        formatter.locale = LocalizedString.locale
         formatter.unitsStyle = .abbreviated
         return formatter.localizedString(for: date, relativeTo: now)
     }

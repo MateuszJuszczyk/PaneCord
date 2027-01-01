@@ -94,6 +94,10 @@ extension RichText {
     /// Only destinations emitted for visible mention pills reach the profile action, or open a channel.
     func mentionedUser(at url: URL) -> Snowflake? { mention("user", at: url) }
     func mentionedChannel(at url: URL) -> Snowflake? { mention("channel", at: url) }
+    func mentionedPage(at url: URL) -> GuildPage? {
+        guard url.scheme == Self.mentionScheme, url.host == "page", linkLabels[url] != nil else { return nil }
+        return GuildPage(rawValue: url.lastPathComponent)
+    }
 
     private func mention(_ kind: String, at url: URL) -> Snowflake? {
         guard url.scheme == Self.mentionScheme, url.host == kind,
@@ -281,7 +285,7 @@ enum MessageContentRenderer {
     nonisolated(unsafe) private static var previousCache: [CacheKey: [MessageBlock]] = [:]
     private static let lock = NSLock()
     private static let generationLimit = 2_000
-    private struct CacheKey: Hashable { let raw: String; let mentions: [MentionRef]; let emoji: [CustomEmoji]; let accent: AccentChoice }
+    private struct CacheKey: Hashable { let raw: String; let mentions: [MentionRef]; let emoji: [CustomEmoji]; let accent: AccentChoice; let language: String? }
     /// `NSDataDetector` is immutable after creation and safe to match from any thread.
     private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
@@ -322,7 +326,7 @@ enum MessageContentRenderer {
     }
 
     static func blocks(_ raw: String, mentions: [MentionRef], emoji: [CustomEmoji], accent: AccentChoice, spoilerDepth: Int) -> [MessageBlock] {
-        let key = CacheKey(raw: raw, mentions: mentions, emoji: emoji, accent: accent)
+        let key = CacheKey(raw: raw, mentions: mentions, emoji: emoji, accent: accent, language: LocalizedString.override)
         // A relative timestamp is worded against the current time, so a cached parse would
         // keep the first rendering's wording forever. Such a body is re-parsed on each tick.
         // Depth-capped inner parses are not cached: their result depends on the depth.
@@ -687,13 +691,16 @@ enum MessageContentRenderer {
             text = "@" + (ref?.name ?? "unknown-role")
             if let rgb = ref?.color { color = Color(rgb: rgb) }
         case .channel(let id): text = "#" + (mentions.first { $0.kind == .channel && $0.id == id }?.name ?? "unknown")
-        default: text = ""
+        case .command(let name): text = "/" + name
+        case .page(let page): text = page.title
+        case .emoji, .timestamp: text = ""
         }
         var result = AttributedString("\u{2009}\(text)\u{2009}")
         result.foregroundColor = color
         switch token {
         case .user(let id) where id > 0: result.link = URL(string: "\(RichText.mentionScheme)://user/\(id)")
         case .channel(let id) where id > 0: result.link = URL(string: "\(RichText.mentionScheme)://channel/\(id)")
+        case .page(let page) where page.opens: result.link = URL(string: "\(RichText.mentionScheme)://page/\(page.rawValue)")
         default: break
         }
         result.backgroundColor = color.opacity(0.16)
@@ -705,24 +712,35 @@ enum MessageContentRenderer {
     private static func timestampText(_ seconds: Int, _ style: String) -> String {
         let date = Date(timeIntervalSince1970: TimeInterval(seconds))
         switch style {
-        case "t": return date.formatted(date: .omitted, time: .shortened)
-        case "T": return date.formatted(date: .omitted, time: .standard)
-        case "d": return date.formatted(date: .numeric, time: .omitted)
-        case "D": return date.formatted(date: .long, time: .omitted)
-        case "F": return date.formatted(date: .complete, time: .shortened)
-        case "R": return date.formatted(.relative(presentation: .named))
-        default: return date.formatted(date: .long, time: .shortened)
+        case "t": return date.localized(date: .omitted, time: .shortened)
+        case "T": return date.localized(date: .omitted, time: .standard)
+        case "d": return date.localized(date: .numeric, time: .omitted)
+        case "D": return date.localized(date: .long, time: .omitted)
+        case "F": return date.localized(date: .complete, time: .shortened)
+        case "R": return date.localizedRelative()
+        default: return date.localized(date: .long, time: .shortened)
         }
     }
 
     enum Token {
-        case user(Snowflake), role(Snowflake), channel(Snowflake), emoji(String, Snowflake, Bool), timestamp(Int, String)
+        case user(Snowflake), role(Snowflake), channel(Snowflake), emoji(String, Snowflake, Bool), timestamp(Int, String), command(String), page(GuildPage)
         init?(_ inner: String) {
             if inner.hasPrefix("@&"), let id = Snowflake(inner.dropFirst(2)) { self = .role(id) }
             else if inner.hasPrefix("@!"), let id = Snowflake(inner.dropFirst(2)) { self = .user(id) }
             else if inner.hasPrefix("@"), let id = Snowflake(inner.dropFirst()) { self = .user(id) }
             else if inner.hasPrefix("#"), let id = Snowflake(inner.dropFirst()) { self = .channel(id) }
-            else if inner.hasPrefix("t:") {
+            else if inner.hasPrefix("/") {
+                // `</name sub:id>`. The delimiters inside a word were escaped before.
+                guard let colon = inner.lastIndex(of: ":"), Snowflake(inner[inner.index(after: colon)...]) != nil else { return nil }
+                let name = inner[..<colon].dropFirst().replacing("\\", with: "")
+                guard !name.isEmpty else { return nil }
+                self = .command(String(name))
+            } else if inner.hasPrefix("id:") {
+                // A role can follow: `<id:linked-roles:role>`.
+                let name = inner.split(separator: ":").dropFirst().first.map(String.init) ?? ""
+                guard let page = name == "home" ? .guide : GuildPage(rawValue: name) else { return nil }
+                self = .page(page)
+            } else if inner.hasPrefix("t:") {
                 let parts = inner.split(separator: ":")
                 guard parts.count >= 2, let seconds = Int(parts[1]) else { return nil }
                 self = .timestamp(seconds, parts.count > 2 ? String(parts[2]) : "f")
@@ -901,7 +919,8 @@ final class EmojiStore {
         cachedCost += value.cost
     }
 
-    private func placeholder(_ points: CGFloat) -> NSImage {
+    /// An empty image that keeps an emoji's room in a text.
+    func placeholder(_ points: CGFloat) -> NSImage {
         if let image = placeholders[points] { return image }
         let image = NSImage(size: NSSize(width: points, height: points))
         if placeholders.count >= 16 { placeholders.removeAll() }
@@ -926,6 +945,21 @@ struct RichTextView: View {
     @Environment(\.openDiscordLink) private var openDiscordLink
     @Environment(\.spoilerContext) private var spoilerContext
     @State private var localRevealed: Set<Int> = []
+    @Environment(\.animatesInlineEmoji) private var animatesEmoji
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Where the moving emoji go, by their place among the text's emoji. A `Text` can only draw
+    /// stills, so they are laid over it, and the still shows until their place is known.
+    @State private var movingEmoji: [Int: CGRect] = [:]
+    @Environment(\.selectsAcrossMessages) private var inList
+
+    /// In the message list the view behind the text draws the background of mentions, which can
+    /// round its corners and keep to the height of the letters.
+    private func drawn(_ part: AttributedString) -> Text {
+        guard inList else { return Text(part) }
+        var part = part
+        part.swiftUI.backgroundColor = nil
+        return Text(part)
+    }
 
     private var revealed: Set<Int> {
         guard let context = spoilerContext else { return localRevealed }
@@ -947,17 +981,31 @@ struct RichTextView: View {
         if !text.emoji.isEmpty { _ = store.revision }
         let type = Typography.shared.style
         let emojiSize = (size * 1.45 * type.scale).rounded()
-        var result = Text(text.parts[0])
+        let moves = animatesEmoji && !reduceMotion && text.emoji.contains { $0.animated && $0.url != nil }
+        var result = drawn(text.parts[0])
         for (index, emoji) in text.emoji.enumerated() {
-            let image = Text(Image(nsImage: store.image(emoji, points: emojiSize))).baselineOffset(-emojiSize * 0.22)
-            result = Text("\(result)\(image)\(Text(text.parts[index + 1]))")
+            let isLaidOver = moves && movingEmoji[index] != nil
+            let image = Text(Image(nsImage: isLaidOver ? store.placeholder(emojiSize) : store.image(emoji, points: emojiSize)))
+                .baselineOffset(-emojiSize * 0.22)
+            result = Text("\(result)\(image)\(drawn(text.parts[index + 1]))")
         }
         if let suffix { result = Text("\(result)\(suffix)") }
         return result
             .font(type.text(size: size, weight: weight))
             .lineSpacing(lineSpacing)
             .fixedSize(horizontal: false, vertical: true)
-            .modifier(SelectableText(source: .rich(text, marker: marker), openLink: { open($0, in: text) }))
+            .overlayPreferenceValue(Text.LayoutKey.self) { texts in
+                if moves, let drawn = texts.first {
+                    GeometryReader { geometry in
+                        MovingEmoji(emoji: text.emoji, places: movingEmoji, still: { store.image($0, points: emojiSize) })
+                            .onChange(of: drawn.layout, initial: true) {
+                                movingEmoji = MovingEmoji.places(of: text, layout: drawn.layout, origin: geometry[drawn.origin])
+                            }
+                    }
+                }
+            }
+            .modifier(SelectableText(source: .rich(text, marker: marker), openLink: { open($0, in: text) },
+                                     hasPills: inList && text.parts.contains { $0.runs.contains { $0.swiftUI.backgroundColor != nil } }))
             .environment(\.openURL, OpenURLAction { url in
                 open(url, in: text)
                 return .handled
@@ -975,9 +1023,50 @@ struct RichTextView: View {
             openMentionProfile?(id)
         } else if let id = text.mentionedChannel(at: url) {
             openDiscordLink?(.mentionedChannel(id))
+        } else if let page = text.mentionedPage(at: url) {
+            openDiscordLink?(.guildPage(page))
         } else {
             ExternalURLRouter.shared.open(url, labels: text.linkLabels[url] ?? [], inApp: openDiscordLink)
         }
+    }
+}
+
+/// The animated custom emoji of a text, over the places the text keeps free for them.
+private struct MovingEmoji: View {
+    var emoji: [CustomEmoji]
+    var places: [Int: CGRect]
+    /// Shown until the moving picture has loaded, or for good when it cannot.
+    var still: (CustomEmoji) -> NSImage
+
+    static func places(of text: RichText, layout: Text.Layout, origin: CGPoint) -> [Int: CGRect] {
+        let content = SelectableContent(text)
+        guard let geometry = TextGeometry(layout, text: content.text, origin: origin) else { return [:] }
+        var places: [Int: CGRect] = [:]
+        for (index, offset) in content.emoji.keys.sorted().enumerated() where text.emoji[index].animated && text.emoji[index].url != nil {
+            places[index] = geometry.rect(of: offset)
+        }
+        return places
+    }
+
+    var body: some View {
+        ForEach(places.keys.filter(emoji.indices.contains).sorted(), id: \.self) { index in
+            if let place = places[index], let url = emoji[index].url {
+                RemoteImage(request: MediaRequest(url: url, maxPixel: 96, animated: true), fill: false, placeholder: .clear, still: still(emoji[index]))
+                    .frame(width: place.width, height: place.height)
+                    .offset(x: place.minX, y: place.minY)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct AnimatesInlineEmojiKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    /// Whether animated custom emoji inside a text move, which is the account's own setting.
+    var animatesInlineEmoji: Bool {
+        get { self[AnimatesInlineEmojiKey.self] }
+        set { self[AnimatesInlineEmojiKey.self] = newValue }
     }
 }
 
@@ -1078,6 +1167,13 @@ enum ChatRenderCaches {
         RowTimeFormat.clear()
         MessageListController.clearSavedHeights()
         SpoilerRevealState.fallback.retain(messages: [])
+    }
+
+    /// The words of the old language: dates and what VoiceOver reads. Parsed messages and row
+    /// heights carry the language in their key.
+    static func languageChanged() {
+        MessageAnnouncement.clearCaches()
+        RowTimeFormat.clear()
     }
 
     /// For app hide and memory pressure: the parse, highlight, announcement and height
