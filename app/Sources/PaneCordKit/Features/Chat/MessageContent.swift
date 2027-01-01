@@ -337,6 +337,8 @@ enum MessageContentRenderer {
             case .listItem(let text, let marker, _): "\(marker) \(words(text))"
             case .code(_, let body): body
             case .spoiler: hidden
+            // A kind that has no words, such as an empty line.
+            @unknown default: ""
             }
         }
         return blocks(raw, mentions: mentions, emoji: [], accent: .monochrome)
