@@ -177,6 +177,7 @@ private struct VoiceStatusLine: View {
 enum ChannelAnnouncement {
     static func text(for channel: Channel) -> String {
         var parts = [channel.name, LocalizedString.string("sidebar.channel.kind", channel.kind.rawValue)]
+        if channel.isPrivate { parts.append(LocalizedString.string("sidebar.channel.private")) }
         if channel.hasUnread { parts.append(LocalizedString.string("sidebar.channel.unread")) }
         if channel.mentionCount > 0 {
             parts.append(channel.mentionCount == 1
@@ -184,6 +185,33 @@ enum ChannelAnnouncement {
                          : LocalizedString.string("sidebar.channel.mention.other", channel.mentionCount))
         }
         return parts.joined(separator: ", ")
+    }
+}
+
+/// A channel's symbol, with a small lock cut into its corner when the channel is private.
+struct ChannelIcon: View {
+    var kind: ChannelKind
+    var isPrivate: Bool
+
+    var body: some View {
+        if isPrivate {
+            Image(systemName: kind.symbol)
+                .mask {
+                    Rectangle()
+                        .padding(-4)
+                        .overlay(alignment: .topTrailing) {
+                            RoundedRectangle(cornerRadius: 3).frame(width: 9.5, height: 10.5)
+                                .offset(x: 4.5, y: -3.5)
+                                .blendMode(.destinationOut)
+                        }
+                        .compositingGroup()
+                }
+                .overlay(alignment: .topTrailing) {
+                    Image(systemName: "lock.fill").font(.system(size: 7.5, weight: .bold)).offset(x: 3.5, y: -2.5)
+                }
+        } else {
+            Image(systemName: kind.symbol)
+        }
     }
 }
 
@@ -213,7 +241,7 @@ private struct ChannelRow: View {
             Task { await model.select(channel: channel.id) }
         } label: {
             HStack(spacing: 8) {
-                Image(systemName: channel.kind.symbol)
+                ChannelIcon(kind: channel.kind, isPrivate: channel.isPrivate)
                     .font(.body.weight(.medium))
                     .frame(width: 18)
                     .foregroundStyle(emphasized ? .primary : .secondary)

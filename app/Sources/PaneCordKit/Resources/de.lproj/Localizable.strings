@@ -503,6 +503,7 @@
 "sidebar.category.expanded" = "%@, ausgeklappt";
 "sidebar.channel.kind" = "%@-Kanal";
 "sidebar.channel.unread" = "ungelesen";
+"sidebar.channel.private" = "privat";
 "sidebar.channel.mention.one" = "1 Erwähnung";
 "sidebar.channel.mention.other" = "%lld Erwähnungen";
 "sidebar.channel.callDuration" = "Anruf läuft seit %@";

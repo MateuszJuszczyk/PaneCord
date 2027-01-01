@@ -503,6 +503,7 @@
 "sidebar.category.expanded" = "%@、展開中";
 "sidebar.channel.kind" = "チャンネル %@";
 "sidebar.channel.unread" = "未読";
+"sidebar.channel.private" = "プライベート";
 "sidebar.channel.mention.one" = "メンション1件";
 "sidebar.channel.mention.other" = "メンション%lld件";
 "sidebar.channel.callDuration" = "通話中 %@";

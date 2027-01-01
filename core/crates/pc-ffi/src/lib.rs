@@ -2396,7 +2396,7 @@ impl PaneClient {
     pub fn projected_guild_channels(&self, guild: u64) -> Option<GuildChannelListing> {
         let guild_key = guild.to_string();
         // One lock for channels and streams; streams are grouped only when any exist.
-        let (channels, list_received, mut streams) = self.account.with_snapshot(|s| {
+        let (channels, list_received, mut streams, private) = self.account.with_snapshot(|s| {
             let channels = s.guild_channels(&guild_key)?;
             let mut streams: std::collections::HashMap<u64, Vec<StreamView>> = Default::default();
             if let Some(known) = s.guild_channels.get(&guild_key) {
@@ -2416,6 +2416,7 @@ impl PaneClient {
                 channels,
                 s.channel_lists_received.contains(&guild_key),
                 streams,
+                s.guild_private_channels(&guild_key),
             ))
         })?;
         Some(GuildChannelListing {
@@ -2426,6 +2427,7 @@ impl PaneClient {
                 .filter_map(project_guild_channel)
                 .map(|mut channel| {
                     channel.live_streams = streams.remove(&channel.id).unwrap_or_default();
+                    channel.is_private = private.contains(&channel.id.to_string());
                     channel
                 })
                 .collect(),
@@ -8848,6 +8850,9 @@ pub struct ProjectedGuildChannel {
     /// Live screen shares in this voice channel, for the sidebar's LIVE badge.
     #[uniffi(default = [])]
     pub live_streams: Vec<StreamView>,
+    /// Closed to `@everyone`, so the sidebar draws a lock. False also when not known.
+    #[uniffi(default = false)]
+    pub is_private: bool,
 }
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct ProjectedThreadMember {
@@ -8894,6 +8899,7 @@ fn project_guild_channel(c: pc_account::GuildChannel) -> Option<ProjectedGuildCh
         voice_start_time: c.voice_start_time,
         voice_status: c.voice_status,
         live_streams: Vec::new(),
+        is_private: false,
     })
 }
 #[derive(Clone, uniffi::Record)]

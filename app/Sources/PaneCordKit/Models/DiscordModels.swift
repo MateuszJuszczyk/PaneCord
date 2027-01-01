@@ -848,6 +848,8 @@ public struct Channel: Identifiable, Hashable, Sendable {
     /// Whether the signed-in account is a member of this thread. Only threads carry it; the
     /// gateway reports membership for the current account alone.
     public var isThreadMember: Bool = false
+    /// Closed to `@everyone`, so its icon carries a lock. False also when that is not known.
+    public var isPrivate: Bool = false
     /// Whether the thread is locked. Nil means the response did not say.
     public var threadLocked: Bool? = nil
     /// Who started the thread, when the response says.

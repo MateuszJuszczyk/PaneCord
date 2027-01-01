@@ -503,6 +503,7 @@
 "sidebar.category.expanded" = "%@, expanded";
 "sidebar.channel.kind" = "%@ channel";
 "sidebar.channel.unread" = "unread";
+"sidebar.channel.private" = "private";
 "sidebar.channel.mention.one" = "1 mention";
 "sidebar.channel.mention.other" = "%lld mentions";
 "sidebar.channel.callDuration" = "Call running for %@";

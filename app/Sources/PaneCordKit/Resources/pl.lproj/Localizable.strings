@@ -487,6 +487,7 @@
 "sidebar.category.expanded" = "%@, rozwinięte";
 "sidebar.channel.kind" = "Kanał %@";
 "sidebar.channel.unread" = "nieprzeczytane";
+"sidebar.channel.private" = "prywatny";
 "sidebar.channel.mention.one" = "1 wzmianka";
 "sidebar.channel.mention.other" = "Wzmianki: %lld";
 "sidebar.channel.callDuration" = "Rozmowa trwa %@";

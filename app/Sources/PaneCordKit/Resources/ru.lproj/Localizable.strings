@@ -503,6 +503,7 @@
 "sidebar.category.expanded" = "%@, развёрнуто";
 "sidebar.channel.kind" = "Канал %@";
 "sidebar.channel.unread" = "непрочитано";
+"sidebar.channel.private" = "приватный";
 "sidebar.channel.mention.one" = "1 упоминание";
 "sidebar.channel.mention.other" = "Упоминаний: %lld";
 "sidebar.channel.callDuration" = "Идёт звонок: %@";
