@@ -280,7 +280,7 @@ private final class DecoderCounter: @unchecked Sendable {
         #expect(audio.screenSamples == mixed)
     }
 
-    @Test func allFifteenLocalesContainMultiStreamKeys() throws {
+    @Test func allSixteenLocalesContainMultiStreamKeys() throws {
         let keys = [
             "voice.screen.pin",
             "voice.screen.unpin",
@@ -291,7 +291,7 @@ private final class DecoderCounter: @unchecked Sendable {
             "voice.screen.audio.volume",
             "voice.screen.stopOne",
         ]
-        let locales = ["cs", "de", "en", "es", "fr", "it", "ja", "ko", "pl", "pt-BR", "ru", "tr", "vi", "zh-Hans", "zh-Hant"]
+        let locales = ["cs", "de", "en", "es", "fr", "it", "ja", "ko", "pl", "pt-BR", "ru", "sl", "tr", "vi", "zh-Hans", "zh-Hant"]
         let resources = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()

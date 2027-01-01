@@ -6,6 +6,9 @@ import PaneCordCore
 public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService {
     public nonisolated let loadsChannelsOnDemand = true
     public nonisolated let supportsReadStates = true
+    public func guildMentionCounts() async -> [Snowflake: Int] {
+        Dictionary(client.guildMentionCounts().map { ($0.guild, Int(clamping: $0.count)) }, uniquingKeysWith: +)
+    }
     public func readStates(ids: [Snowflake]) async throws -> [ChannelReadState] {
         try client.channelReadStates(ids: ids).map { ChannelReadState(channelID: $0.channelId, known: $0.known, acknowledgedID: $0.lastMessageId, projectedMentionCount: $0.mentionCount) }
     }
@@ -284,6 +287,7 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
                 stream.userId.map { ChannelLiveStream(user: $0, key: stream.streamKey) }
             }
             channel.latestMessageID = value.lastMessageId
+            channel.isPrivate = value.isPrivate
             if isThread { threads.append(channel) } else { channels.append(channel) }
         }
         return ChannelNavigationListing(received: listing.listReceived, channels: channels, threads: threads,
@@ -1285,7 +1289,17 @@ extension CoreDiscordClient {
     public func shopCollections() async throws -> [ShopCollection]? {
         try await client.shopCollections()?.map { collection in
             ShopCollection(id: collection.id, name: collection.name, summary: collection.summary,
-                           items: collection.items.map { .init(id: $0.id, name: $0.name, summary: $0.summary) })
+                           banner: collection.bannerUrl.flatMap(URL.init(string:)),
+                           items: collection.items.map {
+                               .init(id: $0.id, name: $0.name, summary: $0.summary, cosmetics: $0.cosmetics.compactMap(Self.cosmetic))
+                           })
+        }
+    }
+    nonisolated static func cosmetic(_ value: CatalogCosmeticView) -> ShopCosmetic? {
+        switch value {
+        case .decoration(let value): decoration(value).map(ShopCosmetic.decoration)
+        case .nameplate(let value): nameplate(value).map(ShopCosmetic.nameplate)
+        case .effect(let sku, let preview): .effect(sku: sku, preview: preview.flatMap(URL.init(string:)))
         }
     }
     public func activeQuests() async throws -> [ShopQuest]? {
@@ -1693,7 +1707,9 @@ extension CoreDiscordClient {
     }
     public func channelPermissionOverwrites(channel: Snowflake) async throws -> [PermissionOverwrite] {
         guard channel != 0 else { throw DiscordServiceError.unknownChannel }
-        return client.channelPermissionOverwrites(channel: channel).map(Self.permissionOverwrite)
+        // Not known is an error, not an empty list, or saving would drop what is there.
+        guard let known = client.channelPermissionOverwrites(channel: channel) else { throw DiscordServiceError.unknownChannel }
+        return known.map(Self.permissionOverwrite)
     }
     /// A nil or unparseable bitfield carries no known bits, so it reads as 0.
     nonisolated static func permissionOverwrite(_ value: PermissionOverwriteView) -> PermissionOverwrite {

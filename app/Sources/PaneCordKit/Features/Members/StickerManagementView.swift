@@ -129,7 +129,7 @@ struct StickerManagementView: View {
                     Button(LocalizedString.string("members.stickers.tryAgain")) { retry += 1 }.controlSize(.small)
                 }
             } else {
-                ScrollView {
+                SheetScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(stickers, id: \.id) { sticker in
                             row(sticker)

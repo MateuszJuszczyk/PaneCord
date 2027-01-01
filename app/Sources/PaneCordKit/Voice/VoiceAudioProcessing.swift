@@ -130,31 +130,53 @@ final class VoiceInputConditioner: Sendable {
         /// The loudest frame since the meter was last read.
         var peak = VoiceActivityDetector.floorDecibels
         var transmitting = false
+        /// The newest frames the closed gate kept back, oldest first.
+        var held: [[Int16]] = []
     }
+
+    /// 60 ms sent ahead of the frame that opens the gate. Soft consonants start a word below the
+    /// threshold and would otherwise be cut off.
+    static let leadFrames = 3
 
     private let state = Mutex(State())
 
     func configure(gain: Double, activity: VoiceActivityConfiguration) {
         state.withLock {
             $0.gain = gain
-            if $0.activity != activity { $0.detector = VoiceActivityDetector() }
+            if $0.activity != activity {
+                $0.detector = VoiceActivityDetector()
+                $0.held.removeAll()
+            }
             $0.activity = activity
         }
     }
 
     /// Applies gain and returns the frame when the gate admits it.
-    func process(_ frame: [Int16]) -> [Int16]? {
+    func process(_ frame: [Int16]) -> [Int16]? { admit(frame).last }
+
+    /// Drops frames held from before the capture gate closed. They must not be sent after an
+    /// unmute.
+    func forgetHeldFrames() { state.withLock { $0.held.removeAll() } }
+
+    /// Applies gain and returns what to transmit now: nothing while the gate is closed, and the
+    /// frames just before it when this frame opens it.
+    func admit(_ frame: [Int16]) -> [[Int16]] {
         var samples = frame
         let gain = state.withLock { $0.gain }
         VoiceLimiter.apply(gain: gain, to: &samples)
         let level = VoiceActivityDetector.decibels(samples)
-        let admitted = state.withLock { state in
+        return state.withLock { state in
             state.level = level
             state.peak = max(state.peak, level)
             state.transmitting = state.detector.admit(level: level, configuration: state.activity)
-            return state.transmitting
+            guard state.transmitting else {
+                if state.held.count == Self.leadFrames { state.held.removeFirst() }
+                state.held.append(samples)
+                return []
+            }
+            defer { state.held.removeAll() }
+            return state.held + [samples]
         }
-        return admitted ? samples : nil
     }
 
     /// The loudest level in dBFS since the previous read, and whether the latest frame was

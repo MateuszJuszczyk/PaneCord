@@ -17,6 +17,9 @@ struct MessageListView: NSViewRepresentable {
     var actions: RowActions
     var focus: ChannelTimeline.Focus? = nil
     var focusSource: ChannelTimeline? = nil
+    /// The message the composer edits, and how often it was to be brought into view.
+    var editing: Snowflake? = nil
+    var editReveal = 0
     /// Last-read message id for this channel; nil when read state is unknown.
     var lastReadID: Snowflake? = nil
     var hasUnread: Bool = false
@@ -28,6 +31,14 @@ struct MessageListView: NSViewRepresentable {
     func makeCoordinator() -> MessageListController { MessageListController() }
 
     func makeNSView(context: Context) -> NSScrollView { context.coordinator.scrollView }
+
+    /// Always the size on offer. By default the empty space above a short conversation, which is
+    /// a content inset, counts as the least height of the list. The list could then not shrink for
+    /// a banner. It pushed the window taller, that made more empty space, and AppKit ended the
+    /// endless layout with an exception.
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: .zero)
+    }
 
     /// The controller goes away with the view (a guild switch rebuilds it), so its channel's
     /// heights go to the shared store first.
@@ -45,6 +56,7 @@ struct MessageListView: NSViewRepresentable {
         controller.selectOptions = selectOptions
         controller.update(channelID: channelID, items: items, revision: revision, change: change, appendBase: appendBase, rowContext: self.context, topInset: topInset, bottomInset: bottomInset, lastReadID: lastReadID, hasUnread: hasUnread)
         controller.focusMessage(focus, source: focusSource)
+        controller.revealEdited(editing, request: editReveal)
         controller.queueVisibilityReport()
     }
 }
@@ -195,10 +207,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     let scrollView = AnchoredScrollView()
     let tableView = MessageTable()
     var onNearTop: () -> Void = {}
-    var actions = RowActions() {
-        didSet { if actions !== oldValue { followRowParts() } }
-    }
-    private var rowParts = RowParts()
+    var actions = RowActions()
     var selectOptions: MessageSelectOptions = .none
     var onVisibleNewest: (Snowflake?, NSWindow?) -> Void = { _, _ in }
 
@@ -243,6 +252,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     /// Height a plain-text row adds around its paragraph, measured once per layout.
     private var fastChrome: [ChromeKey: (chrome: CGFloat, step: CGFloat, natural: CGFloat)] = [:]
     private static let cellID = NSUserInterfaceItemIdentifier("MessageCell")
+    private static let rowID = NSUserInterfaceItemIdentifier("MessageRow")
 
     override init() {
         super.init()
@@ -381,7 +391,9 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         DispatchQueue.main.async { [weak self] in self?.reportVisibility() }
     }
     private func reportVisibility() {
-        guard !isDismantled else { return }
+        // While the newest row slides in it is not in place yet, but the reader has not left. The
+        // end of the slide reports again.
+        guard !isDismantled, !isAnimatingToBottom else { return }
         guard NSApp?.isActive == true, let window = scrollView.window, window.isKeyWindow,
               window.isVisible, !window.isMiniaturized, window.occlusionState.contains(.visible),
               clip.bounds.height > 0 else { onVisibleNewest(nil, nil); return }
@@ -907,6 +919,20 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         pinnedToBottom = isAtBottom
     }
 
+    private var editRequest = 0
+    private var revealsEdited = false
+
+    /// Keeps the edited message in view while the composer grows and messages arrive, until the
+    /// reader scrolls. A new request brings it back.
+    func revealEdited(_ id: Snowflake?, request: Int) {
+        if request != editRequest { editRequest = request; revealsEdited = true }
+        guard let id else { revealsEdited = false; return }
+        guard revealsEdited, !isDismantled, let row = items.firstIndex(where: {
+            if case .message(let message, _) = $0 { return message.id == id }; return false
+        }) else { return }
+        scrollRowIntoView(row)
+    }
+
     /// Tab leaves through the window's key view loop; without a neighbour the list gives the
     /// focus back to the window so the key is never swallowed.
     private func leaveList(backwards: Bool) {
@@ -937,6 +963,8 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         clip.bounds.maxY >= documentHeight + bottomInset - 32
     }
 
+    static let scrollBarMargin: CGFloat = 16
+
     /// Pads the top so a short conversation sits at the bottom, like every chat app.
     private func applyInsets() {
         let wasAdjusting = isAdjusting
@@ -946,7 +974,9 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         let visible = clip.frame.height
         topPadding = max(0, visible - topInset - documentHeight - bottomInset)
         scrollView.contentInsets = NSEdgeInsets(top: topInset + topPadding, left: 0, bottom: bottomInset, right: 0)
-        scrollView.scrollerInsets = NSEdgeInsets(top: -topPadding, left: 0, bottom: bottomInset, right: 0)
+        // These come on top of the insets above. The scroll bar runs past the composer, down to where
+        // the corner of the window begins.
+        scrollView.scrollerInsets = NSEdgeInsets(top: -topPadding, left: 0, bottom: Self.scrollBarMargin - bottomInset, right: 0)
     }
 
     private var focusedToken: UUID?
@@ -977,7 +1007,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         selectedItemID = nil
         refreshFocusRing()
         focusedToken = request?.token
-        guard let request, let row = items.firstIndex(where: {
+        guard let request, source?.takeFocus(request.token) ?? true, let row = items.firstIndex(where: {
             if case .message(let message, _) = $0 { return message.id == request.id }; return false
         }) else { return }
         stopAnimatingToBottom()
@@ -1018,6 +1048,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     }
 
     @objc private func readerScrolled() {
+        revealsEdited = false
         guard !isDismantled, isAnimatingToBottom else { return }
         stopAnimatingToBottom()
         pinnedToBottom = isAtBottom
@@ -1041,6 +1072,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
                     guard let self, self.bottomAnimation == animation else { return }
                     self.isAnimatingToBottom = false
                     self.scrollView.reflectScrolledClipView(self.clip)
+                    self.queueVisibilityReport()
                 }
             }
         } else {
@@ -1369,32 +1401,6 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         }
     }
 
-    /// The parts that only show once the chat has set their action, each making its row taller.
-    private struct RowParts: Equatable {
-        var polls = false
-        var invites = false
-        var threads = false
-    }
-
-    /// A new chat sets its actions after the list has measured its first rows. Those with a poll,
-    /// an invite or a thread then grow, and would be cut off at their old height.
-    private func followRowParts() {
-        guard !isDismantled else { return }
-        let parts = withObservationTracking {
-            RowParts(polls: actions.pollVote != nil, invites: actions.invitePreview != nil, threads: actions.threadCard != nil)
-        } onChange: { [weak self] in
-            // The new value is not in place yet, and the other actions follow it.
-            Task { @MainActor in self?.followRowParts() }
-        }
-        guard parts != rowParts else { return }
-        rowParts = parts
-        let rows = IndexSet(items.indices.filter {
-            guard case .message(let message, _) = items[$0] else { return false }
-            return message.poll != nil || !InviteLinks.codes(in: message.content).isEmpty || actions.threadCard?(message) != nil
-        })
-        if !rows.isEmpty { remeasure(rows: rows, clearAll: false) }
-    }
-
     /// Rows whose height `spoilerDidReveal` dropped last, for tests.
     private(set) var lastRemeasuredRows = IndexSet()
 
@@ -1527,7 +1533,9 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     }
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
-        let rowView = MessageRowBackground()
+        // The table never lets go of a view it cannot use again.
+        let rowView = tableView.makeView(withIdentifier: Self.rowID, owner: nil) as? MessageRowBackground ?? MessageRowBackground()
+        rowView.identifier = Self.rowID
         rowView.accent = NSColor(rowContext?.accent.color ?? AccentChoice.monochrome.color)
         rowView.showsFocusRing = hasKeyboardFocus && row == tableView.selectedRow
         return rowView

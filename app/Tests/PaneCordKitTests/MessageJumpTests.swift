@@ -38,6 +38,37 @@ private actor JumpService: DiscordClientService {
     func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message { throw DiscordServiceError.unknownChannel }
 }
 @Suite @MainActor struct MessageJumpTests {
+    @Test func aReplyOpensTheMessageItAnswers() async throws {
+        let service = JumpService(), timeline = ChannelTimeline(channelID: 3, service: service)
+        await timeline.loadInitial()
+        let actions = RowActions()
+        var answer = jumpMessage(100)
+        #expect(actions.openReplied(by: answer) == nil)
+        answer.reply = ReplyPreview(messageID: 10, author: answer.author, excerpt: "fixture")
+        // Nothing to click where the list cannot open a message, such as in the pins.
+        #expect(actions.openReplied(by: answer) == nil)
+        var opened: Task<Void, Never>?
+        actions.openMessage = { id in opened = Task { await timeline.open(target: id) } }
+        let click = try #require(actions.openReplied(by: answer))
+        click()
+        await opened?.value
+        // It was not loaded, so the messages around it are.
+        #expect(await service.calls == [10])
+        #expect(timeline.focus?.id == 10)
+        // A loaded one only takes the focus.
+        answer.reply?.messageID = 11
+        let again = try #require(actions.openReplied(by: answer))
+        again()
+        await opened?.value
+        #expect(await service.calls == [10])
+        #expect(timeline.focus?.id == 11)
+        // One whose text did not arrive may still be there. A deleted one is not.
+        answer.reply?.state = .unknown
+        #expect(actions.openReplied(by: answer) != nil)
+        answer.reply?.state = .deleted
+        #expect(actions.openReplied(by: answer) == nil)
+    }
+
     @Test func historicalResultSupportsEditsAndRestoresLiveHistoryForAReply() async throws {
         let service = JumpService()
         let timeline = ChannelTimeline(channelID: 3, service: service)
@@ -223,5 +254,36 @@ private actor JumpService: DiscordClientService {
         #expect(!controller.pinnedToBottom)
         controller.focusMessage(nil)
         #expect(controller.tableView.selectedRow == -1)
+    }
+
+    @Test func comingBackToTheChannelDoesNotRepeatTheJump() async throws {
+        let timeline = ChannelTimeline(channelID: 3, service: JumpService())
+        await timeline.open(target: 10)
+        let list = MessageListController()
+        defer { list.dismantle() }
+        func show(_ channel: Snowflake, in list: MessageListController) {
+            let items = channel == 3 ? timeline.items : Timeline.build([jumpMessage(20, channel: channel)])
+            list.update(channelID: channel, items: items, revision: 1, change: .reload,
+                        rowContext: RowContext(density: .cozy, accent: .monochrome, meID: nil, roleColors: [:], displayNames: [:]), topInset: 0, bottomInset: 0)
+            list.focusMessage(channel == 3 ? timeline.focus : nil, source: channel == 3 ? timeline : nil)
+        }
+        show(3, in: list)
+        try #require(list.tableView.selectedRow == 2)
+        try #require(!list.pinnedToBottom)
+        show(4, in: list)
+        show(3, in: list)
+        #expect(list.pinnedToBottom)
+        #expect(list.tableView.selectedRow == -1)
+        // Another server or the friends list takes the table away.
+        let rebuilt = MessageListController()
+        defer { rebuilt.dismantle() }
+        show(3, in: rebuilt)
+        #expect(rebuilt.pinnedToBottom)
+        #expect(rebuilt.tableView.selectedRow == -1)
+        // Asking for the same message again is a new jump.
+        await timeline.open(target: 10)
+        show(3, in: rebuilt)
+        #expect(!rebuilt.pinnedToBottom)
+        #expect(rebuilt.tableView.selectedRow == 2)
     }
 }

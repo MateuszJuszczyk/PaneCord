@@ -193,6 +193,11 @@ final class MediaPipeline: @unchecked Sendable {
     /// Set while the app runs on mock data: `panecord-mock://` URLs are rendered locally.
     nonisolated(unsafe) static var mockSchemeEnabled = false
     static let mockScheme = "panecord-mock"
+    /// Images picked for local cosmetics: `panecord-local-cosmetic://<file name>`, read only from
+    /// the folder `LocalCosmeticsStore` copies them into.
+    static let localCosmeticScheme = "panecord-local-cosmetic"
+    /// Media that is on this Mac, so it needs no signed-in account.
+    private static func isLocal(_ url: URL) -> Bool { url.scheme == mockScheme || url.scheme == localCosmeticScheme }
 
     private let memory = NSCache<NSString, DecodedImage>()
     private var memoryPressure: DispatchSourceMemoryPressure?
@@ -238,6 +243,7 @@ final class MediaPipeline: @unchecked Sendable {
     private var byteTasks: [UUID: Task<Data?, Never>] = [:]
     private let beforeCacheWrite: (@Sendable () async -> Void)?
     private let downloader: (@Sendable (URL, Int) async -> Data?)?
+    private let localCosmetics: URL
 
     var byteConsumerCount: Int { lock.withLock { byteTasks.count } }
     var imageConsumerCount: Int { lock.withLock { inFlight.values.reduce(0) { $0 + $1.consumers.count } } }
@@ -335,7 +341,7 @@ final class MediaPipeline: @unchecked Sendable {
         set { lock.withLock { refresher = newValue } }
     }
 
-    init(session injectedSession: URLSession? = nil, diskCache: Bool = true, cacheRoot: URL? = nil, downloader: (@Sendable (URL, Int) async -> Data?)? = nil, beforeCacheWrite: (@Sendable () async -> Void)? = nil, downloadLimit: Int = 12, diskOperation: (@Sendable (String) -> Void)? = nil, diskFactory: (@Sendable (URL) -> any MediaDiskStore)? = nil) {
+    init(session injectedSession: URLSession? = nil, diskCache: Bool = true, cacheRoot: URL? = nil, downloader: (@Sendable (URL, Int) async -> Data?)? = nil, beforeCacheWrite: (@Sendable () async -> Void)? = nil, downloadLimit: Int = 12, diskOperation: (@Sendable (String) -> Void)? = nil, diskFactory: (@Sendable (URL) -> any MediaDiskStore)? = nil, localCosmetics: URL = LocalCosmeticsStore.assetDirectory(in: LocalCosmeticsStore.defaultDirectory)) {
         let config = URLSessionConfiguration.ephemeral
         config.httpMaximumConnectionsPerHost = 6
         config.timeoutIntervalForRequest = 20
@@ -353,6 +359,7 @@ final class MediaPipeline: @unchecked Sendable {
         self.diskFactory = diskFactory ?? { DiskCache(directory: $0, limit: { MediaCacheLimit.current().bytes }) }
         self.diskOperation = diskOperation
         self.downloader = downloader
+        self.localCosmetics = localCosmetics
         self.beforeCacheWrite = beforeCacheWrite
         diskRoot = diskCache ? (cacheRoot ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.appendingPathComponent("app.panecord.PaneCord/Media-v2", isDirectory: true)) : nil
         let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .global(qos: .utility))
@@ -442,6 +449,7 @@ final class MediaPipeline: @unchecked Sendable {
 
     static func allowed(_ url: URL) -> Bool {
         if url.scheme == mockScheme { return mockSchemeEnabled }
+        if url.scheme == localCosmeticScheme { return LocalCosmeticsStore.assetName(url) != nil }
         guard url.scheme?.lowercased() == "https", url.user == nil, url.password == nil, url.port == nil || url.port == 443,
               let host = url.host?.lowercased() else { return false }
         // Spotify album art, which a Listening to Spotify activity names by hash.
@@ -492,7 +500,7 @@ final class MediaPipeline: @unchecked Sendable {
     /// Lock-free: NSCache is thread-safe, and a logout empties it under the lock before any
     /// new session can fill it again.
     func cached(_ request: MediaRequest) -> DecodedImage? {
-        guard activeFlag.load() || request.url.scheme == Self.mockScheme else { return nil }
+        guard activeFlag.load() || Self.isLocal(request.url) else { return nil }
         if let expiry = request.expiry, expiry <= Date() { return nil }
         return memory.object(forKey: request.key as NSString)
     }
@@ -506,7 +514,7 @@ final class MediaPipeline: @unchecked Sendable {
         let key = request.key
         let consumer = UUID()
         let task: Task<DecodedImage?, Never> = lock.withLock {
-            guard generation == owner, active || request.url.scheme == Self.mockScheme else { return Task { nil } }
+            guard generation == owner, active || Self.isLocal(request.url) else { return Task { nil } }
             if var running = inFlight[key] {
                 running.consumers.insert(consumer)
                 inFlight[key] = running
@@ -677,6 +685,8 @@ final class MediaPipeline: @unchecked Sendable {
 
     private func data(for url: URL, limit: Int, expectedOwner: UUID? = nil, awaitWrite: Bool = true) async -> Data? {
         if url.scheme == Self.mockScheme { return Self.mockSchemeEnabled ? MockMedia.data(for: url) : nil }
+        // Imports have their own size limit, and a copy in the disk cache would only repeat the file.
+        if url.scheme == Self.localCosmeticScheme { return LocalCosmeticsStore.assetData(for: url, in: localCosmetics) }
         let id = UUID()
         let owner = lock.withLock { generation }
         let task: Task<Data?, Never>? = lock.withLock {
