@@ -104,8 +104,13 @@ struct ChatView: View {
                             // Reserve the same row while the indicator fades in or out.
                             ChannelTypingIndicator(channelID: channelID)
                                 .frame(height: LayoutMetrics.typingIndicatorHeight, alignment: .leading)
-                            Composer(channelID: channelID, placeholder: placeholder, replyState: replyState, editState: editState)
-                                .disabled(!editState.canUseComposer(in: timeline))
+                            // An own message can still be edited where nothing new can be written.
+                            if let lock = model.composerLocks[channelID], editState.message == nil {
+                                ComposerLockBar(lock: lock)
+                            } else {
+                                Composer(channelID: channelID, placeholder: placeholder, replyState: replyState, editState: editState)
+                                    .disabled(!editState.canUseComposer(in: timeline))
+                            }
                         }
                     }
                     .transition(.opacity)
@@ -254,6 +259,7 @@ struct ChatView: View {
                         await timeline?.reactionUsers(message: message.id, reaction: reaction, after: after) ?? []
                     }
                     actions.retry = { [weak timeline = timeline] nonce in Task { await timeline?.retry(nonce: nonce) } }
+                    actions.canReply = { [weak model] in model?.composerLocks[channelID] == nil }
                     actions.reply = { [weak timeline = timeline, weak model] message in
                         guard let timeline, model?.selectedChannelID == channelID else { return }
                         replyState.prepare(message, in: timeline)
@@ -468,6 +474,21 @@ private struct MessageRequestBar: View {
             _ = await model.blockMessageRequest(channelID)
             pending = false
         }
+    }
+}
+
+/// Stands where the composer does while the account cannot write in the channel.
+struct ComposerLockBar: View {
+    let lock: ComposerLock
+
+    var body: some View {
+        Label(lock.message, systemImage: "lock.fill")
+            .font(.system(size: 13.5))
+            .foregroundStyle(.secondary)
+            .lineLimit(2)
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, minHeight: LayoutMetrics.bottomBarHeight, alignment: .leading)
+            .composerGlass(in: Capsule())
     }
 }
 

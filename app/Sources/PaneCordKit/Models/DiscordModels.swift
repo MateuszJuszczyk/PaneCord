@@ -2420,6 +2420,8 @@ public struct PermissionFlag: Identifiable, Hashable, Sendable {
 
     public static let viewChannel = PermissionFlag(bit: 1 << 10, key: "viewChannel")
     public static let sendMessages = PermissionFlag(bit: 1 << 11, key: "sendMessages")
+    /// What a thread asks for instead. Not in `all`: the editor does not offer it yet.
+    public static let sendMessagesInThreads = PermissionFlag(bit: 1 << 38, key: "sendMessagesInThreads")
     public static let readMessageHistory = PermissionFlag(bit: 1 << 16, key: "readMessageHistory")
     public static let attachFiles = PermissionFlag(bit: 1 << 15, key: "attachFiles")
     public static let addReactions = PermissionFlag(bit: 1 << 6, key: "addReactions")

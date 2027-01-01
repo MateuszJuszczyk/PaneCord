@@ -3139,6 +3139,9 @@
 "updates.manual" = "请下载新版本。如果是通过 Homebrew 安装的，请运行 brew upgrade panecord。";
 "session.previousLogin" = "PaneCord 无法使用上一版本保存的登录信息。请重新登录每个已保存的账号。";
 "session.unlockKeychain" = "请解锁钥匙串后重试。已保存的登录信息未被删除。";
+"chat.composer.lockedPermission" = "你没有在此频道发送消息的权限。";
+"chat.composer.lockedThread" = "此子区已锁定，只有管理员可以在这里发言。";
+"forum.newPostDenied" = "你没有在此发帖的权限。";
 
 "chat.mention.channelsAndRoles" = "频道和身份组";
 "chat.mention.serverGuide" = "服务器指南";

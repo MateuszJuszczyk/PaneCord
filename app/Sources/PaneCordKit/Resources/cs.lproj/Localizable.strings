@@ -3139,6 +3139,9 @@
 "updates.manual" = "Stáhněte si novou verzi. Pokud používáte Homebrew, spusťte brew upgrade panecord.";
 "session.previousLogin" = "PaneCord nemůže použít přihlášení z předchozí verze. Přihlaste se znovu ke každému uloženému účtu.";
 "session.unlockKeychain" = "Odemkněte klíčenku a zkuste to znovu. Přihlašovací údaje nebyly odstraněny.";
+"chat.composer.lockedPermission" = "Nemáš oprávnění posílat zprávy v tomto kanálu.";
+"chat.composer.lockedThread" = "Toto vlákno je uzamčené. Psát sem mohou jen moderátoři.";
+"forum.newPostDenied" = "Nemáš oprávnění sem přispívat.";
 
 "chat.mention.channelsAndRoles" = "Kanály a role";
 "chat.mention.serverGuide" = "Průvodce serverem";

@@ -474,6 +474,8 @@ public final class AppModel {
     private(set) var guildStandings: [Snowflake: GuildStanding] = [:]
     /// The sheet or confirmation a context menu asked for.
     var menuRequest: MenuRequest?
+    /// Channels the account is known not to be able to write in. See `refreshComposerLock`.
+    var composerLocks: [Snowflake: ComposerLock] = [:]
     /// The server order the last account projection reported.
     @ObservationIgnored private var projectedRail: [String]?
     /// Bumped when something other than the composer edits a draft, so the composer rereads it.
@@ -3871,7 +3873,7 @@ public final class AppModel {
         }
         guildStandings = [:]
         // A reconnect must not close a sheet over unsaved changes.
-        if !reconcilingSameAccount { menuRequest = nil }
+        if !reconcilingSameAccount { menuRequest = nil; composerLocks = [:] }
         projectedRail = nil
         if ownsSessionServices {
             DiscordSound.incomingCall.setRinging(false, for: incomingRingOwner)
@@ -4086,6 +4088,7 @@ public final class AppModel {
         visibilityByGuild[guild] = policy
         staleGuildProjections.remove(guild)
         manageableByGuild[guild] = manageable
+        if case .guild(guild) = scope, let selected = selectedChannelID { Task { await refreshComposerLock(selected) } }
         if let known = unfilteredChannelsByGuild[guild] { listChannels(service.visibleChannels(known, policy: policy), guild: guild) }
         else { channelsByGuild[guild] = nil }
         for (id, thread) in threads where thread.guildID == guild && policy[id] == .denied { threads.removeValue(forKey: id) }
@@ -4257,6 +4260,7 @@ public final class AppModel {
             rememberRecentPage(for: previous, from: previousTimeline)
         }
         selectedChannelID = id
+        Task { await refreshComposerLock(id) }
         channelHistory.record(id)
         if !service.supportsReadStates { inbox.markRead(channel: id) }
         pulse.recordOpen(channel: id)

@@ -3169,6 +3169,9 @@
 "updates.manual" = "Prenesi novo različico. Če imaš PaneCord iz Homebrewa, zaženi brew upgrade panecord.";
 "session.previousLogin" = "PaneCord ne more uporabiti prijave, shranjene v prejšnji različici. Za vsak shranjeni račun se znova prijavi.";
 "session.unlockKeychain" = "Odkleni Verigo ključev in poskusi znova. Tvoja shranjena prijava ni bila odstranjena.";
+"chat.composer.lockedPermission" = "Nimaš dovoljenja za pošiljanje sporočil v tem kanalu.";
+"chat.composer.lockedThread" = "Ta nit je zaklenjena. Tu lahko pišejo samo moderatorji.";
+"forum.newPostDenied" = "Nimaš dovoljenja za objavljanje tukaj.";
 "chat.mention.channelsAndRoles" = "Kanali in vloge";
 "chat.mention.serverGuide" = "Vodnik po strežniku";
 "chat.mention.linkedRoles" = "Povezane vloge";

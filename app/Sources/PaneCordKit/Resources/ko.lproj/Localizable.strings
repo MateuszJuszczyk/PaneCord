@@ -3139,6 +3139,9 @@
 "updates.manual" = "새 버전을 다운로드하세요. Homebrew로 설치했다면 brew upgrade panecord 명령을 실행하세요.";
 "session.previousLogin" = "이전 버전에서 저장한 로그인 정보를 사용할 수 없습니다. 저장된 각 계정에 다시 로그인하세요.";
 "session.unlockKeychain" = "키체인 잠금을 해제하고 다시 시도하세요. 저장된 로그인 정보는 삭제되지 않았습니다.";
+"chat.composer.lockedPermission" = "이 채널에서 메시지를 보낼 권한이 없습니다.";
+"chat.composer.lockedThread" = "이 스레드는 잠겨 있습니다. 관리자만 글을 쓸 수 있습니다.";
+"forum.newPostDenied" = "여기에 게시할 권한이 없습니다.";
 
 "chat.mention.channelsAndRoles" = "채널 및 역할";
 "chat.mention.serverGuide" = "서버 가이드";

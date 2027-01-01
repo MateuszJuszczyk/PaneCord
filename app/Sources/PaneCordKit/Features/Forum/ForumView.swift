@@ -188,11 +188,15 @@ struct ForumView: View {
         HStack(spacing: 8) {
             Button(LocalizedString.string("common.refresh")) { Task { await forum.load(kind) } }
                 .disabled(forum.loading || forum.creating)
-            Button(LocalizedString.string("forum.tags.manage")) { managingTags = true }
-                .disabled(forum.details == nil || forum.creating || !canManageTags)
-                .help(LocalizedString.string("forum.tags.manageHelp"))
+            if canManageTags {
+                Button(LocalizedString.string("forum.tags.manage")) { managingTags = true }
+                    .disabled(forum.details == nil || forum.creating)
+                    .help(LocalizedString.string("forum.tags.manageHelp"))
+            }
+            let isLocked = app.composerLocks[forum.parent.id] != nil
             Button(LocalizedString.string("forum.newPost")) { forum.newDraft(); composing = true }
-                .disabled(forum.details == nil || forum.creating)
+                .disabled(forum.details == nil || forum.creating || isLocked)
+                .help(isLocked ? LocalizedString.string("forum.newPostDenied") : "")
         }
     }
 
