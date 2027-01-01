@@ -999,7 +999,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         selectedItemID = nil
         refreshFocusRing()
         focusedToken = request?.token
-        guard let request, let row = items.firstIndex(where: {
+        guard let request, source?.takeFocus(request.token) ?? true, let row = items.firstIndex(where: {
             if case .message(let message, _) = $0 { return message.id == request.id }; return false
         }) else { return }
         stopAnimatingToBottom()
