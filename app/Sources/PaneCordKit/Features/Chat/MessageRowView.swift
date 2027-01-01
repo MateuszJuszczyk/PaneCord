@@ -67,6 +67,8 @@ struct RowContext: Equatable {
 
 @MainActor @Observable
 final class RowActions {
+    /// The message the composer edits. Its row is marked, and the others step back.
+    @ObservationIgnored var editing: EditComposerState?
     enum KeyboardDestination { case edit, reactions }
     @ObservationIgnored private var keyboardReturn: (KeyboardDestination, () -> Void)?
 
@@ -466,6 +468,8 @@ private struct MessageRow: View {
     @State private var inlineEmoji: CustomEmoji?
 
     private var metrics: DensityMetrics { DensityMetrics(context.density) }
+    private var editedID: Snowflake? { actions?.editing?.message?.id }
+    private var isEdited: Bool { editedID == message.id }
     private var nameColor: Color {
         context.roleColors[message.author.id].map { Color.roleColor($0, for: colorScheme) } ?? .primary
     }
@@ -519,7 +523,10 @@ private struct MessageRow: View {
             .padding(.top, groupStart ? metrics.groupSpacing / 2 : metrics.rowVertical)
             .padding(.bottom, metrics.rowVertical)
             .background {
-                if message.mentionsMe {
+                if isEdited {
+                    Rectangle().fill(context.accent.color.opacity(0.12))
+                        .overlay(alignment: .leading) { Rectangle().fill(context.accent.color).frame(width: 3) }
+                } else if message.mentionsMe {
                     Rectangle().fill(Color.yellow.opacity(0.1))
                         .overlay(alignment: .leading) { Rectangle().fill(Color.yellow.opacity(0.8)).frame(width: 2) }
                 } else if hovering {
@@ -527,6 +534,8 @@ private struct MessageRow: View {
                 }
             }
             .padding(.top, groupStart ? metrics.groupSpacing / 2 : 0)
+            .opacity(editedID == nil || isEdited ? 1 : 0.5)
+            .paneMotion(value: editedID, duration: 0.15)
             .onHover { inside in
                 hovering = inside
             }
