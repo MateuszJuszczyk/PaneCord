@@ -115,7 +115,7 @@ private struct BadgeDirectoryRow: View {
         guard badge.owned else { return LocalizedString.string("badges.directory.notEarned") }
         guard let date = badge.obtainedAt else { return LocalizedString.string("badges.directory.earned") }
         return LocalizedString.string("badges.directory.earnedOn",
-                                      date.formatted(date: .abbreviated, time: .omitted))
+                                      date.localized(date: .abbreviated, time: .omitted))
     }
 
     /// The levels of a tiered badge, with the current one ringed.

@@ -273,7 +273,10 @@ final class FakeNitroPlugin: PaneCordPlugin {
     /// Downloads an animated sticker and returns it as GIF data. Tests replace it.
     var convertAnimatedSticker: @Sendable (Sticker, Int) async throws -> Data = AnimatedStickerConverter.fetchAndConvert
 
-    let manifest: PluginManifest = {
+    private(set) var manifest = makeManifest()
+    func languageChanged() { manifest = Self.makeManifest() }
+
+    private static func makeManifest() -> PluginManifest {
         func text(_ key: String) -> String { LocalizedString.string("plugins.fakeNitro.\(key)") }
         let sizes = FakeNitroSettings.mediaSizes.map { PluginSetting.Option(value: .int($0), label: "\($0) px") }
         let defaults = FakeNitroSettings()
@@ -299,7 +302,7 @@ final class FakeNitroPlugin: PaneCordPlugin {
             enableWarning: PluginConfirmation(title: text("warningTitle"), message: text("warningMessage"),
                                               confirmTitle: LocalizedString.string("plugins.alert.continue")),
             isBuiltIn: true)
-    }()
+    }
 
     private var settings: FakeNitroSettings { runtime.map(FakeNitroSettings.init(runtime:)) ?? FakeNitroSettings() }
 

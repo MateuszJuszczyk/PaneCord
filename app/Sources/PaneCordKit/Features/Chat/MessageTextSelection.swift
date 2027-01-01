@@ -13,6 +13,8 @@ struct SelectableContent {
     /// Custom emoji are images, which count as one character here and in the layout.
     private(set) var text = ""
     private(set) var links: [(range: Range<Int>, url: URL)] = []
+    /// Mentions, with the colour behind them.
+    private(set) var pills: [(range: Range<Int>, color: NSColor)] = []
     /// Names of the custom emoji by their place in the text.
     private(set) var emoji: [Int: String] = [:]
     /// The bullet or number drawn beside a list item, with its indentation.
@@ -30,6 +32,7 @@ struct SelectableContent {
                 let start = length
                 text += String(part[run.range].characters)
                 if let url = run.link { links.append((start..<length, url)) }
+                if let color = run.swiftUI.backgroundColor { pills.append((start..<length, NSColor(color))) }
             }
             if index < rich.emoji.count {
                 emoji[length] = ":\(rich.emoji[index].name):"
@@ -163,6 +166,17 @@ struct TextGeometry {
         lines.lazy.flatMap(\.glyphs).first { $0.range.contains(offset) }?.rect
     }
 
+    /// The areas behind a mention, as tall as its letters. An emoji in a channel's name makes the
+    /// line taller, and the background must not grow with it.
+    func pillRects(for range: Range<Int>) -> [CGRect] {
+        lines.compactMap { line in
+            let glyphs = line.glyphs.filter { $0.range.overlaps(range) }.map(\.rect)
+            guard let first = glyphs.first, let letter = glyphs.min(by: { $0.height < $1.height }) else { return nil }
+            let row = glyphs.reduce(first) { $0.union($1) }
+            return CGRect(x: row.minX, y: letter.minY, width: row.width, height: letter.height)
+        }
+    }
+
     /// The areas to highlight. A selection that goes on past a line covers it to the edge.
     func rects(for range: Range<Int>, width: CGFloat) -> [CGRect] {
         guard !range.isEmpty else { return [] }
@@ -197,6 +211,8 @@ final class SelectableTextView: NSView {
     private var layout: Text.Layout?
     private var origin = CGPoint.zero
     var openLink: (URL) -> Void = { _ in }
+    /// Whether the text has mentions, whose background is drawn here with round corners.
+    var hasPills = false
     private var parsed: SelectableContent?
     private var measured: TextGeometry?
     /// A text that could not be measured is not tried again until it changes.
@@ -210,7 +226,7 @@ final class SelectableTextView: NSView {
     func configure(_ source: Source, layout: Text.Layout, origin: CGPoint) {
         if source != self.source { self.source = source; parsed = nil; measured = nil; isMeasured = false }
         if layout != self.layout || origin != self.origin { self.layout = layout; self.origin = origin; measured = nil; isMeasured = false }
-        if selection != nil { needsDisplay = true }
+        if selection != nil || hasPills { needsDisplay = true }
     }
 
     // Both are only worked out for a text the pointer or a selection has reached.
@@ -249,6 +265,14 @@ final class SelectableTextView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        if hasPills, let geometry {
+            for pill in content.pills {
+                pill.color.setFill()
+                for rect in geometry.pillRects(for: pill.range) {
+                    NSBezierPath(roundedRect: rect.insetBy(dx: 0, dy: -0.5), xRadius: 5, yRadius: 5).fill()
+                }
+            }
+        }
         guard let selection, let geometry else { return }
         let active = window?.isKeyWindow == true && window?.firstResponder is MessageTable
         (active ? NSColor.selectedTextBackgroundColor : .unemphasizedSelectedTextBackgroundColor).setFill()
@@ -261,10 +285,12 @@ private struct SelectionLayer: NSViewRepresentable {
     let layout: Text.Layout
     let origin: CGPoint
     let openLink: (URL) -> Void
+    let hasPills: Bool
 
     func makeNSView(context: Context) -> SelectableTextView { SelectableTextView() }
     func updateNSView(_ view: SelectableTextView, context: Context) {
         view.openLink = openLink
+        view.hasPills = hasPills
         view.configure(source, layout: layout, origin: origin)
     }
 }
@@ -273,6 +299,7 @@ private struct SelectionLayer: NSViewRepresentable {
 struct SelectableText: ViewModifier {
     let source: SelectableTextView.Source
     var openLink: (URL) -> Void = { _ in }
+    var hasPills = false
     @Environment(\.selectsAcrossMessages) private var inList
 
     func body(content: Content) -> some View {
@@ -280,7 +307,7 @@ struct SelectableText: ViewModifier {
             content
                 .backgroundPreferenceValue(Text.LayoutKey.self) { texts in
                     if let text = texts.first {
-                        GeometryReader { SelectionLayer(source: source, layout: text.layout, origin: $0[text.origin], openLink: openLink) }
+                        GeometryReader { SelectionLayer(source: source, layout: text.layout, origin: $0[text.origin], openLink: openLink, hasPills: hasPills) }
                     }
                 }
         } else {

@@ -71,7 +71,7 @@ struct MentionInboxView: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                         Spacer(minLength: 0)
-                        Text(entry.timestamp.formatted(.relative(presentation: .named)))
+                        Text(entry.timestamp.localizedRelative())
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }

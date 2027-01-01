@@ -44,6 +44,13 @@ struct FavoriteGIF: Identifiable, Hashable, Sendable {
         "giphy.com": "gifs", "www.giphy.com": "gifs",
     ]
 
+    /// Whether the link is a GIF's own page at a provider, with or without a language in its path.
+    static func isProviderPage(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased(), let root = pageRoots[host],
+              let index = url.pathComponents.firstIndex(of: root) else { return false }
+        return index <= 2 && url.pathComponents.count == index + 2
+    }
+
     init?(link: String, name: String = "") {
         let link = link.trimmingCharacters(in: .whitespacesAndNewlines)
         guard link.utf8.count <= ComposerInput.limit,
@@ -127,5 +134,20 @@ extension AppModel {
         let sent = await timeline(for: channel).send(favorite.link, author: author, replyTo: replyTo, onEnqueued: onEnqueued)
         if sent, currentUser?.id == account { noteSent(to: channel) }
         return sent
+    }
+}
+
+extension Embed {
+    /// A GIF, which is shown playing instead of as a link card. Discord marks one as `gifv`, and
+    /// may add a title and the provider's name. A provider's page sent as another kind counts too.
+    var isGIF: Bool {
+        guard (video ?? image ?? thumbnail) != nil else { return false }
+        return kind == "gifv" || (url.map(FavoriteGIF.isProviderPage) == true && description == nil && fields.isEmpty)
+    }
+
+    /// Whether a message is only the link of its GIF, so the GIF alone is shown.
+    static func isOnlyGIF(content: String, embeds: [Embed]) -> Bool {
+        guard embeds.count == 1, embeds[0].isGIF, let url = embeds[0].url else { return false }
+        return content.trimmingCharacters(in: .whitespacesAndNewlines) == url.absoluteString
     }
 }

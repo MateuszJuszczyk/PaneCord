@@ -51,7 +51,7 @@ struct UpdateSheet: View {
                 case .failed:
                     message(LocalizedString.string("updates.failed"))
                 case .available(let release):
-                    ScrollView {
+                    SheetScrollView(margin: 20) {
                         VStack(alignment: .leading, spacing: 8) {
                             Text(release.name).font(.title3.weight(.semibold))
                             Text(Self.notes(release.notes)).font(.callout).textSelection(.enabled)

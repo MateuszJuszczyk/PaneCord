@@ -36,7 +36,7 @@ struct StagedAttachmentView: View {
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(file.filename).lineLimit(1).truncationMode(.middle)
-                Text(ByteCountFormatter.string(fromByteCount: Int64(file.data.count), countStyle: .file))
+                Text(file.data.count.localizedFileSize)
                     .foregroundStyle(.secondary)
             }
             Spacer()

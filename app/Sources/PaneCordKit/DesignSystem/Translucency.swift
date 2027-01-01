@@ -104,6 +104,23 @@ extension View {
     }
 }
 
+/// Puts a sheet on the main window's own background, with the reader's theme and transparency,
+/// instead of the system's grey one.
+private struct WindowSheet: ViewModifier {
+    @Environment(AppModel.self) private var model
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.backgroundStylePreference, model.appearance.background)
+            .environment(\.windowTransparencyPreference, model.appearance.transparency)
+            .presentationBackground { WindowBackground(style: model.appearance.background) }
+    }
+}
+
+extension View {
+    func windowSheet() -> some View { modifier(WindowSheet()) }
+}
+
 // MARK: - Behind-window material
 
 /// Real behind-window translucency: an `NSVisualEffectView` blending with the desktop and

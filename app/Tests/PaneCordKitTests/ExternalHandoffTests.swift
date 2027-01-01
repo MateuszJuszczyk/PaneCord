@@ -57,14 +57,14 @@ import Testing
         #expect(recorder.launched == destinations)
     }
 
-    @Test func handoffStringsExistInAllFifteenLocalizations() throws {
+    @Test func handoffStringsExistInAllSixteenLocalizations() throws {
         let root = try #require(LocalizedString.bundle.resourceURL)
         let entries = try FileManager.default.contentsOfDirectory(atPath: root.path)
         let languages = entries
             .filter { $0.hasSuffix(".lproj") }
             .map { String($0.dropLast(".lproj".count)) }
             .sorted()
-        #expect(languages.count == 15)
+        #expect(languages.count == 16)
 
         let keys = [
             "activities.openInDiscord",

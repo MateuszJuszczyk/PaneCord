@@ -38,7 +38,7 @@ struct JoinServerView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 10) {
                         MediaImage(url: preview.guildIconURL, size: 44, initials: initials(preview.guildName))
-                            .clipShape(RoundedRectangle(cornerRadius: LayoutMetrics.innerRadius(LayoutMetrics.cardRadius, inset: 12), style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         VStack(alignment: .leading, spacing: 2) {
                             Text(preview.guildName ?? "Unknown server").font(.headline)
                             if let channel = preview.channelName {
@@ -63,13 +63,13 @@ struct JoinServerView: View {
                         Text(LocalizedString.string("sidebar.join.invitedBy", inviter.displayName)).font(.caption).foregroundStyle(.secondary)
                     }
                     if let expires = preview.expiresAt {
-                        Text(LocalizedString.string("sidebar.join.expires", expires.formatted(date: .abbreviated, time: .shortened)))
+                        Text(LocalizedString.string("sidebar.join.expires", expires.localized(date: .abbreviated, time: .shortened)))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: LayoutMetrics.cardRadius, style: .continuous).fill(.primary.opacity(0.05)))
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.primary.opacity(0.05)))
             }
             if let error {
                 Text(error).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)

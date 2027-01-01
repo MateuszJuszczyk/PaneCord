@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -92,6 +93,61 @@ struct CosmeticSettingsSection: View {
                     set: { preferences.setShown(kind, $0) }))
             }
             Text(LocalizedString.string("cosmetics.note")).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// The cosmetics this Mac draws for chosen users instead of the ones Discord reports.
+struct LocalCosmeticsSettingsSection: View {
+    @Environment(AppModel.self) private var model
+    var store: LocalCosmeticsStore = .shared
+    @State private var editing: LocalCosmeticsDraft?
+
+    var body: some View {
+        Section(LocalizedString.string("localCosmetics.section")) {
+            ForEach(store.overrides.keys.sorted(), id: \.self) { row($0) }
+            HStack {
+                Button(LocalizedString.string("localCosmetics.add")) { editing = LocalCosmeticsDraft() }
+                    .disabled(store.lastError != nil)
+                Button(LocalizedString.string("localCosmetics.reveal")) {
+                    if let file = store.fileForEditing() { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+                }
+                Button(LocalizedString.string("localCosmetics.reload")) { store.reload() }
+            }
+            .sheet(item: $editing) { LocalCosmeticsEditor(draft: $0, store: store) }
+            if let error = store.lastError {
+                Text(error).font(.caption).foregroundStyle(.red)
+            }
+            Text(LocalizedString.string("localCosmetics.note")).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func row(_ id: Snowflake) -> some View {
+        let user = model.knownUser(id)
+        let name = user?.displayName ?? String(id)
+        let slots = store.activeSlots(for: id)
+        return LabeledContent {
+            HStack(spacing: 8) {
+                Button(LocalizedString.string("localCosmetics.edit")) {
+                    // Edit what the file says now, or saving would undo changes made there by hand.
+                    guard store.reload(), let value = store.overrides[id] else { return }
+                    editing = LocalCosmeticsDraft(editing: id, value: value)
+                }
+                .accessibilityLabel("\(LocalizedString.string("localCosmetics.edit")) \(name)")
+                Button(LocalizedString.string("localCosmetics.remove"), role: .destructive) { store.remove(for: id) }
+                    .accessibilityLabel("\(LocalizedString.string("localCosmetics.remove")) \(name)")
+            }
+            .disabled(store.lastError != nil)
+        } label: {
+            HStack(spacing: 10) {
+                if let user { AvatarView(user: user, size: 28) }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name)
+                    Text(slots.isEmpty ? LocalizedString.string("localCosmetics.missing")
+                                       : slots.map(\.title).joined(separator: ", "))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
         }
     }
 }

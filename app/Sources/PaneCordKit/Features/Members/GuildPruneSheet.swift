@@ -55,7 +55,7 @@ struct GuildPruneSheet: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(LocalizedString.string("members.prune.keepRoles"))
                     .font(.caption).foregroundStyle(.secondary)
-                ScrollView {
+                SheetScrollView {
                     VStack(alignment: .leading, spacing: 4) {
                         ForEach(model.exemptableRoles(guild: guild)) { role in
                             Toggle(isOn: Binding(get: { keptRoles.contains(role.id) },
