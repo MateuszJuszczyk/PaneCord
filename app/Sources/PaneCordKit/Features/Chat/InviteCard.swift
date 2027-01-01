@@ -95,11 +95,11 @@ struct InviteCard: View {
                             .font(.system(size: 15, weight: .semibold)).lineLimit(1)
                         HStack(spacing: 10) {
                             if let online = preview.presenceCount {
-                                Label(LocalizedString.string("invite.card.online", online.formatted()), systemImage: "circle.fill")
+                                Label(LocalizedString.string("invite.card.online", online.localized), systemImage: "circle.fill")
                                     .labelStyle(CountLabelStyle(tint: .green))
                             }
                             if let members = preview.memberCount {
-                                Label(LocalizedString.string("invite.card.members", members.formatted()), systemImage: "circle.fill")
+                                Label(LocalizedString.string("invite.card.members", members.localized), systemImage: "circle.fill")
                                     .labelStyle(CountLabelStyle(tint: .secondary))
                             }
                         }

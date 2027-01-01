@@ -32,11 +32,21 @@ public final class SettingsWindow: NSObject, NSWindowDelegate {
         window.collectionBehavior.insert(.fullScreenAuxiliary)
         window.identifier = NSUserInterfaceItemIdentifier("PaneCord.settings")
         window.delegate = self
-        window.title = LocalizedString.string("sidebar.panel.settings")
+        nameWindow(window)
         self.host = host
         self.window = window
         center(window)
         drawOffScreen(window)
+    }
+
+    /// The language is changed in this very window, so its title follows while it is open.
+    private func nameWindow(_ window: NSWindow) {
+        withObservationTracking {
+            _ = LocalizationStore.shared.language
+            window.title = LocalizedString.string("sidebar.panel.settings")
+        } onChange: { [weak self, weak window] in
+            Task { @MainActor in if let self, let window { self.nameWindow(window) } }
+        }
     }
 
     /// Draws the window once, fully transparent and behind everything, so opening it only has
@@ -65,7 +75,6 @@ public final class SettingsWindow: NSObject, NSWindowDelegate {
         prepare()
         guard let window else { return false }
         warmup?.cancel()
-        window.title = LocalizedString.string("sidebar.panel.settings")
         if !visibility.isVisible, !window.isMiniaturized { center(window) }
         window.alphaValue = 1
         window.ignoresMouseEvents = false

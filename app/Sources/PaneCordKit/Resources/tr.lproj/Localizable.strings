@@ -45,6 +45,7 @@
 "settings.language.picker" = "Dil";
 "settings.language.system" = "Sistem varsayılanı";
 "settings.language.note" = "Yalnızca uygulamanın arayüzünü değiştirir; arayüz İngilizce başlar. Discord’un kendi mesajlarında kullandığı dil Hesabım bölümünden ayarlanır.";
+"settings.language.menusNote" = "macOS, Dosya ve Düzen gibi menüleri PaneCord açılırken adlandırır. Uygulamayı bir sonraki açışında değişirler.";
 "settings.tab.about" = "Hakkında";
 
 /* Keyboard shortcut settings */

@@ -269,7 +269,7 @@ struct ShopQuestsContent: View {
                 quest.orbs.map { LocalizedString.string("quests.orbs", Int64(clamping: $0)) },
                 quest.status,
                 quest.expiresAt.map {
-                    LocalizedString.string("quests.ends", $0.formatted(date: .abbreviated, time: .shortened))
+                    LocalizedString.string("quests.ends", $0.localized(date: .abbreviated, time: .shortened))
                 },
             ].compactMap { $0 }.filter { !$0.isEmpty },
                  progress: quest.completed ? nil : quest.percent,

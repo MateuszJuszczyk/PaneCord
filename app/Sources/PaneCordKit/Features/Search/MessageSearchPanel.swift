@@ -208,7 +208,7 @@ struct ResultRow: View {
                         Text(model.member(message.author.id)?.displayName ?? message.author.displayName)
                             .font(.body.weight(.semibold))
                             .lineLimit(1)
-                        Text(message.timestamp.formatted(date: .abbreviated, time: .shortened))
+                        Text(message.timestamp.localized(date: .abbreviated, time: .shortened))
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)

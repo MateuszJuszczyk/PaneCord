@@ -95,7 +95,7 @@ struct BulkDeleteView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 6) {
                         Text(message.author.displayName).font(.caption.weight(.semibold))
-                        Text(message.timestamp.formatted(date: .abbreviated, time: .shortened))
+                        Text(message.timestamp.localized(date: .abbreviated, time: .shortened))
                             .font(.caption2).foregroundStyle(.secondary)
                     }
                     Text(message.content.isEmpty

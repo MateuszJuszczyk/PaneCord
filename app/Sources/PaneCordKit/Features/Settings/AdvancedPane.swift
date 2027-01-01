@@ -135,7 +135,7 @@ private struct StorageSection: View {
     }
 
     private static func format(_ bytes: Int64) -> String {
-        bytes.formatted(.byteCount(style: .file))
+        bytes.localizedFileSize
     }
 
     private func measure() async {

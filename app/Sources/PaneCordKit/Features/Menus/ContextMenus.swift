@@ -37,7 +37,7 @@ struct MuteMenuItems: View {
         if choice.isMuted() {
             Button(text(unmuteKey), systemImage: "bell") { unmute() }
             if let until = choice.mutedUntil {
-                Text(LocalizedString.string("menu.mutedUntil", until.formatted(date: .abbreviated, time: .shortened)))
+                Text(LocalizedString.string("menu.mutedUntil", until.localized(date: .abbreviated, time: .shortened)))
             }
         } else {
             Menu(text(muteKey), systemImage: "bell.slash") {

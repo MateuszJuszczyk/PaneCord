@@ -45,6 +45,7 @@
 "settings.language.picker" = "언어";
 "settings.language.system" = "시스템 기본값";
 "settings.language.note" = "앱 화면 언어만 바뀌며 기본값은 영어입니다. Discord가 메시지에 쓰는 언어는 내 계정에서 설정합니다.";
+"settings.language.menusNote" = "파일, 편집 같은 메뉴 이름은 PaneCord가 열릴 때 macOS가 정합니다. 다음에 열 때 바뀝니다.";
 "settings.tab.about" = "정보";
 
 /* Keyboard shortcut settings */

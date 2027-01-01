@@ -29,7 +29,10 @@ final class FakeProfileThemesPlugin: PaneCordPlugin {
     nonisolated static let id = "fakeProfileThemes"
     private var runtime: PluginRuntime?
 
-    let manifest = PluginManifest(
+    private(set) var manifest = makeManifest()
+    func languageChanged() { manifest = Self.makeManifest() }
+
+    private static func makeManifest() -> PluginManifest { PluginManifest(
         id: FakeProfileThemesPlugin.id, name: "FakeProfileThemes",
         summary: LocalizedString.string("plugins.fakeProfileThemes.summary"), author: "PaneCord (after Vencord)", version: "1.0",
         settings: [
@@ -39,7 +42,7 @@ final class FakeProfileThemesPlugin: PaneCordPlugin {
                               .init(value: .bool(false), label: LocalizedString.string("plugins.fakeProfileThemes.fakeColors")),
                           ]), defaultValue: .bool(true)),
         ],
-        isBuiltIn: true)
+        isBuiltIn: true) }
 
     func start(runtime: PluginRuntime) { self.runtime = runtime }
     func stop() { runtime = nil }

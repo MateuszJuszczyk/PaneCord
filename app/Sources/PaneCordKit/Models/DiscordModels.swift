@@ -1896,8 +1896,8 @@ public struct DiscoveryGuild: Identifiable, Hashable, Sendable {
     /// "1,234 members · 56 online", skipping a count the core did not report.
     public var counts: String {
         var parts: [String] = []
-        if let memberCount { parts.append("\(memberCount.formatted()) member\(memberCount == 1 ? "" : "s")") }
-        if let presenceCount { parts.append("\(presenceCount.formatted()) online") }
+        if let memberCount { parts.append("\(memberCount.localized) member\(memberCount == 1 ? "" : "s")") }
+        if let presenceCount { parts.append("\(presenceCount.localized) online") }
         return parts.joined(separator: " · ")
     }
 
@@ -1943,7 +1943,7 @@ public struct GuildTemplate: Hashable, Sendable {
     public var usageText: String {
         usageCount == 1
             ? LocalizedString.string("members.templates.usage.one")
-            : LocalizedString.string("members.templates.usage.other", usageCount.formatted())
+            : LocalizedString.string("members.templates.usage.other", usageCount.localized)
     }
 }
 
