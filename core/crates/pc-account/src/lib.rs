@@ -1720,6 +1720,7 @@ fn member_chunk(s: &mut AccountSnapshot, v: &Value) {
         }
     }
     let mut truncated = false;
+    let mut answered = Vec::new();
     if let Some(members) = v.get("members").and_then(Value::as_array) {
         for m in members {
             let id = m
@@ -1737,11 +1738,36 @@ fn member_chunk(s: &mut AccountSnapshot, v: &Value) {
                 truncated = true;
                 continue;
             }
-            member(s, &guild, m);
+            answered.extend(member(s, &guild, m));
         }
     }
     if let Some(p) = v.get("presences") {
         presences(s, p);
+        // Discord names only the members who are not offline, so the rest of an answer that
+        // covers presences are. Without the list nothing is known about them, and an empty one
+        // is no reason to doubt a status that is.
+        if let Some(present) = p.as_array() {
+            let present: std::collections::HashSet<_> = present
+                .iter()
+                .filter_map(|p| {
+                    p.get("user")
+                        .and_then(|u| field(u, "id"))
+                        .or_else(|| field(p, "user_id"))
+                })
+                .collect();
+            let me = s.current_user_id.clone();
+            for id in &answered {
+                if present.contains(id) || me.as_ref() == Some(id) {
+                    continue;
+                }
+                if let Some(user) = s.users.get_mut(id)
+                    && (user.status.is_none() || !present.is_empty())
+                {
+                    user.status = Some("offline".into());
+                    user.activities.clear();
+                }
+            }
+        }
     }
     let sync = s.member_syncs.entry(guild).or_default();
     sync.truncated |= truncated;
@@ -1804,9 +1830,13 @@ fn member_list_update(s: &mut AccountSnapshot, v: &Value) {
                     let Some(items) = op.get("items").and_then(Value::as_array) else {
                         continue;
                     };
-                    if b < a || items.len() != b - a + 1 {
+                    // A list that ends inside the range is answered with the rows it has, and
+                    // nothing comes after them.
+                    if b < a || items.len() > b - a + 1 {
                         continue;
                     }
+                    list.items
+                        .retain(|i, _| *i < a + items.len() || items.len() > b - a);
                     for (i, item) in items
                         .iter()
                         .enumerate()
@@ -6320,6 +6350,82 @@ mod role_flag_tests {
 mod voice_state_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn members_left_out_of_an_answer_about_presences_are_offline() {
+        let state = AccountState::default();
+        state.apply_ready(json!({"guilds":[{"id":"g"}]})).unwrap();
+        let chunk = |index: u64, members: &[&str], presences: Option<Value>| {
+            let members: Vec<_> = members.iter().map(|id| json!({"user":{"id":id}})).collect();
+            let mut chunk = json!({"guild_id":"g","nonce":"n","chunk_index":index,"chunk_count":3,"members":members});
+            if let Some(presences) = presences {
+                chunk["presences"] = presences;
+            }
+            state.apply_dispatch("GUILD_MEMBERS_CHUNK", chunk).unwrap();
+        };
+        let status = |id: &str| state.snapshot().users[id].status.clone();
+        state.mark_member_sync_requested("g", "n".into());
+        // An answer that says nothing about presences leaves them unknown.
+        chunk(0, &["5"], None);
+        assert_eq!(status("5"), None);
+        chunk(
+            1,
+            &["1", "2"],
+            Some(json!([{"user":{"id":"1"},"status":"online"}])),
+        );
+        assert_eq!(status("1").as_deref(), Some("online"));
+        assert_eq!(status("2").as_deref(), Some("offline"));
+        // An answer without anyone in it does not replace what is known.
+        state
+            .apply_dispatch(
+                "PRESENCE_UPDATE",
+                json!({"guild_id":"g","user":{"id":"3"},"status":"idle"}),
+            )
+            .unwrap();
+        chunk(2, &["3", "4"], Some(json!([])));
+        assert_eq!(status("3").as_deref(), Some("idle"));
+        assert_eq!(status("4").as_deref(), Some("offline"));
+        assert_eq!(status("5"), None);
+        // One that names others does: they went offline since.
+        chunk(
+            2,
+            &["1", "3"],
+            Some(json!([{"user":{"id":"1"},"status":"dnd"}])),
+        );
+        assert_eq!(status("1").as_deref(), Some("dnd"));
+        assert_eq!(status("3").as_deref(), Some("offline"));
+    }
+
+    #[test]
+    fn a_member_list_shorter_than_the_range_is_kept() {
+        let state = AccountState::default();
+        state.apply_ready(json!({"guilds":[{"id":"g"}]})).unwrap();
+        state.select_member_list("g", "c");
+        let sync = |ids: &[&str]| {
+            let mut items = vec![json!({"group":{"id":"online","count":ids.len()}})];
+            items.extend(ids.iter().map(|id| {
+                json!({"member":{"user":{"id":id},"presence":{"user":{"id":id},"status":"idle"}}})
+            }));
+            state
+                .apply_dispatch(
+                    "GUILD_MEMBER_LIST_UPDATE",
+                    json!({"guild_id":"g","id":"l","ops":[{"op":"SYNC","range":[0,99],"items":items}]}),
+                )
+                .unwrap();
+            state.snapshot().selected_member_list.unwrap().items.len()
+        };
+        assert_eq!(sync(&["1", "2"]), 3);
+        assert_eq!(state.snapshot().users["2"].status.as_deref(), Some("idle"));
+        // Rows the new answer no longer has are gone, those of a later range too.
+        state
+            .apply_dispatch(
+                "GUILD_MEMBER_LIST_UPDATE",
+                json!({"guild_id":"g","id":"l","ops":[{"op":"SYNC","range":[100,100],
+                    "items":[{"member":{"user":{"id":"9"}}}]}]}),
+            )
+            .unwrap();
+        assert_eq!(sync(&["1"]), 2);
+    }
 
     #[test]
     fn ready_seeds_voice_states_per_guild_and_supplemental() {
