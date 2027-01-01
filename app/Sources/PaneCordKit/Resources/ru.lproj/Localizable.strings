@@ -281,6 +281,7 @@
 "chat.timeline.deleteOtherMessageTitle" = "Удалить сообщение пользователя %@?";
 "chat.timeline.contextBanner" = "Контекст сообщения: вернитесь к последним, чтобы писать";
 "chat.timeline.returnToLatest" = "К последним сообщениям";
+"chat.timeline.newMessages" = "Новые сообщения: %lld";
 "chat.timeline.historyLimit" = "Достигнут предел истории (%lld сообщений). Откройте канал заново, чтобы увидеть свежие.";
 "chat.timeline.updatingReactions" = "Обновление реакций…";
 "chat.timeline.noChannelTitle" = "Канал не выбран";

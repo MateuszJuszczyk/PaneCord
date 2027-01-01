@@ -281,6 +281,7 @@
 "chat.timeline.deleteOtherMessageTitle" = "Izbrišeš sporočilo uporabnika %@?";
 "chat.timeline.contextBanner" = "Ogledaš si starejša sporočila – za pošiljanje se vrni na najnovejša";
 "chat.timeline.returnToLatest" = "Vrni se na najnovejša";
+"chat.timeline.newMessages" = "Nova sporočila: %lld";
 "chat.timeline.historyLimit" = "Dosežena je omejitev zgodovine (sporočila: %lld). Za novejša sporočila znova odpri kanal.";
 "chat.timeline.updatingReactions" = "Posodabljanje reakcij…";
 "chat.timeline.noChannelTitle" = "Ni izbranega kanala";

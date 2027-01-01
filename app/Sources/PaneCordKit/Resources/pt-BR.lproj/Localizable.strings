@@ -281,6 +281,7 @@
 "chat.timeline.deleteOtherMessageTitle" = "Excluir a mensagem de %@?";
 "chat.timeline.contextBanner" = "Contexto da mensagem: volte às mais recentes para enviar";
 "chat.timeline.returnToLatest" = "Voltar às mais recentes";
+"chat.timeline.newMessages" = "Mensagens novas: %lld";
 "chat.timeline.historyLimit" = "Limite do histórico atingido (%lld mensagens). Reabra o canal para ver as recentes.";
 "chat.timeline.updatingReactions" = "Atualizando reações…";
 "chat.timeline.noChannelTitle" = "Nenhum canal selecionado";

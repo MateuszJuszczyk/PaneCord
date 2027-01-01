@@ -218,6 +218,12 @@ public final class ChannelTimeline {
         else if index == 0 { await loadOlder() }
     }
 
+    /// How many messages others sent after one.
+    func arrivals(after id: Snowflake?, besides account: Snowflake?) -> Int {
+        guard let id else { return 0 }
+        return messages.reversed().prefix { $0.id > id }.count { $0.delivery == .sent && $0.author.id != account }
+    }
+
     public func returnToLatest() async {
         guard !isRetired else { return }
         generation += 1

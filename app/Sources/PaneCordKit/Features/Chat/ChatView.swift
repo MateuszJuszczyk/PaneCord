@@ -16,6 +16,10 @@ struct ChatView: View {
     /// Whether the reaction picker sends a super reaction instead of a normal one.
     @State private var superReacting = false
     @State private var composerInset: CGFloat = 84
+    @State private var distance = MessageListController.Distance()
+    /// The newest message when the reader scrolled away from it.
+    @State private var leftAt: Snowflake?
+    @State private var newestRequest = 0
 
     var body: some View {
         Group {
@@ -42,7 +46,11 @@ struct ChatView: View {
                                     hasUnread: model.selectedChannel?.hasUnread ?? model.selectedPrivateChannel?.hasUnread ?? false,
                                     selectOptions: model.selectOptions(guild: model.selectedChannel?.guildID),
                                     onNearTop: { Task { await timeline.loadOlder() } },
-                                    onVisibleNewest: { model.updateAutoReadVisibility(channel: channelID, message: $0, window: $1) })
+                                    onVisibleNewest: { model.updateAutoReadVisibility(channel: channelID, message: $0, window: $1) },
+                                    newestRequest: newestRequest, onDistance: { next in
+                                        if next.isAtNewest { leftAt = nil } else if leftAt == nil { leftAt = timeline.messages.last { $0.delivery == .sent }?.id }
+                                        distance = next
+                                    })
                     .accessibilityElement(children: .contain)
                     .accessibilityLabel(messagesLabel)
                     .overlay(alignment: .top) {
@@ -71,6 +79,23 @@ struct ChatView: View {
                         }
                     }
                     .paneMotion(value: timeline.isLoaded && timeline.items.isEmpty, duration: 0.2)
+                    .overlay(alignment: .bottomTrailing) {
+                        let fresh = timeline.arrivals(after: leftAt, besides: model.currentUser?.id)
+                        if distance.isFar || fresh > 0 || timeline.contextTarget != nil {
+                            NewestMessageButton(fresh: fresh) {
+                                Task {
+                                    if timeline.contextTarget != nil { await timeline.returnToLatest() }
+                                    newestRequest += 1
+                                }
+                            }
+                            // Beside the scroll bar.
+                            .padding(.trailing, LayoutMetrics.columnInset + 12)
+                            .padding(.bottom, composerInset + 4)
+                            .transition(.opacity)
+                        }
+                    }
+                    .paneMotion(value: distance, duration: 0.15)
+                    .onChange(of: channelID) { distance = .init(); leftAt = nil }
 
                     VStack(alignment: .leading, spacing: 4) {
                         if model.isMessageRequest(channelID) {
@@ -1937,5 +1962,37 @@ struct ComposerNote: View {
         }
         .padding(.leading, 14).padding(.trailing, 12)
         .transition(.opacity.combined(with: .move(edge: .bottom)))
+    }
+}
+
+/// Goes back to the newest message, and says how many arrived since the reader left it.
+struct NewestMessageButton: View {
+    var fresh: Int
+    var action: () -> Void
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if fresh == 0 {
+            button(.primary).composerGlass(in: Capsule())
+        } else {
+            let accent = model.appearance.accent
+            button(accent == .monochrome ? Color(nsColor: .windowBackgroundColor) : accent.contrastingForeground)
+                .background(accent.color, in: Capsule())
+        }
+    }
+
+    private func button(_ color: Color) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.down").font(.system(size: 11, weight: .bold))
+                Text(fresh == 0 ? LocalizedString.string("chat.timeline.returnToLatest") : LocalizedString.string("chat.timeline.newMessages", fresh))
+                    .font(.callout.weight(fresh == 0 ? .medium : .semibold)).monospacedDigit()
+            }
+            .foregroundStyle(color)
+            .padding(.horizontal, 14)
+            .frame(height: LayoutMetrics.control)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
     }
 }

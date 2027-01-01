@@ -281,6 +281,7 @@
 "chat.timeline.deleteOtherMessageTitle" = "刪除%@的訊息嗎？";
 "chat.timeline.contextBanner" = "訊息上下文－傳回最新發送的訊息";
 "chat.timeline.returnToLatest" = "返回最新";
+"chat.timeline.newMessages" = "新訊息：%lld";
 "chat.timeline.historyLimit" = "達到歷史限制（%lld 訊息）。重新開啟頻道以返回最近的訊息。";
 "chat.timeline.updatingReactions" = "正在更新反應...";
 "chat.timeline.noChannelTitle" = "未選擇頻道";

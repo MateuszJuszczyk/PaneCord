@@ -281,6 +281,7 @@
 "chat.timeline.deleteOtherMessageTitle" = "Supprimer le message de %@ ?";
 "chat.timeline.contextBanner" = "Contexte du message : revenez aux plus récents pour envoyer";
 "chat.timeline.returnToLatest" = "Revenir aux plus récents";
+"chat.timeline.newMessages" = "Nouveaux messages : %lld";
 "chat.timeline.historyLimit" = "Limite d’historique atteinte (%lld messages). Rouvrez le salon pour voir les messages récents.";
 "chat.timeline.updatingReactions" = "Mise à jour des réactions…";
 "chat.timeline.noChannelTitle" = "Aucun salon sélectionné";

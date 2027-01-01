@@ -265,6 +265,7 @@
 "chat.timeline.deleteOtherMessageTitle" = "Usunąć wiadomość użytkownika %@?";
 "chat.timeline.contextBanner" = "Kontekst wiadomości — wróć do najnowszych, aby wysłać";
 "chat.timeline.returnToLatest" = "Wróć do najnowszych";
+"chat.timeline.newMessages" = "Nowe wiadomości: %lld";
 "chat.timeline.historyLimit" = "Osiągnięto limit historii (%lld wiadomości). Otwórz kanał ponownie, aby wrócić do najnowszych wiadomości.";
 "chat.timeline.updatingReactions" = "Aktualizowanie reakcji…";
 "chat.timeline.noChannelTitle" = "Nie wybrano kanału";
