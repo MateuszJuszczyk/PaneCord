@@ -1545,6 +1545,9 @@
 "login.approvalInstructions" = "휴대폰 Discord에서 로그인을 승인하세요.";
 "login.restartApproval" = "내가 아니에요, 처음부터 다시";
 "login.keychainNote" = "세션은 이 Mac의 키체인에 저장됩니다.";
+"login.saved.title" = "로그인 정보가 아직 저장되어 있습니다";
+"login.saved.detail" = "이 로그인 정보를 저장한 뒤 PaneCord가 변경되어, PaneCord가 이를 사용하려면 macOS에서 허용해야 합니다. Mac 암호를 물어볼 수 있습니다.";
+"login.saved.use" = "저장된 로그인 사용";
 
 /* Search filter suggestions. The filter keys themselves are Discord syntax and stay
    untranslated; only the hint under each one is text. */

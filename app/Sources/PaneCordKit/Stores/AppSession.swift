@@ -71,6 +71,12 @@ public final class AppSession {
     /// load failure). While set, the window shows the restoring surface instead of flashing
     /// the sign-in screen at a returning account.
     public private(set) var isRestoring = false
+    /// A login saved by another build of the app is there, and only the person can let this one
+    /// read it. It stays offered next to the other ways to sign in until an account connects.
+    public private(set) var savedLoginNeedsPermission = false
+    /// The permission dialog of macOS is open. It holds the keychain until the person answers,
+    /// so nothing else that reads a login may start meanwhile.
+    public private(set) var isAwaitingPermission = false
     /// True while the sign-in surface is adding another account to a running roster.
     public private(set) var isAddingAccount = false
     /// The guild channel the last launch ended on, or nil before the first selection.
@@ -238,16 +244,59 @@ public final class AppSession {
                 if let prewarmClient {
                     Task { let core = await prewarmClient.value; await core.shutdown(logout: false) }
                 }
-                self.isRestoring = false
-                self.error = error.localizedDescription
-                self.isBusy = false
-                self.status = LocalizedString.string("session.status.unavailable")
+                self.reportUnreadableLogin(error)
+            }
+        }
+    }
+
+    private func reportUnreadableLogin(_ failure: Error) {
+        isRestoring = false
+        isBusy = false
+        status = LocalizedString.string("session.status.unavailable")
+        error = offersPermission(for: failure) ? nil : failure.localizedDescription
+    }
+
+    /// Nobody is asked for a login that `restore` would discard as issued under an older profile.
+    private func offersPermission(for failure: Error) -> Bool {
+        savedLoginNeedsPermission = (failure as? KeychainFailure)?.needsPermission == true && !identityProfileStale()
+        return savedLoginNeedsPermission
+    }
+
+    /// Runs a read that macOS may ask the person about. The dialog waits for their answer, so
+    /// the read stays off the main actor, and an answer that comes too late is dropped.
+    private func ask(_ generation: UUID, _ read: @escaping @Sendable () throws -> String?,
+                     then use: @escaping @MainActor (AppSession, Result<String?, Error>) async -> Void) {
+        isAwaitingPermission = true
+        loginTask = Task { [weak self] in
+            let answer = await Task.detached(priority: .userInitiated) { Result { try read() } }.value
+            guard let self else { return }
+            self.isAwaitingPermission = false
+            guard self.attempt == generation else { return }
+            await use(self, answer)
+        }
+    }
+
+    /// Reads the saved login again, this time letting macOS ask whether this build may.
+    public func useSavedLogin() {
+        guard savedLoginNeedsPermission, !isAwaitingPermission, loginAllowed() else { return }
+        let generation = resetAttempt()
+        status = LocalizedString.string("session.status.restoring")
+        let credentials = self.credentials
+        ask(generation, { try credentials.loadAskingPermission() }) { session, loaded in
+            switch loaded {
+            case .success(let token?):
+                session.savedLoginNeedsPermission = false
+                await session.connect(token: token, generation: generation)
+            case .success(nil):
+                session.savedLoginNeedsPermission = false
+                session.signIn()
+            case .failure(let error): session.reportUnreadableLogin(error)
             }
         }
     }
 
     public func retry() {
-        guard loginAllowed() else { return }
+        guard !isAwaitingPermission, loginAllowed() else { return }
         do {
             if let token = try credentials.load() {
                 let generation = resetAttempt()
@@ -257,9 +306,9 @@ public final class AppSession {
         } catch {
             // A credential load failure lands on the sign-in screen either way, but
             // it must not look like "no saved session": say why, after the reset.
-            let message = error.localizedDescription
+            let message = offersPermission(for: error) ? nil : error.localizedDescription
             signIn()
-            self.error = message
+            if let message { self.error = message }
         }
     }
     // One monotonic deadline for the sign-in surface. Changing method or proxy
@@ -499,7 +548,7 @@ public final class AppSession {
         isBusy = false
         status = LocalizedString.string("session.status.signInAgain")
         // Another saved account takes over instead of dropping back to the sign-in screen.
-        if sessionWarning == nil, let next = savedAccounts.first(where: { $0.id != departing }) { switchAccount(to: next.id) }
+        if sessionWarning == nil, let next = savedAccounts.first(where: { $0.id != departing }) { switchAccount(to: next.id, chosen: false) }
     }
 
     // MARK: Hosted web login
@@ -627,7 +676,10 @@ public final class AppSession {
 
     /// Switch to another saved account. The window shows a loading surface for it meanwhile;
     /// if it fails the previous account comes back and a toast says why.
-    public func switchAccount(to id: Snowflake) {
+    public func switchAccount(to id: Snowflake) { switchAccount(to: id, chosen: true) }
+
+    private func switchAccount(to id: Snowflake, chosen: Bool) {
+        guard !isAwaitingPermission else { return }
         guard id != activeAccountID || model == nil, let target = accounts.account(id) else { return }
         guard model != nil || loginAllowed() else { return }
         let token: String
@@ -655,14 +707,40 @@ public final class AppSession {
             if model == nil { error = failure.localizedDescription }
             else { toasts.show(failure.localizedDescription, kind: .error) }
             return
+        } catch let failure as KeychainFailure where failure.needsPermission {
+            // Without a choice of theirs the sign-in screen simply lists the account.
+            if chosen { switchAskingPermission(to: target) }
+            return
         } catch {
             toasts.show(LocalizedString.string("accounts.switchFailed", target.displayName), kind: .error)
             return
         }
+        switchAccount(to: target, token: token)
+    }
+
+    private func switchAccount(to target: SavedAccount, token: String) {
         if fallbackAccount == nil, let current = activeAccountID, let currentToken = preferredToken {
             fallbackAccount = (current, currentToken)
         }
         beginLoading(account: target, token: token)
+    }
+
+    /// The person chose this account, so macOS may ask them about its login right away. A
+    /// running account stays up until the answer; a sign-in that has not finished gives way,
+    /// because its success must not be undone by an answer that comes later.
+    private func switchAskingPermission(to target: SavedAccount) {
+        let signingIn = model == nil
+        let generation = signingIn ? resetAttempt() : attempt
+        if signingIn { status = LocalizedString.string("session.status.loadingAccount") }
+        let tokens = accounts.tokens
+        ask(generation, { try tokens.tokenAskingPermission(for: target.id) }) { session, answer in
+            if let token = try? answer.get() { return session.switchAccount(to: target, token: token) }
+            if signingIn {
+                session.isBusy = false
+                session.status = LocalizedString.string("session.status.signInAgain")
+            }
+            session.toasts.show(LocalizedString.string("accounts.switchFailed", target.displayName), kind: .error)
+        }
     }
 
     func bindSecurity(_ security: AccountSecurityModel, account: Snowflake?) {
@@ -749,6 +827,9 @@ public final class AppSession {
     private func currentSlotToken(for id: Snowflake) throws -> String? {
         do { return try accounts.tokens.token(for: id) }
         catch is PreviousLogin { return nil } // Only the untouched old service has an item.
+        catch let failure as KeychainFailure where failure.needsPermission {
+            return nil // Written by another build, so it is not what this one runs on.
+        }
     }
 
     /// Forget a saved account on this Mac. The running account signs out; any other is only
@@ -988,6 +1069,7 @@ public final class AppSession {
                 // Until the target connects the active slot still holds the previous
                 // account. Never delete that credential on a rejected switch.
                 if fallbackAccount == nil {
+                    savedLoginNeedsPermission = false
                     do { try credentials.remove() }
                     catch { sessionWarning = Self.persistenceWarning }
                 }
@@ -1361,6 +1443,7 @@ public final class AppSession {
         self.model = model
         registerActiveAccount(core: core)
         isRestoring = false
+        savedLoginNeedsPermission = false
         switchingTo = nil
         isAddingAccount = false
         fallbackAccount = nil

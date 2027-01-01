@@ -12,12 +12,21 @@ public struct LoginView: View {
     let onRetry: () -> Void
     let onUsePassword: () -> Void
     let onWebLogin: (() -> Void)?
+    /// Set while a saved login waits for the person's permission.
+    let onUseSavedLogin: (() -> Void)?
+    /// The dialog in which macOS asks for it is open.
+    let isAwaitingPermission: Bool
     @State private var hasShownQr = false
     public init(qrCode: NSImage?, status: String, error: String?, isBusy: Bool, approvalUsername: String? = nil,
-                onRetry: @escaping () -> Void, onUsePassword: @escaping () -> Void, onWebLogin: (() -> Void)? = nil) {
+                onRetry: @escaping () -> Void, onUsePassword: @escaping () -> Void, onWebLogin: (() -> Void)? = nil,
+                onUseSavedLogin: (() -> Void)? = nil, isAwaitingPermission: Bool = false) {
         self.qrCode = qrCode; self.status = status; self.error = error; self.isBusy = isBusy
         self.approvalUsername = approvalUsername
         self.onRetry = onRetry; self.onUsePassword = onUsePassword; self.onWebLogin = onWebLogin
+        self.onUseSavedLogin = onUseSavedLogin; self.isAwaitingPermission = isAwaitingPermission
+    }
+    private var explainsSavedLogin: Bool {
+        onUseSavedLogin != nil && qrCode == nil && approvalUsername == nil && (!isBusy || isAwaitingPermission)
     }
     public var body: some View {
         VStack(spacing: 0) {
@@ -28,7 +37,15 @@ public struct LoginView: View {
                 .font(.title3).foregroundStyle(.secondary)
                 .padding(.bottom, 28)
             ZStack {
-                if let approvalUsername {
+                if explainsSavedLogin {
+                    ZStack {
+                        Circle().fill(.quaternary).frame(width: 108, height: 108)
+                        if isAwaitingPermission { ProgressView().controlSize(.large) }
+                        else { Image(systemName: "key.fill").font(.system(size: 40)) }
+                    }
+                    .accessibilityHidden(true)
+                    .transition(.opacity)
+                } else if let approvalUsername {
                     ZStack {
                         Circle().fill(.quaternary).frame(width: 108, height: 108)
                         if let initial = approvalUsername.first {
@@ -57,11 +74,20 @@ public struct LoginView: View {
                     }
                 }
             }
-            .frame(width: 240, height: 240)
-            .paneMotion(value: approvalUsername != nil ? "approval" : qrCode != nil ? "qr" : isBusy ? "busy" : "empty", duration: 0.2)
+            .frame(width: 240, height: explainsSavedLogin ? 120 : 240)
+            .paneMotion(value: explainsSavedLogin ? "saved" : approvalUsername != nil ? "approval" : qrCode != nil ? "qr" : isBusy ? "busy" : "empty", duration: 0.2)
             .padding(.bottom, 20)
             if let error {
                 LoginFailureBanner(error: error).transition(.opacity)
+            } else if explainsSavedLogin {
+                Text(LocalizedString.string("login.saved.title")).font(.headline).multilineTextAlignment(.center)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.bottom, 12)
+                    .transition(.opacity)
+                Text(LocalizedString.string("login.saved.detail"))
+                    .foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    .frame(maxWidth: 360).fixedSize(horizontal: false, vertical: true)
+                    .transition(.opacity)
             } else {
                 Text(status).font(.headline).multilineTextAlignment(.center)
                     .accessibilityAddTraits(.updatesFrequently)
@@ -72,11 +98,23 @@ public struct LoginView: View {
                     .frame(maxWidth: 360).fixedSize(horizontal: false, vertical: true)
                     .transition(.opacity)
             }
-            Button(LocalizedString.string(approvalUsername == nil ? "login.retry" : "login.restartApproval"), systemImage: "arrow.clockwise", action: onRetry)
-                .buttonStyle(.glass).controlSize(.large)
-                .keyboardShortcut("r", modifiers: [.command])
-                .disabled(isBusy && qrCode == nil && approvalUsername == nil && error == nil && !hasShownQr)
-                .padding(.top, 24)
+            if let onUseSavedLogin, approvalUsername == nil {
+                Button(LocalizedString.string("login.saved.use"), systemImage: "key.fill", action: onUseSavedLogin)
+                    .buttonStyle(.glassProminent).controlSize(.large)
+                    .disabled(isBusy && qrCode == nil)
+                    .padding(.top, 24)
+            }
+            if explainsSavedLogin {
+                Button(LocalizedString.string("signIn.useQr"), action: onRetry)
+                    .buttonStyle(.link)
+                    .padding(.top, 20)
+            } else {
+                Button(LocalizedString.string(approvalUsername == nil ? "login.retry" : "login.restartApproval"), systemImage: "arrow.clockwise", action: onRetry)
+                    .buttonStyle(.glass).controlSize(.large)
+                    .keyboardShortcut("r", modifiers: [.command])
+                    .disabled(isBusy && qrCode == nil && approvalUsername == nil && error == nil && !hasShownQr)
+                    .padding(.top, onUseSavedLogin == nil ? 24 : 12)
+            }
             Button(LocalizedString.string("signIn.usePassword"), action: onUsePassword)
                 .buttonStyle(.link)
                 .padding(.top, 14)

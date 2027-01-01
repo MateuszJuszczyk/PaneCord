@@ -1546,6 +1546,9 @@
 "login.approvalInstructions" = "Approve the sign-in in Discord on your phone.";
 "login.restartApproval" = "Not Me, Start Over";
 "login.keychainNote" = "The session is stored in this Mac's keychain.";
+"login.saved.title" = "Your login is still saved";
+"login.saved.detail" = "PaneCord has been updated since it saved this login, so macOS needs your permission before PaneCord can use it. It may ask for your Mac password.";
+"login.saved.use" = "Use Saved Login";
 
 /* Search filter suggestions. The filter keys themselves are Discord syntax and stay
    untranslated; only the hint under each one is text. */

@@ -1545,6 +1545,9 @@
 "login.approvalInstructions" = "Phê duyệt đăng nhập vào Discord trên điện thoại của bạn.";
 "login.restartApproval" = "Không phải tôi, hãy bắt đầu lại";
 "login.keychainNote" = "Phiên được lưu trữ trong móc khóa của máy Mac này.";
+"login.saved.title" = "Thông tin đăng nhập của bạn vẫn được lưu";
+"login.saved.detail" = "PaneCord đã thay đổi kể từ khi lưu thông tin đăng nhập này, nên macOS cần bạn cho phép trước khi PaneCord có thể dùng. Hệ thống có thể hỏi mật khẩu máy Mac.";
+"login.saved.use" = "Dùng thông tin đã lưu";
 
 /* Search filter suggestions. The filter keys themselves are Discord syntax and stay
    untranslated; only the hint under each one is text. */

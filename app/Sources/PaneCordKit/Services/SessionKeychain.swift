@@ -6,25 +6,38 @@ public protocol SessionCredentialStore: Sendable {
     var requiresLoginAfterRestart: Bool { get }
     func persistedCredential() throws -> String?
     func load() throws -> String?
+    /// Like `load`, but macOS may ask the person whether this build may read the login. It
+    /// waits for their answer, so it belongs off the main actor and behind a button.
+    func loadAskingPermission() throws -> String?
     func save(_ token: String) throws
     func remove() throws
 }
 
 public extension SessionCredentialStore {
     func persistedCredential() throws -> String? { try load() }
+    func loadAskingPermission() throws -> String? { try load() }
     var requiresLoginAfterRestart: Bool { false }
 }
 
 // Internal seam: tests supply only dictionary operations, never Security.framework I/O.
 protocol SessionKeychainBackend: Sendable {
     func copy(_ query: [String: Any]) -> (OSStatus, Any?)
+    /// The same read, with the permission dialog of macOS allowed.
+    func copyAskingPermission(_ query: [String: Any]) -> (OSStatus, Any?)
     func add(_ attributes: [String: Any]) -> OSStatus
     func update(_ query: [String: Any], values: [String: Any]) -> OSStatus
     func delete(_ query: [String: Any]) -> OSStatus
 }
 
+extension SessionKeychainBackend {
+    func copyAskingPermission(_ query: [String: Any]) -> (OSStatus, Any?) { copy(query) }
+}
+
 // A changed ad-hoc signature cannot authorize an old secret. Signed releases
 // share a slot per leaf certificate, independent of version, path and code hash.
+// The slot is shared, the right to read it is not: macOS also notes the code hash of the
+// build that wrote an item (its partition), unless the certificate has an Apple team. The
+// next build finds the item, may replace it, and needs the person's permission to read it.
 // Probe only the public attributes of 0.1.0 items, never their password or ACL.
 enum CredentialSlot {
     static let suffix: String = {
@@ -85,12 +98,12 @@ public final class SessionKeychain: SessionCredentialStore, @unchecked Sendable 
          kSecAttrService as String: "app.panecord.session" + suffix, kSecAttrAccount as String: "discord"]
     }
     /// Attributes alone never need the item's ACL, so only `load` asks for the secret.
-    private func item(withData: Bool) throws -> [String: Any]? {
+    private func item(withData: Bool, asking: Bool = false) throws -> [String: Any]? {
         var request = query
         request[kSecReturnAttributes as String] = true
         if withData { request[kSecReturnData as String] = true }
         request[kSecMatchLimit as String] = kSecMatchLimitOne
-        let (status, result) = backend.copy(request)
+        let (status, result) = asking ? backend.copyAskingPermission(request) : backend.copy(request)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess else { throw KeychainFailure(status: status, readingLogin: withData) }
         guard let attributes = result as? [String: Any] else { throw KeychainFailure(status: errSecDecode) }
@@ -125,10 +138,13 @@ public final class SessionKeychain: SessionCredentialStore, @unchecked Sendable 
         }
     }
 
-    public func load() throws -> String? {
+    public func load() throws -> String? { try load(asking: false) }
+    public func loadAskingPermission() throws -> String? { try load(asking: true) }
+
+    private func load(asking: Bool) throws -> String? {
         try lock.withLock {
             if persistenceFailed, let memoryToken { return memoryToken }
-            guard let attributes = try item(withData: true) else {
+            guard let attributes = try item(withData: true, asking: asking) else {
                 if let defaults, !defaults.bool(forKey: noticeKey),
                    try CredentialSlot.hasLegacyItem(query, service: "app.panecord.session", backend: backend) {
                     defaults.set(true, forKey: noticeKey)
@@ -152,7 +168,12 @@ public final class SessionKeychain: SessionCredentialStore, @unchecked Sendable 
                     persistenceFailed = true
                     persistedToken = nil
                 }
-            } else { persistedToken = token }
+            } else {
+                persistedToken = token
+                // Writing the same login back makes the item this build's own, whichever
+                // button was chosen in the dialog. If that fails, macOS asks again next time.
+                if asking { _ = backend.update(query, values: [kSecValueData as String: data]) }
+            }
             return token
         }
     }
@@ -195,6 +216,8 @@ public struct KeychainFailure: Error, LocalizedError {
         self.status = status
         self.readingLogin = readingLogin
     }
+    /// The login is there and macOS would let the person allow this build to read it.
+    var needsPermission: Bool { readingLogin && (status == errSecAuthFailed || status == errSecUserCanceled) }
     public var errorDescription: String? {
         if readingLogin && status == errSecAuthFailed { return PreviousLogin().errorDescription }
         if status == errSecInteractionNotAllowed { return LocalizedString.string("session.unlockKeychain") }

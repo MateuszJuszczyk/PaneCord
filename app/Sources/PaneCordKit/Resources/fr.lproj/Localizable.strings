@@ -1545,6 +1545,9 @@
 "login.approvalInstructions" = "Approuvez la connexion dans Discord sur votre téléphone.";
 "login.restartApproval" = "Ce n’est pas moi, recommencer";
 "login.keychainNote" = "La session est enregistrée dans le trousseau de ce Mac.";
+"login.saved.title" = "Ta connexion est toujours enregistrée";
+"login.saved.detail" = "PaneCord a changé depuis l’enregistrement de cette connexion. macOS a donc besoin de ton autorisation avant que PaneCord puisse l’utiliser. Le mot de passe de ton Mac peut t’être demandé.";
+"login.saved.use" = "Utiliser la connexion enregistrée";
 
 /* Search filter suggestions. The filter keys themselves are Discord syntax and stay
    untranslated; only the hint under each one is text. */
