@@ -223,7 +223,7 @@ import Testing
     @Test func multilineChannelTopicCollapsesToSingleTitlebarLine() {
         let topic = "Support us on Patreon\n\n**For sponsoring questions please DM Marsup!**\nThis server is awesome"
         let collapsed = RootView.singleLineSubtitle(topic)
-        #expect(collapsed == "Support us on Patreon · **For sponsoring questions please DM Marsup!** · This server is awesome")
+        #expect(collapsed == "Support us on Patreon · For sponsoring questions please DM Marsup! · This server is awesome")
         #expect(collapsed?.contains("\n") == false)
         #expect(RootView.singleLineSubtitle("  \n \t \n ") == nil)
         #expect(RootView.singleLineSubtitle(nil) == nil)

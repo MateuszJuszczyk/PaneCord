@@ -146,18 +146,38 @@ extension AppModel {
         return text.replacing(/<(@!?|@&|#|a?:[A-Za-z0-9_]+:)(\d+)>/) { match -> String in
             guard let id = Snowflake(match.output.2) else { return String(match.output.0) }
             switch match.output.1 {
-            case "@", "@!":
-                let name = guild.flatMap { shownNickname(id, guild: $0) } ?? knownUser(id)?.displayName
-                return "@" + (name ?? "unknown-user")
-            case "@&":
-                let role = guild.flatMap { cachedRoles(guild: $0)?.first { $0.id == id } }
-                return "@" + (role?.name ?? "unknown-role")
-            case "#":
-                let channel = channelsByGuild.values.lazy.compactMap { $0.first { $0.id == id } }.first ?? threads[id]
-                return "#" + (channel?.name ?? "unknown")
+            case "@", "@!": return "@" + (mentionedName(.user, id, guild: guild) ?? "unknown-user")
+            case "@&": return "@" + (mentionedName(.role, id, guild: guild) ?? "unknown-role")
+            case "#": return "#" + (mentionedName(.channel, id, guild: guild) ?? "unknown")
             default:
                 return String(match.output.1.drop { $0 == "a" })
             }
         }
+    }
+
+    private func mentionedName(_ kind: MentionRef.Kind, _ id: Snowflake, guild: Snowflake?) -> String? {
+        switch kind {
+        case .user: guild.flatMap { shownNickname(id, guild: $0) } ?? knownUser(id)?.displayName
+        case .role: guild.flatMap { cachedRoles(guild: $0)?.first { $0.id == id } }?.name
+        case .channel: (channelsByGuild.values.lazy.compactMap { $0.first { $0.id == id } }.first ?? threads[id])?.name
+        }
+    }
+
+    /// The names for the mentions of a text, for one that came without them.
+    func mentionRefs(in text: String, guild: Snowflake?, known: [MentionRef] = []) -> [MentionRef] {
+        guard text.contains("<") else { return known }
+        var refs = known
+        for match in text.matches(of: /<(@!?|@&|#)(\d+)>/) {
+            guard let id = Snowflake(match.output.2) else { continue }
+            let kind: MentionRef.Kind = switch match.output.1 {
+            case "@&": .role
+            case "#": .channel
+            default: .user
+            }
+            guard !refs.contains(where: { $0.kind == kind && $0.id == id }),
+                  let name = mentionedName(kind, id, guild: guild) else { continue }
+            refs.append(MentionRef(kind: kind, id: id, name: name))
+        }
+        return refs
     }
 }

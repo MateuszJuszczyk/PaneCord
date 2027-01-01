@@ -31,13 +31,12 @@ struct MediaPostCard: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             if !tags.isEmpty {
-                WrapLayout(spacing: 6) { ForEach(tags) { tag in ForumTagChip(tag: tag) } }
-                    .font(.caption)
+                ForumPostTags(tags: tags)
             }
         }
         .padding(8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(.quaternary, in: .rect(cornerRadius: LayoutMetrics.rowRadius))
+        .background(.primary.opacity(0.05), in: .rect(cornerRadius: LayoutMetrics.rowRadius))
         .contentShape(.rect(cornerRadius: LayoutMetrics.rowRadius))
         .accessibilityElement(children: .combine)
     }
