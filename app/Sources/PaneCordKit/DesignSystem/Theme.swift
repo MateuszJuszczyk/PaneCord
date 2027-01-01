@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import SwiftUI
 
 // MARK: - Tokens
@@ -27,10 +28,28 @@ enum LayoutMetrics {
 public enum AppIcon {
     /// Loads the bundled application icon, falling back to `PaneCordKit`'s resource bundle
     /// so unbundled runs and Dock refreshes show the current artwork.
-    public static func image() -> NSImage? {
-        let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns")
+    public static func image() -> NSImage? { url.flatMap { NSImage(contentsOf: $0) } }
+
+    /// The icon to set on the running app, which keeps it for good. The Dock shows it at up to 256
+    /// pixels, and drawn from the full one of 1024 it takes 8 MB.
+    public static func dockImage() -> NSImage? {
+        guard let url, let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        for index in 0..<CGImageSourceGetCount(source) {
+            let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
+            guard properties?[kCGImagePropertyPixelWidth] as? Int == 512, let picture = CGImageSourceCreateImageAtIndex(source, index, nil) else { continue }
+            // Unlike the one `NSImage(cgImage:size:)` makes, this one has its size on every screen.
+            let drawn = NSBitmapImageRep(cgImage: picture)
+            drawn.size = NSSize(width: 256, height: 256)
+            let icon = NSImage(size: drawn.size)
+            icon.addRepresentation(drawn)
+            return icon
+        }
+        return image()
+    }
+
+    private static var url: URL? {
+        Bundle.main.url(forResource: "AppIcon", withExtension: "icns")
             ?? Bundle.module.url(forResource: "AppIcon", withExtension: "icns")
-        return url.flatMap { NSImage(contentsOf: $0) }
     }
 }
 
