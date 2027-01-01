@@ -24,11 +24,11 @@ struct RingtoneRequests {
 enum DiscordSound: CaseIterable {
     case message, incomingCall, outgoingCall, userJoin, userLeave, disconnect, mute, unmute, deafen, undeafen
 
-    /// Base name of the system AIFF file, or the computed ringback tone.
+    /// Base name of the system AIFF file, or one of the two ringtones arranged from Hero.
     var asset: String {
         switch self {
         case .message: "Ping"
-        case .incomingCall: "Hero"
+        case .incomingCall: Self.ringtone
         case .outgoingCall: Self.ringback
         case .userJoin: "Glass"
         case .userLeave: "Pop"
@@ -40,7 +40,7 @@ enum DiscordSound: CaseIterable {
         }
     }
 
-    private nonisolated static let ringback = "Ringback"
+    private nonisolated static let ringtone = "Ringtone", ringback = "Ringback"
     private static var loaded: [DiscordSound: NSSound] = [:]
     /// One load per sound at a time, shared by prefetch and play.
     private static var loading: [DiscordSound: Task<Data?, Never>] = [:]
@@ -119,8 +119,10 @@ enum DiscordSound: CaseIterable {
     }
 
     private nonisolated static func fetch(_ asset: String) async -> Data? {
-        if asset == ringback { return RingbackTone.wav() }
-        let file = URL(fileURLWithPath: "/System/Library/Sounds/\(asset).aiff")
+        let rings = asset == ringtone || asset == ringback
+        let file = URL(fileURLWithPath: "/System/Library/Sounds/\(rings ? "Hero" : asset).aiff")
+        if rings, let wav = (asset == ringtone ? Ringtone.incoming : .outgoing).wav(from: file) { return wav }
+        // Hero as it is still rings if it could not be arranged.
         return try? Data(contentsOf: file)
     }
 }
