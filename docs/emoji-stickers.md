@@ -80,7 +80,7 @@ into the picker footer, so one button owns both emoji tools.
 - The **Favorite GIFs** tab reads the favorites of the Discord account when the picker opens. The star on a result, or on a GIF in a message while the pointer is over it, changes one favorite on Discord. An uploaded GIF is saved by its link without the signature, and is recognised by its path, as Discord serves it from two hosts. PaneCord checks the settings version and confirms the result. After a conflict or a failed save, use **Refresh from Discord**.
 - **On This Mac** keeps previously saved links and supports manual additions. These links remain local to the signed-in account on this Mac.
 - Nitro-only stickers are not marked as such.
-- Lottie stickers have no image and render as a name placeholder.
+- Lottie stickers are JSON files that `LottieAnimation` draws with Core Graphics, at about 30 pictures a second. It knows what Discord's own stickers use; text, images, effects and expressions are left out.
 - `sticker(_:)` and `streamPreview(key:)` are on the service protocol with no UI
   consumer yet: nothing in the app resolves a lone sticker id, and there is no live
   stream tile to draw a preview in.

@@ -71,7 +71,7 @@ struct StickerDetailsCard: View {
                 }
             }
             DetailsCopyRows(rows: [(LocalizedString.string("emoji.details.copyID"), "number", String(sticker.id))]
-                + (sticker.url.map { [(LocalizedString.string("emoji.details.copyLink"), "link", $0.absoluteString)] } ?? []))
+                + (sticker.format == .lottie ? [] : sticker.url.map { [(LocalizedString.string("emoji.details.copyLink"), "link", $0.absoluteString)] } ?? []))
         }
         .padding(14)
         .frame(width: 240)
