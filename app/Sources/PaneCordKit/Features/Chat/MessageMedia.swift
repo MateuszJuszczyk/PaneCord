@@ -551,6 +551,8 @@ final class PlayerLayerNSView: NSView, PointerWatching {
     var isPlaying: Bool { player != nil }
     var hasFile: Bool { file != nil }
     var onFailure: (() -> Void)?
+    /// A round ended and the pointer is not over the video.
+    var onFinish: (() -> Void)?
     private lazy var ownership = playerOwnership { [weak self] in
         self?.removePlayer()
         self?.file = nil
@@ -634,6 +636,7 @@ final class PlayerLayerNSView: NSView, PointerWatching {
                 isHovered = pointerIsOver ?? isHovered
                 guard !isHovered else { return }
                 removePlayer()
+                onFinish?()
                 updateSight()
             }
         }
@@ -671,10 +674,13 @@ final class PlayerLayerNSView: NSView, PointerWatching {
             MainActor.assumeIsolated { self?.isHovered = false }
         })
         if waitsForSight { observers += observeScrolling { [weak self] in self?.updateSight() } }
-        if file == nil {
+        if file != nil {
+            player?.play()
+        } else if !isLoading {
+            // Its source can be set before it is in a window, and then the video is on its way already.
             hasStarted = false
             updateSight()
-        } else { player?.play() }
+        }
     }
 
     /// The view gets its size after its place in the list, which is final once this pass is over.
@@ -690,9 +696,10 @@ struct LoopingVideo: NSViewRepresentable {
     var cornerRadius: CGFloat = 0
     var waitsForSight = false
     var onFailure: () -> Void = {}
+    var onFinish: () -> Void = {}
     func makeNSView(context: Context) -> PlayerLayerNSView { PlayerLayerNSView(frame: .zero) }
     func updateNSView(_ view: PlayerLayerNSView, context: Context) {
-        view.onFailure = onFailure; view.waitsForSight = waitsForSight
+        view.onFailure = onFailure; view.onFinish = onFinish; view.waitsForSight = waitsForSight
         view.configure(source: url, cornerRadius: cornerRadius)
     }
     static func dismantleNSView(_ view: PlayerLayerNSView, coordinator: ()) { view.configure(source: nil, cornerRadius: 0) }
