@@ -420,6 +420,10 @@ extension VideoDecoder: VideoFrameDecoding {}
     /// plain mute. Cleared by the next successful controls update.
     private(set) var controlsSyncError: String?
     private(set) var participants: [VoiceParticipant] = []
+    @ObservationIgnored private let speakingMeter = VoiceSpeakingMeter()
+    @ObservationIgnored private var speakingTask: Task<Void, Never>?
+    /// The account's own user, whose speaking ring follows the microphone.
+    @ObservationIgnored var ownUser: (@MainActor () -> Snowflake?)?
     /// The participants whose video is arriving, oldest tile first.
     private(set) var videoTiles: [VideoTileFrame] = []
     /// Frames the receive path could not decode since the call started.
@@ -881,6 +885,8 @@ extension VideoDecoder: VideoFrameDecoding {}
                             startVideoReception(generation: generation)
                             // Audio engine invokes capture on a bounded serial worker, never its render callback.
                             let gate = submissionGate
+                            stopFollowingSpeakers()
+                            let meter = speakingMeter, me = ownUser?()
                             let (frames, continuation) = AsyncStream<(UInt64, [Int16])>.makeStream(bufferingPolicy: .bufferingNewest(Self.captureBacklog))
                             captureContinuation = continuation
                             // Off the main actor: a busy interface must not cost microphone frames.
@@ -892,6 +898,10 @@ extension VideoDecoder: VideoFrameDecoding {}
                                     if ptt, await self?.holdsPushToTalk(ticket: id) != true { continue }
                                     // Muting may have come while that waited.
                                     guard gate.openInterval == interval else { continue }
+                                    if let me, meter.hear(me, samples) {
+                                        // Not awaited: a busy interface must not hold the microphone back.
+                                        Task { @MainActor [weak self] in self?.followSpeakers() }
+                                    }
                                     try? await service.submitVoiceInput(generation: generation, samples: samples,
                                                                        focusedPushToTalk: ptt)
                                 }
@@ -931,6 +941,9 @@ extension VideoDecoder: VideoFrameDecoding {}
                                     // An empty list means the call can no longer deliver audio.
                                     guard self != nil, !Task.isCancelled, !frames.isEmpty else { return }
                                     playbackControl.play(frames, generation: generation, into: sink)
+                                    var started = false
+                                    for frame in frames where meter.hear(frame.userId, frame.samples) { started = true }
+                                    if started { Task { @MainActor [weak self] in self?.followSpeakers() } }
                                 }
                             }
                         }
@@ -1082,6 +1095,7 @@ extension VideoDecoder: VideoFrameDecoding {}
         playbackTask?.cancel(); playbackTask = nil
         captureContinuation?.finish(); captureContinuation = nil
         captureTask?.cancel(); captureTask = nil
+        stopFollowingSpeakers()
         stopInputMonitoring()
         channelAccess = .allowed
         microphonePermissionDenied = false
@@ -1131,8 +1145,35 @@ extension VideoDecoder: VideoFrameDecoding {}
             guard let list = try? await service.voiceParticipants(guild: guild, channel: channel) else { return }
             guard let self, self.ticket == id, self.channel == channel else { return }
             self.cueRosterChange(to: list)
-            self.participants = list
+            self.showParticipants(list, speaking: self.speakingMeter.speakers())
         }
+    }
+    private func showParticipants(_ list: [VoiceParticipant], speaking: Set<Snowflake>) {
+        let next = list.map { participant in
+            var participant = participant
+            participant.speaking = speaking.contains(participant.user)
+            return participant
+        }
+        if participants != next { participants = next }
+    }
+    /// Shows a new speaker at once, then looks again until everyone has gone quiet.
+    private func followSpeakers() {
+        showParticipants(participants, speaking: speakingMeter.speakers())
+        guard speakingTask == nil else { return }
+        speakingTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard !Task.isCancelled, let self else { return }
+                let speaking = speakingMeter.speakers()
+                showParticipants(participants, speaking: speaking)
+                if speaking.isEmpty { speakingTask = nil; return }
+            }
+        }
+    }
+    private func stopFollowingSpeakers() {
+        speakingTask?.cancel(); speakingTask = nil
+        speakingMeter.reset()
+        showParticipants(participants, speaking: [])
     }
     /// Someone else coming or going. The first moments after connecting only fill in the
     /// roster that was already there.
@@ -1145,7 +1186,7 @@ extension VideoDecoder: VideoFrameDecoding {}
             DiscordSound.userLeave.play()
         }
     }
-    /// Polls the roster so the speaking indicator follows the gateway.
+    /// Polls the roster, so mutes, cameras and streams follow the gateway.
     private func startParticipantsTimer() {
         participantsTimer?.cancel()
         let id = ticket
@@ -1256,6 +1297,7 @@ extension VideoDecoder: VideoFrameDecoding {}
         captureContinuation?.finish(); captureContinuation = nil
         captureTask?.cancel(); captureTask = nil
         playbackTask?.cancel(); playbackTask = nil
+        stopFollowingSpeakers()
     }
 
     /// Ends key monitoring and closes the gate so a held key cannot leak into the next call.

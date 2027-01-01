@@ -1187,6 +1187,7 @@ public final class AppModel {
             voice.resolveChannelName = { [weak self] _, id in
                 self?.channelName(id)
             }
+            voice.ownUser = { [weak self] in self?.currentUser?.id }
             voice.onActiveChannelChange = { [weak self] _ in
                 self?.syncIncomingCallAlert()
             }
