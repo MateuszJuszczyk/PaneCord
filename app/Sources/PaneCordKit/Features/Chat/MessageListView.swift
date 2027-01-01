@@ -937,6 +937,8 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         clip.bounds.maxY >= documentHeight + bottomInset - 32
     }
 
+    static let scrollBarMargin: CGFloat = 16
+
     /// Pads the top so a short conversation sits at the bottom, like every chat app.
     private func applyInsets() {
         let wasAdjusting = isAdjusting
@@ -946,7 +948,9 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         let visible = clip.frame.height
         topPadding = max(0, visible - topInset - documentHeight - bottomInset)
         scrollView.contentInsets = NSEdgeInsets(top: topInset + topPadding, left: 0, bottom: bottomInset, right: 0)
-        scrollView.scrollerInsets = NSEdgeInsets(top: -topPadding, left: 0, bottom: bottomInset, right: 0)
+        // These come on top of the insets above. The scroll bar runs past the composer, down to where
+        // the corner of the window begins.
+        scrollView.scrollerInsets = NSEdgeInsets(top: -topPadding, left: 0, bottom: Self.scrollBarMargin - bottomInset, right: 0)
     }
 
     private var focusedToken: UUID?
