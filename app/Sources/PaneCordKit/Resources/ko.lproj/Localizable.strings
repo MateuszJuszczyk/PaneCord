@@ -45,6 +45,7 @@
 "settings.language.picker" = "언어";
 "settings.language.system" = "시스템 기본값";
 "settings.language.note" = "앱 화면 언어만 바뀌며 기본값은 영어입니다. Discord가 메시지에 쓰는 언어는 내 계정에서 설정합니다.";
+"settings.language.menusNote" = "파일, 편집 같은 메뉴 이름은 PaneCord가 열릴 때 macOS가 정합니다. 다음에 열 때 바뀝니다.";
 "settings.tab.about" = "정보";
 
 /* Keyboard shortcut settings */
@@ -283,8 +284,11 @@
 "chat.timeline.historyLimit" = "기록 한도(%lld개 메시지)에 도달했습니다. 최신 메시지를 보려면 채널을 다시 여세요.";
 "chat.timeline.updatingReactions" = "반응 업데이트 중…";
 "chat.timeline.noChannelTitle" = "선택한 채널 없음";
-"chat.timeline.emptyChannelTitle" = "아직 메시지 없음";
-"chat.timeline.emptyChannelDetail" = "%@에 메시지가 없습니다. 새 메시지가 여기에 표시됩니다.";
+"chat.start.title" = "%@에 오신 것을 환영합니다";
+"chat.start.channel" = "%@ 채널의 시작입니다.";
+"chat.start.thread" = "스레드의 시작입니다.";
+"chat.start.direct" = "%@ 님과 나눈 다이렉트 메시지의 시작입니다.";
+"chat.start.group" = "%@ 그룹의 시작입니다.";
 "chat.timeline.noChannelDetail" = "사이드바에서 채널을 선택하세요.";
 "chat.timeline.messagesLabelChannel" = "#%@의 메시지";
 "chat.timeline.messagesLabelDirect" = "%@의 메시지";
@@ -500,6 +504,7 @@
 "sidebar.category.expanded" = "%@, 펼쳐짐";
 "sidebar.channel.kind" = "채널 %@";
 "sidebar.channel.unread" = "읽지 않음";
+"sidebar.channel.private" = "비공개";
 "sidebar.channel.mention.one" = "멘션 1개";
 "sidebar.channel.mention.other" = "멘션 %lld개";
 "sidebar.channel.callDuration" = "통화 진행 %@";
@@ -586,6 +591,8 @@
 "sidebar.webhooks.unnamed" = "이름 없는 웹후크";
 "sidebar.webhooks.showToken" = "토큰 보기";
 "sidebar.webhooks.hideToken" = "토큰 숨기기";
+"sidebar.webhooks.copyToken" = "토큰 복사";
+"sidebar.webhooks.copyURL" = "웹후크 URL 복사";
 "sidebar.webhooks.delete" = "삭제";
 "sidebar.webhooks.deleteTitle" = "%@을(를) 삭제할까요?";
 "sidebar.webhooks.deleteTitleFallback" = "웹후크를 삭제할까요?";
@@ -599,8 +606,6 @@
 "sidebar.guildWebhooks.loading" = "웹후크 불러오는 중…";
 "sidebar.guildWebhooks.empty" = "이 서버에는 아직 웹후크가 없습니다.";
 "sidebar.guildWebhooks.unnamed" = "이름 없는 웹후크";
-"sidebar.guildWebhooks.showToken" = "토큰 보기";
-"sidebar.guildWebhooks.hideToken" = "토큰 숨기기";
 "sidebar.guildWebhooks.edit" = "웹후크 편집";
 "sidebar.guildWebhooks.editTitle" = "웹후크 편집";
 "sidebar.guildWebhooks.nameField" = "웹후크 이름";
@@ -1211,6 +1216,7 @@
 "members.invites.done" = "완료";
 "members.invites.loading" = "초대 불러오는 중…";
 "members.invites.empty" = "아직 초대가 없습니다.";
+"members.invites.emptyHint" = "유효 기간을 선택해 만든 다음 링크를 보내세요.";
 "members.invites.tryAgain" = "다시 시도";
 "members.invites.copy" = "복사";
 "members.invites.copied" = "복사됨";
@@ -1415,7 +1421,7 @@
 "permissions.manageChannels.name" = "채널 관리";
 "permissions.manageChannels.explanation" = "이 채널의 이름을 바꾸고 편집·삭제합니다.";
 "permissions.manageRoles.name" = "역할 관리";
-"permissions.manageRoles.explanation" = "이 채널에만 적용되는 권한을 변경합니다.";
+"permissions.manageRoles.explanation" = "이 채널의 권한을 변경합니다.";
 "permissions.createInvite.name" = "초대 만들기";
 "permissions.createInvite.explanation" = "이 채널에 다른 사람을 초대합니다.";
 "permissions.connect.name" = "연결";
@@ -1897,7 +1903,7 @@
    forwarding, polls, pins, forum lists, the stage and the voice panel. */
 "common.loadMore" = "더 불러오기";
 "sidebar.permissions.title" = "권한";
-"sidebar.permissions.inherit" = "상속";
+"sidebar.permissions.inherit" = "중립";
 "sidebar.permissions.allow" = "허용";
 "sidebar.permissions.deny" = "거부";
 "sidebar.groupDm.title" = "새 그룹 메시지";
@@ -2081,10 +2087,34 @@
 "sidebar.channel.nameField" = "채널 이름";
 "sidebar.channel.topicField" = "주제";
 "sidebar.permissions.open" = "권한…";
-"sidebar.permissions.openHint" = "이 채널의 역할 및 멤버 권한 편집";
+"sidebar.permissions.openHint" = "이 채널을 보고 사용할 수 있는 사람 선택";
 "sidebar.permissions.loading" = "권한 불러오는 중…";
-"sidebar.permissions.addOverwrite" = "개별 권한 추가";
-"sidebar.permissions.addOverwriteHint" = "역할 또는 멤버의 권한 추가";
+"sidebar.permissions.addOverwrite" = "역할 또는 멤버 추가";
+"sidebar.permissions.addOverwriteHint" = "다른 역할이나 멤버의 권한 설정";
+"sidebar.permissions.privateChannel" = "비공개 채널";
+"sidebar.permissions.privateCategory" = "비공개 카테고리";
+"sidebar.permissions.privateDetail" = "아래에서 허용한 역할과 멤버만 볼 수 있습니다. 소유자와 관리자는 항상 볼 수 있습니다.";
+"sidebar.permissions.lockout" = "저장하면 본인도 이 채널을 볼 수 없게 됩니다. 접근 권한을 유지하려면 본인이나 본인의 역할에 ‘채널 보기’를 허용하세요.";
+"sidebar.permissions.roles" = "역할";
+"sidebar.permissions.members" = "멤버";
+"sidebar.permissions.groupGeneral" = "일반 권한";
+"sidebar.permissions.groupText" = "텍스트 권한";
+"sidebar.permissions.groupVoice" = "음성 권한";
+"sidebar.permissions.neutralHint" = "중립(/)은 서버의 역할 권한을 따릅니다.";
+"sidebar.permissions.search" = "역할 및 멤버 검색";
+"sidebar.permissions.noMatches" = "일치하는 역할이나 멤버가 없습니다";
+"sidebar.permissions.remove" = "채널에서 제거";
+"sidebar.permissions.restore" = "유지";
+"sidebar.permissions.removed" = "여기에서 설정한 권한은 저장할 때 제거됩니다.";
+"sidebar.permissions.clear" = "모두 중립으로 설정";
+"sidebar.permissions.unsaved" = "저장되지 않은 변경 사항";
+"sidebar.permissions.reset" = "초기화";
+"sidebar.permissions.save" = "저장";
+"sidebar.permissions.saving" = "저장 중…";
+"sidebar.permissions.saveFailed" = "%@ 항목이 저장되지 않았습니다: %@";
+"sidebar.permissions.closeTitle" = "닫기 전에 변경 사항을 저장할까요?";
+"sidebar.permissions.discard" = "변경 사항 버리기";
+"sidebar.permissions.keepEditing" = "계속 편집";
 "sidebar.join.lookUp" = "검색";
 "sidebar.groupDm.searchFriends" = "친구 검색";
 "sidebar.groupDm.noFriendsTitle" = "사용할 수 있는 친구 없음";
@@ -2389,6 +2419,40 @@
 "cosmetics.nameStyles" = "이름 스타일 표시";
 "cosmetics.effects" = "프로필 효과와 프레임 표시";
 "cosmetics.note" = "다른 사람에게 적용됩니다. 내 것은 항상 표시됩니다.";
+"localCosmetics.section" = "로컬 꾸미기";
+"localCosmetics.note" = "나에게만 보입니다. 이 Mac에만 저장되며 Discord로 전송되지 않습니다.";
+"localCosmetics.add" = "꾸미기 추가…";
+"localCosmetics.edit" = "편집…";
+"localCosmetics.remove" = "제거";
+"localCosmetics.reveal" = "Finder에서 JSON 보기";
+"localCosmetics.reload" = "디스크에서 다시 불러오기";
+"localCosmetics.missing" = "이미지가 없거나 지원되지 않습니다";
+"localCosmetics.addTitle" = "로컬 꾸미기 추가";
+"localCosmetics.editTitle" = "로컬 꾸미기 편집";
+"localCosmetics.userID" = "사용자 ID";
+"localCosmetics.useMine" = "내 사용자 ID 사용";
+"localCosmetics.slot.avatarDecoration" = "아바타 장식";
+"localCosmetics.slot.nameplate" = "이름표";
+"localCosmetics.slot.profileEffect" = "프로필 효과";
+"localCosmetics.url" = "Discord 이미지 링크";
+"localCosmetics.choose" = "이미지 선택…";
+"localCosmetics.clear" = "지우기";
+"localCosmetics.localFile" = "이 Mac의 이미지";
+"localCosmetics.animated" = "애니메이션";
+"localCosmetics.palette" = "색조";
+"localCosmetics.palette.none" = "없음";
+"localCosmetics.effectSKU" = "효과 SKU(선택 사항)";
+"localCosmetics.catalog" = "Discord 카탈로그…";
+"localCosmetics.search" = "검색";
+"localCosmetics.preview" = "미리보기";
+"localCosmetics.catalogNote" = "Discord 상점의 공식 아트입니다. 선택해도 구매되지 않으며 이 Mac에서만 바뀝니다.";
+"localCosmetics.catalogEmpty" = "찾은 항목이 없습니다.";
+"localCosmetics.error.url" = "Discord 이미지의 https 링크를 사용하거나 Mac에서 이미지를 선택하세요.";
+"localCosmetics.error.type" = "PNG, JPEG, GIF, WebP 또는 APNG 이미지를 선택하세요.";
+"localCosmetics.error.size" = "이미지가 20MB보다 큽니다.";
+"localCosmetics.error.unreadable" = "그 이미지를 불러올 수 없습니다.";
+"localCosmetics.error.json" = "local-cosmetics.json을 읽을 수 없습니다. 수정하거나 삭제한 뒤 다시 불러오세요.";
+"localCosmetics.error.save" = "로컬 꾸미기를 저장할 수 없습니다.";
 
 /* Recordable actions */
 "app.menu.voice" = "음성";
@@ -2970,9 +3034,6 @@
 "forum.tagSelected" = "선택됨";
 "forum.tagNotSelected" = "선택되지 않음";
 "forum.showAllPostsHint" = "모든 게시물 다시 표시";
-"permissions.overwriteKind.role" = "역할";
-"permissions.overwriteKind.member" = "멤버";
-"permissions.overwriteLabel" = "%@, %@ 재정의";
 "search.historyLimit" = "검색 한도에 도달했습니다. 날짜 범위를 좁혀 주세요.";
 "chat.modal.invalidForm" = "앱이 잘못된 양식을 반환했습니다.";
 "session.clearFailed" = "로컬 캐시를 지울 수 없습니다.";
@@ -3072,3 +3133,7 @@
 "updates.manual" = "새 버전을 다운로드하세요. Homebrew로 설치했다면 brew upgrade panecord 명령을 실행하세요.";
 "session.previousLogin" = "이전 버전에서 저장한 로그인 정보를 사용할 수 없습니다. 저장된 각 계정에 다시 로그인하세요.";
 "session.unlockKeychain" = "키체인 잠금을 해제하고 다시 시도하세요. 저장된 로그인 정보는 삭제되지 않았습니다.";
+
+"chat.mention.channelsAndRoles" = "채널 및 역할";
+"chat.mention.serverGuide" = "서버 가이드";
+"chat.mention.linkedRoles" = "연결된 역할";

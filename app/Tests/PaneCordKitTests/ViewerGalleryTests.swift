@@ -50,6 +50,89 @@ import Testing
     }
 
     /// One size for the whole gallery, so the arrows stay under the pointer.
+    @Test func onlyTheSidesOfTheViewerStep() {
+        #expect(ViewerEdge.width(in: 700) == 154)
+        // A narrow window has no middle, and the sides do not overlap.
+        #expect(ViewerEdge.width(in: 120) == 60)
+        #expect(ViewerEdge.width(in: 4000) == 220)
+    }
+
+    @Test func aStepRemembersItsDirection() {
+        let gallery = ViewerGallery([item(1, 1), item(2, 1)])
+        gallery.step(-1)
+        #expect(gallery.index == 1 && gallery.direction == -1)
+        gallery.step(1)
+        #expect(gallery.index == 0 && gallery.direction == 1)
+    }
+
+    private func zoomView() -> ZoomView {
+        let view = ZoomView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        view.layoutSubtreeIfNeeded()
+        return view
+    }
+
+    @Test func aClickZoomsInWhereItIsAndOutAgain() {
+        let view = zoomView()
+        var changes: [Bool] = []
+        view.onZoom = { changes.append($0) }
+        #expect(view.layerView.frame.size == CGSize(width: 400, height: 300) && !view.isZoomed)
+        view.toggle(at: NSPoint(x: 300, y: 100), animated: false)
+        #expect(view.isZoomed && abs(view.magnification - ZoomView.click) < 0.01)
+        // The point that was clicked is still in view, and the view shows only a part.
+        #expect(view.contentView.bounds.contains(NSPoint(x: 300, y: 100)))
+        #expect(view.contentView.bounds.width < 200)
+        view.toggle(at: NSPoint(x: 300, y: 100), animated: false)
+        #expect(!view.isZoomed && view.magnification == 1)
+        #expect(changes == [true, false])
+    }
+
+    @Test func aZoomedImageMovesButNotPastItsEdges() {
+        let view = zoomView()
+        // Fitted there is nothing to move.
+        view.move(by: CGSize(width: 50, height: 0))
+        #expect(view.contentView.bounds.origin.x == 0)
+        view.zoom(to: 2, at: NSPoint(x: 200, y: 150), animated: false)
+        let start = view.contentView.bounds.origin.x
+        view.move(by: CGSize(width: -40, height: 0))
+        #expect(abs(view.contentView.bounds.origin.x - start - 20) < 1)
+        view.move(by: CGSize(width: -4000, height: 0))
+        #expect(view.contentView.bounds.maxX <= 401)
+        view.zoom(to: 100, at: .zero, animated: false)
+        #expect(view.magnification == ZoomView.most)
+        // Another window size starts with the whole image again.
+        view.setFrameSize(NSSize(width: 500, height: 300))
+        view.layoutSubtreeIfNeeded()
+        #expect(view.magnification == 1 && !view.isZoomed && view.layerView.frame.width == 500)
+    }
+
+    @Test func zoomingAsksForThePixelsTheViewerLeftOut() throws {
+        let url = try #require(URL(string: "https://media.discordapp.net/attachments/1/2/a.png?ex=1&width=800&height=600&format=webp"))
+        func item(_ width: CGFloat, animated: Bool = false) -> ViewerItem {
+            ViewerItem(request: MediaRequest(url: url, maxPixel: 800, animated: animated), original: url, natural: CGSize(width: width, height: width * 0.75), title: "a.png")
+        }
+        let detail = try #require(item(3000).detail)
+        // Requests round their size up, so that similar ones share a picture.
+        #expect(detail.maxPixel >= 3000)
+        #expect(detail.url.absoluteString.contains("width=3000") && detail.url.absoluteString.contains("height=2250") && detail.url.absoluteString.contains("ex=1"))
+        #expect(item(9000).detail?.maxPixel == MediaPipeline.maxImagePixels)
+        #expect(item(800).detail == nil && item(3000, animated: true).detail == nil)
+    }
+
+    @Test func escapeClosesTheViewerWithoutAnyFocus() throws {
+        let window = ViewerWindow(contentRect: NSRect(x: -4000, y: -4000, width: 50, height: 50), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.gallery = ViewerGallery([item(1, 1)])
+        let viewer = MediaViewer()
+        viewer.attach(window)
+        func press(_ characters: String, _ code: UInt16, _ modifiers: NSEvent.ModifierFlags = []) throws {
+            window.keyDown(with: try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: window.windowNumber,
+                                                               context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)))
+        }
+        #expect(viewer.window != nil)
+        try press("\u{1b}", 53)
+        #expect(viewer.window == nil)
+    }
+
     @Test func theWindowFitsEveryImage() {
         let screen = CGSize(width: 1000, height: 1000)
         let size = MediaViewer.windowSize(for: [item(700, 300), item(300, 600)], screen: screen)

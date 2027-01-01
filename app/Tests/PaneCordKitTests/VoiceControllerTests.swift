@@ -1,5 +1,6 @@
 import Foundation
 import enum PaneCordCore.VoiceAccess
+import Synchronization
 import Testing
 @testable import PaneCordKit
 
@@ -85,7 +86,18 @@ private actor FakeVoiceService: VoiceClientService {
         state.muted = true
         state.controlsPending = pending
     }
-    func submitVoicePCM(generation: UInt64, samples: [Int16]) async throws { submitted += 1 }
+    private var holdSubmissions = false
+    private var heldSubmission: CheckedContinuation<Void, Never>?
+    /// Keeps the next microphone frame in flight, so frames captured after it stay queued.
+    func holdNextSubmission() { holdSubmissions = true }
+    var isHoldingSubmission: Bool { heldSubmission != nil }
+    func releaseSubmission() { heldSubmission?.resume(); heldSubmission = nil }
+    func submitVoicePCM(generation: UInt64, samples: [Int16]) async throws {
+        submitted += 1
+        guard holdSubmissions else { return }
+        holdSubmissions = false
+        await withCheckedContinuation { heldSubmission = $0 }
+    }
     func receiveVoicePCM(generation: UInt64) async -> [VoiceUserAudioFrame] { [] }
 }
 private actor VoicePermissionGate {
@@ -456,6 +468,13 @@ private actor VoicePermissionGate {
         for _ in 0..<100 where audio.starts == 0 { try await Task.sleep(for: .milliseconds(2)) }
         let capture = try #require(deliver)
         let samples = [Int16](repeating: 1, count: 1_920)
+        func queueBehindAFrameInFlight() async throws {
+            await service.holdNextSubmission()
+            capture(samples)
+            for _ in 0..<500 where await !service.isHoldingSubmission { try await Task.sleep(for: .milliseconds(2)) }
+            try #require(await service.isHoldingSubmission)
+        }
+        try await queueBehindAFrameInFlight()
         for deafen in [false, true] {
             capture(samples)
             controller.setControls(muted: !deafen, deafened: deafen)
@@ -463,14 +482,19 @@ private actor VoicePermissionGate {
             controller.setControls(muted: false, deafened: false)
         }
         capture(samples)
-        for _ in 0..<100 where await service.submitted == 0 { try await Task.sleep(for: .milliseconds(2)) }
-        #expect(await service.submitted == 1)
+        await service.releaseSubmission()
+        for _ in 0..<100 where await service.submitted < 2 { try await Task.sleep(for: .milliseconds(2)) }
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(await service.submitted == 2, "only the frame in flight and the last one")
 
+        try await queueBehindAFrameInFlight()
         capture(samples)
         controller.reapplyDeviceSettings(hotPlug: true)
         capture(samples)
-        for _ in 0..<100 where await service.submitted < 2 { try await Task.sleep(for: .milliseconds(2)) }
-        #expect(await service.submitted == 2)
+        await service.releaseSubmission()
+        for _ in 0..<100 where await service.submitted < 4 { try await Task.sleep(for: .milliseconds(2)) }
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(await service.submitted == 4)
     }
 
     @Test(arguments: [false, true])
@@ -535,10 +559,14 @@ private actor VoicePermissionGate {
         let capture = try #require(deliver)
         let samples = [Int16](repeating: 1, count: 1_920)
         try #require(controller.captureOpen)
+        await service.holdNextSubmission()
         capture(samples)
+        for _ in 0..<500 where await !service.isHoldingSubmission { try await Task.sleep(for: .milliseconds(2)) }
+        capture(samples) // queued behind the frame in flight
         audio.captureReady = false
         audio.nextDeviceError = "missing microphone"
         controller.reapplyDeviceSettings(hotPlug: true)
+        await service.releaseSubmission()
         let before = await service.polls
         let deadline = ContinuousClock.now + .seconds(10)
         while await service.polls < before + 2, ContinuousClock.now < deadline {
@@ -549,7 +577,7 @@ private actor VoicePermissionGate {
         #expect(!controller.captureOpen && audio.lastGate == .closed)
         #expect(controller.error == "missing microphone")
         #expect(controller.isActive && !controller.deafened)
-        #expect(await service.submitted == 0)
+        #expect(await service.submitted == 1)
         controller.setControls(muted: true, deafened: false)
         audio.captureReady = true
         audio.nextDeviceError = nil
@@ -557,9 +585,9 @@ private actor VoicePermissionGate {
         #expect(!controller.captureOpen && controller.error == nil)
         controller.setControls(muted: false, deafened: false)
         capture(samples)
-        for _ in 0..<100 where await service.submitted == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<100 where await service.submitted < 2 { try await Task.sleep(for: .milliseconds(5)) }
         #expect(controller.captureOpen && audio.lastGate?.forwards == true)
-        #expect(await service.submitted == 1)
+        #expect(await service.submitted == 2)
         #expect(await service.joins == 1)
     }
 
@@ -723,4 +751,89 @@ private actor VoicePermissionGate {
         #expect(conditioner.readMeter().level < original - 10)
         #expect(VoiceInputConditioner.gauge(original) > 0.7)
     }
+}
+
+/// A service whose audio paths can be observed without the main actor.
+private actor StreamingVoiceService: VoiceClientService {
+    private var state = VoiceSessionState(generation: 1, guild: nil, channel: nil, phase: "idle",
+                                          muted: false, deafened: false)
+    private(set) var submitted: [Int16] = []
+    private var ticks: [VoiceUserAudioFrame] = []
+    func joinVoice(guild: UInt64, channel: UInt64) async throws {
+        state.guild = guild; state.channel = channel; state.phase = "connected"
+    }
+    func leaveVoice() async { state.channel = nil; state.phase = "idle" }
+    func setVoiceControls(muted: Bool, deafened: Bool) async throws {
+        state.muted = muted; state.deafened = deafened
+    }
+    func voiceState() async -> VoiceSessionState { state }
+    func submitVoicePCM(generation: UInt64, samples: [Int16]) async throws { submitted.append(samples[0]) }
+    func deliver(_ values: ClosedRange<Int16>) {
+        ticks += values.map { VoiceUserAudioFrame(generation: 1, userId: 9, samples: [$0, $0]) }
+    }
+    func receiveVoicePCM(generation: UInt64) async -> [VoiceUserAudioFrame] {
+        while ticks.isEmpty {
+            do { try await Task.sleep(for: .milliseconds(1)) } catch { return [] }
+        }
+        return [ticks.removeFirst()]
+    }
+}
+
+/// Holds the main thread, as a long layout pass would.
+@MainActor private func stallMainThread(milliseconds: UInt32) { usleep(milliseconds * 1_000) }
+
+@Suite(.serialized) @MainActor struct VoiceStreamingTests {
+    /// AVAudioEngine fills an input tap every 100 ms, so five frames arrive back to back.
+    @Test(arguments: [0, 100] as [UInt32])
+    func everyFrameOfACaptureBurstIsSubmitted(stall: UInt32) async throws {
+        let service = StreamingVoiceService(), audio = FakeVoiceAudio()
+        var capture: (@Sendable ([Int16]) -> Void)?
+        let controller = VoiceController(service: service, permission: { true },
+                                         makeAudio: { capture = $0; return audio })
+        defer { controller.stop() }
+        controller.join(guild: 1, channel: 2, name: "General")
+        for _ in 0..<200 where audio.lastGate?.forwards != true { try await Task.sleep(for: .milliseconds(2)) }
+        let deliver = try #require(capture)
+        for burst in 0..<10 {
+            for frame in 0..<5 { deliver([Int16(burst * 5 + frame + 1)]) }
+            stallMainThread(milliseconds: stall)
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try await Task.sleep(for: .milliseconds(50))
+        let submitted = await service.submitted
+        #expect(submitted == Array(1...50), "\(50 - submitted.count) of 50 microphone frames were lost")
+    }
+
+    @Test func callAudioKeepsPlayingWhileTheMainThreadIsBusy() async throws {
+        let service = StreamingVoiceService(), audio = SinkAudio()
+        let controller = VoiceController(service: service, permission: { true }, makeAudio: { _ in audio })
+        defer { controller.stop() }
+        controller.join(guild: 1, channel: 2, name: "General")
+        for _ in 0..<200 where audio.starts == 0 { try await Task.sleep(for: .milliseconds(2)) }
+        await service.deliver(1...10)
+        stallMainThread(milliseconds: 300)
+        // Read before the main actor is released, so only off-main delivery counts.
+        #expect(audio.queued.withLock { $0 } == Array(1...10))
+
+        controller.setControls(muted: false, deafened: true)
+        let atDeafen = audio.queued.withLock { $0.count }
+        await service.deliver(11...20)
+        try await Task.sleep(for: .milliseconds(60))
+        #expect(audio.queued.withLock { $0.count } == atDeafen, "nothing plays once deafened")
+    }
+}
+
+@MainActor private final class SinkAudio: VoiceAudioDevice {
+    let queued = Mutex<[Int16]>([])
+    private(set) var starts = 0
+    var deviceError: String?
+    var playbackSink: (@Sendable ([Int16]) -> Void)? {
+        { [self] samples in queued.withLock { $0.append(samples[0]) } }
+    }
+    func start() throws { starts += 1 }
+    func stop() {}
+    func clearPlayback() {}
+    func enqueuePlayback(_ samples: [Int16]) {}
+    func apply(_ settings: VoiceDeviceSettings) -> String? { nil }
+    func setCaptureGate(_ gate: PushToTalkGate) {}
 }

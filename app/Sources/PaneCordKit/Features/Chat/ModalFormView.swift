@@ -20,7 +20,7 @@ struct ModalFormView: View {
                     .keyboardShortcut(.cancelAction)
             }
             Divider()
-            ScrollView {
+            SheetScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(form.inputs) { input in
                         field(input)
@@ -72,7 +72,7 @@ struct ModalFormView: View {
                     .accessibilityLabel(input.label)
             }
             if let placeholder = input.placeholder, input.style == .paragraph {
-                Text(placeholder).font(.caption2).foregroundStyle(.tertiary)
+                Text(placeholder).font(.caption2).foregroundStyle(.secondary)
             }
         }
     }

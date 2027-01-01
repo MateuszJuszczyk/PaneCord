@@ -27,7 +27,7 @@ struct NewGroupDMView: View {
                                        description: Text(LocalizedString.string("sidebar.groupDm.noFriends")))
                     .frame(minHeight: 160)
             } else {
-                ScrollView {
+                SheetScrollView(margin: 18) {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(filtered) { user in
                             Button {
@@ -61,6 +61,7 @@ struct NewGroupDMView: View {
                 Spacer()
                 Button(creating ? LocalizedString.string("sidebar.newMessage.creating")
                        : LocalizedString.string(action == .group ? "sidebar.newMessage.createGroup" : "sidebar.newMessage.message")) { create() }
+                    .buttonStyle(.mainAction)
                     .keyboardShortcut(.defaultAction)
                     .disabled(action == .none || action == .tooMany || creating)
             }

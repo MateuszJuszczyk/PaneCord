@@ -23,8 +23,72 @@ enum WebhookDraft {
     }
 }
 
-/// A channel's webhooks: list, create and delete. The token is a credential, so a row
-/// shows it masked until the user asks to reveal it.
+/// The token is a credential, so it is masked until the user asks to see it. Then the whole
+/// address is shown, which holds the token and is what other programs ask for.
+struct WebhookTokenRow: View {
+    var webhook: Webhook
+    @State var isRevealed = false
+
+    var body: some View {
+        if let token = webhook.token, let url = webhook.url {
+            let toggle = LocalizedString.string(isRevealed ? "sidebar.webhooks.hideToken" : "sidebar.webhooks.showToken")
+            HStack(alignment: .top, spacing: 2) {
+                Group {
+                    if isRevealed {
+                        Text(url.absoluteString).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text(webhook.maskedToken ?? "").lineLimit(1).truncationMode(.middle)
+                    }
+                }
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .frame(minHeight: 18)
+                .padding(.trailing, 2)
+                Button { isRevealed.toggle() } label: {
+                    Image(systemName: isRevealed ? "eye.slash" : "eye").frame(width: 20, height: 18).contentShape(Rectangle())
+                }
+                .help(toggle)
+                .accessibilityLabel(toggle)
+                WebhookCopyButton(label: LocalizedString.string("sidebar.webhooks.copyToken"), value: token)
+                    .labelStyle(.iconOnly)
+                    .frame(width: 20, height: 18)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .imageScale(.small)
+        }
+    }
+}
+
+/// Copies a value and says so for a moment.
+struct WebhookCopyButton: View {
+    var label: String
+    var value: String
+    var systemImage = "doc.on.doc"
+    var pasteboard = NSPasteboard.general
+    @State private var copies = 0
+    @State private var showsCopied = false
+
+    var body: some View {
+        Button(label, systemImage: showsCopied ? "checkmark" : systemImage, action: copy)
+            .help(label)
+            .task(id: copies) {
+                guard copies > 0 else { return }
+                showsCopied = true
+                try? await Task.sleep(for: .seconds(2))
+                if !Task.isCancelled { showsCopied = false }
+            }
+    }
+
+    func copy() {
+        pasteboard.clearContents()
+        guard pasteboard.setString(value, forType: .string) else { return }
+        copies += 1
+        AccessibilityNotification.Announcement(LocalizedString.string("members.invites.copied")).post()
+    }
+}
+
+/// A channel's webhooks: list, create and delete.
 struct WebhooksView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -32,7 +96,6 @@ struct WebhooksView: View {
     @State private var name = ""
     @State private var creating = false
     @State private var confirming: Webhook?
-    @State private var revealed: Set<Snowflake> = []
     @State private var draftError: String?
 
     private var webhooks: [Webhook] { model.webhooksByChannel[channel.id] ?? [] }
@@ -65,7 +128,7 @@ struct WebhooksView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                ScrollView {
+                SheetScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(webhooks) { webhook in
                             row(webhook)
@@ -79,7 +142,7 @@ struct WebhooksView: View {
             }
         }
         .padding(16)
-        .frame(width: 460)
+        .frame(width: 540)
         .task { await model.loadWebhooks(channel: channel.id) }
         .confirmationDialog(
             confirming.map { webhook in
@@ -110,26 +173,7 @@ struct WebhooksView: View {
                 Text(webhook.name.isEmpty ? LocalizedString.string("sidebar.webhooks.unnamed") : webhook.name)
                     .font(.system(size: 12.5, weight: .medium))
                     .lineLimit(1)
-                if let token = webhook.token, !token.isEmpty {
-                    HStack(spacing: 4) {
-                        Text(revealed.contains(webhook.id) ? token : (webhook.maskedToken ?? ""))
-                            .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(.tertiary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Button {
-                            if revealed.contains(webhook.id) { revealed.remove(webhook.id) }
-                            else { revealed.insert(webhook.id) }
-                        } label: {
-                            Image(systemName: revealed.contains(webhook.id) ? "eye.slash" : "eye")
-                        }
-                        .buttonStyle(.plain)
-                        .controlSize(.mini)
-                        .help(LocalizedString.string(revealed.contains(webhook.id)
-                                                     ? "sidebar.webhooks.hideToken"
-                                                     : "sidebar.webhooks.showToken"))
-                    }
-                }
+                WebhookTokenRow(webhook: webhook)
                 if let owner = webhook.owner {
                     Text(owner.displayName)
                         .font(.system(size: 10.5))
@@ -138,6 +182,10 @@ struct WebhooksView: View {
                 }
             }
             Spacer(minLength: 0)
+            if let url = webhook.url {
+                WebhookCopyButton(label: LocalizedString.string("sidebar.webhooks.copyURL"), value: url.absoluteString, systemImage: "link")
+                    .controlSize(.small)
+            }
             Button(role: .destructive) { confirming = webhook } label: {
                 Image(systemName: "trash")
             }
@@ -185,7 +233,6 @@ struct WebhooksView: View {
 
     private func delete(_ webhook: Webhook) {
         confirming = nil
-        revealed.remove(webhook.id)
         Task { await model.deleteWebhook(webhook.id, channel: channel.id) }
     }
 }

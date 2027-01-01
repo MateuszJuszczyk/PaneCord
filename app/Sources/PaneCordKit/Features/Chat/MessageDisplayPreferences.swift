@@ -46,6 +46,8 @@ struct RowLayoutKey: Hashable {
     var showsInlineMedia: Bool
     var pluginRevision = 0
     var type: TypographyStyle
+    /// The words around a message have another length in another language.
+    var language = LocalizedString.override
 
     init(density: Density, showsEmbeds: Bool = true, showsInlineMedia: Bool = true,
          type: TypographyStyle = TypographyStyle()) {
@@ -55,9 +57,11 @@ struct RowLayoutKey: Hashable {
         self.showsInlineMedia = showsInlineMedia
     }
 
-    init(density: Density, display: MessageDisplayPreferences, type: TypographyStyle = TypographyStyle()) {
+    init(density: Density, display: MessageDisplayPreferences, type: TypographyStyle = TypographyStyle(),
+         language: String? = LocalizedString.override) {
         self.init(density: density, showsEmbeds: display.showsEmbeds,
                   showsInlineMedia: display.showsInlineMedia, type: type)
         pluginRevision = display.pluginRevision
+        self.language = language
     }
 }

@@ -17,6 +17,9 @@ struct MessageListView: NSViewRepresentable {
     var actions: RowActions
     var focus: ChannelTimeline.Focus? = nil
     var focusSource: ChannelTimeline? = nil
+    /// The message the composer edits, and how often it was to be brought into view.
+    var editing: Snowflake? = nil
+    var editReveal = 0
     /// Last-read message id for this channel; nil when read state is unknown.
     var lastReadID: Snowflake? = nil
     var hasUnread: Bool = false
@@ -29,6 +32,14 @@ struct MessageListView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSScrollView { context.coordinator.scrollView }
 
+    /// Always the size on offer. By default the empty space above a short conversation, which is
+    /// a content inset, counts as the least height of the list. The list could then not shrink for
+    /// a banner. It pushed the window taller, that made more empty space, and AppKit ended the
+    /// endless layout with an exception.
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: .zero)
+    }
+
     /// The controller goes away with the view (a guild switch rebuilds it), so its channel's
     /// heights go to the shared store first.
     static func dismantleNSView(_ view: NSScrollView, coordinator: MessageListController) {
@@ -40,11 +51,12 @@ struct MessageListView: NSViewRepresentable {
         controller.onNearTop = onNearTop
         controller.onVisibleNewest = onVisibleNewest
         controller.actions = actions
-        controller.actions.hover = { [weak controller] message, inside in controller?.rowHover(message, inside: inside) }
+        controller.actions.selectedText = { [weak controller] message in controller?.tableView.textSelection.text(touching: message) }
         controller.actions.spoilers.didRevealMessage = { [weak controller] identity in controller?.spoilerDidReveal(identity) }
         controller.selectOptions = selectOptions
         controller.update(channelID: channelID, items: items, revision: revision, change: change, appendBase: appendBase, rowContext: self.context, topInset: topInset, bottomInset: bottomInset, lastReadID: lastReadID, hasUnread: hasUnread)
         controller.focusMessage(focus, source: focusSource)
+        controller.revealEdited(editing, request: editReveal)
         controller.queueVisibilityReport()
     }
 }
@@ -70,11 +82,26 @@ final class AnchoredScrollView: NSScrollView {
         super.viewDidEndLiveResize()
         onEndLiveResize?()
     }
+
+    /// The pointer came, moved or left.
+    var onPointer: (() -> Void)?
+    private var pointerArea: NSTrackingArea?
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        guard pointerArea == nil else { return }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        pointerArea = area
+    }
+    override func mouseMoved(with event: NSEvent) { onPointer?() }
+    override func mouseEntered(with event: NSEvent) { onPointer?() }
+    override func mouseExited(with event: NSEvent) { onPointer?() }
 }
 
 /// Table that owns the list's keyboard path: it takes first responder so the list joins the
 /// window's key view loop, and turns the navigation keys into selection moves.
 final class MessageTable: NSTableView {
+    let textSelection = MessageTextSelection()
 
     var onNavigate: ((MessageListKeyboard.Key) -> Void)?
     var onDeleteSelection: (() -> Void)?
@@ -93,11 +120,49 @@ final class MessageTable: NSTableView {
 
     override func resignFirstResponder() -> Bool {
         let resigned = super.resignFirstResponder()
-        if resigned { onFocusChange?(false) }
+        if resigned {
+            onFocusChange?(false)
+            textSelection.clear()
+        }
         return resigned
     }
 
+    /// A plain press on a message's text belongs to the selection. Everything else goes to the
+    /// row: a control-click opens its menu, an option-click marks it unread.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        if let event = NSApp.currentEvent, event.type == .leftMouseDown, event.window === window,
+           event.modifierFlags.isDisjoint(with: [.control, .option, .command, .shift]) {
+            if textSelection.accepts(convert(point, from: superview)) { return self }
+            // Any other click lets go of the selected text.
+            textSelection.clear()
+        }
+        return super.hitTest(point)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        guard textSelection.accepts(point) else { return super.mouseDown(with: event) }
+        textSelection.begin(at: point, clicks: event.clickCount)
+    }
+
+    override func mouseDragged(with event: NSEvent) { textSelection.drag(to: event.locationInWindow) }
+    override func mouseUp(with event: NSEvent) { textSelection.end(at: convert(event.locationInWindow, from: nil)) }
+
+    @objc func copy(_ sender: Any?) {
+        guard let text = textSelection.text else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        item.action == #selector(copy(_:)) ? textSelection.hasSelection : super.validateUserInterfaceItem(item)
+    }
+
     override func keyDown(with event: NSEvent) {
+        if event.specialKey == nil, event.charactersIgnoringModifiers == "\u{1b}", textSelection.hasSelection {
+            textSelection.clear()
+            return
+        }
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         guard modifiers.isDisjoint(with: [.command, .control, .option]), let special = event.specialKey else {
             return super.keyDown(with: event)
@@ -187,6 +252,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     /// Height a plain-text row adds around its paragraph, measured once per layout.
     private var fastChrome: [ChromeKey: (chrome: CGFloat, step: CGFloat, natural: CGFloat)] = [:]
     private static let cellID = NSUserInterfaceItemIdentifier("MessageCell")
+    private static let rowID = NSUserInterfaceItemIdentifier("MessageRow")
 
     override init() {
         super.init()
@@ -210,6 +276,17 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         tableView.onShowActions = { [weak self] in self?.showSelectedActions() }
         tableView.onFocusChange = { [weak self] focused in self?.setKeyboardFocus(focused) }
         tableView.onLeave = { [weak self] backwards in self?.leaveList(backwards: backwards) }
+        let selection = tableView.textSelection
+        selection.table = tableView
+        selection.items = { [weak self] in self?.items ?? [] }
+        selection.visibleRect = { [weak self] in
+            guard let self else { return .zero }
+            var visible = clip.bounds
+            visible.origin.y += topInset
+            visible.size.height -= topInset + bottomInset
+            return visible
+        }
+        selection.scroll = { [weak self] in self?.scrollForSelection(by: $0) }
 
         scrollView.documentView = tableView
         // Fully transparent AppKit stack so the SwiftUI reading veil and the behind-window
@@ -231,11 +308,26 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             self.isLiveWidthResizing = false
             self.relayout(full: true)
         }
+        scrollView.onPointer = { [weak self] in
+            self?.updateHover()
+            self?.updateCursor()
+        }
+        pointer = { [weak self] in self?.pointerOverList() }
         scrollView.onWindowChange = { [weak self] in
             self?.queueVisibilityReport()
             self?.joinKeyViewLoop()
             self?.scheduleResultFocus()
+            guard let self else { return }
+            if scrollView.window != nil, !isDismantled { wheel.install() } else { wheel.uninstall() }
         }
+        wheel.view = tableView
+        wheel.actions = { [weak self] in self?.quickActions(at: $0) ?? [] }
+        wheel.isSuspended = { [weak self] in self?.actions.talksWithShift() == true }
+        wheel.willOpen = { [weak self] in
+            guard let self else { return }
+            hideHoverBar()
+        }
+        tableView.textSelection.willSelect = { [weak self] in self?.clearSelection() }
 
         NotificationCenter.default.addObserver(self, selector: #selector(boundsChanged), name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
         for name in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification,
@@ -278,11 +370,15 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         NotificationCenter.default.removeObserver(self)
         scrollView.onEndLiveResize = nil
         scrollView.onWindowChange = nil
+        scrollView.onPointer = nil
+        hoverSettle?.cancel()
         tableView.onNavigate = nil
         tableView.onDeleteSelection = nil
         tableView.onShowActions = nil
         tableView.onFocusChange = nil
         tableView.onLeave = nil
+        tableView.textSelection.clear()
+        wheel.uninstall()
         onNearTop = {}
         onVisibleNewest = { _, _ in }
         actions = RowActions()
@@ -295,7 +391,9 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         DispatchQueue.main.async { [weak self] in self?.reportVisibility() }
     }
     private func reportVisibility() {
-        guard !isDismantled else { return }
+        // While the newest row slides in it is not in place yet, but the reader has not left. The
+        // end of the slide reports again.
+        guard !isDismantled, !isAnimatingToBottom else { return }
         guard NSApp?.isActive == true, let window = scrollView.window, window.isKeyWindow,
               window.isVisible, !window.isMiniaturized, window.occlusionState.contains(.visible),
               clip.bounds.height > 0 else { onVisibleNewest(nil, nil); return }
@@ -331,7 +429,13 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         // Before the spoiler table is pruned to the next channel, so revealed rows are known.
         if let channelID, channelID != newChannel { saveHeights(channel: channelID) }
         rowContext = newContext
-        defer { refreshHoverBar() } // The hovered message may have changed or gone.
+        wheel.accent = newContext.accent
+        defer {
+            // The hovered message and the selected text may have changed or gone.
+            refreshHoverBar()
+            settleHover()
+            tableView.textSelection.itemsChanged()
+        }
         let divider = MessageListPlan.unreadDividerIndex(items: newItems, lastRead: lastReadID, hasUnread: hasUnread)
         let dividerChanged = divider != dividerIndex
         if newInset != bottomInset || newTop != topInset {
@@ -350,6 +454,8 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             }))
         }
         if channelID != newChannel {
+            tableView.textSelection.clear()
+            wheel.close()
             channelID = newChannel
             revision = newRevision
             items = newItems
@@ -369,7 +475,8 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         }
         defer { debugScrollToTopIfRequested(); debugScrollUpIfRequested() }
 
-        if newRevision == revision {
+        // The start of the channel can appear without a change to the messages.
+        if newRevision == revision, newItems.count == items.count {
             if layoutChanged {
                 let atBottom = pinnedToBottom
                 let anchor = captureAnchor()
@@ -405,7 +512,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         // (grouping only looks back), so no scan of the old rows is needed. Skipped
         // revisions, a moved divider or a context/layout change take the full diff.
         let directAppend = appendBase == revision && !dividerChanged && !contextChanged && !layoutChanged
-            && newItems.count > items.count && rowVersions.count == items.count
+            && newItems.count > items.count && rowVersions.count == items.count && newItems.first?.id == items.first?.id
         revision = newRevision
         let plan = change == .reload ? nil
             : directAppend ? MessageListPlan.tailAppend(oldCount: items.count, newCount: newItems.count)
@@ -644,7 +751,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     /// A row is its message plus, for the first unread one, the divider above it. Keeping the
     /// divider inside the row leaves row identity, heights and the scroll anchor untouched.
     private func rowView(_ row: Int, context: RowContext) -> some View {
-        rowContent(row, context: context).themedText(context.textColors)
+        rowContent(row, context: context).themedText(context.textColors).environment(\.selectsAcrossMessages, true)
     }
 
     @ViewBuilder private func rowContent(_ row: Int, context: RowContext) -> some View {
@@ -726,6 +833,8 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         let move = MessageListKeyboard.move(key, selection: tableView.selectedRow >= 0 ? tableView.selectedRow : nil,
                                             rowCount: items.count, pageSize: pageSize)
         guard let row = move.selection else { return }
+        // One selection at a time, so Delete and Copy never mean another message than the marked one.
+        tableView.textSelection.clear()
         select(row, scroll: move.scroll)
     }
 
@@ -763,7 +872,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             tableView.selectionHighlightStyle = .none
         }
         hasKeyboardFocus = focused
-        let fromMouse = NSApp.currentEvent.map { [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains($0.type) } ?? false
+        let fromMouse = NSApp.currentEvent.map { [.leftMouseDown, .leftMouseDragged, .rightMouseDown, .otherMouseDown].contains($0.type) } ?? false
         if focused, !fromMouse, tableView.selectedRow < 0, !items.isEmpty {
             // Focus lands where the reader already is, without moving the scroll position.
             let range = tableView.rows(in: clip.bounds)
@@ -810,6 +919,20 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         pinnedToBottom = isAtBottom
     }
 
+    private var editRequest = 0
+    private var revealsEdited = false
+
+    /// Keeps the edited message in view while the composer grows and messages arrive, until the
+    /// reader scrolls. A new request brings it back.
+    func revealEdited(_ id: Snowflake?, request: Int) {
+        if request != editRequest { editRequest = request; revealsEdited = true }
+        guard let id else { revealsEdited = false; return }
+        guard revealsEdited, !isDismantled, let row = items.firstIndex(where: {
+            if case .message(let message, _) = $0 { return message.id == id }; return false
+        }) else { return }
+        scrollRowIntoView(row)
+    }
+
     /// Tab leaves through the window's key view loop; without a neighbour the list gives the
     /// focus back to the window so the key is never swallowed.
     private func leaveList(backwards: Bool) {
@@ -840,6 +963,8 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         clip.bounds.maxY >= documentHeight + bottomInset - 32
     }
 
+    static let scrollBarMargin: CGFloat = 16
+
     /// Pads the top so a short conversation sits at the bottom, like every chat app.
     private func applyInsets() {
         let wasAdjusting = isAdjusting
@@ -849,7 +974,9 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         let visible = clip.frame.height
         topPadding = max(0, visible - topInset - documentHeight - bottomInset)
         scrollView.contentInsets = NSEdgeInsets(top: topInset + topPadding, left: 0, bottom: bottomInset, right: 0)
-        scrollView.scrollerInsets = NSEdgeInsets(top: -topPadding, left: 0, bottom: bottomInset, right: 0)
+        // These come on top of the insets above. The scroll bar runs past the composer, down to where
+        // the corner of the window begins.
+        scrollView.scrollerInsets = NSEdgeInsets(top: -topPadding, left: 0, bottom: Self.scrollBarMargin - bottomInset, right: 0)
     }
 
     private var focusedToken: UUID?
@@ -880,7 +1007,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         selectedItemID = nil
         refreshFocusRing()
         focusedToken = request?.token
-        guard let request, let row = items.firstIndex(where: {
+        guard let request, source?.takeFocus(request.token) ?? true, let row = items.firstIndex(where: {
             if case .message(let message, _) = $0 { return message.id == request.id }; return false
         }) else { return }
         stopAnimatingToBottom()
@@ -921,6 +1048,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     }
 
     @objc private func readerScrolled() {
+        revealsEdited = false
         guard !isDismantled, isAnimatingToBottom else { return }
         stopAnimatingToBottom()
         pinnedToBottom = isAtBottom
@@ -944,6 +1072,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
                     guard let self, self.bottomAnimation == animation else { return }
                     self.isAnimatingToBottom = false
                     self.scrollView.reflectScrolledClipView(self.clip)
+                    self.queueVisibilityReport()
                 }
             }
         } else {
@@ -953,6 +1082,14 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
             scrollView.reflectScrolledClipView(clip)
             isAdjusting = false
         }
+    }
+
+    /// Moves the list under a drag that selects text, within the same limits as a wheel.
+    private func scrollForSelection(by distance: CGFloat) {
+        stopAnimatingToBottom()
+        let maxY = max(minOriginY, documentHeight + bottomInset - clip.bounds.height)
+        clip.scroll(to: NSPoint(x: 0, y: min(max(clip.bounds.minY + distance, minOriginY), maxY)))
+        scrollView.reflectScrolledClipView(clip)
     }
 
     func captureAnchor() -> ScrollAnchor? {
@@ -992,6 +1129,18 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         return true
     }
 
+    // MARK: Action wheel
+
+    let wheel = MessageActionWheel()
+
+    /// The actions of the message at a point of the window, unless something floats above it.
+    private func quickActions(at location: NSPoint) -> [MessageQuickAction] {
+        guard let rowContext, !isDismantled, let message = message(at: tableView.convert(location, from: nil)),
+              let content = tableView.window?.contentView,
+              content.hitTest(content.superview?.convert(location, from: nil) ?? location)?.isDescendant(of: tableView) == true else { return [] }
+        return MessageQuickAction.available(for: message, context: rowContext, actions: actions)
+    }
+
     // MARK: Floating action bar
 
     /// The hovered message's action bar. A sibling above the clip view, not part of a row:
@@ -1004,23 +1153,69 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         return host
     }()
     private var hoveredID: Snowflake?
-    private var barHovered = false
+    /// The pointer in the scroll view, or nil while it is not over the list.
+    var pointer: () -> NSPoint? = { nil }
 
-    func rowHover(_ message: Message, inside: Bool) {
-        // Deferred a tick: entering the bar also enters the row under its top half, and the
-        // bar's own hover must win so the pointer can reach it.
-        DispatchQueue.main.async { [weak self] in
-            guard let self, !self.isDismantled, !self.barHovered else { return }
-            if inside { self.showHoverBar(for: message.id) }
-            else if self.hoveredID == message.id { self.hideHoverBarSoon() }
-        }
+    private func pointerOverList() -> NSPoint? {
+        // Another window, such as a popover, may lie over the list.
+        guard let window = scrollView.window,
+              NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0) == window.windowNumber else { return nil }
+        let point = scrollView.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        return scrollView.bounds.contains(point) ? point : nil
     }
 
-    private func hideHoverBarSoon() {
-        let id = hoveredID
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
-            guard let self, !self.isDismantled, self.hoveredID == id, !self.barHovered else { return }
-            self.hideHoverBar()
+    /// Shows the bar of the message under the pointer. It goes by where the pointer is, not by
+    /// what it entered and left: the bar lies half over the row above, so the pointer can leave
+    /// it into a row it was in all along, and a bar that is taken away never hears it was left.
+    func updateHover() {
+        guard !isDismantled else { return }
+        let point = pointer()
+        if let point, !hoverHost.isHidden, hoverHost.frame.contains(point) { return }
+        guard let point, let message = message(at: tableView.convert(point, from: scrollView)) else { hideHoverBar(); return }
+        if message.id != hoveredID { showHoverBar(for: message.id) }
+    }
+
+    private var setsCursor = false
+
+    /// The hand over links and the text cursor over the rest of a text. Everything else keeps the
+    /// cursor it brings.
+    func updateCursor() {
+        guard !isDismantled else { return }
+        var cursor: NSCursor?
+        if let point = pointer(), hoverHost.isHidden || !hoverHost.frame.contains(point) {
+            cursor = tableView.textSelection.cursor(at: tableView.convert(point, from: scrollView))
+        }
+        if let cursor { cursor.set() } else if setsCursor { NSCursor.arrow.set() }
+        setsCursor = cursor != nil
+    }
+
+    /// The sent message at a point of the table, unless the composer or a header covers it.
+    /// Notices such as "joined the server" have no actions.
+    private func message(at point: NSPoint) -> Message? {
+        var visible = clip.bounds
+        visible.origin.y += topInset
+        visible.size.height -= topInset + bottomInset
+        guard visible.contains(point), tableView.numberOfRows == items.count else { return nil }
+        let row = tableView.row(at: point)
+        guard items.indices.contains(row), let message = items[row].message, message.delivery == .sent, message.systemText == nil else { return nil }
+        return message
+    }
+
+    private var hoverSettle: Task<Void, Never>?
+    private var hoverMoved = ContinuousClock.now
+    private var hoverRest: Duration { .milliseconds(120) - (ContinuousClock.now - hoverMoved) }
+
+    /// The rows moved and the pointer did not. Once they rest, the bar goes to the message that
+    /// is under it now.
+    private func settleHover() {
+        hoverMoved = .now
+        guard hoverSettle == nil, !isDismantled else { return }
+        hoverSettle = Task { [weak self] in
+            while let rest = self?.hoverRest, rest > .zero {
+                do { try await Task.sleep(for: rest) } catch { return }
+            }
+            self?.hoverSettle = nil
+            self?.updateHover()
         }
     }
 
@@ -1050,11 +1245,6 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         hoveredID = id
         hoverHost.rootView = AnyView(
             MessageHoverBar(message: message, context: rowContext, actions: actions)
-                .onHover { [weak self] inside in
-                    guard let self else { return }
-                    self.barHovered = inside
-                    if !inside { self.hideHoverBarSoon() }
-                }
         )
         hoverHost.isHidden = false
         positionHoverBar(row: row)
@@ -1087,6 +1277,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         guard !isDismantled else { return }
         queueVisibilityReport()
         if let id = hoveredID, let (row, _) = hoveredRow(id) { positionHoverBar(row: row) }
+        settleHover()
         if !isAdjusting && !isAnimatingToBottom && !scrollView.isSizingContent {
             pinnedToBottom = isAtBottom
         }
@@ -1342,7 +1533,9 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
     }
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
-        let rowView = MessageRowBackground()
+        // The table never lets go of a view it cannot use again.
+        let rowView = tableView.makeView(withIdentifier: Self.rowID, owner: nil) as? MessageRowBackground ?? MessageRowBackground()
+        rowView.identifier = Self.rowID
         rowView.accent = NSColor(rowContext?.accent.color ?? AccentChoice.monochrome.color)
         rowView.showsFocusRing = hasKeyboardFocus && row == tableView.selectedRow
         return rowView

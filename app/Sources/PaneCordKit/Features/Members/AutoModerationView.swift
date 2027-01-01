@@ -20,7 +20,6 @@ struct AutoModerationView: View {
                 Text(LocalizedString.string("members.automod.title")).font(.headline)
                 Spacer()
                 Button(LocalizedString.string("members.automod.newRule"), systemImage: "plus") { creating = true }
-                    .controlSize(.small)
                     .disabled(loading)
                 Button(LocalizedString.string("members.automod.done")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
@@ -36,7 +35,7 @@ struct AutoModerationView: View {
                     Button(LocalizedString.string("members.automod.tryAgain")) { retry += 1 }.controlSize(.small)
                 }
             } else {
-                ScrollView {
+                SheetScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(rules) { rule in
                             row(rule)
@@ -216,7 +215,7 @@ private struct AutoModRuleForm: View {
                 Button(LocalizedString.string("members.automod.cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
             Divider()
-            ScrollView {
+            SheetScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     TextField(LocalizedString.string("members.automod.nameField"), text: $draft.name)
                         .textFieldStyle(.roundedBorder)

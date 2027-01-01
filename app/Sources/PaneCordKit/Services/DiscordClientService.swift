@@ -10,6 +10,8 @@ public protocol DiscordClientService: NavigationAdminService, ProfileExtrasServi
     func cachedMessages(channel: Snowflake, limit: Int) async -> [Message]
     func historyPage(channel: Snowflake, before: Snowflake?, limit: Int) async throws -> (messages: [Message], nextBefore: Snowflake?)
     func readStates(ids: [Snowflake]) async throws -> [ChannelReadState]
+    /// Unread pings of every guild that has any, including guilds whose channels are not loaded.
+    func guildMentionCounts() async -> [Snowflake: Int]
     func acknowledge(channel: Snowflake, message: Snowflake) async throws
     /// Moves the channel's read marker back to `cursor` (Discord's manual acknowledge), so the
     /// message after it shows as unread. `mentionCount` is the pings past the cursor.
@@ -571,6 +573,7 @@ public extension DiscordClientService {
         return (page, page.count == limit ? page.map(\.id).min() : nil)
     }
     func readStates(ids: [Snowflake]) async throws -> [ChannelReadState] { [] }
+    func guildMentionCounts() async -> [Snowflake: Int] { [:] }
     func acknowledge(channel: Snowflake, message: Snowflake) async throws { throw MessageSearchError.notImplemented }
     func acknowledgeBulk(_ states: [(channel: Snowflake, message: Snowflake)]) async throws -> Int { 0 }
     func markUnread(channel: Snowflake, cursor: Snowflake, mentionCount: Int) async throws { throw MessageSearchError.notImplemented }
@@ -909,6 +912,13 @@ public struct Webhook: Identifiable, Hashable, Sendable {
         self.id = id; self.name = name; self.channelID = channelID; self.guildID = guildID
         self.token = token
         self.avatarURL = avatarURL; self.owner = owner; self.applicationID = applicationID
+    }
+
+    /// The address that posts through the webhook, as Discord's own client copies it. It holds
+    /// the token. Nil when Discord reported none.
+    public var url: URL? {
+        guard let token, !token.isEmpty else { return nil }
+        return URL(string: "https://discord.com/api/webhooks/\(id)")?.appending(component: token)
     }
 
     /// The token with everything but its last four characters replaced, so a screenshot

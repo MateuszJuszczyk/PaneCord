@@ -81,7 +81,6 @@ struct EmojiManagementView: View {
                 Button(uploading
                        ? LocalizedString.string("members.emoji.uploading")
                        : LocalizedString.string("members.emoji.upload"), systemImage: "plus") { chooseFile() }
-                    .controlSize(.small)
                     .disabled(loading || uploading || busy != nil)
                 Button(LocalizedString.string("members.emoji.done")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
@@ -97,7 +96,7 @@ struct EmojiManagementView: View {
                     Button(LocalizedString.string("members.emoji.tryAgain")) { retry += 1 }.controlSize(.small)
                 }
             } else {
-                ScrollView {
+                SheetScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(emojis, id: \.id) { emoji in
                             row(emoji)

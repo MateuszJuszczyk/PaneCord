@@ -173,6 +173,32 @@ private actor ListedChannelFixture: DiscordClientService {
         #expect(model.favouriteChannels(guild: guild).isEmpty)
     }
 
+    /// The channels of a private category do not reach the account, so all it has is the category.
+    @Test func aCategoryWithoutAVisibleChannelIsOnlyForThoseWhoManageChannels() async throws {
+        let service = MockDiscordClient()
+        let model = await bootstrapped(service)
+        let guild = try await forumGuild(model)
+        let tickets = Channel(id: 880_001, guildID: guild, name: "Tickets", kind: .category, position: 900)
+        model.channelsByGuild[guild, default: []].append(tickets)
+        func headings(holding flags: PermissionFlag...) async -> [Snowflake] {
+            await service.mockSetPermissions(flags, guild: guild)
+            await model.refreshMenuState()
+            return model.sidebarSections(guild: guild).compactMap(\.category?.id)
+        }
+        let all = await headings(holding: .manageChannels)
+        #expect(all.contains(tickets.id))
+        #expect(await headings(holding: .administrator) == all)
+        #expect(await headings(holding: .viewChannel) == all.filter { $0 != tickets.id })
+        // With a channel in it that only others see, it is not empty but private.
+        let secret = Channel(id: 880_003, guildID: guild, name: "staff", kind: .text, parentID: tickets.id, position: 0)
+        model.unfilteredChannelsByGuild[guild, default: []].append(secret)
+        #expect(await headings(holding: .manageChannels) == all.filter { $0 != tickets.id })
+        model.unfilteredChannelsByGuild[guild]?.removeAll { $0.id == secret.id }
+        // One channel it sees brings the heading back.
+        model.channelsByGuild[guild, default: []].append(Channel(id: 880_002, guildID: guild, name: "ticket-1", kind: .text, parentID: tickets.id, position: 0))
+        #expect(await headings(holding: .viewChannel) == all)
+    }
+
     /// Channels hidden in Discord itself, for example on a phone, are hidden here as well.
     @Test func theListFollowsTheOneKeptInDiscord() async throws {
         let service = MockDiscordClient()

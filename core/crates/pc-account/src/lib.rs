@@ -908,6 +908,8 @@ fn voice_state(s: &mut AccountSnapshot, guild: Option<&str>, v: &Value) {
     if entry.channel_id.as_deref() != Some(channel_id.as_str()) {
         entry.speaking = false;
         entry.speaking_soundboard = false;
+        // A private call names no guild, so the one of the channel before must not stay.
+        entry.guild_id = None;
     }
     entry.channel_id = Some(channel_id);
     if guild_id.is_some() {
@@ -1079,7 +1081,13 @@ pub struct ChannelReadState {
     pub flags: Option<u64>,
     pub last_pin_timestamp: Option<String>,
     pub last_viewed: Option<u64>,
+    /// Messages that pinged the account since READY and are not read yet, oldest first, so that
+    /// reading up to one of them leaves the later ones counted.
+    pub pings: Vec<u64>,
 }
+
+/// Unread ping ids kept per channel. Further ones are still counted.
+const MAX_CHANNEL_PINGS: usize = 1_000;
 
 fn update_read_state(
     states: &mut BTreeMap<String, ChannelReadState>,
@@ -1091,7 +1099,8 @@ fn update_read_state(
         return;
     }
     let state = states.entry(id).or_default();
-    // Reading up to or past the marker clears the pings, and Discord sends no count for it.
+    // Reading up to or past the marker clears the pings up to that message, and Discord sends no
+    // count for it.
     // Only a manual acknowledge (mark as unread) keeps the count it does not mention.
     if ack
         && v.get("manual").and_then(Value::as_bool) != Some(true)
@@ -1102,7 +1111,8 @@ fn update_read_state(
             .and_then(|id| id.parse::<u64>().ok())
             .is_none_or(|marker| message >= marker)
     {
-        state.mention_count = Some(0);
+        state.pings.retain(|ping| *ping > message);
+        state.mention_count = Some(state.pings.len() as u64);
     }
     if let Some(value) = field(v, if ack { "message_id" } else { "last_message_id" }) {
         state.last_message_id = Some(value);
@@ -1182,8 +1192,23 @@ pub struct AccountSnapshot {
     /// event that names other members; the per-channel `member` object names the account
     /// alone.
     pub thread_rosters: BTreeMap<String, ThreadRoster>,
+    /// Whether Discord has said which contacts are around. It names only those who are not
+    /// offline.
+    pub contact_presences_received: bool,
 }
 impl AccountSnapshot {
+    /// A friend or somebody in a conversation. Discord does not say that such a person is
+    /// offline: they are only missing from the presences it sends at the start.
+    pub fn contact(&self, id: &str) -> Option<User> {
+        let mut user = self.users.get(id)?.clone();
+        if user.status.is_none()
+            && self.contact_presences_received
+            && self.current_user_id.as_deref() != Some(id)
+        {
+            user.status = Some("offline".into());
+        }
+        Some(user)
+    }
     /// Clones only this guild's known channels. None means the guild is not current.
     /// Positions are ascending, missing positions last, then numeric snowflake (or text).
     /// Parent links remain explicit: this does not flatten categories or infer visibility.
@@ -1731,6 +1756,7 @@ fn member_chunk(s: &mut AccountSnapshot, v: &Value) {
         }
     }
     let mut truncated = false;
+    let mut answered = Vec::new();
     if let Some(members) = v.get("members").and_then(Value::as_array) {
         for m in members {
             let id = m
@@ -1748,11 +1774,36 @@ fn member_chunk(s: &mut AccountSnapshot, v: &Value) {
                 truncated = true;
                 continue;
             }
-            member(s, &guild, m);
+            answered.extend(member(s, &guild, m));
         }
     }
     if let Some(p) = v.get("presences") {
         presences(s, p);
+        // Discord names only the members who are not offline, so the rest of an answer that
+        // covers presences are. Without the list nothing is known about them, and an empty one
+        // is no reason to doubt a status that is.
+        if let Some(present) = p.as_array() {
+            let present: std::collections::HashSet<_> = present
+                .iter()
+                .filter_map(|p| {
+                    p.get("user")
+                        .and_then(|u| field(u, "id"))
+                        .or_else(|| field(p, "user_id"))
+                })
+                .collect();
+            let me = s.current_user_id.clone();
+            for id in &answered {
+                if present.contains(id) || me.as_ref() == Some(id) {
+                    continue;
+                }
+                if let Some(user) = s.users.get_mut(id)
+                    && (user.status.is_none() || !present.is_empty())
+                {
+                    user.status = Some("offline".into());
+                    user.activities.clear();
+                }
+            }
+        }
     }
     let sync = s.member_syncs.entry(guild).or_default();
     sync.truncated |= truncated;
@@ -1815,9 +1866,13 @@ fn member_list_update(s: &mut AccountSnapshot, v: &Value) {
                     let Some(items) = op.get("items").and_then(Value::as_array) else {
                         continue;
                     };
-                    if b < a || items.len() != b - a + 1 {
+                    // A list that ends inside the range is answered with the rows it has, and
+                    // nothing comes after them.
+                    if b < a || items.len() > b - a + 1 {
                         continue;
                     }
+                    list.items
+                        .retain(|i, _| *i < a + items.len() || items.len() > b - a);
                     for (i, item) in items
                         .iter()
                         .enumerate()
@@ -2849,11 +2904,12 @@ impl AccountState {
         if let Some(a) = v.get("private_channels").and_then(Value::as_array) {
             channels(&mut s, a);
         }
-        if let Some(p) = v.get("presences") {
+        for p in ["presences", "merged_presences"]
+            .iter()
+            .filter_map(|k| v.get(k))
+        {
             presences(&mut s, p);
-        }
-        if let Some(p) = v.get("merged_presences") {
-            presences(&mut s, p);
+            s.contact_presences_received |= !p.is_null();
         }
         if let Some(relationships) = v.get("relationships").and_then(Value::as_array) {
             for relationship in relationships {
@@ -2915,6 +2971,7 @@ impl AccountState {
             "READY_SUPPLEMENTAL" => {
                 if let Some(p) = v.get("merged_presences") {
                     presences(&mut s, p);
+                    s.contact_presences_received |= !p.is_null();
                 }
                 if let Some(gs) = v.get("guilds").and_then(Value::as_array) {
                     for g in gs {
@@ -3180,9 +3237,15 @@ impl AccountState {
             relationships: s.relationships.clone(),
             ..Default::default()
         };
-        for id in result.relationships.keys() {
-            if let Some(user) = s.users.get(id) {
-                result.users.insert(id.clone(), user.clone());
+        for (id, relationship) in &result.relationships {
+            // Discord does not share the presence of anybody else on this list.
+            let user = if relationship.kind == Some(RelationshipKind::Friend) {
+                s.contact(id)
+            } else {
+                s.users.get(id).cloned()
+            };
+            if let Some(user) = user {
+                result.users.insert(id.clone(), user);
             }
         }
         result
@@ -3230,6 +3293,68 @@ impl AccountState {
     pub fn acknowledge(&self, channel: u64, message: u64) {
         let mut s = self.inner.write_recover();
         advance_read_state(&mut s.read_states, channel.to_string(), message);
+    }
+    /// Adds one ping to a channel's count. Discord counts a new message on its side and sends no
+    /// event for it, so without this the count stays at what READY said. A message at or before
+    /// the read marker is already read and changes nothing. Returns whether the count changed.
+    pub fn record_ping(&self, channel: u64, message: u64) -> bool {
+        let mut s = self.inner.write_recover();
+        let id = channel.to_string();
+        if !s.read_states.contains_key(&id) && s.read_states.len() >= MAX_CHANNEL_READ_STATES {
+            return false;
+        }
+        let state = s.read_states.entry(id).or_default();
+        let marker = state
+            .last_message_id
+            .as_ref()
+            .and_then(|id| id.parse::<u64>().ok());
+        if marker.is_some_and(|marker| message <= marker) || state.pings.contains(&message) {
+            return false;
+        }
+        // A conversation or channel Discord never described has no marker, and without one it
+        // could not be read again. This message is the first thing known to be unread in it.
+        if marker.is_none() {
+            state.last_message_id = Some(message.saturating_sub(1).to_string());
+        }
+        if state.pings.len() < MAX_CHANNEL_PINGS {
+            state.pings.push(message);
+        }
+        state.mention_count = Some(state.mention_count.unwrap_or(0).saturating_add(1));
+        true
+    }
+    /// Whether this account blocked or ignored a user, whose messages Discord never counts.
+    pub fn is_silenced(&self, user: u64) -> bool {
+        self.inner
+            .read_recover()
+            .relationships
+            .get(&user.to_string())
+            .is_some_and(|r| r.ignored || r.kind == Some(RelationshipKind::Blocked))
+    }
+    /// Unread pings per guild, for the server icons of guilds the app has not opened. Threads
+    /// and channels the account may not see are left out, as they have no row to clear them in.
+    pub fn guild_mention_counts(&self) -> Vec<(String, u64)> {
+        let s = self.inner.read_recover();
+        let mut counts = Vec::new();
+        for (guild, channels) in &s.guild_channels {
+            let mut total = 0_u64;
+            for (id, channel) in channels {
+                let count = s.read_states.get(id).and_then(|state| state.mention_count);
+                let Some(count) = count.filter(|count| *count > 0) else {
+                    continue;
+                };
+                let hidden = matches!(channel.kind, Some(10..=12))
+                    || s.current_user_id.as_deref().is_some_and(|me| {
+                        s.channel_visibility(guild, id, me) == permissions::Visibility::Denied
+                    });
+                if !hidden {
+                    total = total.saturating_add(count);
+                }
+            }
+            if total > 0 {
+                counts.push((guild.clone(), total));
+            }
+        }
+        counts
     }
     /// Reads one channel's projected state without cloning the account snapshot.
     pub fn channel_read_state(&self, channel_id: &str) -> Option<ChannelReadState> {
@@ -3304,11 +3429,27 @@ impl AccountState {
     pub fn user(&self, id: &str) -> Option<User> {
         self.inner.read().ok()?.users.get(id).cloned()
     }
-    /// Clone only requested users; absent IDs are omitted.
+    /// Clone only requested users; absent IDs are omitted. They take the place of the people in
+    /// the lists, so a contact has the same status here as there.
     pub fn users(&self, ids: &[String]) -> Vec<User> {
         let s = self.inner.read_recover();
+        let partners: std::collections::HashSet<&String> = s
+            .private_channels
+            .iter()
+            .flat_map(|channel| &channel.recipient_ids)
+            .collect();
         ids.iter()
-            .filter_map(|id| s.users.get(id).cloned())
+            .filter_map(|id| {
+                let friend = s
+                    .relationships
+                    .get(id)
+                    .is_some_and(|r| r.kind == Some(RelationshipKind::Friend));
+                if friend || partners.contains(id) {
+                    s.contact(id)
+                } else {
+                    s.users.get(id).cloned()
+                }
+            })
             .collect()
     }
     /// Clone ordered private channels and only their known recipients.
@@ -3320,8 +3461,8 @@ impl AccountState {
         };
         for channel in &result.private_channels {
             for id in &channel.recipient_ids {
-                if let Some(user) = s.users.get(id) {
-                    result.users.insert(id.clone(), user.clone());
+                if let Some(user) = s.contact(id) {
+                    result.users.insert(id.clone(), user);
                 }
             }
         }
@@ -3944,6 +4085,62 @@ mod fidelity_tests {
         assert_eq!(user.status.as_deref(), Some("online"));
         assert_eq!(user.activities[0].name.as_deref(), Some("Game"));
         assert_eq!(user.avatar.as_deref(), Some("avatar"));
+    }
+    #[test]
+    fn contacts_discord_does_not_name_as_present_are_offline() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({
+                "user":{"id":"1"},
+                "users":[{"id":"2","username":"away"},{"id":"3","username":"gone"},
+                    {"id":"4","username":"stranger"},{"id":"5","username":"blocked"}],
+                "relationships":[{"id":"2","type":1},{"id":"3","type":1},{"id":"5","type":2}],
+                "private_channels":[{"id":"20","type":1,"recipient_ids":["2"]},
+                    {"id":"40","type":1,"recipient_ids":["4"]}]
+            }))
+            .unwrap();
+        let friend = |id: &str| state.relationships_snapshot().users[id].status.clone();
+        let partner = |id: &str| state.private_channel_snapshot().users[id].status.clone();
+        // READY itself says nothing about presences here.
+        assert_eq!((friend("3"), partner("4")), (None, None));
+
+        state
+            .apply_dispatch(
+                "READY_SUPPLEMENTAL",
+                json!({"merged_presences":{"friends":[{"user_id":"2","status":"idle"}],"guilds":[]}}),
+            )
+            .unwrap();
+        assert_eq!(friend("2").as_deref(), Some("idle"));
+        assert_eq!(partner("2").as_deref(), Some("idle"));
+        assert_eq!(friend("3").as_deref(), Some("offline"));
+        assert_eq!(partner("4").as_deref(), Some("offline"));
+        // Nothing is known about somebody whose presence Discord does not share.
+        assert_eq!(friend("5"), None);
+        // The same people, read one by one when they change.
+        let ids: Vec<String> = ["2", "3", "4", "5"].map(Into::into).into();
+        let read = state.users(&ids);
+        let statuses: Vec<_> = read.iter().map(|user| user.status.as_deref()).collect();
+        assert_eq!(
+            statuses,
+            [Some("idle"), Some("offline"), Some("offline"), None]
+        );
+        assert_eq!(state.user("4").unwrap().status, None);
+
+        state
+            .apply_dispatch(
+                "PRESENCE_UPDATE",
+                json!({"user":{"id":"4"},"status":"online"}),
+            )
+            .unwrap();
+        assert_eq!(partner("4").as_deref(), Some("online"));
+        // A conversation opened later.
+        state
+            .apply_dispatch(
+                "CHANNEL_CREATE",
+                json!({"id":"60","type":1,"recipients":[{"id":"6","username":"new"}]}),
+            )
+            .unwrap();
+        assert_eq!(partner("6").as_deref(), Some("offline"));
     }
     #[test]
     fn an_equipped_avatar_decoration_is_read_and_a_broken_one_is_dropped() {
@@ -5992,6 +6189,83 @@ mod read_state_projection_tests {
     }
 
     #[test]
+    fn a_new_ping_raises_the_count_until_it_is_read() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"user":{"id":"1"},"read_state":{"entries":[
+                {"id":"10","last_message_id":"100","mention_count":2}
+            ]}}))
+            .unwrap();
+        let count = |id: &str| state.channel_read_state(id).and_then(|s| s.mention_count);
+        assert!(state.record_ping(10, 101));
+        assert_eq!(count("10"), Some(3));
+        // Already read: at the marker, or before it.
+        assert!(!state.record_ping(10, 100));
+        assert_eq!(count("10"), Some(3));
+        // The same message is counted once.
+        assert!(!state.record_ping(10, 101));
+        state.acknowledge(10, 101);
+        assert_eq!(count("10"), Some(0));
+    }
+
+    #[test]
+    fn reading_an_older_message_keeps_the_later_pings() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"user":{"id":"1"},"read_state":{"entries":[
+                {"id":"10","last_message_id":"100","mention_count":4}
+            ]}}))
+            .unwrap();
+        let count = || state.channel_read_state("10").unwrap().mention_count;
+        for message in [101, 102, 103] {
+            assert!(state.record_ping(10, message));
+        }
+        assert_eq!(count(), Some(7));
+        state.acknowledge(10, 101);
+        assert_eq!(count(), Some(2));
+        let ack = json!({"channel_id":"10","message_id":"103","mention_count":null});
+        state.apply_dispatch("MESSAGE_ACK", ack).unwrap();
+        assert_eq!(count(), Some(0));
+    }
+
+    /// A first message from someone new: Discord has sent no read state for the conversation.
+    #[test]
+    fn a_ping_where_nothing_was_read_before_can_be_read() {
+        let state = AccountState::default();
+        state.apply_ready(json!({"user":{"id":"1"}})).unwrap();
+        assert!(state.record_ping(11, 50));
+        assert!(state.record_ping(11, 51));
+        let read = || {
+            let s = state.channel_read_state("11").unwrap();
+            (s.last_message_id.unwrap(), s.mention_count)
+        };
+        assert_eq!(read(), ("49".into(), Some(2)));
+        state.acknowledge(11, 51);
+        assert_eq!(read(), ("51".into(), Some(0)));
+    }
+
+    #[test]
+    fn guild_counts_leave_out_threads_and_hidden_channels() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"user":{"id":"9"},"guilds":[
+                {"id":"1","owner_id":"5","roles":[{"id":"1","permissions":"1024"}],
+                 "members":[{"user":{"id":"9"},"roles":[]}],
+                 "channels":[
+                    {"id":"20","type":0,"permission_overwrites":[]},
+                    {"id":"21","type":0,"permission_overwrites":[{"id":"1","type":0,"allow":"0","deny":"1024"}]},
+                    {"id":"22","type":0,"permission_overwrites":[]}],
+                 "threads":[{"id":"30","type":11,"parent_id":"20"}]},
+                {"id":"2","channels":[{"id":"40","type":0}]}],
+                "read_state":{"entries":[
+                    {"id":"20","mention_count":2},{"id":"21","mention_count":5},
+                    {"id":"22","mention_count":1},{"id":"30","mention_count":7},
+                    {"id":"40","mention_count":0}]}}))
+            .unwrap();
+        assert_eq!(state.guild_mention_counts(), vec![("1".to_owned(), 3)]);
+    }
+
+    #[test]
     fn own_messages_mark_the_channel_read() {
         let state = AccountState::default();
         state
@@ -6233,6 +6507,82 @@ mod voice_state_tests {
     use serde_json::json;
 
     #[test]
+    fn members_left_out_of_an_answer_about_presences_are_offline() {
+        let state = AccountState::default();
+        state.apply_ready(json!({"guilds":[{"id":"g"}]})).unwrap();
+        let chunk = |index: u64, members: &[&str], presences: Option<Value>| {
+            let members: Vec<_> = members.iter().map(|id| json!({"user":{"id":id}})).collect();
+            let mut chunk = json!({"guild_id":"g","nonce":"n","chunk_index":index,"chunk_count":3,"members":members});
+            if let Some(presences) = presences {
+                chunk["presences"] = presences;
+            }
+            state.apply_dispatch("GUILD_MEMBERS_CHUNK", chunk).unwrap();
+        };
+        let status = |id: &str| state.snapshot().users[id].status.clone();
+        state.mark_member_sync_requested("g", "n".into());
+        // An answer that says nothing about presences leaves them unknown.
+        chunk(0, &["5"], None);
+        assert_eq!(status("5"), None);
+        chunk(
+            1,
+            &["1", "2"],
+            Some(json!([{"user":{"id":"1"},"status":"online"}])),
+        );
+        assert_eq!(status("1").as_deref(), Some("online"));
+        assert_eq!(status("2").as_deref(), Some("offline"));
+        // An answer without anyone in it does not replace what is known.
+        state
+            .apply_dispatch(
+                "PRESENCE_UPDATE",
+                json!({"guild_id":"g","user":{"id":"3"},"status":"idle"}),
+            )
+            .unwrap();
+        chunk(2, &["3", "4"], Some(json!([])));
+        assert_eq!(status("3").as_deref(), Some("idle"));
+        assert_eq!(status("4").as_deref(), Some("offline"));
+        assert_eq!(status("5"), None);
+        // One that names others does: they went offline since.
+        chunk(
+            2,
+            &["1", "3"],
+            Some(json!([{"user":{"id":"1"},"status":"dnd"}])),
+        );
+        assert_eq!(status("1").as_deref(), Some("dnd"));
+        assert_eq!(status("3").as_deref(), Some("offline"));
+    }
+
+    #[test]
+    fn a_member_list_shorter_than_the_range_is_kept() {
+        let state = AccountState::default();
+        state.apply_ready(json!({"guilds":[{"id":"g"}]})).unwrap();
+        state.select_member_list("g", "c");
+        let sync = |ids: &[&str]| {
+            let mut items = vec![json!({"group":{"id":"online","count":ids.len()}})];
+            items.extend(ids.iter().map(|id| {
+                json!({"member":{"user":{"id":id},"presence":{"user":{"id":id},"status":"idle"}}})
+            }));
+            state
+                .apply_dispatch(
+                    "GUILD_MEMBER_LIST_UPDATE",
+                    json!({"guild_id":"g","id":"l","ops":[{"op":"SYNC","range":[0,99],"items":items}]}),
+                )
+                .unwrap();
+            state.snapshot().selected_member_list.unwrap().items.len()
+        };
+        assert_eq!(sync(&["1", "2"]), 3);
+        assert_eq!(state.snapshot().users["2"].status.as_deref(), Some("idle"));
+        // Rows the new answer no longer has are gone, those of a later range too.
+        state
+            .apply_dispatch(
+                "GUILD_MEMBER_LIST_UPDATE",
+                json!({"guild_id":"g","id":"l","ops":[{"op":"SYNC","range":[100,100],
+                    "items":[{"member":{"user":{"id":"9"}}}]}]}),
+            )
+            .unwrap();
+        assert_eq!(sync(&["1"]), 2);
+    }
+
+    #[test]
     fn ready_seeds_voice_states_per_guild_and_supplemental() {
         let state = AccountState::default();
         state
@@ -6391,6 +6741,37 @@ mod voice_state_tests {
         let snapshot = state.snapshot();
         assert_eq!(snapshot.voice_states.len(), 1);
         assert!(snapshot.voice_states["2"].speaking);
+    }
+
+    #[test]
+    fn moving_from_a_server_to_a_private_call_forgets_the_server() {
+        let state = AccountState::default();
+        let guild = || state.voice_states("20").first().map(|s| s.guild_id.clone());
+        state
+            .apply_dispatch(
+                "VOICE_STATE_UPDATE",
+                json!({"guild_id":"1","channel_id":"10","user_id":"2"}),
+            )
+            .unwrap();
+        let states = json!([{"user_id":"2","channel_id":"20","self_stream":true}]);
+        state
+            .apply_dispatch(
+                "CALL_CREATE",
+                json!({"channel_id":"20","voice_states":states}),
+            )
+            .unwrap();
+        assert_eq!(guild(), Some(None));
+        assert!(state.voice_states("10").is_empty());
+
+        // An update that names neither changes nothing else.
+        for id in [Some("3"), None] {
+            let mut update = json!({"channel_id":"20","user_id":"2","self_mute":true});
+            if let Some(id) = id {
+                update["guild_id"] = json!(id);
+            }
+            state.apply_dispatch("VOICE_STATE_UPDATE", update).unwrap();
+            assert_eq!(guild(), Some(Some("3".into())));
+        }
     }
 
     #[test]

@@ -43,7 +43,7 @@ struct RoleMembersView: View {
                 Text(LocalizedString.string("members.roleMembers.count", members.count))
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                ScrollView {
+                SheetScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(members) { member in
                             row(member)

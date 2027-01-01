@@ -241,6 +241,8 @@ public protocol PaneCordPlugin: AnyObject {
     func stop()
     /// Called after one of the plugin's settings changed.
     func settingsDidChange()
+    /// Called after the interface language changed. A manifest holds finished texts.
+    func languageChanged()
 
     /// Runs a command listed in `commands`. `arguments` is the text after the name.
     func runCommand(_ name: String, arguments: String, in channel: PluginChannelContext) async -> PluginCommandResult
@@ -277,6 +279,7 @@ public extension PaneCordPlugin {
     func start(runtime: PluginRuntime) {}
     func stop() {}
     func settingsDidChange() {}
+    func languageChanged() {}
     func willSend(_ message: inout OutgoingMessage, in channel: PluginChannelContext) async -> PluginHookOutcome { .proceed }
     func willEdit(_ content: inout String, in channel: PluginChannelContext) async -> PluginHookOutcome { .proceed }
     func transformForDisplay(_ message: inout Message, known: PluginKnownMedia) -> Bool { false }

@@ -78,7 +78,6 @@ struct SoundboardManagementView: View {
                 Button(uploading
                        ? LocalizedString.string("members.soundboard.uploading")
                        : LocalizedString.string("members.soundboard.upload"), systemImage: "plus") { chooseFile() }
-                    .controlSize(.small)
                     .disabled(loading || uploading || busy != nil)
                 Button(LocalizedString.string("members.soundboard.done")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
@@ -94,7 +93,7 @@ struct SoundboardManagementView: View {
                     Button(LocalizedString.string("members.soundboard.tryAgain")) { retry += 1 }.controlSize(.small)
                 }
             } else {
-                ScrollView {
+                SheetScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(sounds) { sound in
                             row(sound)

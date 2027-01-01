@@ -71,12 +71,12 @@ struct MentionInboxView: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                         Spacer(minLength: 0)
-                        Text(entry.timestamp.formatted(.relative(presentation: .named)))
+                        Text(entry.timestamp.localizedRelative())
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                     if model.canPreviewMention(entry) {
-                        Text(entry.preview.isEmpty ? LocalizedString.string("notification.attachmentSent") : entry.preview)
+                        Text(entry.preview.isEmpty ? LocalizedString.string("notification.attachmentSent") : model.namingMentions(in: entry.preview, guild: entry.guild))
                             .font(.callout)
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
@@ -136,5 +136,28 @@ struct MentionInboxView: View {
             displayName: entry.authorName,
             avatarHue: Double(entry.authorID % 360) / 360
         )
+    }
+}
+
+extension AppModel {
+    /// The text with names in place of the ids in its mentions, for a one-line preview.
+    func namingMentions(in text: String, guild: Snowflake?) -> String {
+        guard text.contains("<") else { return text }
+        return text.replacing(/<(@!?|@&|#|a?:[A-Za-z0-9_]+:)(\d+)>/) { match -> String in
+            guard let id = Snowflake(match.output.2) else { return String(match.output.0) }
+            switch match.output.1 {
+            case "@", "@!":
+                let name = guild.flatMap { shownNickname(id, guild: $0) } ?? knownUser(id)?.displayName
+                return "@" + (name ?? "unknown-user")
+            case "@&":
+                let role = guild.flatMap { cachedRoles(guild: $0)?.first { $0.id == id } }
+                return "@" + (role?.name ?? "unknown-role")
+            case "#":
+                let channel = channelsByGuild.values.lazy.compactMap { $0.first { $0.id == id } }.first ?? threads[id]
+                return "#" + (channel?.name ?? "unknown")
+            default:
+                return String(match.output.1.drop { $0 == "a" })
+            }
+        }
     }
 }

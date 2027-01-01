@@ -7,13 +7,62 @@ import SwiftUI
 
 // MARK: - Layer-backed image
 
-/// Shows a `DecodedImage` as layer contents. Animated images run as a Core Animation keyframe
-/// animation (off the main thread, no per-frame view updates) and pause while the view is
-/// not in a window (scrolled away rows are removed from the table). Images that arrive
+/// A view that plays once when it is seen, and goes on moving while the pointer is over it.
+@MainActor private protocol PointerWatching: NSView {}
+extension PointerWatching {
+    /// Whether at least half of the view, or of what there is room for, can be seen in the list it
+    /// is in. A list prepares rows before they are scrolled to, and a GIF must not play its only
+    /// round there.
+    fileprivate var isInSight: Bool {
+        guard window != nil, !bounds.isEmpty else { return false }
+        let room = enclosingScrollView?.contentView.bounds.height ?? .infinity
+        return visibleRect.height >= min(bounds.height, room) / 2
+    }
+
+    /// Calls `action` whenever the list around the view scrolls or its rows move.
+    fileprivate func observeScrolling(_ action: @escaping @MainActor () -> Void) -> [NSObjectProtocol] {
+        guard let clip = enclosingScrollView?.contentView else { return [] }
+        clip.postsBoundsChangedNotifications = true
+        var changes: [(Notification.Name, NSView)] = [(NSView.boundsDidChangeNotification, clip)]
+        if let document = clip.documentView {
+            document.postsFrameChangedNotifications = true
+            changes.append((NSView.frameDidChangeNotification, document))
+        }
+        return changes.map { name, view in
+            NotificationCenter.default.addObserver(forName: name, object: view, queue: .main) { _ in
+                MainActor.assumeIsolated { action() }
+            }
+        }
+    }
+
+    /// Where the pointer is now. AppKit reports only that it came or went, and neither when the
+    /// view arrived under it. Nil while the window is not the one in use.
+    fileprivate var pointerIsOver: Bool? {
+        guard let window, window.isKeyWindow else { return nil }
+        return visibleRect.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
+    }
+}
+
+/// Shows a `DecodedImage` as layer contents. Short animations run as a Core Animation keyframe
+/// animation (off the main thread, no per-frame view updates), longer ones are decoded frame by
+/// frame as they play. Both pause while the view is not in a window (scrolled away rows are
+/// removed from the table), and the decoded ones also while the window is hidden. A GIF of a
+/// message plays once when it is scrolled to, and again while the pointer is over it. Images that arrive
 /// asynchronously cross-fade in; images already cached appear immediately.
-final class MediaLayerNSView: NSView {
+final class MediaLayerNSView: NSView, PointerWatching {
     private(set) var image: DecodedImage?
+    /// The frames of the image when they are drawn as it plays.
+    private var stream: AnimationStream?
     private var paused = false
+    private var playback: Task<Void, Never>?
+    /// The frame on screen, so a pause goes on where it stopped.
+    private(set) var frameIndex = 0
+    /// Set before the image.
+    var playsOnce = false
+    private var hasPlayed = false
+    private var isHovered = false
+    var isPlaying: Bool { playback != nil }
+    private var observers: [NSObjectProtocol] = []
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -39,7 +88,11 @@ final class MediaLayerNSView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer.removeAnimation(forKey: "frames")
+        playback?.cancel(); playback = nil
+        frameIndex = 0
+        hasPlayed = false
         image = new
+        stream = new?.stream?.copy()
         if fade, new != nil, window != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             let transition = CATransition()
             transition.type = .fade
@@ -47,7 +100,7 @@ final class MediaLayerNSView: NSView {
             layer.add(transition, forKey: "fade")
         }
         layer.contents = new?.first
-        if let new, new.isAnimated, new.duration > 0 {
+        if let new, !isPlayedByFrames, new.frames.count > 1, new.duration > 0 {
             let animation = CAKeyframeAnimation(keyPath: "contents")
             animation.values = new.frames
             var time = 0.0
@@ -63,15 +116,102 @@ final class MediaLayerNSView: NSView {
             layer.add(animation, forKey: "frames")
         }
         CATransaction.commit()
+        observeWindow()
         updatePlayback()
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        observeWindow()
         updatePlayback()
     }
 
+    /// Whether the frames are shown one by one from here, instead of by Core Animation.
+    private var isPlayedByFrames: Bool { image.map { $0.stream != nil || (playsOnce && $0.isAnimated) } ?? false }
+
+    /// Only for the few images that need it: most are avatars and pictures.
+    private func observeWindow() {
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
+        trackingAreas.forEach(removeTrackingArea)
+        guard let window, isPlayedByFrames else { isHovered = false; return }
+        func observe(_ name: Notification.Name, _ action: @escaping @MainActor (MediaLayerNSView) -> Void) {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { if let self { action(self) } }
+            })
+        }
+        observe(NSWindow.didChangeOcclusionStateNotification) { $0.updatePlayback() }
+        observers += observeScrolling { [weak self] in
+            if let self, !hasPlayed, playback == nil { updateFrames() }
+        }
+        guard playsOnce else { return }
+        // Another app in front gets the pointer without this view hearing of it.
+        observe(NSWindow.didResignKeyNotification) { $0.isHovered = false }
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+
+    /// The view gets its size after its place in the list, which is final once this pass is over.
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        guard !hasPlayed, isPlayedByFrames, window != nil else { return }
+        DispatchQueue.main.async { [weak self] in self?.updateFrames() }
+    }
+
+    override func mouseEntered(with event: NSEvent) { hover(true) }
+    override func mouseExited(with event: NSEvent) { hover(false) }
+
+    /// The pointer came over the image or left it. A round that has started is played to its end.
+    func hover(_ inside: Bool) {
+        isHovered = inside
+        updatePlayback()
+    }
+
+    /// Whether a decoded animation is worth its work now. Tests, whose windows are never on
+    /// screen, turn the check off.
+    var playsOnlyWhileVisible = true
+
+    private func updateFrames() {
+        guard let image, isPlayedByFrames, let window, !hasPlayed || isHovered,
+              !playsOnlyWhileVisible || window.occlusionState.contains(.visible) else {
+            // A round that is on its way ends by itself.
+            if window == nil || !hasPlayed { playback?.cancel(); playback = nil; stream?.rest() }
+            return
+        }
+        guard playback == nil, isHovered || isInSight else { return }
+        let delays = image.stream?.delays ?? image.delays, stream = stream
+        playback = Task { [weak self] in
+            let clock = ContinuousClock()
+            var due = clock.now
+            while !Task.isCancelled {
+                guard let index = self?.frameIndex else { return }
+                let next = (index + 1) % delays.count
+                due += .seconds(delays[index])
+                // Every round ends on the first frame, which is there already.
+                let frame = if let stream, next > 0 { await stream.frame(next) } else { image.frames[next] }
+                if next == 0 { stream?.rest() }
+                // A late frame is shown at once, and the ones after it keep their own pace.
+                if due < clock.now { due = clock.now } else { try? await clock.sleep(until: due, tolerance: .milliseconds(5)) }
+                guard !Task.isCancelled, let self else { return }
+                if let frame {
+                    CATransaction.begin()
+                    CATransaction.setDisableActions(true)
+                    layer?.contents = frame
+                    CATransaction.commit()
+                }
+                frameIndex = next
+                // One that never ends goes on when it is scrolled back to.
+                if !playsOnce, visibleRect.isEmpty { playback = nil; stream?.rest(); return }
+                if next == 0, playsOnce {
+                    hasPlayed = true
+                    isHovered = pointerIsOver ?? isHovered
+                    if !isHovered { playback = nil; return }
+                }
+            }
+        }
+    }
+
     private func updatePlayback() {
+        updateFrames()
         guard let layer else { return }
         let shouldPause = window == nil
         guard shouldPause != paused else { return }
@@ -94,9 +234,11 @@ struct MediaLayer: NSViewRepresentable {
     var image: DecodedImage?
     var fill = true
     var cornerRadius: CGFloat = 0
+    var playsOnce = false
 
     func makeNSView(context: Context) -> MediaLayerNSView {
         let view = MediaLayerNSView(frame: .zero)
+        view.playsOnce = playsOnce
         view.configure(fill: fill, cornerRadius: cornerRadius)
         view.set(image, fade: false)
         return view
@@ -118,6 +260,10 @@ struct RemoteImage: View {
     var placeholder: Color = Color.primary.opacity(0.06)
     /// A memory-cache hit the caller already looked up, so it is not looked up twice.
     var cached: DecodedImage? = nil
+    /// Stands in until the image is there.
+    var still: NSImage? = nil
+    /// An animation plays once, and then while the pointer is over it.
+    var playsOnce = false
     @State private var loaded: DecodedImage?
     @State private var loadedKey: String?
 
@@ -126,13 +272,19 @@ struct RemoteImage: View {
         let image = cached ?? request.flatMap { MediaPipeline.shared.cached($0) } ?? (loadedKey == key ? loaded : nil)
         ZStack {
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(placeholder)
-            MediaLayer(image: image, fill: fill, cornerRadius: cornerRadius)
+            if image == nil, let still { Image(nsImage: still).resizable() }
+            MediaLayer(image: image, fill: fill, cornerRadius: cornerRadius, playsOnce: playsOnce)
         }
         .onDisappear { loaded = nil; loadedKey = nil }
         .task(id: key) {
             loaded = nil
             loadedKey = nil
-            guard let request, MediaPipeline.shared.cached(request) == nil else { return }
+            guard let request else { return }
+            if let hit = MediaPipeline.shared.cached(request) {
+                // Another view loaded it after this one was drawn without it.
+                if image == nil { loaded = hit; loadedKey = request.key }
+                return
+            }
             let result = await MediaPipeline.shared.image(request)
             guard !Task.isCancelled else { return }
             loaded = result
@@ -369,17 +521,35 @@ enum SpoilerPresentation {
     }, current: { owner in owner == nil || MediaPipeline.shared.isCurrent(owner) }, teardown: teardown)
 }
 
-final class PlayerLayerNSView: NSView {
+/// Plays the short silent video of a GIF once, and again while the pointer is over it. Between
+/// the rounds there is no player, which takes far more memory than the picture behind this view.
+final class PlayerLayerNSView: NSView, PointerWatching {
     private let playerLayer = AVPlayerLayer()
     private var player: AVQueuePlayer?
     private var looper: AVPlayerLooper?
     private var readyObservation: NSKeyValueObservation?
     private var itemObservation: NSKeyValueObservation?
+    private var loopObservation: NSKeyValueObservation?
     private(set) var source: URL?
+    /// The video on disk, which stays there while the view shows it.
+    private var file: URL?
+    private var isHovered = false
+    private var observers: [NSObjectProtocol] = []
+    /// Whether the first round waits until the video is scrolled to. Set before the source.
+    var waitsForSight = false
+    /// The first round was started, so scrolling back does not start another.
+    private var hasStarted = false
+    var isPlaying: Bool { player != nil }
+    var hasFile: Bool { file != nil }
     var onFailure: (() -> Void)?
     private lazy var ownership = playerOwnership { [weak self] in
-        guard let self else { return }
-        readyObservation = nil; itemObservation = nil
+        self?.removePlayer()
+        self?.file = nil
+        self?.isLoading = false
+    }
+    private var isLoading = false
+    private func removePlayer() {
+        readyObservation = nil; itemObservation = nil; loopObservation = nil
         player?.pause(); looper?.disableLooping(); looper = nil
         playerLayer.player = nil; player = nil; playerLayer.opacity = 0
     }
@@ -400,49 +570,122 @@ final class PlayerLayerNSView: NSView {
         layer?.cornerRadius = cornerRadius; layer?.cornerCurve = .continuous
         guard new != source else { return }
         source = new; ownership.stop()
-        guard let new else { return }
-        let owner = new.scheme == MediaPipeline.mockScheme ? nil : MediaPipeline.shared.sessionID
-        ownership.load(new, owner: owner) { [weak self] url in
-            guard let self else { return }
-            guard let url else { onFailure?(); return }
-            let player = AVQueuePlayer(); player.isMuted = true
-            player.preventsDisplaySleepDuringVideoPlayback = false
-            let looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url))
-            self.looper = looper
-            itemObservation = looper.observe(\.status, options: [.initial, .new]) { [weak self] looper, _ in
-                guard looper.status == .failed else { return }
-                Task { @MainActor [weak self] in
-                    guard let self, source == new else { return }
-                    ownership.stop()
-                    onFailure?()
-                }
-            }
-            self.player = player; playerLayer.player = player
-            readyObservation = playerLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
-                guard layer.isReadyForDisplay else { return }
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, playerLayer.isReadyForDisplay else { return }
-                    playerLayer.opacity = 1
-                }
-            }
-            if window != nil { player.play() }
+        hasStarted = false
+        updateSight()
+    }
+
+    /// Loads the video when it is seen for the first time. Once it is scrolled away again it gives
+    /// its file back: only a few can be kept at the same time, and without one a GIF stays still.
+    private func updateSight() {
+        if !hasStarted {
+            if !waitsForSight || isInSight { load() }
+        } else if waitsForSight, player == nil, file != nil, visibleRect.isEmpty {
+            ownership.stop()
         }
     }
+
+    private func load() {
+        guard let source else { return }
+        hasStarted = true
+        let owner = source.scheme == MediaPipeline.mockScheme ? nil : MediaPipeline.shared.sessionID
+        ownership.load(source, owner: owner) { [weak self] url in
+            guard let self else { return }
+            isLoading = false
+            guard let url else { onFailure?(); return }
+            // Scrolled past before it was there: it still has its first round to play.
+            if waitsForSight, !isInSight, !isHovered { ownership.stop(); hasStarted = false; return }
+            file = url
+            play()
+        }
+        isLoading = true
+    }
+
+    private func play() {
+        guard player == nil, let source else { return }
+        guard let file else {
+            if !isLoading { load() }
+            return
+        }
+        let player = AVQueuePlayer(); player.isMuted = true
+        player.preventsDisplaySleepDuringVideoPlayback = false
+        let looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: file))
+        self.looper = looper
+        itemObservation = looper.observe(\.status, options: [.initial, .new]) { [weak self] looper, _ in
+            guard looper.status == .failed else { return }
+            Task { @MainActor [weak self] in
+                guard let self, self.source == source else { return }
+                ownership.stop()
+                onFailure?()
+            }
+        }
+        // The next round shows the first picture again, as the one behind this view does.
+        loopObservation = looper.observe(\.loopCount) { [weak self] looper, _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.looper === looper else { return }
+                isHovered = pointerIsOver ?? isHovered
+                guard !isHovered else { return }
+                removePlayer()
+                updateSight()
+            }
+        }
+        self.player = player; playerLayer.player = player
+        readyObservation = playerLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
+            guard layer.isReadyForDisplay else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, playerLayer.isReadyForDisplay else { return }
+                playerLayer.opacity = 1
+            }
+        }
+        if window != nil { player.play() }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        guard trackingAreas.isEmpty else { return }
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+    override func mouseEntered(with event: NSEvent) { hover(true) }
+    override func mouseExited(with event: NSEvent) { hover(false) }
+
+    /// The pointer came over the video or left it. A round that has started is played to its end.
+    func hover(_ inside: Bool) {
+        isHovered = inside
+        if inside { play() }
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window != nil {
-            if player == nil, let source { self.source = nil; configure(source: source, cornerRadius: layer?.cornerRadius ?? 0) }
-            else { player?.play() }
-        } else { ownership.stop() }
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
+        guard let window else { isHovered = false; ownership.stop(); return }
+        observers.append(NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.isHovered = false }
+        })
+        if waitsForSight { observers += observeScrolling { [weak self] in self?.updateSight() } }
+        if file == nil {
+            hasStarted = false
+            updateSight()
+        } else { player?.play() }
+    }
+
+    /// The view gets its size after its place in the list, which is final once this pass is over.
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        guard waitsForSight, !hasStarted, window != nil else { return }
+        DispatchQueue.main.async { [weak self] in self?.updateSight() }
     }
 }
 
 struct LoopingVideo: NSViewRepresentable {
     var url: URL?
     var cornerRadius: CGFloat = 0
+    var waitsForSight = false
     var onFailure: () -> Void = {}
     func makeNSView(context: Context) -> PlayerLayerNSView { PlayerLayerNSView(frame: .zero) }
-    func updateNSView(_ view: PlayerLayerNSView, context: Context) { view.onFailure = onFailure; view.configure(source: url, cornerRadius: cornerRadius) }
+    func updateNSView(_ view: PlayerLayerNSView, context: Context) {
+        view.onFailure = onFailure; view.waitsForSight = waitsForSight
+        view.configure(source: url, cornerRadius: cornerRadius)
+    }
     static func dismantleNSView(_ view: PlayerLayerNSView, coordinator: ()) { view.configure(source: nil, cornerRadius: 0) }
 }
 
@@ -541,6 +784,15 @@ struct ViewerItem: Sendable {
     var original: URL?
     var natural: CGSize
     var title: String
+
+    /// The image with all the pixels it has, for looking at it closely.
+    var detail: MediaRequest? {
+        let pixels = min(MediaPipeline.maxImagePixels, Int(max(natural.width, natural.height)))
+        guard pixels > request.maxPixel, !request.animated else { return nil }
+        let scale = CGFloat(pixels) / max(natural.width, natural.height)
+        return MediaRequest(url: MediaPipeline.resized(request.url, width: Int(natural.width * scale), height: Int(natural.height * scale)),
+                            maxPixel: pixels, animated: false)
+    }
 }
 
 /// The images one viewer window steps through: those of the message the opened image came from.
@@ -548,6 +800,11 @@ struct ViewerItem: Sendable {
 final class ViewerGallery {
     let items: [ViewerItem]
     private(set) var index: Int
+    /// Which way the last step went.
+    private(set) var direction = 1
+    /// Zooms the image on screen.
+    @ObservationIgnored weak var zoom: ZoomView?
+    var isZoomed = false
 
     init(_ items: [ViewerItem], index: Int = 0) {
         self.items = items
@@ -560,22 +817,175 @@ final class ViewerGallery {
     /// Moves to the next or previous image, going round at either end.
     func step(_ offset: Int) {
         guard hasSeveral else { return }
+        direction = offset < 0 ? -1 : 1
+        isZoomed = false
         index = ((index + offset) % items.count + items.count) % items.count
     }
 }
 
-/// Steps through the gallery with the arrow keys, wherever the focus is in the window.
+/// Steps through the gallery with the arrow keys and closes with Escape, wherever the focus is in
+/// the window. SwiftUI hears of Escape only while one of its views has the focus.
 final class ViewerWindow: NSWindow {
     var gallery: ViewerGallery?
 
     override func keyDown(with event: NSEvent) {
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if modifiers.isEmpty, event.keyCode == 53 {
+            cancelOperation(nil)
+            return
+        }
         guard modifiers.isEmpty, let gallery, gallery.hasSeveral else { return super.keyDown(with: event) }
         switch event.specialKey {
         case .leftArrow: gallery.step(-1)
         case .rightArrow: gallery.step(1)
         default: super.keyDown(with: event)
         }
+    }
+
+    /// Escape leaves a zoomed image first.
+    override func cancelOperation(_ sender: Any?) {
+        if gallery?.isZoomed == true { gallery?.zoom?.reset() } else { close() }
+    }
+
+    /// Command with plus, minus and zero, as in Preview.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown, event.modifierFlags.intersection([.command, .option, .control]) == .command, let zoom = gallery?.zoom {
+            switch event.charactersIgnoringModifiers {
+            case "+", "=": zoom.step(1); return true
+            case "-": zoom.step(-1); return true
+            case "0": zoom.reset(); return true
+            default: break
+            }
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+}
+
+/// Shows an image fitted into the view and zooms into it: by pinching, with the wheel of a mouse,
+/// with a click, or from the keyboard. A zoomed image is moved by scrolling or dragging.
+final class ZoomView: NSScrollView {
+    static let most: CGFloat = 8
+    static let click: CGFloat = 2.5
+    let layerView = MediaLayerNSView(frame: .zero)
+    /// Whether the image is larger than fitted, whenever that changes.
+    var onZoom: (Bool) -> Void = { _ in }
+    private(set) var isZoomed = false
+    private var press: NSPoint?
+    private var isDragging = false
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        drawsBackground = false
+        contentView.drawsBackground = false
+        hasVerticalScroller = false
+        hasHorizontalScroller = false
+        automaticallyAdjustsContentInsets = false
+        allowsMagnification = true
+        minMagnification = 1
+        maxMagnification = Self.most
+        layerView.configure(fill: false, cornerRadius: 0)
+        documentView = layerView
+        contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(zoomed), name: NSView.boundsDidChangeNotification, object: contentView)
+    }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+    deinit { NotificationCenter.default.removeObserver(self) }
+
+    /// The image fills the view at the lowest zoom, whatever the size of the window.
+    override func layout() {
+        super.layout()
+        guard layerView.frame.size != bounds.size else { return }
+        magnification = 1
+        layerView.frame = CGRect(origin: .zero, size: bounds.size)
+        zoomed()
+    }
+
+    @objc private func zoomed() {
+        let now = magnification > 1.01
+        guard now != isZoomed else { return }
+        isZoomed = now
+        window?.invalidateCursorRects(for: self)
+        onZoom(now)
+    }
+
+    func zoom(to scale: CGFloat, at point: NSPoint, animated: Bool = true) {
+        let scale = min(maxMagnification, max(minMagnification, scale))
+        if animated, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            animator().setMagnification(scale, centeredAt: point)
+        } else {
+            setMagnification(scale, centeredAt: point)
+        }
+    }
+
+    private var middle: NSPoint { NSPoint(x: contentView.bounds.midX, y: contentView.bounds.midY) }
+    func step(_ direction: Int) { zoom(to: magnification * (direction > 0 ? 1.5 : 1 / 1.5), at: middle) }
+    func reset() { zoom(to: 1, at: middle) }
+    /// In at a point of the image, or out again.
+    func toggle(at point: NSPoint, animated: Bool = true) { zoom(to: isZoomed ? 1 : Self.click, at: point, animated: animated) }
+
+    /// A trackpad moves the image. The wheel of a mouse has no pinch beside it, so it zooms.
+    override func scrollWheel(with event: NSEvent) {
+        guard !event.hasPreciseScrollingDeltas else { return super.scrollWheel(with: event) }
+        guard event.scrollingDeltaY != 0 else { return }
+        zoom(to: magnification * (event.scrollingDeltaY > 0 ? 1.2 : 1 / 1.2), at: layerView.convert(event.locationInWindow, from: nil), animated: false)
+    }
+
+    override func mouseDown(with event: NSEvent) { press = event.locationInWindow; isDragging = false }
+    override func mouseDragged(with event: NSEvent) {
+        guard let press else { return }
+        if !isDragging, hypot(event.locationInWindow.x - press.x, event.locationInWindow.y - press.y) < 3 { return }
+        isDragging = true
+        guard isZoomed else { return }
+        NSCursor.closedHand.set()
+        move(by: CGSize(width: event.deltaX, height: event.deltaY))
+    }
+    override func mouseUp(with event: NSEvent) {
+        defer { press = nil; isDragging = false; window?.invalidateCursorRects(for: self) }
+        if press != nil, !isDragging { toggle(at: layerView.convert(event.locationInWindow, from: nil)) }
+    }
+
+    /// Moves the image with the pointer, by points of the screen with y going down.
+    func move(by delta: CGSize) {
+        var origin = contentView.bounds.origin
+        origin.x -= delta.width / magnification
+        origin.y += (contentView.isFlipped ? -1 : 1) * delta.height / magnification
+        contentView.scroll(to: contentView.constrainBoundsRect(CGRect(origin: origin, size: contentView.bounds.size)).origin)
+        reflectScrolledClipView(contentView)
+    }
+
+    override func resetCursorRects() { addCursorRect(bounds, cursor: isZoomed ? .zoomOut : .zoomIn) }
+}
+
+private struct ZoomableLayer: NSViewRepresentable {
+    var image: DecodedImage?
+    var gallery: ViewerGallery
+
+    func makeNSView(context: Context) -> ZoomView {
+        let view = ZoomView(frame: .zero)
+        view.onZoom = { [weak gallery, weak view] zoomed in if gallery?.zoom === view { gallery?.isZoomed = zoomed } }
+        gallery.zoom = view
+        return view
+    }
+    func updateNSView(_ view: ZoomView, context: Context) { view.layerView.set(image, fade: view.layerView.image == nil) }
+    static func dismantleNSView(_ view: ZoomView, coordinator: ()) { view.layerView.set(nil, fade: false) }
+}
+
+/// The image of the viewer. Its other pixels are fetched only once someone zooms in, and let go
+/// with the image.
+private struct ViewerImage: View {
+    var item: ViewerItem
+    var gallery: ViewerGallery
+    @State private var loaded: DecodedImage?
+    @State private var detail: DecodedImage?
+
+    var body: some View {
+        ZoomableLayer(image: detail ?? loaded ?? MediaPipeline.shared.cached(item.request), gallery: gallery)
+            .task { loaded = await MediaPipeline.shared.image(item.request) }
+            .task(id: gallery.isZoomed) {
+                guard gallery.isZoomed, detail == nil, let request = item.detail else { return }
+                let image = await MediaPipeline.shared.image(request)
+                if !Task.isCancelled { detail = image }
+            }
     }
 }
 
@@ -661,19 +1071,25 @@ private struct ViewerContent: View {
     var owner: UUID?
     var window: () -> NSWindow?
     var close: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         let item = gallery.current
-        RemoteImage(request: item?.request, fill: false, placeholder: .black)
-            .id(gallery.index)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .accessibilityLabel(item?.title ?? "")
+        ZStack {
+            if let item {
+                ViewerImage(item: item, gallery: gallery)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityElement()
+                .accessibilityLabel(item.title)
+                .id(gallery.index)
+                // The next image comes in from the side it was asked for.
+                .transition(.asymmetric(insertion: .opacity.combined(with: .offset(x: reduceMotion ? 0 : CGFloat(gallery.direction) * 36)),
+                                        removal: .opacity))
+            }
+        }
+            .animation(.paneQuick, value: gallery.index)
             .padding([.horizontal, .bottom], MediaViewer.margin)
-            .overlay(alignment: .leading) {
-                if gallery.hasSeveral { arrow("chevron.left", "chat.media.previousImage", -1) }
-            }
-            .overlay(alignment: .trailing) {
-                if gallery.hasSeveral { arrow("chevron.right", "chat.media.nextImage", 1) }
-            }
+            // A zoomed image is dragged up to its edges, so the arrows make room.
+            .overlay { if gallery.hasSeveral, !gallery.isZoomed { ViewerArrows(gallery: gallery) } }
             .overlay(alignment: .bottom) {
                 if gallery.hasSeveral {
                     Text(verbatim: "\(gallery.index + 1) / \(gallery.items.count)")
@@ -682,6 +1098,7 @@ private struct ViewerContent: View {
                         .padding(.horizontal, 10).padding(.vertical, 4)
                         .background(.black.opacity(0.55), in: Capsule())
                         .padding(.bottom, MediaViewer.margin + 10)
+                        .allowsHitTesting(false)
                 }
             }
             // Only the background runs under the bar.
@@ -700,20 +1117,89 @@ private struct ViewerContent: View {
             .onChange(of: gallery.index) { window()?.title = gallery.current?.title ?? "" }
             .onExitCommand(perform: close)
     }
+}
 
-    private func arrow(_ symbol: String, _ label: String, _ offset: Int) -> some View {
-        Button { gallery.step(offset) } label: {
-            Image(systemName: symbol)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 40, height: 40)
-                .background(.black.opacity(0.55), in: Circle())
-                .padding(MediaViewer.margin + 8)
-                .contentShape(Rectangle())
+/// The strips along the left and right side of the viewer that step through the images.
+enum ViewerEdge {
+    /// Wide enough to hit without aiming, and never more than half of a narrow window.
+    static func width(in total: CGFloat) -> CGFloat { min(max(total * 0.22, 84), 220, total / 2) }
+}
+
+/// The arrows of the viewer. They stay off the image until the pointer comes near their side, and
+/// go again while it rests, but never from under it. The strip they stand in takes a click either
+/// way. Both show for a moment at first, and one that is stepped with from the keyboard answers.
+private struct ViewerArrows: View {
+    var gallery: ViewerGallery
+    @State private var shown: Set<Int> = [-1, 1]
+    @State private var hovered: Int?
+    @State private var rest: Task<Void, Never>?
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+
+    var body: some View {
+        GeometryReader { geometry in
+            let total = geometry.size.width
+            // Between the strips the pointer belongs to the image.
+            HStack(spacing: 0) {
+                edge(-1, "chevron.left", "chat.media.previousImage").frame(width: ViewerEdge.width(in: total))
+                Spacer(minLength: 0)
+                edge(1, "chevron.right", "chat.media.nextImage").frame(width: ViewerEdge.width(in: total))
+            }
         }
-        .buttonStyle(.plain)
-        .help(LocalizedString.string(label))
-        .accessibilityLabel(LocalizedString.string(label))
+        .onAppear { reveal([-1, 1]) }
+        .onDisappear { rest?.cancel() }
+        .onChange(of: gallery.index) { reveal([gallery.direction]) }
+    }
+
+    private func reveal(_ sides: Set<Int>) {
+        if shown != sides { shown = sides }
+        rest?.cancel()
+        guard !sides.isEmpty else { return }
+        rest = Task {
+            try? await Task.sleep(for: .seconds(1.8))
+            if !Task.isCancelled, hovered == nil { shown = [] }
+        }
+    }
+
+    private func edge(_ side: Int, _ symbol: String, _ label: String) -> some View {
+        Button { gallery.step(side) } label: { Image(systemName: symbol) }
+            .buttonStyle(ViewerArrowStyle(side: side, isShown: voiceOver || shown.contains(side), isHovered: hovered == side) { inside in
+                if inside { hovered = side } else if hovered == side { hovered = nil }
+            })
+            .onContinuousHover { phase in
+                if case .active = phase { reveal([side]) } else if shown == [side] { reveal([]) }
+            }
+            .help(LocalizedString.string(label))
+            .accessibilityLabel(LocalizedString.string(label))
+    }
+}
+
+private struct ViewerArrowStyle: ButtonStyle {
+    var side: Int
+    var isShown: Bool
+    var isHovered: Bool
+    var onHover: (Bool) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        let away = reduceMotion ? 0 : CGFloat(side)
+        configuration.label
+            .font(.system(size: 17, weight: .semibold))
+            .foregroundStyle(.white.opacity(isHovered ? 1 : 0.85))
+            .frame(width: 44, height: 44)
+            .background(.black.opacity(isHovered ? 0.72 : 0.5), in: Circle())
+            .overlay { Circle().strokeBorder(.white.opacity(isHovered ? 0.35 : 0.14), lineWidth: 1) }
+            .contentShape(Circle())
+            .onHover(perform: onHover)
+            .scaleEffect(reduceMotion ? 1 : configuration.isPressed ? 0.94 : isHovered ? 1.14 : 1)
+            // Slides in from its side, and leans that way while it is pressed.
+            .offset(x: configuration.isPressed ? away * 5 : isShown ? 0 : away * 14)
+            .opacity(isShown ? 1 : 0)
+            .padding(.horizontal, MediaViewer.margin + 8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: side < 0 ? .leading : .trailing)
+            .contentShape(Rectangle())
+            .animation(.paneQuick, value: configuration.isPressed)
+            .animation(.paneQuick, value: isHovered)
+            .animation(.paneStandard, value: isShown)
     }
 }
 

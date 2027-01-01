@@ -45,6 +45,7 @@
 "settings.language.picker" = "Idioma";
 "settings.language.system" = "Predeterminado del sistema";
 "settings.language.note" = "Solo cambia la interfaz de la app, que empieza en inglés. El idioma que Discord usa en sus mensajes se elige en Mi cuenta.";
+"settings.language.menusNote" = "macOS pone nombre a menús como Archivo y Edición al abrir PaneCord. Cambiarán la próxima vez que lo abras.";
 "settings.tab.about" = "Acerca de";
 
 /* Keyboard shortcut settings */
@@ -283,8 +284,11 @@
 "chat.timeline.historyLimit" = "Se ha alcanzado el límite del historial (%lld mensajes). Vuelve a abrir el canal para ver los mensajes recientes.";
 "chat.timeline.updatingReactions" = "Actualizando reacciones…";
 "chat.timeline.noChannelTitle" = "Ningún canal seleccionado";
-"chat.timeline.emptyChannelTitle" = "Todavía no hay mensajes";
-"chat.timeline.emptyChannelDetail" = "%@ no tiene mensajes. Los nuevos aparecerán aquí.";
+"chat.start.title" = "Te damos la bienvenida a %@";
+"chat.start.channel" = "Este es el inicio del canal %@.";
+"chat.start.thread" = "Este es el inicio del hilo.";
+"chat.start.direct" = "Este es el inicio de tus mensajes directos con %@.";
+"chat.start.group" = "Este es el inicio del grupo %@.";
 "chat.timeline.noChannelDetail" = "Elige un canal en la barra lateral.";
 "chat.timeline.messagesLabelChannel" = "Mensajes en #%@";
 "chat.timeline.messagesLabelDirect" = "Mensajes en %@";
@@ -500,6 +504,7 @@
 "sidebar.category.expanded" = "%@, expandida";
 "sidebar.channel.kind" = "Canal %@";
 "sidebar.channel.unread" = "sin leer";
+"sidebar.channel.private" = "privado";
 "sidebar.channel.mention.one" = "1 mención";
 "sidebar.channel.mention.other" = "%lld menciones";
 "sidebar.channel.callDuration" = "Llamada en curso desde hace %@";
@@ -586,6 +591,8 @@
 "sidebar.webhooks.unnamed" = "Webhook sin nombre";
 "sidebar.webhooks.showToken" = "Mostrar token";
 "sidebar.webhooks.hideToken" = "Ocultar token";
+"sidebar.webhooks.copyToken" = "Copiar token";
+"sidebar.webhooks.copyURL" = "Copiar URL del webhook";
 "sidebar.webhooks.delete" = "Eliminar";
 "sidebar.webhooks.deleteTitle" = "¿Eliminar %@?";
 "sidebar.webhooks.deleteTitleFallback" = "¿Eliminar webhook?";
@@ -599,8 +606,6 @@
 "sidebar.guildWebhooks.loading" = "Cargando webhooks…";
 "sidebar.guildWebhooks.empty" = "Este servidor aún no tiene webhooks.";
 "sidebar.guildWebhooks.unnamed" = "Webhook sin nombre";
-"sidebar.guildWebhooks.showToken" = "Mostrar token";
-"sidebar.guildWebhooks.hideToken" = "Ocultar token";
 "sidebar.guildWebhooks.edit" = "Editar webhook";
 "sidebar.guildWebhooks.editTitle" = "Editar webhook";
 "sidebar.guildWebhooks.nameField" = "Nombre del webhook";
@@ -1211,6 +1216,7 @@
 "members.invites.done" = "Listo";
 "members.invites.loading" = "Cargando invitaciones…";
 "members.invites.empty" = "Todavía no hay invitaciones.";
+"members.invites.emptyHint" = "Elige cuánto dura, créala y envía el enlace.";
 "members.invites.tryAgain" = "Reintentar";
 "members.invites.copy" = "Copiar";
 "members.invites.copied" = "Copiado";
@@ -1415,7 +1421,7 @@
 "permissions.manageChannels.name" = "Gestionar canales";
 "permissions.manageChannels.explanation" = "Cambiar el nombre, editar y eliminar este canal.";
 "permissions.manageRoles.name" = "Gestionar roles";
-"permissions.manageRoles.explanation" = "Cambiar los permisos específicos de este canal.";
+"permissions.manageRoles.explanation" = "Cambiar los permisos de este canal.";
 "permissions.createInvite.name" = "Crear invitación";
 "permissions.createInvite.explanation" = "Invitar a otras personas a este canal.";
 "permissions.connect.name" = "Conectar";
@@ -1897,7 +1903,7 @@
    forwarding, polls, pins, forum lists, the stage and the voice panel. */
 "common.loadMore" = "Cargar más";
 "sidebar.permissions.title" = "Permisos";
-"sidebar.permissions.inherit" = "Heredar";
+"sidebar.permissions.inherit" = "Neutro";
 "sidebar.permissions.allow" = "Permitir";
 "sidebar.permissions.deny" = "Denegar";
 "sidebar.groupDm.title" = "Nuevo grupo de mensajes";
@@ -2081,10 +2087,34 @@
 "sidebar.channel.nameField" = "Nombre del canal";
 "sidebar.channel.topicField" = "Tema";
 "sidebar.permissions.open" = "Permisos…";
-"sidebar.permissions.openHint" = "Editar los permisos de roles y miembros de este canal";
+"sidebar.permissions.openHint" = "Elegir quién puede ver y usar este canal";
 "sidebar.permissions.loading" = "Cargando permisos…";
-"sidebar.permissions.addOverwrite" = "Añadir permiso específico";
-"sidebar.permissions.addOverwriteHint" = "Añadir permisos para un rol o miembro";
+"sidebar.permissions.addOverwrite" = "Añadir rol o miembro";
+"sidebar.permissions.addOverwriteHint" = "Definir permisos para otro rol o miembro";
+"sidebar.permissions.privateChannel" = "Canal privado";
+"sidebar.permissions.privateCategory" = "Categoría privada";
+"sidebar.permissions.privateDetail" = "Solo podrán verlo los roles y miembros que permitas abajo. El propietario y los administradores siempre pueden.";
+"sidebar.permissions.lockout" = "Después de guardar, tú tampoco podrías ver este canal. Permite «Ver canal» para ti o para uno de tus roles para conservar el acceso.";
+"sidebar.permissions.roles" = "Roles";
+"sidebar.permissions.members" = "Miembros";
+"sidebar.permissions.groupGeneral" = "Permisos generales";
+"sidebar.permissions.groupText" = "Permisos de texto";
+"sidebar.permissions.groupVoice" = "Permisos de voz";
+"sidebar.permissions.neutralHint" = "Neutro (/) deja la decisión a los permisos de los roles del servidor.";
+"sidebar.permissions.search" = "Buscar roles y miembros";
+"sidebar.permissions.noMatches" = "No hay roles ni miembros que coincidan";
+"sidebar.permissions.remove" = "Quitar del canal";
+"sidebar.permissions.restore" = "Conservar";
+"sidebar.permissions.removed" = "Los permisos definidos aquí se quitarán al guardar.";
+"sidebar.permissions.clear" = "Poner todo en neutro";
+"sidebar.permissions.unsaved" = "Cambios sin guardar";
+"sidebar.permissions.reset" = "Restablecer";
+"sidebar.permissions.save" = "Guardar";
+"sidebar.permissions.saving" = "Guardando…";
+"sidebar.permissions.saveFailed" = "No se guardó %@: %@";
+"sidebar.permissions.closeTitle" = "¿Guardar los cambios antes de cerrar?";
+"sidebar.permissions.discard" = "Descartar cambios";
+"sidebar.permissions.keepEditing" = "Seguir editando";
 "sidebar.join.lookUp" = "Buscar";
 "sidebar.groupDm.searchFriends" = "Buscar amigos";
 "sidebar.groupDm.noFriendsTitle" = "No hay amigos disponibles";
@@ -2389,6 +2419,40 @@
 "cosmetics.nameStyles" = "Mostrar estilos de nombre";
 "cosmetics.effects" = "Mostrar efectos y marcos de perfil";
 "cosmetics.note" = "Se aplica a los demás. Los tuyos se muestran siempre.";
+"localCosmetics.section" = "Adornos locales";
+"localCosmetics.note" = "Solo los ves tú. Se quedan en este Mac y nunca se envían a Discord.";
+"localCosmetics.add" = "Añadir adornos…";
+"localCosmetics.edit" = "Editar…";
+"localCosmetics.remove" = "Eliminar";
+"localCosmetics.reveal" = "Mostrar el JSON en el Finder";
+"localCosmetics.reload" = "Volver a cargar del disco";
+"localCosmetics.missing" = "Falta la imagen o no es compatible";
+"localCosmetics.addTitle" = "Añadir adornos locales";
+"localCosmetics.editTitle" = "Editar adornos locales";
+"localCosmetics.userID" = "ID de usuario";
+"localCosmetics.useMine" = "Usar mi ID de usuario";
+"localCosmetics.slot.avatarDecoration" = "Decoración de avatar";
+"localCosmetics.slot.nameplate" = "Placa de nombre";
+"localCosmetics.slot.profileEffect" = "Efecto de perfil";
+"localCosmetics.url" = "Enlace a una imagen de Discord";
+"localCosmetics.choose" = "Elegir imagen…";
+"localCosmetics.clear" = "Borrar";
+"localCosmetics.localFile" = "Imagen en este Mac";
+"localCosmetics.animated" = "Animada";
+"localCosmetics.palette" = "Tono";
+"localCosmetics.palette.none" = "Ninguno";
+"localCosmetics.effectSKU" = "SKU del efecto (opcional)";
+"localCosmetics.catalog" = "Catálogo de Discord…";
+"localCosmetics.search" = "Buscar";
+"localCosmetics.preview" = "Vista previa";
+"localCosmetics.catalogNote" = "Arte oficial de la tienda de Discord. Elegirlo no compra nada y solo cambia este Mac.";
+"localCosmetics.catalogEmpty" = "No se ha encontrado nada.";
+"localCosmetics.error.url" = "Usa un enlace https a una imagen de Discord o elige una imagen de tu Mac.";
+"localCosmetics.error.type" = "Elige una imagen PNG, JPEG, GIF, WebP o APNG.";
+"localCosmetics.error.size" = "Esa imagen ocupa más de 20 MB.";
+"localCosmetics.error.unreadable" = "No se ha podido cargar esa imagen.";
+"localCosmetics.error.json" = "No se ha podido leer local-cosmetics.json. Corrígelo o elimínalo y vuelve a cargarlo.";
+"localCosmetics.error.save" = "No se han podido guardar los adornos locales.";
 
 /* Recordable actions */
 "app.menu.voice" = "Voz";
@@ -2970,9 +3034,6 @@
 "forum.tagSelected" = "Seleccionado";
 "forum.tagNotSelected" = "Sin seleccionar";
 "forum.showAllPostsHint" = "Muestra de nuevo todas las publicaciones";
-"permissions.overwriteKind.role" = "rol";
-"permissions.overwriteKind.member" = "miembro";
-"permissions.overwriteLabel" = "%@, anulación de %@";
 "search.historyLimit" = "Límite de búsqueda alcanzado. Acota las fechas.";
 "chat.modal.invalidForm" = "La aplicación devolvió un formulario no válido.";
 "session.clearFailed" = "No se pudo borrar la caché local.";
@@ -3072,3 +3133,7 @@
 "updates.manual" = "Descarga la nueva versión. Si usaste Homebrew, ejecuta brew upgrade panecord.";
 "session.previousLogin" = "PaneCord no puede usar el inicio de sesión de la versión anterior. Vuelve a iniciar sesión en cada cuenta guardada.";
 "session.unlockKeychain" = "Desbloquea el llavero y vuelve a intentarlo. No se han eliminado tus datos de acceso.";
+
+"chat.mention.channelsAndRoles" = "Canales y roles";
+"chat.mention.serverGuide" = "Guía del servidor";
+"chat.mention.linkedRoles" = "Roles vinculados";

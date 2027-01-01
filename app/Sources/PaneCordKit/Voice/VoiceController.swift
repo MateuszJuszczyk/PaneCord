@@ -15,6 +15,8 @@ private let voiceControllerLog = Logger(subsystem: "app.panecord", category: "vo
     func stop()
     func clearPlayback()
     func enqueuePlayback(_ samples: [Int16])
+    /// Queues call audio from any thread. Without one, audio goes through `enqueuePlayback`.
+    var playbackSink: (@Sendable ([Int16]) -> Void)? { get }
     func clearScreenPlayback()
     func enqueueScreenPlayback(_ samples: [Int16])
     /// Applies device and volume settings. Returns a message when a device could not be switched.
@@ -37,6 +39,7 @@ extension VoiceAudioEngine: VoiceAudioDevice {
     }
 }
 extension VoiceAudioDevice {
+    var playbackSink: (@Sendable ([Int16]) -> Void)? { nil }
     func setCaptureAllowed(_ allowed: Bool) {}
     var captureReady: Bool { true }
     var microphoneRevoked: Bool { false }
@@ -46,6 +49,31 @@ extension VoiceAudioDevice {
     }
     func clearScreenPlayback() {}
     func enqueueScreenPlayback(_ samples: [Int16]) {}
+}
+
+/// What the playback loop needs from the controller, readable off the main actor. Deafening
+/// closes it under the lock, so nothing is queued after `block` returns.
+final class VoicePlaybackControl: Sendable {
+    private struct State {
+        var blocked = false
+        var settings = VoiceUserAudioSettings()
+    }
+    private let state = Mutex(State())
+
+    func set(blocked: Bool) { state.withLock { $0.blocked = blocked } }
+    func set(settings: VoiceUserAudioSettings) { state.withLock { $0.settings = settings } }
+
+    func play(_ frames: [VoiceUserAudioFrame], generation: UInt64, into sink: ([Int16]) -> Void) {
+        state.withLock { state in
+            guard !state.blocked else { return }
+            let mixed = VoiceMixer().mix(frames, generation: generation, settings: state.settings)
+            if !mixed.isEmpty { sink(mixed) }
+        }
+    }
+}
+
+final class VoiceCaptureKeyRule: Sendable {
+    let value = Atomic<Bool>(false)
 }
 
 @MainActor protocol LocalPreviewSource: AnyObject {
@@ -359,8 +387,12 @@ extension VideoDecoder: VideoFrameDecoding {}
     private(set) var error: String?
     private(set) var failedChannel: Snowflake?
     private(set) var muted = false
-    private(set) var deafened = false
-    private(set) var channelAccess: VoiceAccess = .allowed
+    private(set) var deafened = false { didSet { playbackControl.set(blocked: playbackBlocked) } }
+    private(set) var channelAccess: VoiceAccess = .allowed {
+        didSet { captureNeedsKey.value.store(channelAccess == .pushToTalk, ordering: .relaxed) }
+    }
+    /// Whether each microphone frame needs a held key and focus, read off the main actor.
+    @ObservationIgnored private let captureNeedsKey = VoiceCaptureKeyRule()
     private(set) var microphonePermissionDenied = false
     var canToggleMute: Bool { isActive && channelAccess != .listenOnly }
     var accessNotice: String? {
@@ -377,7 +409,8 @@ extension VideoDecoder: VideoFrameDecoding {}
     }
 
     private(set) var serverInputBlocked = false
-    private(set) var serverOutputBlocked = false
+    private(set) var serverOutputBlocked = false { didSet { playbackControl.set(blocked: playbackBlocked) } }
+    @ObservationIgnored private let playbackControl = VoicePlaybackControl()
     private var playbackBlocked: Bool { deafened || serverOutputBlocked }
     /// Whether nothing should be audible to the user (self or server deafen).
     var outputBlocked: Bool { playbackBlocked }
@@ -407,7 +440,9 @@ extension VideoDecoder: VideoFrameDecoding {}
     @ObservationIgnored private var selectedInputUID: String?
     @ObservationIgnored private var selectedOutputUID: String?
     @ObservationIgnored private let mixer = VoiceMixer()
-    @ObservationIgnored private var userAudio = VoiceUserAudioSettings()
+    @ObservationIgnored private var userAudio = VoiceUserAudioSettings() {
+        didSet { playbackControl.set(settings: userAudio) }
+    }
     /// Per-stream Go Live audio levels and mutes, persisted separately from caller voice levels.
     private(set) var screenAudioSettings = VoiceUserAudioSettings()
     @ObservationIgnored private var audio: (any VoiceAudioDevice)?
@@ -520,6 +555,11 @@ extension VideoDecoder: VideoFrameDecoding {}
     @ObservationIgnored private var inputMode: VoiceInputMode = .voiceActivity
     @ObservationIgnored private var monitoredShortcut: PushToTalkShortcut??
     @ObservationIgnored private var pushToTalkHeld = false
+    /// Whether Shift, alone or with other keys, is held to talk in this call.
+    var talksWithShift: Bool {
+        guard inputMode == .pushToTalk, case .some(.some(let shortcut)) = monitoredShortcut else { return false }
+        return shortcut.modifiers & NSEvent.ModifierFlags.shift.rawValue != 0
+    }
     private(set) var captureOpen = false
     @ObservationIgnored private var pushToTalkReleaseDelay = 0.0
     @ObservationIgnored private var pushToTalkRelease: Task<Void, Never>?
@@ -575,6 +615,7 @@ extension VideoDecoder: VideoFrameDecoding {}
         cameraPath = VideoSendPath(profile: Self.cameraProfile, makeEncoder: makeEncoder)
         screenPath = VideoSendPath(profile: Self.screenProfile, makeEncoder: makeEncoder)
         userAudio = VoiceUserAudioSettings.load(from: defaults)
+        playbackControl.set(settings: userAudio)
         screenAudioSettings = VoiceUserAudioSettings.load(from: defaults, forKey: VoiceUserAudioSettings.screenDefaultsKey)
         // A failed video step is reported once, whichever path it came from.
         cameraPath.onFailure = { [weak self] error in
@@ -840,15 +881,17 @@ extension VideoDecoder: VideoFrameDecoding {}
                             startVideoReception(generation: generation)
                             // Audio engine invokes capture on a bounded serial worker, never its render callback.
                             let gate = submissionGate
-                            let (frames, continuation) = AsyncStream<(UInt64, [Int16])>.makeStream(bufferingPolicy: .bufferingNewest(4))
+                            let (frames, continuation) = AsyncStream<(UInt64, [Int16])>.makeStream(bufferingPolicy: .bufferingNewest(Self.captureBacklog))
                             captureContinuation = continuation
-                            captureTask = Task { [weak self] in
+                            // Off the main actor: a busy interface must not cost microphone frames.
+                            captureTask = Task.detached(priority: .userInitiated) { [weak self, captureNeedsKey] in
                                 for await (interval, samples) in frames {
                                     guard !Task.isCancelled else { return }
-                                    guard let self, self.ticket == id, gate.openInterval == interval else { continue }
-                                    let ptt = self.channelAccess == .pushToTalk && self.inputMode == .pushToTalk
-                                        && self.pushToTalkHeld && self.isFocused()
-                                    if self.channelAccess == .pushToTalk && !ptt { continue }
+                                    guard gate.openInterval == interval else { continue }
+                                    let ptt = captureNeedsKey.value.load(ordering: .relaxed)
+                                    if ptt, await self?.holdsPushToTalk(ticket: id) != true { continue }
+                                    // Muting may have come while that waited.
+                                    guard gate.openInterval == interval else { continue }
                                     try? await service.submitVoiceInput(generation: generation, samples: samples,
                                                                        focusedPushToTalk: ptt)
                                 }
@@ -874,17 +917,20 @@ extension VideoDecoder: VideoFrameDecoding {}
                             refreshCaptureGate()
                             updateDeviceError(device.deviceError, replacing: previousDeviceError)
                             startDeviceHotPlug()
-                            playbackTask = Task { [weak self] in
+                            let mainSink: @Sendable ([Int16]) -> Void = { [weak self] samples in
+                                Task { @MainActor in
+                                    guard let self, self.ticket == id, !self.playbackBlocked else { return }
+                                    self.audio?.enqueuePlayback(samples)
+                                }
+                            }
+                            let sink = device.playbackSink ?? mainSink
+                            // Off the main actor: a busy interface must not starve the speakers.
+                            playbackTask = Task.detached(priority: .userInitiated) { [weak self, playbackControl] in
                                 while !Task.isCancelled {
                                     let frames = await service.receiveVoicePCM(generation: generation)
-                                    guard let self, self.ticket == id, !Task.isCancelled else { return }
                                     // An empty list means the call can no longer deliver audio.
-                                    guard !frames.isEmpty else { return }
-                                    guard !self.playbackBlocked else { continue }
-                                    let mixed = self.mixer.mix(frames, generation: generation,
-                                                               settings: self.userAudio)
-                                    guard !mixed.isEmpty else { continue }
-                                    self.audio?.enqueuePlayback(mixed)
+                                    guard self != nil, !Task.isCancelled, !frames.isEmpty else { return }
+                                    playbackControl.play(frames, generation: generation, into: sink)
                                 }
                             }
                         }
@@ -972,6 +1018,15 @@ extension VideoDecoder: VideoFrameDecoding {}
             channelAccess = .listenOnly
         }
         device.setCaptureAllowed(Self.allowsCapture(channelAccess, settings))
+    }
+
+    /// Microphone frames waiting to be submitted, 200 ms. An input tap fills every 100 ms, so
+    /// five arrive at once.
+    private static let captureBacklog = 10
+
+    /// Whether a channel limited to push to talk may take the current frame.
+    private func holdsPushToTalk(ticket: UUID) -> Bool {
+        self.ticket == ticket && inputMode == .pushToTalk && pushToTalkHeld && isFocused()
     }
 
     private static func allowsCapture(_ access: VoiceAccess, _ settings: VoiceDeviceSettings) -> Bool {

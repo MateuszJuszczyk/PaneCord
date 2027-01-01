@@ -10,9 +10,9 @@ enum DiscordTimestampStyle: String, CaseIterable, Identifiable, Sendable {
     /// The token that goes into the message.
     func token(for date: Date) -> String { "<t:\(Int(date.timeIntervalSince1970.rounded(.down))):\(rawValue)>" }
 
-    /// How a reader would see it, in the current locale and time zone. `now` only matters
+    /// How a reader would see it, in the interface language and the current time zone. `now` only matters
     /// to the relative style.
-    func preview(for date: Date, now: Date = Date(), locale: Locale = .current, timeZone: TimeZone = .current) -> String {
+    func preview(for date: Date, now: Date = Date(), locale: Locale = LocalizedString.locale, timeZone: TimeZone = .current) -> String {
         if self == .relative {
             let formatter = RelativeDateTimeFormatter()
             formatter.locale = locale
@@ -65,14 +65,14 @@ struct TimestampPickerView: View {
                     ForEach(DiscordTimestampStyle.allCases) { item in
                         Button { style = item } label: {
                             HStack {
-                                Text(item.preview(for: date, now: context.date)).lineLimit(1)
+                                Text(item.preview(for: date, now: context.date)).lineLimit(1).monospacedDigit().minimumScaleFactor(0.85).layoutPriority(1)
                                 Spacer(minLength: 12)
-                                Text(LocalizedString.string(item.titleKey)).font(.caption).foregroundStyle(.secondary)
+                                Text(LocalizedString.string(item.titleKey)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                             }
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(style == item ? Color.accentColor.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                            .background(style == item ? AnyShapeStyle(.tint.opacity(0.22)) : AnyShapeStyle(.clear), in: RoundedRectangle(cornerRadius: LayoutMetrics.rowRadius))
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -89,6 +89,6 @@ struct TimestampPickerView: View {
             }
         }
         .padding(16)
-        .frame(width: 380)
+        .frame(width: 430)
     }
 }

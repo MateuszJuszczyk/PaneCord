@@ -45,6 +45,7 @@
 "settings.language.picker" = "言語";
 "settings.language.system" = "システムの設定に従う";
 "settings.language.note" = "アプリの表示だけが変わります（初期設定は英語）。Discordがメッセージで使う言語は「マイアカウント」で設定します。";
+"settings.language.menusNote" = "「ファイル」や「編集」などのメニュー名は、PaneCordの起動時にmacOSが付けます。次に開いたときに変わります。";
 "settings.tab.about" = "このアプリについて";
 
 /* Keyboard shortcut settings */
@@ -283,8 +284,11 @@
 "chat.timeline.historyLimit" = "履歴の上限（%lld件）に達しました。最新を見るにはチャンネルを開き直してください。";
 "chat.timeline.updatingReactions" = "リアクションを更新中…";
 "chat.timeline.noChannelTitle" = "チャンネルが選択されていません";
-"chat.timeline.emptyChannelTitle" = "まだメッセージはありません";
-"chat.timeline.emptyChannelDetail" = "%@にはメッセージがありません。新しいものはここに表示されます。";
+"chat.start.title" = "%@へようこそ";
+"chat.start.channel" = "ここが%@チャンネルの始まりです。";
+"chat.start.thread" = "ここがスレッドの始まりです。";
+"chat.start.direct" = "ここが%@とのダイレクトメッセージの始まりです。";
+"chat.start.group" = "ここがグループ「%@」の始まりです。";
 "chat.timeline.noChannelDetail" = "サイドバーからチャンネルを選んでください。";
 "chat.timeline.messagesLabelChannel" = "#%@のメッセージ";
 "chat.timeline.messagesLabelDirect" = "%@のメッセージ";
@@ -500,6 +504,7 @@
 "sidebar.category.expanded" = "%@、展開中";
 "sidebar.channel.kind" = "チャンネル %@";
 "sidebar.channel.unread" = "未読";
+"sidebar.channel.private" = "プライベート";
 "sidebar.channel.mention.one" = "メンション1件";
 "sidebar.channel.mention.other" = "メンション%lld件";
 "sidebar.channel.callDuration" = "通話中 %@";
@@ -586,6 +591,8 @@
 "sidebar.webhooks.unnamed" = "名前のないWebhook";
 "sidebar.webhooks.showToken" = "トークンを表示";
 "sidebar.webhooks.hideToken" = "トークンを隠す";
+"sidebar.webhooks.copyToken" = "トークンをコピー";
+"sidebar.webhooks.copyURL" = "Webhook URLをコピー";
 "sidebar.webhooks.delete" = "削除";
 "sidebar.webhooks.deleteTitle" = "%@を削除しますか？";
 "sidebar.webhooks.deleteTitleFallback" = "Webhookを削除しますか？";
@@ -599,8 +606,6 @@
 "sidebar.guildWebhooks.loading" = "Webhookを読み込み中…";
 "sidebar.guildWebhooks.empty" = "このサーバーにはまだWebhookがありません。";
 "sidebar.guildWebhooks.unnamed" = "名前のないWebhook";
-"sidebar.guildWebhooks.showToken" = "トークンを表示";
-"sidebar.guildWebhooks.hideToken" = "トークンを隠す";
 "sidebar.guildWebhooks.edit" = "Webhookを編集";
 "sidebar.guildWebhooks.editTitle" = "Webhookを編集";
 "sidebar.guildWebhooks.nameField" = "Webhook名";
@@ -1211,6 +1216,7 @@
 "members.invites.done" = "完了";
 "members.invites.loading" = "招待を読み込み中…";
 "members.invites.empty" = "招待はまだありません。";
+"members.invites.emptyHint" = "有効期間を選んで作成し、リンクを送ってください。";
 "members.invites.tryAgain" = "再試行";
 "members.invites.copy" = "コピー";
 "members.invites.copied" = "コピーしました";
@@ -1415,7 +1421,7 @@
 "permissions.manageChannels.name" = "チャンネルの管理";
 "permissions.manageChannels.explanation" = "このチャンネルの名前変更、編集、削除を行います。";
 "permissions.manageRoles.name" = "ロールの管理";
-"permissions.manageRoles.explanation" = "このチャンネル固有の権限を変更します。";
+"permissions.manageRoles.explanation" = "このチャンネルの権限を変更します。";
 "permissions.createInvite.name" = "招待を作成";
 "permissions.createInvite.explanation" = "このチャンネルに他の人を招待します。";
 "permissions.connect.name" = "接続";
@@ -1897,7 +1903,7 @@
    forwarding, polls, pins, forum lists, the stage and the voice panel. */
 "common.loadMore" = "さらに読み込む";
 "sidebar.permissions.title" = "権限";
-"sidebar.permissions.inherit" = "継承";
+"sidebar.permissions.inherit" = "中立";
 "sidebar.permissions.allow" = "許可";
 "sidebar.permissions.deny" = "拒否";
 "sidebar.groupDm.title" = "新しいグループDM";
@@ -2081,10 +2087,34 @@
 "sidebar.channel.nameField" = "チャンネル名";
 "sidebar.channel.topicField" = "トピック";
 "sidebar.permissions.open" = "権限…";
-"sidebar.permissions.openHint" = "このチャンネルのロールとメンバーの権限を編集";
+"sidebar.permissions.openHint" = "このチャンネルを表示・利用できる人を選択";
 "sidebar.permissions.loading" = "権限を読み込み中…";
-"sidebar.permissions.addOverwrite" = "個別の権限を追加";
-"sidebar.permissions.addOverwriteHint" = "ロールまたはメンバーの権限を追加";
+"sidebar.permissions.addOverwrite" = "ロールまたはメンバーを追加";
+"sidebar.permissions.addOverwriteHint" = "別のロールまたはメンバーの権限を設定";
+"sidebar.permissions.privateChannel" = "プライベートチャンネル";
+"sidebar.permissions.privateCategory" = "プライベートカテゴリー";
+"sidebar.permissions.privateDetail" = "下で許可したロールとメンバーだけが見られます。所有者と管理者は常に見られます。";
+"sidebar.permissions.lockout" = "保存すると、自分自身もこのチャンネルを見られなくなります。アクセスを保つには、自分または自分のロールに「チャンネルを見る」を許可してください。";
+"sidebar.permissions.roles" = "ロール";
+"sidebar.permissions.members" = "メンバー";
+"sidebar.permissions.groupGeneral" = "一般の権限";
+"sidebar.permissions.groupText" = "テキストの権限";
+"sidebar.permissions.groupVoice" = "ボイスの権限";
+"sidebar.permissions.neutralHint" = "中立（/）では、サーバーのロール権限に従います。";
+"sidebar.permissions.search" = "ロールとメンバーを検索";
+"sidebar.permissions.noMatches" = "一致するロールやメンバーはありません";
+"sidebar.permissions.remove" = "チャンネルから削除";
+"sidebar.permissions.restore" = "残す";
+"sidebar.permissions.removed" = "ここで設定した権限は、保存すると削除されます。";
+"sidebar.permissions.clear" = "すべて中立にする";
+"sidebar.permissions.unsaved" = "未保存の変更";
+"sidebar.permissions.reset" = "リセット";
+"sidebar.permissions.save" = "保存";
+"sidebar.permissions.saving" = "保存中…";
+"sidebar.permissions.saveFailed" = "%@を保存できませんでした: %@";
+"sidebar.permissions.closeTitle" = "閉じる前に変更を保存しますか？";
+"sidebar.permissions.discard" = "変更を破棄";
+"sidebar.permissions.keepEditing" = "編集を続ける";
 "sidebar.join.lookUp" = "検索";
 "sidebar.groupDm.searchFriends" = "フレンドを検索";
 "sidebar.groupDm.noFriendsTitle" = "利用できるフレンドがいません";
@@ -2389,6 +2419,40 @@
 "cosmetics.nameStyles" = "名前のスタイルを表示";
 "cosmetics.effects" = "プロフィールエフェクトとフレームを表示";
 "cosmetics.note" = "他の人の表示に適用されます。自分のものは常に表示されます。";
+"localCosmetics.section" = "ローカルの装飾";
+"localCosmetics.note" = "自分にだけ表示されます。このMacに保存され、Discordには送信されません。";
+"localCosmetics.add" = "装飾を追加…";
+"localCosmetics.edit" = "編集…";
+"localCosmetics.remove" = "削除";
+"localCosmetics.reveal" = "JSONをFinderに表示";
+"localCosmetics.reload" = "ディスクから再読み込み";
+"localCosmetics.missing" = "画像が見つからないか、対応していません";
+"localCosmetics.addTitle" = "ローカルの装飾を追加";
+"localCosmetics.editTitle" = "ローカルの装飾を編集";
+"localCosmetics.userID" = "ユーザーID";
+"localCosmetics.useMine" = "自分のユーザーIDを使用";
+"localCosmetics.slot.avatarDecoration" = "アバター装飾";
+"localCosmetics.slot.nameplate" = "ネームプレート";
+"localCosmetics.slot.profileEffect" = "プロフィールエフェクト";
+"localCosmetics.url" = "Discordの画像リンク";
+"localCosmetics.choose" = "画像を選択…";
+"localCosmetics.clear" = "消去";
+"localCosmetics.localFile" = "このMacの画像";
+"localCosmetics.animated" = "アニメーション";
+"localCosmetics.palette" = "色合い";
+"localCosmetics.palette.none" = "なし";
+"localCosmetics.effectSKU" = "エフェクトのSKU（任意）";
+"localCosmetics.catalog" = "Discordのカタログ…";
+"localCosmetics.search" = "検索";
+"localCosmetics.preview" = "プレビュー";
+"localCosmetics.catalogNote" = "Discordショップの公式アートです。選んでも購入にはならず、このMacの表示だけが変わります。";
+"localCosmetics.catalogEmpty" = "見つかりませんでした。";
+"localCosmetics.error.url" = "Discord上の画像へのhttpsリンクを使うか、Macから画像を選択してください。";
+"localCosmetics.error.type" = "PNG、JPEG、GIF、WebP、APNGの画像を選択してください。";
+"localCosmetics.error.size" = "画像が20 MBを超えています。";
+"localCosmetics.error.unreadable" = "その画像を読み込めませんでした。";
+"localCosmetics.error.json" = "local-cosmetics.jsonを読み取れませんでした。修正または削除してから再読み込みしてください。";
+"localCosmetics.error.save" = "ローカルの装飾を保存できませんでした。";
 
 /* Recordable actions */
 "app.menu.voice" = "音声";
@@ -2970,9 +3034,6 @@
 "forum.tagSelected" = "選択済み";
 "forum.tagNotSelected" = "未選択";
 "forum.showAllPostsHint" = "すべての投稿を再表示";
-"permissions.overwriteKind.role" = "ロール";
-"permissions.overwriteKind.member" = "メンバー";
-"permissions.overwriteLabel" = "%@、%@の上書き";
 "search.historyLimit" = "検索上限に達しました。期間を絞ってください。";
 "chat.modal.invalidForm" = "アプリから無効なフォームが返されました。";
 "session.clearFailed" = "ローカルキャッシュを消去できませんでした。";
@@ -3072,3 +3133,7 @@
 "updates.manual" = "新しいバージョンをダウンロードしてください。Homebrew でインストールした場合は brew upgrade panecord を実行してください。";
 "session.previousLogin" = "以前のバージョンで保存したログイン情報は使えません。保存済みの各アカウントに再度ログインしてください。";
 "session.unlockKeychain" = "キーチェーンのロックを解除して、もう一度お試しください。ログイン情報は削除されていません。";
+
+"chat.mention.channelsAndRoles" = "チャンネル＆ロール";
+"chat.mention.serverGuide" = "サーバーガイド";
+"chat.mention.linkedRoles" = "連携ロール";

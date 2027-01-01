@@ -107,7 +107,8 @@ import Testing
 
     private func waitFor(_ condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
         let clock = ContinuousClock()
-        let deadline = clock.now + .seconds(5)
+        // Only a failing test waits this long; a busy machine can take seconds to start a player.
+        let deadline = clock.now + .seconds(30)
         while !condition(), clock.now < deadline {
             try await Task.sleep(for: .milliseconds(20))
         }

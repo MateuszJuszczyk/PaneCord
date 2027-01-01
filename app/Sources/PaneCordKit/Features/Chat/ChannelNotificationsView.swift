@@ -22,7 +22,7 @@ struct ChannelNotificationsView: View {
                     }.buttonStyle(.plain).disabled(model.saving)
                 }
                 if let level = settings.messageNotifications, level > 3 {
-                    Text(LocalizedString.string("chat.notifications.unknownLevel", level)).foregroundStyle(.secondary)
+                    Text(LocalizedString.string("chat.notifications.unknownLevel", String(level))).foregroundStyle(.secondary)
                 }
                 Divider()
                 Toggle(LocalizedString.string("chat.notifications.muteChannel"), isOn: Binding(get: { isMuted(settings) }, set: { value in Task { await model.save(muted: value) } }))
@@ -80,7 +80,7 @@ struct ChannelNotificationsView: View {
             ?? LocalizedString.string("chat.notifications.seconds", window.selectedTimeWindow)
         guard let end = window.endTime else { return LocalizedString.string("chat.notifications.mutedFor", title) }
         return LocalizedString.string("chat.notifications.mutedUntil", title,
-                                       end.formatted(date: .abbreviated, time: .shortened))
+                                       end.localized(date: .abbreviated, time: .shortened))
     }
 }
 

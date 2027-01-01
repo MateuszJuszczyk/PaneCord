@@ -6,6 +6,9 @@ import PaneCordCore
 public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService {
     public nonisolated let loadsChannelsOnDemand = true
     public nonisolated let supportsReadStates = true
+    public func guildMentionCounts() async -> [Snowflake: Int] {
+        Dictionary(client.guildMentionCounts().map { ($0.guild, Int(clamping: $0.count)) }, uniquingKeysWith: +)
+    }
     public func readStates(ids: [Snowflake]) async throws -> [ChannelReadState] {
         try client.channelReadStates(ids: ids).map { ChannelReadState(channelID: $0.channelId, known: $0.known, acknowledgedID: $0.lastMessageId, projectedMentionCount: $0.mentionCount) }
     }
@@ -284,6 +287,7 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
                 stream.userId.map { ChannelLiveStream(user: $0, key: stream.streamKey) }
             }
             channel.latestMessageID = value.lastMessageId
+            channel.isPrivate = value.isPrivate
             if isThread { threads.append(channel) } else { channels.append(channel) }
         }
         return ChannelNavigationListing(received: listing.listReceived, channels: channels, threads: threads,
@@ -923,7 +927,8 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
                 MessageComponent(parent: c.parent.map(Int.init), kind: Int(c.kind), isAccessory: c.accessory, content: c.content, accentColor: c.accentColor,
                                  spoiler: c.spoiler, media: c.media.map { m in
                                      ComponentMedia(media: EmbedMedia(url: URL(string: m.url), proxyURL: m.proxyUrl.flatMap(URL.init(string:)),
-                                                                      width: m.width.map(Int.init), height: m.height.map(Int.init)),
+                                                                      width: m.width.map(Int.init), height: m.height.map(Int.init),
+                                                                      isAnimated: isGIF(m)),
                                                     altText: m.description, spoiler: m.spoiler)
                                  },
                                  divider: c.divider, spacing: Int(c.spacing), label: c.label, url: c.url.flatMap(URL.init(string:)), style: Int(c.style),
@@ -946,6 +951,7 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
         message.systemRecipient = value.systemRecipient.map { MentionRef(kind: .user, id: $0.id, name: $0.name) }
         message.interactionApplicationID = value.interactionApplicationId
         message.poll = poll(value.pollJson)
+        if message.attachments.isEmpty, Embed.isOnlyGIF(content: message.content, embeds: message.embeds) { message.hideContent = true }
         return message
     }
     nonisolated static func poll(_ json: String?) -> Poll? { json.flatMap { try? JSONDecoder().decode(Poll.self, from: Data($0.utf8)) } }
@@ -955,8 +961,13 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
                    url: URL(string: a.url), proxyURL: URL(string: a.proxyUrl), contentType: a.contentType, size: Int(clamping: a.size),
                    altText: a.description, isSpoiler: a.isSpoiler, isAnimated: a.isAnimated, durationSecs: a.durationSecs, waveform: Array(a.waveform))
     }
+    /// The picture of a component names its type, or else its file does.
+    nonisolated static func isGIF(_ m: ComponentMediaView) -> Bool {
+        m.contentType == "image/gif" || URL(string: m.url)?.pathExtension.lowercased() == "gif"
+    }
     nonisolated static func media(_ m: EmbedMediaView?) -> EmbedMedia? {
-        m.map { EmbedMedia(url: URL(string: $0.url), proxyURL: $0.proxyUrl.flatMap(URL.init(string:)), width: $0.width.map(Int.init), height: $0.height.map(Int.init)) }
+        m.map { EmbedMedia(url: URL(string: $0.url), proxyURL: $0.proxyUrl.flatMap(URL.init(string:)), width: $0.width.map(Int.init), height: $0.height.map(Int.init),
+                           isAnimated: $0.isAnimated) }
     }
     nonisolated static func embed(_ e: EmbedView) -> Embed {
         Embed(kind: e.kind, url: e.url.flatMap(URL.init(string:)), title: e.title, description: e.description, color: e.color,
@@ -1280,7 +1291,17 @@ extension CoreDiscordClient {
     public func shopCollections() async throws -> [ShopCollection]? {
         try await client.shopCollections()?.map { collection in
             ShopCollection(id: collection.id, name: collection.name, summary: collection.summary,
-                           items: collection.items.map { .init(id: $0.id, name: $0.name, summary: $0.summary) })
+                           banner: collection.bannerUrl.flatMap(URL.init(string:)),
+                           items: collection.items.map {
+                               .init(id: $0.id, name: $0.name, summary: $0.summary, cosmetics: $0.cosmetics.compactMap(Self.cosmetic))
+                           })
+        }
+    }
+    nonisolated static func cosmetic(_ value: CatalogCosmeticView) -> ShopCosmetic? {
+        switch value {
+        case .decoration(let value): decoration(value).map(ShopCosmetic.decoration)
+        case .nameplate(let value): nameplate(value).map(ShopCosmetic.nameplate)
+        case .effect(let sku, let preview): .effect(sku: sku, preview: preview.flatMap(URL.init(string:)))
         }
     }
     public func activeQuests() async throws -> [ShopQuest]? {
@@ -1688,7 +1709,9 @@ extension CoreDiscordClient {
     }
     public func channelPermissionOverwrites(channel: Snowflake) async throws -> [PermissionOverwrite] {
         guard channel != 0 else { throw DiscordServiceError.unknownChannel }
-        return client.channelPermissionOverwrites(channel: channel).map(Self.permissionOverwrite)
+        // Not known is an error, not an empty list, or saving would drop what is there.
+        guard let known = client.channelPermissionOverwrites(channel: channel) else { throw DiscordServiceError.unknownChannel }
+        return known.map(Self.permissionOverwrite)
     }
     /// A nil or unparseable bitfield carries no known bits, so it reads as 0.
     nonisolated static func permissionOverwrite(_ value: PermissionOverwriteView) -> PermissionOverwrite {

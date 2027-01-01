@@ -112,6 +112,9 @@ The new **Webhooks…** sheet in the server menu (`GuildWebhooksView`) lists the
 all channels, with the channel name under the webhook name. Each row has a pencil that
 opens `GuildWebhookEditView` (name plus a target-channel picker) and a trash button with a
 confirmation. The token is masked down to its last four characters, with a reveal control.
+Revealing shows the whole address, which can be selected. **Copy Webhook URL** and the button beside the token copy
+the address and the token without showing them (`WebhookTokenRow`, `WebhookCopyButton`, shared
+with the channel's sheet). Neither shows for a webhook without a token, such as a follower.
 
 The name field in the edit sheet goes through `WebhookDraft.validate`, so an empty name and
 a name longer than 80 characters are rejected before the service is called. Saving with no
