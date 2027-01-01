@@ -3838,7 +3838,8 @@ public final class AppModel {
         notificationScopes = [:]
         guildPermissionBits = [:]
         guildStandings = [:]
-        menuRequest = nil
+        // A reconnect must not close a sheet over unsaved changes.
+        if !reconcilingSameAccount { menuRequest = nil }
         projectedRail = nil
         if ownsSessionServices {
             DiscordSound.setRinging(false, for: incomingRingOwner)

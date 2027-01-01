@@ -1700,7 +1700,9 @@ extension CoreDiscordClient {
     }
     public func channelPermissionOverwrites(channel: Snowflake) async throws -> [PermissionOverwrite] {
         guard channel != 0 else { throw DiscordServiceError.unknownChannel }
-        return client.channelPermissionOverwrites(channel: channel).map(Self.permissionOverwrite)
+        // Not known is an error, not an empty list, or saving would drop what is there.
+        guard let known = client.channelPermissionOverwrites(channel: channel) else { throw DiscordServiceError.unknownChannel }
+        return known.map(Self.permissionOverwrite)
     }
     /// A nil or unparseable bitfield carries no known bits, so it reads as 0.
     nonisolated static func permissionOverwrite(_ value: PermissionOverwriteView) -> PermissionOverwrite {

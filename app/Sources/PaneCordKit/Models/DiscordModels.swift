@@ -2393,7 +2393,7 @@ public enum PermissionState: Hashable, Sendable, CaseIterable {
     case inherit, allow, deny
 }
 
-/// One permission the channel overwrite editor offers. `bit` is the Discord
+/// One permission the role and channel editors offer. `bit` is the Discord
 /// permission bit, so it can be tested against an overwrite's allow/deny pair.
 public struct PermissionFlag: Identifiable, Hashable, Sendable {
     public var id: UInt64 { bit }
@@ -2442,7 +2442,8 @@ public struct PermissionFlag: Identifiable, Hashable, Sendable {
     /// channel overwrite, so the editor never offers it.
     public static let administrator = PermissionFlag(bit: 1 << 3, key: "administrator")
 
-    /// Every permission the editor offers, in display order.
+    /// Every permission the server role editor offers, in display order. The channel editor
+    /// shows only what a channel can grant; see `ChannelPermissionGroup`.
     public static let all: [PermissionFlag] = [
         .viewChannel, .sendMessages, .readMessageHistory, .attachFiles, .addReactions, .embedLinks,
         .manageMessages, .manageChannels, .manageRoles, .createInvite,
