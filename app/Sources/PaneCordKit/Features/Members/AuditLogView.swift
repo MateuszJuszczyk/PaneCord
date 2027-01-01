@@ -34,7 +34,7 @@ struct AuditLogView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                ScrollView {
+                SheetScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(entries) { entry in
                             row(entry)

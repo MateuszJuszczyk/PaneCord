@@ -35,7 +35,7 @@ struct BulkDeleteView: View {
                 Text(LocalizedString.string("chat.bulkDelete.explainer"))
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                ScrollView {
+                SheetScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(candidates) { message in row(message) }
                     }

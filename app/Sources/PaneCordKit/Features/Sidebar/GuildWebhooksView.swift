@@ -37,7 +37,7 @@ struct GuildWebhooksView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                ScrollView {
+                SheetScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(webhooks) { webhook in
                             row(webhook)
