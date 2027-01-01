@@ -75,6 +75,7 @@ struct EmbedAudioPlayer: View {
             .frame(width: 30, height: 30)
         }
         .buttonStyle(.plain)
+        .handPointer(source != nil && playback.phase != .loading)
         .disabled(source == nil || playback.phase == .loading)
         .help(source == nil ? LocalizedString.string("chat.embed.audio.unavailable") : label)
         .accessibilityLabel(label)

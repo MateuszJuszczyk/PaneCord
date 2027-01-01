@@ -1213,13 +1213,14 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
 
     private var setsCursor = false
 
-    /// The hand over links and the text cursor over the rest of a text. Everything else keeps the
-    /// cursor it brings.
+    /// The hand over links and buttons, and the text cursor over the rest of a text.
     func updateCursor() {
         guard !isDismantled else { return }
         var cursor: NSCursor?
-        if let point = pointer(), hoverHost.isHidden || !hoverHost.frame.contains(point) {
-            cursor = tableView.textSelection.cursor(at: tableView.convert(point, from: scrollView))
+        if let point = pointer() {
+            // The bar is nothing but buttons.
+            cursor = !hoverHost.isHidden && hoverHost.frame.contains(point) ? .pointingHand
+                : tableView.textSelection.cursor(at: tableView.convert(point, from: scrollView))
         }
         if let cursor { cursor.set() } else if setsCursor { NSCursor.arrow.set() }
         setsCursor = cursor != nil

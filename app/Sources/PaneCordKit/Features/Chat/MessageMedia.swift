@@ -465,6 +465,7 @@ struct SpoilerCover<Content: View>: View {
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: cornerRadius))
             }
             .buttonStyle(.plain)
+            .handPointer()
             .help(LocalizedString.string("chat.media.revealSpoiler"))
             .accessibilityLabel(LocalizedString.string("chat.media.revealSpoiler"))
         }
@@ -765,6 +766,7 @@ struct VideoBox: View {
                         else { status = nil; playing = true }
                     } label: { PlayBadge() }
                     .buttonStyle(.plain)
+                    .handPointer()
                     .accessibilityLabel(openExternally != nil ? "Open video in browser" : "Play video")
                 }
                 else { Text(LocalizedString.string("chat.media.inlineUnavailable")).font(.caption.weight(.medium)).padding(8).background(.regularMaterial, in: Capsule()) }

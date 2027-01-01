@@ -25,11 +25,14 @@ struct UserProfileButton: View {
     var sendMessage: ((String) async -> Bool)? = nil
     /// Frames, game boards and the server profile editor.
     var extras: ProfileCardLoaders? = nil
+    /// Shared with something else that opens the same card, such as the name in a message.
+    var presented: Binding<Bool>? = nil
     @State private var isPresented = false
+    private var shown: Binding<Bool> { presented ?? $isPresented }
 
     var body: some View {
         Button {
-            isPresented.toggle()
+            shown.wrappedValue.toggle()
         } label: {
             AvatarView(user: user, size: size, showsStatus: showsStatus, statusRing: statusRing,
                        animatesDecoration: animatesDecoration)
@@ -39,14 +42,14 @@ struct UserProfileButton: View {
             LocalizedString.string("profile.showForWithStatus", $0.displayName, user.status.label)
         } ?? LocalizedString.string("profile.showFor", user.displayName))
         .help(LocalizedString.string("profile.showHelp"))
-        .popover(isPresented: $isPresented, arrowEdge: .trailing) {
+        .popover(isPresented: shown, arrowEdge: .trailing) {
             UserProfileView(user: presentedUser, member: member, developerMode: developerMode,
                             animatesDecoration: animatesDecoration,
                             loadProfile: loadProfile, note: note, saveNote: saveNote,
                             loadBadges: loadBadges, loadProfileEffect: loadProfileEffect,
                             sendMessage: sendMessage, extras: extras)
         }
-        .onChange(of: user.id) { _, _ in isPresented = false }
+        .onChange(of: user.id) { _, _ in shown.wrappedValue = false }
     }
 
     private var presentedUser: User {

@@ -471,6 +471,7 @@ private struct MessageRow: View {
     var selectOptions: MessageSelectOptions = .none
     var isMeasuring: Bool = false
     @Environment(\.colorScheme) private var colorScheme
+    @State private var showsAuthor = false
     @State private var mentionedUser: MentionProfileTarget?
     @State private var hovering = false
     @State private var inlineEmoji: CustomEmoji?
@@ -675,7 +676,8 @@ private struct MessageRow: View {
                                   loadProfileEffect: actions?.loadProfileEffect,
                                   sendMessage: message.author.id == context.meID ? nil
                                     : actions?.messageUser.map { send in { await send(message.author.id, $0) } },
-                                  extras: actions?.profileExtras?(message.author.id))
+                                  extras: actions?.profileExtras?(message.author.id), presented: $showsAuthor)
+                    .handPointer()
                     .modifier(AuthorMenu(user: message.author, menu: actions?.userMenu))
             }
         } else {
@@ -706,7 +708,10 @@ private struct MessageRow: View {
 
     private var header: some View {
         MessageHeaderLine {
+            // VoiceOver has the avatar's button for the same card.
             authorName
+                .onTapGesture { showsAuthor.toggle() }
+                .handPointer(!isMeasuring)
                 .modifier(AuthorMenu(user: message.author, menu: actions?.userMenu))
         } marks: {
             if message.author.isBot {
@@ -916,7 +921,7 @@ private struct MessageBody: View {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.circle.fill")
                     Text(LocalizedString.string("chat.row.sendFailed"))
-                    Button(LocalizedString.string("chat.common.retry")) { actions?.retry(nonce) }.buttonStyle(.link)
+                    Button(LocalizedString.string("chat.common.retry")) { actions?.retry(nonce) }.buttonStyle(.link).handPointer(actions != nil)
                         .disabled(actions == nil)
                         .help(actions == nil ? LocalizedString.string("chat.common.notAvailableInThisView") : "")
                 }
@@ -953,6 +958,7 @@ private struct JumboCustomEmoji: View {
             .accessibilityAction { showing = true }
             .contentShape(Rectangle())
             .onTapGesture { showing = true }
+            .handPointer()
             .popover(isPresented: $showing) { EmojiDetailsCard(emoji: emoji, animates: animates) }
     }
 }
@@ -1117,7 +1123,7 @@ struct MessageHoverBar: View {
                         .frame(width: 26, height: 20)
                         .contentShape(.rect)
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.borderless).handPointer()
                 .foregroundStyle(action.isDestructive ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
                 .help(action.title)
                 .accessibilityLabel(action.title)

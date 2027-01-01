@@ -84,6 +84,7 @@ private struct VisualAttachment: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .handPointer(source != nil)
         .disabled(source == nil)
         .attachmentMenu(attachment.url ?? source, filename: attachment.filename, isImage: true)
         .help(attachment.altText ?? attachment.filename)
@@ -233,6 +234,7 @@ struct StickersView: View {
                 .accessibilityAction { detail = sticker }
                 .contentShape(Rectangle())
                 .onTapGesture { detail = sticker }
+                .handPointer()
                 .accessibilityAddTraits(.isButton)
                 .popover(isPresented: Binding(get: { detail?.id == sticker.id },
                                               set: { if !$0, detail?.id == sticker.id { detail = nil } })) {
@@ -288,6 +290,7 @@ struct ReactionsRow: View {
                                                            reaction.custom?.name ?? reaction.emoji, reaction.count))
                 }
                 .buttonStyle(.plain)
+                .handPointer(onToggle != nil && !isPending(reaction))
                 .disabled(onToggle == nil || isPending(reaction))
                 .accessibilityAddTraits(reaction.me ? .isSelected : [])
                 .accessibilityActions {
@@ -543,7 +546,7 @@ private struct EmbedCard: View {
     private func link(_ text: String, _ url: URL?, font: Font, color: Color) -> some View {
         Group {
             if let url { Button { ExternalURLRouter.shared.open(url, labels: [text], inApp: openDiscordLink) } label: { Text(text).multilineTextAlignment(.leading) }
-                .buttonStyle(.plain).foregroundStyle(color).pointerStyle(.link) }
+                .buttonStyle(.plain).foregroundStyle(color).handPointer() }
             else { Text(text).foregroundStyle(color) }
         }
         .font(font)
@@ -624,6 +627,7 @@ private struct EmbedCard: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .handPointer(media.loadURL != nil)
         .disabled(media.loadURL == nil)
         .attachmentMenu(media.url ?? media.loadURL, filename: (media.url ?? media.loadURL)?.lastPathComponent ?? "image", isImage: true)
         .accessibilityLabel(LocalizedString.string("chat.attachment.openImage", embed.title ?? media.loadURL?.lastPathComponent ?? LocalizedString.string("chat.attachment.imageFallback")))
@@ -839,8 +843,9 @@ struct PollView: View {
                         Spacer()
                         if let count = poll.count(for: answer) { if count.meVoted { Image(systemName: "checkmark.circle.fill").accessibilityLabel(LocalizedString.string("chat.poll.youVoted")) }; Text("\(count.count)").monospacedDigit() }
                         else { Text(LocalizedString.string("chat.poll.resultsUnavailable")).foregroundStyle(.secondary) }
-                    }.padding(8).background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
-                }.buttonStyle(.plain).disabled(vote == nil || ended || pending || poll.layoutType != 1)
+                    }.padding(8).background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: LayoutMetrics.rowRadius))
+                }.buttonStyle(.plain).handPointer(vote != nil && !ended && !pending && poll.layoutType == 1)
+                    .disabled(vote == nil || ended || pending || poll.layoutType != 1)
             }
             if ended { Text(LocalizedString.string("chat.poll.ended")) } else if let expiry = poll.expiry { Text(LocalizedString.string("chat.poll.expires", expiry)) }
             if let vote, !ended, poll.layoutType == 1 {
