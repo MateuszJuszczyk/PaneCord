@@ -1178,6 +1178,13 @@ public final class AppModel {
             observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didHideNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.trimForBackground() }
             })
+            // In the background for a while: only the pictures, which are on disk and quick to read again.
+            observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.trimPicturesLater() }
+            })
+            observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.pictureTrim?.cancel() }
+            })
         }
         if ownsSessionServices {
             voice.onStopChannel = { [weak self] channel in
@@ -1198,6 +1205,7 @@ public final class AppModel {
     /// Notification tokens removed in `deinit`, so a discarded model (account switch,
     /// logout) leaves no observer behind.
     @ObservationIgnored nonisolated(unsafe) private var observers: [any NSObjectProtocol] = []
+    @ObservationIgnored private(set) var pictureTrim: Task<Void, Never>?
     @ObservationIgnored private let incomingRingOwner = UUID()
     @ObservationIgnored let outgoingRingOwner = UUID()
     @ObservationIgnored private var notifiedIncomingCallIDs: Set<Snowflake> = []
@@ -1280,6 +1288,16 @@ public final class AppModel {
         while recentPageOrder.count > Self.maxRecentPageChannels {
             let oldest = recentPageOrder.removeFirst()
             recentPages.removeValue(forKey: oldest)
+        }
+    }
+
+    /// Lets go of the pictures that are not on screen once the app was not used for some time.
+    func trimPicturesLater(after delay: Duration = .seconds(120)) {
+        pictureTrim?.cancel()
+        pictureTrim = Task {
+            guard (try? await Task.sleep(for: delay)) != nil else { return }
+            MediaPipeline.shared.trimForBackground()
+            GIFSearchPreviewLoader.clear()
         }
     }
 

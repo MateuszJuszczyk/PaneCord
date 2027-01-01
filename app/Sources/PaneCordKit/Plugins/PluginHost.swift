@@ -596,19 +596,27 @@ private struct DisplayKey: Hashable {
 
 /// Two generations, like the markdown cache: a full generation becomes the previous one.
 private struct DisplayCache {
-    private var current: [DisplayKey: Message?] = [:]
-    private var previous: [DisplayKey: Message?] = [:]
+    /// On the heap, as a message is over a kilobyte and the table has room for one in every place,
+    /// although most messages are drawn unchanged.
+    private final class Changed {
+        let message: Message
+        init(_ message: Message) { self.message = message }
+    }
+    private var current: [DisplayKey: Changed?] = [:]
+    private var previous: [DisplayKey: Changed?] = [:]
     private let limit = 1_000
 
     /// Outer nil: not cached. Inner nil: cached as unchanged.
     mutating func value(_ key: DisplayKey) -> Message??  {
-        if let hit = current[key] { return .some(hit) }
+        if let hit = current[key] { return .some(hit?.message) }
         guard let hit = previous[key] else { return nil }
         store(key, hit)
-        return .some(hit)
+        return .some(hit?.message)
     }
 
-    mutating func store(_ key: DisplayKey, _ value: Message?) {
+    mutating func store(_ key: DisplayKey, _ value: Message?) { store(key, value.map(Changed.init)) }
+
+    private mutating func store(_ key: DisplayKey, _ value: Changed?) {
         if current.count >= limit { previous = current; current = [:] }
         current[key] = .some(value)
     }
