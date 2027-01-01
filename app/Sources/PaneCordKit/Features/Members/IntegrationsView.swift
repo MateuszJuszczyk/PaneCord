@@ -34,7 +34,7 @@ struct IntegrationsView: View {
                         .controlSize(.small)
                 }
             } else {
-                ScrollView {
+                SheetScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(integrations) { row($0) }
                     }

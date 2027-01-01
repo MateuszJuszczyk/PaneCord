@@ -126,7 +126,8 @@ private actor MediaBudgetDownloadProbe {
         #expect(CGImageDestinationFinalize(destination))
         let partialBudget = AnimationFrameBudget(limit: 2 * 64 * 64 * 4)
         let partialFallback = MediaPipeline.decode(bytes as Data, maxPixel: 64, animated: true, frameBudget: partialBudget)
-        #expect(partialFallback?.isAnimated == false)
+        // An animation that finds no room is decoded while it plays. It used to become a still picture.
+        #expect(partialFallback?.isAnimated == true && partialFallback?.frames.count == 1)
         #expect(partialBudget.usedBytes == 0)
         let budget = AnimationFrameBudget(limit: 4 * 64 * 64 * 4)
         var decoded = MediaPipeline.decode(bytes as Data, maxPixel: 64, animated: true, frameBudget: budget)
@@ -136,7 +137,7 @@ private actor MediaBudgetDownloadProbe {
         decoded = nil
         #expect(budget.usedBytes > 0)
         let fallback = MediaPipeline.decode(bytes as Data, maxPixel: 64, animated: true, frameBudget: budget)
-        #expect(fallback?.isAnimated == false)
+        #expect(fallback?.isAnimated == true && fallback?.stream?.delays.count == 4)
         #expect(otherOwner?.frames.count == 4)
         otherOwner = nil
         #expect(budget.usedBytes == 0)

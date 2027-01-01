@@ -26,6 +26,64 @@ import Testing
         #expect(!VoiceAudioEngine.copyPlanes(planes, into: output))
     }
 
+    /// A tap delivers up to 100 ms at once, so the first buffer after unmuting holds speech from
+    /// while the microphone was still muted.
+    @Test func nothingRecordedBeforeUnmutingIsSent() throws {
+        let queue = DispatchQueue(label: "VoiceAudioEngineTests.unmute")
+        let engine = VoiceAudioEngine(captureQueue: queue) { _ in }
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+        let output = try #require(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48_000, channels: 2, interleaved: true))
+        let gate = VoiceCaptureGate()
+        let received = CapturedVoiceFrames()
+        let processor = try #require(CaptureProcessor(inputFormat: format, outputFormat: output, gate: gate) { received.append($0) })
+        let start = mach_absolute_time()
+        func host(_ milliseconds: Double) -> UInt64 {
+            let offset = AVAudioTime.hostTime(forSeconds: abs(milliseconds) / 1_000)
+            return milliseconds < 0 ? start - offset : start + offset
+        }
+        gate.set(.closed)
+        gate.set(PushToTalkGate(mode: .pushToTalk, held: true), now: host(60))
+        let interval = try #require(gate.openInterval)
+        // 100 ms: loud while muted, then quiet from the moment of unmuting.
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4_800))
+        buffer.frameLength = 4_800
+        let samples = try #require(buffer.floatChannelData?[0])
+        for frame in 0..<4_800 { samples[frame] = frame < 2_880 ? 0.9 : 0.1 }
+        let skipped = gate.framesBeforeOpening(start: start, frames: 4_800, sampleRate: 48_000)
+        #expect((2_880...2_881).contains(skipped))
+        engine.accept(buffer, skipping: skipped, interval: interval, generation: 0, processor: processor)
+        queue.sync {}
+        let sent = received.snapshot().flatMap(\.self)
+        #expect(!sent.isEmpty)
+        #expect(sent.allSatisfy { abs(Int($0)) < 8_000 }, "speech from before unmuting")
+        // Wholly before, and wholly after.
+        #expect(gate.framesBeforeOpening(start: host(-50), frames: 4_800, sampleRate: 48_000) == 4_800)
+        #expect(gate.framesBeforeOpening(start: host(60), frames: 4_800, sampleRate: 48_000) == 0)
+    }
+
+    /// Audio that piled up while a device restarted must not delay the rest of the call.
+    @Test func aBacklogDoesNotStayAsDelay() {
+        let queue = VoiceSampleQueue(capacity: 48_000 * 2, prebufferFrames: 1_920, maximumFrames: VoicePlayback.callMaximumFrames)
+        var left = [Float](repeating: 0, count: 960), right = left
+        for tick in 1...40 { queue.append([Int16](repeating: Int16(tick * 100), count: 1_920)) } // 800 ms at once
+        queue.append([Int16](repeating: 20_000, count: 1_920)) // The newest frame.
+        var reads = 0
+        while reads < 100, (left.max() ?? 0) < 0.5 {
+            queue.read(left: &left, right: &right, frames: 960)
+            reads += 1
+        }
+        #expect(reads <= VoicePlayback.callMaximumFrames / 960 + 1, "the newest frame plays within the allowed delay")
+        // The core's whole backlog at once is not cut.
+        let burst = VoiceSampleQueue(capacity: 48_000 * 2, prebufferFrames: 1_920, maximumFrames: VoicePlayback.callMaximumFrames)
+        for _ in 0..<12 { burst.append([Int16](repeating: 10_000, count: 1_920)) }
+        var played = 0
+        for _ in 0..<20 {
+            burst.read(left: &left, right: &right, frames: 960)
+            played += left.filter { $0 > 0.2 }.count
+        }
+        #expect(played > 12 * 960 - 480)
+    }
+
     @Test func stalledCaptureWorkerBoundsCopiesAndRejectsAnOldPress() throws {
         let queue = DispatchQueue(label: "VoiceAudioEngineTests.capture")
         let engine = VoiceAudioEngine(captureQueue: queue) { _ in }
@@ -288,8 +346,63 @@ import Testing
         #expect(right == [0, 0])
     }
 
-    @Test func screenPlaybackMixesWithCallAndClearsIndependently() {
+    /// Twenty phrases of 400 ms with pauses between them. Each 20 ms tick reaches the queue up to
+    /// 15 ms late and the device pulls 512 frames at a time, so no phrase may have a hole.
+    @Test func jitteredPhrasesPlayWithoutHoles() {
         let playback = VoicePlayback()
+        var random = RepeatableJitter(state: 7)
+        var arrivals: [Double] = []
+        for phrase in 0..<20 {
+            for tick in 0..<20 {
+                let late = Int(random.next() % 16)
+                arrivals.append(Double(phrase * 700 + tick * 20 + late))
+            }
+        }
+        var next = 0, heard: [Float] = []
+        for block in 0..<1_400 {
+            while next < arrivals.count, arrivals[next] <= Double(block) * 512 / 48 {
+                playback.call.append([Int16](repeating: 8_192, count: 1_920))
+                next += 1
+            }
+            heard += render(playback, frames: 512).left
+        }
+        var pieces = 0, silent = true
+        for sample in heard {
+            if silent, sample != 0 { pieces += 1 }
+            silent = sample == 0
+        }
+        #expect(pieces == 20, "20 phrases were heard as \(pieces) pieces")
+    }
+
+    @Test func aPhraseThatRunsDryFadesInsteadOfClicking() {
+        let playback = VoicePlayback()
+        playback.call.append([Int16](repeating: 16_384, count: 1_920 * 2))
+        let heard = (0..<8).flatMap { _ in render(playback, frames: 512).left }
+        let steps: [Float] = zip(heard, heard.dropFirst()).map { (a: Float, b: Float) in abs(b - a) }
+        #expect((heard.max() ?? 0) == 0.5)
+        #expect(heard.last == 0)
+        #expect((steps.max() ?? 1) < 0.01)
+    }
+
+    @Test func aPhraseShorterThanThePrebufferStillPlays() {
+        let playback = VoicePlayback()
+        playback.call.append([Int16](repeating: 8_192, count: 1_920))
+        let heard = (0..<8).flatMap { _ in render(playback, frames: 512).left }
+        #expect(heard.contains(0.25))
+    }
+
+    private func render(_ playback: VoicePlayback, frames: Int) -> (left: [Float], right: [Float]) {
+        var left = [Float](repeating: 0, count: frames), right = left
+        left.withUnsafeMutableBufferPointer { l in
+            right.withUnsafeMutableBufferPointer { r in
+                playback.read(left: l.baseAddress!, right: r.baseAddress!, frames: frames)
+            }
+        }
+        return (left, right)
+    }
+
+    @Test func screenPlaybackMixesWithCallAndClearsIndependently() {
+        let playback = VoicePlayback(callPrebufferFrames: 0)
         var left = [Float](repeating: 0, count: 2)
         var right = [Float](repeating: 0, count: 2)
 
@@ -369,4 +482,13 @@ private final class CapturedVoiceFrames: @unchecked Sendable {
     private var frames: [[Int16]] = []
     func append(_ frame: [Int16]) { lock.lock(); defer { lock.unlock() }; frames.append(frame) }
     func snapshot() -> [[Int16]] { lock.lock(); defer { lock.unlock() }; return frames }
+}
+
+/// A repeatable generator, so the jitter is the same on every run.
+struct RepeatableJitter {
+    var state: UInt64
+    mutating func next() -> UInt64 {
+        state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+        return state >> 33
+    }
 }

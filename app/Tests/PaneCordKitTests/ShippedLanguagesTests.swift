@@ -33,5 +33,6 @@ struct ShippedLanguagesTests {
         #expect(LocalizedString.catalogNames(for: "zh-Hans-HK") == ["zh-Hans"])
         #expect(LocalizedString.catalogNames(for: "pt-PT") == ["pt-BR"])
         #expect(LocalizedString.catalogNames(for: "de-AT") == ["de"])
+        #expect(LocalizedString.catalogNames(for: "sl-SI") == ["sl"])
     }
 }

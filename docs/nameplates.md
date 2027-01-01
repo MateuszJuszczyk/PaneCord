@@ -100,7 +100,12 @@ message author still carries it (`MessageAuthor.nameplate`, validated like the
 account path) for the profile card opened from a message.
 
 The member row pads the name only when a nameplate is present, so a name without
-one keeps the spacing it had.
+one keeps the spacing it had. The artwork is wider than a short row: the backdrop
+keeps the row's width and clips it. In the profile card the name takes the card's
+width when a nameplate is present, so the artwork has room beside a short name.
+
+A nameplate can also be picked for a user on this Mac only. See
+[local cosmetics](local-cosmetics.md).
 
 ## Not covered
 

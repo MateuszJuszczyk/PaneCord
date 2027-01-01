@@ -116,8 +116,7 @@ private struct DownloadRow: View {
     private var detail: String {
         switch download.state {
         case .running: ""
-        case .finished: download.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened,
-                                                     locale: Locale(identifier: LocalizationStore.shared.language ?? Locale.current.identifier)))
+        case .finished: download.date.localized(date: .abbreviated, time: .shortened)
         case .failed: LocalizedString.string("downloads.failed")
         case .cancelled: LocalizedString.string("downloads.cancelled")
         }
