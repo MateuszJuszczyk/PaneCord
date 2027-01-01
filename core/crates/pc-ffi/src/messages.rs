@@ -55,6 +55,8 @@ pub struct EmbedMediaView {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub content_type: Option<String>,
+    /// A moving picture, such as a GIF someone linked to.
+    pub is_animated: bool,
 }
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct EmbedAuthorView {
@@ -768,7 +770,8 @@ fn attachment(a: &Attachment) -> AttachmentView {
         url: a.url.clone(),
         proxy_url: a.proxy_url.clone(),
         is_animated: a.has_flag(attachment_flags::IS_ANIMATED)
-            || content_type.as_deref() == Some("image/gif"),
+            || content_type.as_deref() == Some("image/gif")
+            || (content_type.is_none() && is_gif_link(&a.filename)),
         content_type,
         size: a.size,
         width: dimension(a.width),
@@ -830,7 +833,17 @@ fn media(m: &EmbedMedia) -> Option<EmbedMediaView> {
         width: dimension(m.width),
         height: dimension(m.height),
         content_type: m.content_type.clone(),
+        is_animated: m.flags.unwrap_or(0) & attachment_flags::IS_ANIMATED != 0
+            || m.content_type.as_deref() == Some("image/gif")
+            || is_gif_link(&m.url),
     })
+}
+/// Older attachments and embeds carry neither a content type nor flags, so the file name has to tell.
+fn is_gif_link(url: &str) -> bool {
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    path.len() > 4
+        && path.is_char_boundary(path.len() - 4)
+        && path[path.len() - 4..].eq_ignore_ascii_case(".gif")
 }
 fn non_empty(v: &Option<String>) -> Option<String> {
     v.clone().filter(|s| !s.trim().is_empty())
@@ -1135,6 +1148,43 @@ mod tests {
             )
         );
         assert!(v.reply.is_none() && v.forward.is_none());
+    }
+    /// Files uploaded some years ago have no content type.
+    #[test]
+    fn an_uploaded_gif_without_a_type_is_known_by_its_name() {
+        let moves = |value: serde_json::Value| {
+            let mut file = serde_json::json!({"id":"1","size":1,"url":"https://a.example/f","proxy_url":"https://a.example/f"});
+            file.as_object_mut()
+                .unwrap()
+                .extend(value.as_object().unwrap().clone());
+            attachment(&serde_json::from_value(file).unwrap()).is_animated
+        };
+        assert!(moves(serde_json::json!({"filename":"rabbit.GIF"})));
+        assert!(!moves(serde_json::json!({"filename":"rabbit.png"})));
+        assert!(!moves(
+            serde_json::json!({"filename":"rabbit.gif","content_type":"image/png"})
+        ));
+    }
+
+    #[test]
+    fn animated_embed_pictures_are_marked() {
+        let picture = |value: serde_json::Value| {
+            media(&serde_json::from_value(value).unwrap())
+                .unwrap()
+                .is_animated
+        };
+        let link = "https://cdn.discordapp.com/attachments/1/2/cat.GIF?ex=1&is=2";
+        assert!(picture(serde_json::json!({ "url": link })));
+        assert!(picture(
+            serde_json::json!({"url":"https://a.example/cat.webp","flags":32})
+        ));
+        assert!(picture(
+            serde_json::json!({"url":"https://a.example/cat","content_type":"image/gif"})
+        ));
+        assert!(!picture(
+            serde_json::json!({"url":"https://a.example/cat.png?name=x.gif"})
+        ));
+        assert!(!picture(serde_json::json!({"url":"https://a.example/gif"})));
     }
     #[test]
     fn audio_embed_projects_its_media() {
