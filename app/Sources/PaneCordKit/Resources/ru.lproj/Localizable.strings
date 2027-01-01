@@ -3133,3 +3133,7 @@
 "updates.manual" = "Скачайте новую версию. Если вы установили приложение через Homebrew, выполните brew upgrade panecord.";
 "session.previousLogin" = "PaneCord не может использовать данные входа из предыдущей версии. Войдите заново в каждую сохранённую учётную запись.";
 "session.unlockKeychain" = "Разблокируйте связку ключей и повторите попытку. Данные входа не удалены.";
+
+"chat.mention.channelsAndRoles" = "Каналы и роли";
+"chat.mention.serverGuide" = "Путеводитель по серверу";
+"chat.mention.linkedRoles" = "Связанные роли";

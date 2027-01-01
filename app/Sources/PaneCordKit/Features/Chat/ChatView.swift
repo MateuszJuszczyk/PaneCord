@@ -1373,17 +1373,16 @@ struct Composer: View {
                             .lineLimit(1)
                         Spacer(minLength: 0)
                     }
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, 10)
                     .padding(.vertical, 5)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(index == slash.selected ? model.appearance.accent.selectionFill : .clear, in: .rect(cornerRadius: LayoutMetrics.innerRadius(12, inset: 4)))
+                    .background(index == slash.selected ? model.appearance.accent.selectionFill : .clear)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(LocalizedString.string("chat.composer.commandLabel", command.name, command.description))
             }
         }
-        .padding(4)
         .frame(maxWidth: 340, alignment: .leading)
         .glassEffect(.regular, in: .rect(cornerRadius: 12))
     }
@@ -1439,17 +1438,16 @@ struct Composer: View {
                         }
                         Spacer(minLength: 0)
                     }
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, 10)
                     .padding(.vertical, 5)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(index == autocomplete.selected ? model.appearance.accent.selectionFill : .clear, in: .rect(cornerRadius: LayoutMetrics.innerRadius(12, inset: 4)))
+                    .background(index == autocomplete.selected ? model.appearance.accent.selectionFill : .clear)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(accessibilityLabel(for: suggestion))
             }
         }
-        .padding(4)
         .frame(maxWidth: 340, alignment: .leading)
         .glassEffect(.regular, in: .rect(cornerRadius: 12))
     }

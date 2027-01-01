@@ -3133,3 +3133,7 @@
 "updates.manual" = "새 버전을 다운로드하세요. Homebrew로 설치했다면 brew upgrade panecord 명령을 실행하세요.";
 "session.previousLogin" = "이전 버전에서 저장한 로그인 정보를 사용할 수 없습니다. 저장된 각 계정에 다시 로그인하세요.";
 "session.unlockKeychain" = "키체인 잠금을 해제하고 다시 시도하세요. 저장된 로그인 정보는 삭제되지 않았습니다.";
+
+"chat.mention.channelsAndRoles" = "채널 및 역할";
+"chat.mention.serverGuide" = "서버 가이드";
+"chat.mention.linkedRoles" = "연결된 역할";

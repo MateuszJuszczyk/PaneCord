@@ -94,6 +94,10 @@ extension RichText {
     /// Only destinations emitted for visible mention pills reach the profile action, or open a channel.
     func mentionedUser(at url: URL) -> Snowflake? { mention("user", at: url) }
     func mentionedChannel(at url: URL) -> Snowflake? { mention("channel", at: url) }
+    func mentionedPage(at url: URL) -> GuildPage? {
+        guard url.scheme == Self.mentionScheme, url.host == "page", linkLabels[url] != nil else { return nil }
+        return GuildPage(rawValue: url.lastPathComponent)
+    }
 
     private func mention(_ kind: String, at url: URL) -> Snowflake? {
         guard url.scheme == Self.mentionScheme, url.host == kind,
@@ -687,13 +691,16 @@ enum MessageContentRenderer {
             text = "@" + (ref?.name ?? "unknown-role")
             if let rgb = ref?.color { color = Color(rgb: rgb) }
         case .channel(let id): text = "#" + (mentions.first { $0.kind == .channel && $0.id == id }?.name ?? "unknown")
-        default: text = ""
+        case .command(let name): text = "/" + name
+        case .page(let page): text = page.title
+        case .emoji, .timestamp: text = ""
         }
         var result = AttributedString("\u{2009}\(text)\u{2009}")
         result.foregroundColor = color
         switch token {
         case .user(let id) where id > 0: result.link = URL(string: "\(RichText.mentionScheme)://user/\(id)")
         case .channel(let id) where id > 0: result.link = URL(string: "\(RichText.mentionScheme)://channel/\(id)")
+        case .page(let page) where page.opens: result.link = URL(string: "\(RichText.mentionScheme)://page/\(page.rawValue)")
         default: break
         }
         result.backgroundColor = color.opacity(0.16)
@@ -716,13 +723,24 @@ enum MessageContentRenderer {
     }
 
     enum Token {
-        case user(Snowflake), role(Snowflake), channel(Snowflake), emoji(String, Snowflake, Bool), timestamp(Int, String)
+        case user(Snowflake), role(Snowflake), channel(Snowflake), emoji(String, Snowflake, Bool), timestamp(Int, String), command(String), page(GuildPage)
         init?(_ inner: String) {
             if inner.hasPrefix("@&"), let id = Snowflake(inner.dropFirst(2)) { self = .role(id) }
             else if inner.hasPrefix("@!"), let id = Snowflake(inner.dropFirst(2)) { self = .user(id) }
             else if inner.hasPrefix("@"), let id = Snowflake(inner.dropFirst()) { self = .user(id) }
             else if inner.hasPrefix("#"), let id = Snowflake(inner.dropFirst()) { self = .channel(id) }
-            else if inner.hasPrefix("t:") {
+            else if inner.hasPrefix("/") {
+                // `</name sub:id>`. The delimiters inside a word were escaped before.
+                guard let colon = inner.lastIndex(of: ":"), Snowflake(inner[inner.index(after: colon)...]) != nil else { return nil }
+                let name = inner[..<colon].dropFirst().replacing("\\", with: "")
+                guard !name.isEmpty else { return nil }
+                self = .command(String(name))
+            } else if inner.hasPrefix("id:") {
+                // A role can follow: `<id:linked-roles:role>`.
+                let name = inner.split(separator: ":").dropFirst().first.map(String.init) ?? ""
+                guard let page = name == "home" ? .guide : GuildPage(rawValue: name) else { return nil }
+                self = .page(page)
+            } else if inner.hasPrefix("t:") {
                 let parts = inner.split(separator: ":")
                 guard parts.count >= 2, let seconds = Int(parts[1]) else { return nil }
                 self = .timestamp(seconds, parts.count > 2 ? String(parts[2]) : "f")
@@ -994,6 +1012,8 @@ struct RichTextView: View {
             openMentionProfile?(id)
         } else if let id = text.mentionedChannel(at: url) {
             openDiscordLink?(.mentionedChannel(id))
+        } else if let page = text.mentionedPage(at: url) {
+            openDiscordLink?(.guildPage(page))
         } else {
             ExternalURLRouter.shared.open(url, labels: text.linkLabels[url] ?? [], inApp: openDiscordLink)
         }

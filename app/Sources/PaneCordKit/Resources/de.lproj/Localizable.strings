@@ -3163,3 +3163,7 @@
 "updates.manual" = "Lade die neue Version herunter. Wenn du Homebrew verwendest, führe brew upgrade panecord aus.";
 "session.previousLogin" = "PaneCord kann die Anmeldung aus der vorherigen Version nicht verwenden. Melde dich für jedes gespeicherte Konto erneut an.";
 "session.unlockKeychain" = "Entsperre deinen Schlüsselbund und versuche es erneut. Deine Anmeldedaten wurden nicht gelöscht.";
+
+"chat.mention.channelsAndRoles" = "Kanäle & Rollen";
+"chat.mention.serverGuide" = "Server-Guide";
+"chat.mention.linkedRoles" = "Verknüpfte Rollen";

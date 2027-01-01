@@ -89,7 +89,7 @@ struct InviteCard: View {
                 HStack(spacing: 12) {
                     MediaImage(url: preview.guildIconURL, size: 48, initials: initials(preview.guildName))
                         .frame(width: 48, height: 48)
-                        .clipShape(RoundedRectangle(cornerRadius: LayoutMetrics.innerRadius(LayoutMetrics.cardRadius, inset: 12), style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     VStack(alignment: .leading, spacing: 3) {
                         Text(preview.guildName ?? LocalizedString.string("invite.card.unknownServer"))
                             .font(.system(size: 15, weight: .semibold)).lineLimit(1)
@@ -117,7 +117,7 @@ struct InviteCard: View {
                 // Same height as the loaded row (the 48pt icon), so resolving the preview
                 // never changes the card's height inside the timeline.
                 HStack(spacing: 12) {
-                    RoundedRectangle(cornerRadius: LayoutMetrics.innerRadius(LayoutMetrics.cardRadius, inset: 12), style: .continuous)
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .fill(.primary.opacity(0.08))
                         .frame(width: 48, height: 48)
                     ProgressView().controlSize(.small)
@@ -129,8 +129,8 @@ struct InviteCard: View {
         }
         .padding(12)
         .frame(maxWidth: 420, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: LayoutMetrics.cardRadius, style: .continuous).fill(.primary.opacity(0.05)))
-        .overlay(RoundedRectangle(cornerRadius: LayoutMetrics.cardRadius, style: .continuous).strokeBorder(.primary.opacity(0.08)))
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.primary.opacity(0.05)))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.primary.opacity(0.08)))
         .paneMotion(value: preview != nil, duration: 0.15)
         .paneMotion(value: failed, duration: 0.15)
         .accessibilityElement(children: .contain)

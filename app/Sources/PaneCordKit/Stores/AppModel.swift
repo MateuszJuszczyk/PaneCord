@@ -4490,6 +4490,13 @@ public final class AppModel {
             guard self.guild(guild) != nil else { deepLinkError = Self.unavailableLink; return }
             await select(scope: .guild(guild))
             guard scope == .guild(guild) else { deepLinkError = Self.unavailableLink; return }
+        case .guildPage(let page):
+            guard let guild = selectedGuild?.id else { deepLinkError = Self.unavailableLink; return }
+            switch page {
+            case .browse: menuRequest = .browseChannels(guild)
+            case .customize: menuRequest = .serverAdmin(.memberOnboarding, guild)
+            case .guide, .linkedRoles: break
+            }
         case .invite(let code):
             // Joining is an explicit step, so the link only opens the sheet with the code.
             presentJoinServer(code: code)
