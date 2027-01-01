@@ -1278,7 +1278,17 @@ extension CoreDiscordClient {
     public func shopCollections() async throws -> [ShopCollection]? {
         try await client.shopCollections()?.map { collection in
             ShopCollection(id: collection.id, name: collection.name, summary: collection.summary,
-                           items: collection.items.map { .init(id: $0.id, name: $0.name, summary: $0.summary) })
+                           banner: collection.bannerUrl.flatMap(URL.init(string:)),
+                           items: collection.items.map {
+                               .init(id: $0.id, name: $0.name, summary: $0.summary, cosmetics: $0.cosmetics.compactMap(Self.cosmetic))
+                           })
+        }
+    }
+    nonisolated static func cosmetic(_ value: CatalogCosmeticView) -> ShopCosmetic? {
+        switch value {
+        case .decoration(let value): decoration(value).map(ShopCosmetic.decoration)
+        case .nameplate(let value): nameplate(value).map(ShopCosmetic.nameplate)
+        case .effect(let sku, let preview): .effect(sku: sku, preview: preview.flatMap(URL.init(string:)))
         }
     }
     public func activeQuests() async throws -> [ShopQuest]? {

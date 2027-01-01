@@ -1,12 +1,23 @@
 import SwiftUI
 
+/// Official profile artwork in the Shop catalog.
+public enum ShopCosmetic: Hashable, Sendable {
+    /// A collection's own wide artwork. The Shop sells no profile banners.
+    case banner(URL)
+    case decoration(AvatarDecoration)
+    case nameplate(Nameplate)
+    case effect(sku: Snowflake, preview: URL?)
+}
+
 public struct ShopItem: Identifiable, Equatable, Sendable {
     public let id: Snowflake
     public var name: String
     public var summary: String
+    /// More than one for a bundle, none for a kind PaneCord does not draw.
+    public var cosmetics: [ShopCosmetic]
 
-    public init(id: Snowflake, name: String, summary: String) {
-        self.id = id; self.name = name; self.summary = summary
+    public init(id: Snowflake, name: String, summary: String, cosmetics: [ShopCosmetic] = []) {
+        self.id = id; self.name = name; self.summary = summary; self.cosmetics = cosmetics
     }
 }
 
@@ -14,10 +25,11 @@ public struct ShopCollection: Identifiable, Equatable, Sendable {
     public let id: Snowflake
     public var name: String
     public var summary: String
+    public var banner: URL?
     public var items: [ShopItem]
 
-    public init(id: Snowflake, name: String, summary: String, items: [ShopItem]) {
-        self.id = id; self.name = name; self.summary = summary; self.items = items
+    public init(id: Snowflake, name: String, summary: String, banner: URL? = nil, items: [ShopItem]) {
+        self.id = id; self.name = name; self.summary = summary; self.banner = banner; self.items = items
     }
 }
 
