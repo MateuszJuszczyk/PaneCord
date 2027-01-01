@@ -87,6 +87,7 @@ private struct VisualAttachment: View {
         .handPointer(source != nil)
         .disabled(source == nil)
         .attachmentMenu(attachment.url ?? source, filename: attachment.filename, isImage: true)
+        .gifStar(FavoriteGIF(attachment))
         .help(attachment.altText ?? attachment.filename)
         .accessibilityLabel(LocalizedString.string("chat.attachment.openImage", attachment.altText ?? attachment.filename))
     }
@@ -488,6 +489,7 @@ private struct EmbedCard: View {
                     .padding(.horizontal, 5).padding(.vertical, 2)
                     .background(RoundedRectangle(cornerRadius: 4).fill(.black.opacity(0.5))).padding(6)
             }
+            .gifStar(FavoriteGIF(shownBy: embed))
         }
         .help(embed.title ?? "")
         .accessibilityLabel([LocalizedString.string("chat.embed.gif"), embed.title].compactMap(\.self).joined(separator: ", "))
@@ -630,6 +632,7 @@ private struct EmbedCard: View {
         .handPointer(media.loadURL != nil)
         .disabled(media.loadURL == nil)
         .attachmentMenu(media.url ?? media.loadURL, filename: (media.url ?? media.loadURL)?.lastPathComponent ?? "image", isImage: true)
+        .gifStar(isBareMedia ? FavoriteGIF(shownBy: embed) : FavoriteGIF(media))
         .accessibilityLabel(LocalizedString.string("chat.attachment.openImage", embed.title ?? media.loadURL?.lastPathComponent ?? LocalizedString.string("chat.attachment.imageFallback")))
     }
 
@@ -770,6 +773,7 @@ struct ComponentsView: View {
                 return AnyView(AspectFitLayout(natural: natural, maxSize: MediaMetrics.embedImageMax) {
                     SpoilerCover(isSpoiler: item.spoiler, cornerRadius: MediaMetrics.radius, identity: item) {
                         RemoteImage(request: request(item.media, box), cornerRadius: MediaMetrics.radius, playsOnce: true)
+                            .gifStar(FavoriteGIF(item.media))
                     }
                 })
             }
@@ -777,6 +781,7 @@ struct ComponentsView: View {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                     SpoilerCover(isSpoiler: item.spoiler, cornerRadius: 6, identity: item) {
                         RemoteImage(request: request(item.media, CGSize(width: 250, height: 250)), cornerRadius: 6, playsOnce: true)
+                            .gifStar(FavoriteGIF(item.media))
                     }
                 }
             })

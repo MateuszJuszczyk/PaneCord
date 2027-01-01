@@ -28,6 +28,11 @@ final class AccountGIFFavoriteStore {
 
     init(service: (any AccountGIFFavoritesService)?) { self.service = service }
 
+    /// The entry of a GIF in the account's list, which may name another link to the same file.
+    func saved(_ favorite: FavoriteGIF) -> FavoriteGIF? {
+        collection?.favorites.first { $0.id == favorite.id } ?? collection?.favorites.first { $0.file == favorite.file }
+    }
+
     var busy: Bool { status == .loading || status == .saving }
     func reset(account: Snowflake?) {
         generation &+= 1
@@ -70,7 +75,7 @@ final class AccountGIFFavoriteStore {
             showSaveError = true
             return
         }
-        if saved && collection.favorites.contains(where: { $0.id == favorite.id }) { return }
+        if saved && self.saved(favorite) != nil { return }
         guard !saved || favorite.source != nil else { return }
         status = .saving
         do {
