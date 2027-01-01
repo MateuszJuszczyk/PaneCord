@@ -58,7 +58,7 @@ struct RolesView: View {
                     Button(LocalizedString.string("members.roles.tryAgain")) { retry += 1 }.controlSize(.small)
                 }
             } else {
-                ScrollView {
+                SheetScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         if creating { draftRow }
                         ForEach(ordered) { role in

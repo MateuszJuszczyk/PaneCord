@@ -363,9 +363,13 @@ struct ChannelMenuItems: View {
                 model.menuRequest = .voiceStatus(channel)
             }
         }
-        if model.can(.manageChannels, in: guild) {
-            Divider()
+        let managesChannels = model.can(.manageChannels, in: guild), managesRoles = model.can(.manageRoles, in: guild)
+        if managesChannels || managesRoles { Divider() }
+        if managesChannels {
             Button(text("sidebar.channel.edit"), systemImage: "pencil") { model.menuRequest = .editChannel(channel) }
+        }
+        PermissionsMenuItem(model: model, channel: channel)
+        if managesChannels {
             Button(text("sidebar.title.createChannel"), systemImage: "plus") {
                 model.menuRequest = .createChannel(guild: guild, parent: channel.parentID)
             }
@@ -383,6 +387,18 @@ struct ChannelMenuItems: View {
         }
         ChannelListItem(model: model, channel: channel)
         CopyIDButton(model: model, titleKey: "sidebar.channel.copyID", id: channel.id)
+    }
+}
+
+/// Opens the permission editor directly. Discord asks for Manage Roles to change overwrites.
+private struct PermissionsMenuItem: View {
+    let model: AppModel
+    let channel: Channel
+
+    var body: some View {
+        if model.can(.manageRoles, in: channel.guildID) {
+            Button(text("sidebar.permissions.open"), systemImage: "lock") { model.menuRequest = .channelPermissions(channel) }
+        }
     }
 }
 
@@ -416,12 +432,16 @@ struct CategoryMenuItems: View {
                 Task { await model.setNotificationLevel(level, channel: category.id, guild: guild) }
             }
         }
-        if model.can(.manageChannels, in: guild) {
-            Divider()
+        let managesChannels = model.can(.manageChannels, in: guild)
+        if managesChannels || model.can(.manageRoles, in: guild) { Divider() }
+        if managesChannels {
             Button(text("sidebar.category.createChannel"), systemImage: "plus") {
                 model.menuRequest = .createChannel(guild: guild, parent: category.id)
             }
             Button(text("menu.category.edit"), systemImage: "pencil") { model.menuRequest = .editChannel(category) }
+        }
+        PermissionsMenuItem(model: model, channel: category)
+        if managesChannels {
             MoveItems(model: model, channel: category)
             Button(text("menu.category.delete"), systemImage: "trash", role: .destructive) {
                 model.menuRequest = .deleteChannel(category)

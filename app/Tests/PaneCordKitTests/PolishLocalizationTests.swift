@@ -350,7 +350,7 @@ struct PolishLocalizationTests {
     }()
 
     @Test func everyShippedCatalogIsDiscovered() {
-        #expect(Self.bundledLanguages.count >= 14)
+        #expect(Self.bundledLanguages.count >= 15)
     }
 
     @Test(arguments: AllLocalizationsTests.bundledLanguages)

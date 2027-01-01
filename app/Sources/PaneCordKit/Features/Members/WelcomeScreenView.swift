@@ -35,7 +35,7 @@ struct WelcomeScreenView: View {
             if loading {
                 ProgressView(LocalizedString.string("members.welcome.loading")).frame(maxWidth: .infinity, alignment: .center)
             } else {
-                ScrollView {
+                SheetScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         descriptionField
                         channelRows

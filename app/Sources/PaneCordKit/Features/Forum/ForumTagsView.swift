@@ -28,7 +28,7 @@ struct ForumTagsSheet: View {
             Text(LocalizedString.string("forum.tags.heading", post.name)).font(.headline).lineLimit(2)
             Text(LocalizedString.string("forum.tags.hint"))
                 .font(.caption).foregroundStyle(.secondary)
-            ScrollView {
+            SheetScrollView {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(tags) { tag in
                         Toggle(isOn: Binding(get: { selected.contains(tag.id) },

@@ -41,7 +41,7 @@ struct JoinRequestsView: View {
                         .controlSize(.small)
                 }
             } else {
-                ScrollView {
+                SheetScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(requests) { row($0) }
                     }

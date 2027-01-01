@@ -503,6 +503,7 @@
 "sidebar.category.collapsed" = "%@, bị sập";
 "sidebar.category.expanded" = "%@, được mở rộng";
 "sidebar.channel.unread" = "chưa đọc";
+"sidebar.channel.private" = "riêng tư";
 "sidebar.channel.mention.one" = "1 lần đề cập";
 "sidebar.channel.mention.other" = "%lld đề cập";
 "sidebar.channel.callDuration" = "Cuộc gọi đang chạy cho %@";
@@ -1419,7 +1420,7 @@
 "permissions.manageChannels.name" = "Quản lý kênh";
 "permissions.manageChannels.explanation" = "Đổi tên, chỉnh sửa và xóa kênh này.";
 "permissions.manageRoles.name" = "Quản lý vai trò";
-"permissions.manageRoles.explanation" = "Thay đổi quyền ghi đè của kênh này.";
+"permissions.manageRoles.explanation" = "Thay đổi quyền của kênh này.";
 "permissions.createInvite.name" = "Tạo lời mời";
 "permissions.createInvite.explanation" = "Mời người khác vào kênh này.";
 "permissions.connect.name" = "Kết nối";
@@ -1901,7 +1902,7 @@
    forwarding, polls, pins, forum lists, the stage and the voice panel. */
 "common.loadMore" = "Tải thêm";
 "sidebar.permissions.title" = "Quyền";
-"sidebar.permissions.inherit" = "Kế thừa";
+"sidebar.permissions.inherit" = "Trung lập";
 "sidebar.permissions.allow" = "Cho phép";
 "sidebar.permissions.deny" = "Từ chối";
 "sidebar.groupDm.title" = "DM nhóm mới";
@@ -2085,10 +2086,34 @@
 "sidebar.channel.nameField" = "Tên kênh";
 "sidebar.channel.topicField" = "chủ đề";
 "sidebar.permissions.open" = "Quyền…";
-"sidebar.permissions.openHint" = "Chỉnh sửa vai trò của kênh này và ghi đè thành viên";
+"sidebar.permissions.openHint" = "Chọn ai có thể xem và dùng kênh này";
 "sidebar.permissions.loading" = "Đang tải quyền...";
-"sidebar.permissions.addOverwrite" = "Thêm ghi đè";
-"sidebar.permissions.addOverwriteHint" = "Thêm vai trò hoặc ghi đè thành viên";
+"sidebar.permissions.addOverwrite" = "Thêm vai trò hoặc thành viên";
+"sidebar.permissions.addOverwriteHint" = "Đặt quyền cho vai trò hoặc thành viên khác";
+"sidebar.permissions.privateChannel" = "Kênh riêng tư";
+"sidebar.permissions.privateCategory" = "Danh mục riêng tư";
+"sidebar.permissions.privateDetail" = "Chỉ các vai trò và thành viên bạn cho phép bên dưới mới xem được. Chủ sở hữu và quản trị viên luôn xem được.";
+"sidebar.permissions.lockout" = "Sau khi lưu, chính bạn cũng không thể xem kênh này. Hãy cho phép “Xem kênh” cho bạn hoặc một vai trò của bạn để giữ quyền truy cập.";
+"sidebar.permissions.roles" = "Vai trò";
+"sidebar.permissions.members" = "Thành viên";
+"sidebar.permissions.groupGeneral" = "Quyền chung";
+"sidebar.permissions.groupText" = "Quyền văn bản";
+"sidebar.permissions.groupVoice" = "Quyền thoại";
+"sidebar.permissions.neutralHint" = "Trung lập (/) để quyền vai trò của máy chủ quyết định.";
+"sidebar.permissions.search" = "Tìm vai trò và thành viên";
+"sidebar.permissions.noMatches" = "Không có vai trò hoặc thành viên phù hợp";
+"sidebar.permissions.remove" = "Xóa khỏi kênh";
+"sidebar.permissions.restore" = "Giữ lại";
+"sidebar.permissions.removed" = "Các quyền đặt ở đây sẽ bị xóa khi bạn lưu.";
+"sidebar.permissions.clear" = "Đặt tất cả về trung lập";
+"sidebar.permissions.unsaved" = "Thay đổi chưa lưu";
+"sidebar.permissions.reset" = "Đặt lại";
+"sidebar.permissions.save" = "Lưu";
+"sidebar.permissions.saving" = "Đang lưu…";
+"sidebar.permissions.saveFailed" = "Chưa lưu được %@: %@";
+"sidebar.permissions.closeTitle" = "Lưu thay đổi trước khi đóng?";
+"sidebar.permissions.discard" = "Bỏ thay đổi";
+"sidebar.permissions.keepEditing" = "Tiếp tục chỉnh sửa";
 "sidebar.join.lookUp" = "tra cứu";
 "sidebar.groupDm.searchFriends" = "Tìm kiếm bạn bè";
 "sidebar.groupDm.noFriendsTitle" = "Không có bạn bè";
@@ -2393,6 +2418,40 @@
 "cosmetics.nameStyles" = "Hiển thị kiểu tên";
 "cosmetics.effects" = "Hiển thị các hiệu ứng và khung hình hồ sơ";
 "cosmetics.note" = "Áp dụng cho người khác. Của riêng bạn luôn được hiển thị.";
+"localCosmetics.section" = "Trang trí cục bộ";
+"localCosmetics.note" = "Chỉ bạn nhìn thấy. Chúng nằm trên máy Mac này và không bao giờ được gửi đến Discord.";
+"localCosmetics.add" = "Thêm trang trí…";
+"localCosmetics.edit" = "Sửa…";
+"localCosmetics.remove" = "Xóa";
+"localCosmetics.reveal" = "Hiện tệp JSON trong Finder";
+"localCosmetics.reload" = "Tải lại từ ổ đĩa";
+"localCosmetics.missing" = "Thiếu hình ảnh hoặc không được hỗ trợ";
+"localCosmetics.addTitle" = "Thêm trang trí cục bộ";
+"localCosmetics.editTitle" = "Sửa trang trí cục bộ";
+"localCosmetics.userID" = "ID người dùng";
+"localCosmetics.useMine" = "Dùng ID của tôi";
+"localCosmetics.slot.avatarDecoration" = "Trang trí hình đại diện";
+"localCosmetics.slot.nameplate" = "Bảng tên";
+"localCosmetics.slot.profileEffect" = "Hiệu ứng hồ sơ";
+"localCosmetics.url" = "Liên kết hình ảnh Discord";
+"localCosmetics.choose" = "Chọn hình ảnh…";
+"localCosmetics.clear" = "Xóa trắng";
+"localCosmetics.localFile" = "Hình ảnh trên máy Mac này";
+"localCosmetics.animated" = "Hoạt ảnh";
+"localCosmetics.palette" = "Sắc màu";
+"localCosmetics.palette.none" = "Không có";
+"localCosmetics.effectSKU" = "SKU hiệu ứng (tùy chọn)";
+"localCosmetics.catalog" = "Danh mục Discord…";
+"localCosmetics.search" = "Tìm kiếm";
+"localCosmetics.preview" = "Xem trước";
+"localCosmetics.catalogNote" = "Hình ảnh chính thức từ Cửa hàng Discord. Việc chọn không mua gì và chỉ thay đổi trên máy Mac này.";
+"localCosmetics.catalogEmpty" = "Không tìm thấy gì.";
+"localCosmetics.error.url" = "Dùng liên kết https đến hình ảnh trên Discord hoặc chọn hình ảnh từ máy Mac.";
+"localCosmetics.error.type" = "Chọn hình ảnh PNG, JPEG, GIF, WebP hoặc APNG.";
+"localCosmetics.error.size" = "Hình ảnh đó lớn hơn 20 MB.";
+"localCosmetics.error.unreadable" = "Không thể tải hình ảnh đó.";
+"localCosmetics.error.json" = "Không thể đọc local-cosmetics.json. Hãy sửa hoặc xóa tệp rồi tải lại.";
+"localCosmetics.error.save" = "Không thể lưu trang trí cục bộ.";
 
 /* Recordable actions */
 "app.menu.voice" = "Giọng nói";
@@ -2974,9 +3033,6 @@
 "forum.tagSelected" = "Đã chọn";
 "forum.tagNotSelected" = "Chưa chọn";
 "forum.showAllPostsHint" = "Hiện lại mọi bài viết";
-"permissions.overwriteKind.role" = "vai trò";
-"permissions.overwriteKind.member" = "thành viên";
-"permissions.overwriteLabel" = "%@, ghi đè %@";
 "search.historyLimit" = "Đã đạt giới hạn tìm kiếm. Hãy thu hẹp khoảng ngày.";
 "chat.modal.invalidForm" = "Ứng dụng trả về biểu mẫu không hợp lệ.";
 "session.clearFailed" = "Không thể xóa bộ nhớ đệm cục bộ.";
@@ -3076,8 +3132,6 @@
 "updates.manual" = "Tải phiên bản mới. Nếu đã cài bằng Homebrew, hãy chạy brew upgrade panecord.";
 "session.previousLogin" = "PaneCord không thể dùng thông tin đăng nhập từ phiên bản trước. Hãy đăng nhập lại vào từng tài khoản đã lưu.";
 "session.unlockKeychain" = "Mở khóa chuỗi khóa rồi thử lại. Thông tin đăng nhập của bạn chưa bị xóa.";
-
-// Texts that used to be written in the code.
 "sidebar.channel.editTitle" = "Sửa kênh";
 "sidebar.channel.createTitle" = "Tạo kênh";
 "sidebar.channel.ageRestricted" = "Giới hạn độ tuổi (NSFW)";
@@ -3203,3 +3257,7 @@
 "activity.time.ended" = "Đã kết thúc";
 "activity.time.elapsed" = "Đã qua %@";
 "activity.party" = "%lld/%lld";
+
+"chat.mention.channelsAndRoles" = "Kênh & Vai trò";
+"chat.mention.serverGuide" = "Hướng dẫn máy chủ";
+"chat.mention.linkedRoles" = "Vai trò được liên kết";

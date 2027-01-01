@@ -107,10 +107,10 @@ import Testing
         }
     }
 
-    @Test func shopStringsExistInAllFifteenLocalizations() throws {
+    @Test func shopStringsExistInAllSixteenLocalizations() throws {
         let root = try #require(LocalizedString.bundle.resourceURL)
         let languages = try FileManager.default.contentsOfDirectory(atPath: root.path).filter { $0.hasSuffix(".lproj") }
-        #expect(languages.count == 15)
+        #expect(languages.count == 16)
         let keys = [
             "settings.tab.shop", "shop.tab.shop", "shop.tab.quests", "shop.readOnly", "shop.openOnDiscord",
             "shop.retry", "shop.loadFailed", "shop.unavailable", "shop.empty", "quests.empty", "orbs.balance",

@@ -11,7 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         if Bundle.main.object(forInfoDictionaryKey: "CFBundleIconName") == nil,
-           let icon = AppIcon.image() {
+           let icon = AppIcon.dockImage() {
             NSApp.applicationIconImage = icon
         }
         NSApp.activate()

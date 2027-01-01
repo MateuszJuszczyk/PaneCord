@@ -67,6 +67,8 @@ struct RowContext: Equatable {
 
 @MainActor @Observable
 final class RowActions {
+    /// The message the composer edits. Its row is marked, and the others step back.
+    @ObservationIgnored var editing: EditComposerState?
     enum KeyboardDestination { case edit, reactions }
     @ObservationIgnored private var keyboardReturn: (KeyboardDestination, () -> Void)?
 
@@ -104,6 +106,13 @@ final class RowActions {
     var reactionUsers: (@MainActor (Message, Reaction, Snowflake?) async -> [User])?
     var retry: (String) -> Void = { _ in }
     var reply: (Message) -> Void = { _ in }
+    /// Shows a message of this channel, also one that is not loaded.
+    var openMessage: ((Snowflake) -> Void)?
+    /// Goes to the message that one answers. Nil when there is none to show.
+    func openReplied(by message: Message) -> (() -> Void)? {
+        guard let reply = message.reply, reply.state != .deleted, let openMessage else { return nil }
+        return { openMessage(reply.messageID) }
+    }
     var edit: (Message) -> Void = { _ in }
     /// Asks first.
     var delete: (Message) -> Void = { _ in }
@@ -170,9 +179,9 @@ final class RowActions {
 @MainActor
 enum MessageAnnouncement {
     static func text(for message: Message, names: [Snowflake: String] = [:], calendar: Calendar = .current,
-                     components: MessageComponents = .none) -> String {
+                     components: MessageComponents = .none, showsEmbeds: Bool = true) -> String {
         var segments = ["\(names[message.author.id] ?? message.author.displayName), \(timestamp(message.timestamp, calendar: calendar))"]
-        let spokenBody = bodyText(message)
+        let spokenBody = bodyText(message, showsEmbeds: showsEmbeds)
         if !spokenBody.isEmpty { segments.append(spokenBody) }
         if let reply = message.reply { segments.append(replyText(reply, names: names)) }
         if message.editedAt != nil { segments.append(LocalizedString.string("chat.row.edited")) }
@@ -248,8 +257,8 @@ enum MessageAnnouncement {
     }
 
     /// Markdown, mentions and custom emoji resolved to the text a reader would say aloud.
-    static func bodyText(_ message: Message) -> String {
-        guard !message.hideContent, !message.content.isEmpty else { return "" }
+    static func bodyText(_ message: Message, showsEmbeds: Bool = true) -> String {
+        guard !(message.hideContent && showsEmbeds), !message.content.isEmpty else { return "" }
         if message.customEmoji.isEmpty && !message.content.contains("||") && MessageContentRenderer.isPlainInlineText(message.content) {
             return message.content.trimmingCharacters(in: .whitespacesAndNewlines)
         }
@@ -351,6 +360,7 @@ struct MessageRowView: View {
                     let rows = components.isEmpty ? MessageComponents.from(message.components) : components
                     let row = MessageRow(message: message, groupStart: groupStart, context: context, actions: actions,
                                          components: rows, selectOptions: selectOptions, isMeasuring: isMeasuring)
+                        .environment(\.animatesInlineEmoji, context.display.animatesEmoji && !isMeasuring)
                         .environment(\.spoilerContext, SpoilerContext(state: actions?.spoilers ?? SpoilerRevealState.fallback,
                             message: .init(channelID: message.channelID, messageID: message.id)))
                     if isMeasuring {
@@ -429,6 +439,7 @@ struct MessageRowQuickActions: View {
     var body: some View {
         if message.delivery == .sent, let actions {
             Button(LocalizedString.string("chat.row.reply")) { actions.reply(message) }
+            if let open = actions.openReplied(by: message) { Button(LocalizedString.string("chat.pins.jump"), action: open) }
             if let choose = actions.chooseReaction {
                 Button(LocalizedString.string("chat.row.moreReactions")) {
                     beginKeyboardAction?(.reactions)
@@ -465,6 +476,8 @@ private struct MessageRow: View {
     @State private var inlineEmoji: CustomEmoji?
 
     private var metrics: DensityMetrics { DensityMetrics(context.density) }
+    private var editedID: Snowflake? { actions?.editing?.message?.id }
+    private var isEdited: Bool { editedID == message.id }
     private var nameColor: Color {
         context.roleColors[message.author.id].map { Color.roleColor($0, for: colorScheme) } ?? .primary
     }
@@ -475,7 +488,7 @@ private struct MessageRow: View {
     private var stack: some View {
         VStack(alignment: .leading, spacing: 4) {
             if groupStart, let reply = message.reply {
-                ReplyLine(reply: reply, context: context, avatar: metrics.avatar)
+                ReplyLine(reply: reply, context: context, avatar: metrics.avatar, open: isMeasuring ? nil : actions?.openReplied(by: message))
                     .accessibilityHidden(true)
             }
             HStack(alignment: .top, spacing: 12) {
@@ -518,7 +531,10 @@ private struct MessageRow: View {
             .padding(.top, groupStart ? metrics.groupSpacing / 2 : metrics.rowVertical)
             .padding(.bottom, metrics.rowVertical)
             .background {
-                if message.mentionsMe {
+                if isEdited {
+                    Rectangle().fill(context.accent.color.opacity(0.12))
+                        .overlay(alignment: .leading) { Rectangle().fill(context.accent.color).frame(width: 3) }
+                } else if message.mentionsMe {
                     Rectangle().fill(Color.yellow.opacity(0.1))
                         .overlay(alignment: .leading) { Rectangle().fill(Color.yellow.opacity(0.8)).frame(width: 2) }
                 } else if hovering {
@@ -526,6 +542,8 @@ private struct MessageRow: View {
                 }
             }
             .padding(.top, groupStart ? metrics.groupSpacing / 2 : 0)
+            .opacity(editedID == nil || isEdited ? 1 : 0.5)
+            .paneMotion(value: editedID, duration: 0.15)
             .onHover { inside in
                 hovering = inside
             }
@@ -639,7 +657,7 @@ private struct MessageRow: View {
     }
 
     private var announcement: String {
-        MessageAnnouncement.text(for: message, names: context.displayNames, components: components)
+        MessageAnnouncement.text(for: message, names: context.displayNames, components: components, showsEmbeds: context.display.showsEmbeds)
     }
 
     @ViewBuilder private var gutter: some View {
@@ -745,9 +763,13 @@ private struct ReplyLine: View {
     var reply: ReplyPreview
     var context: RowContext
     var avatar: CGFloat
+    /// Goes to the original message.
+    var open: (() -> Void)?
     @Environment(\.colorScheme) private var colorScheme
+    @State private var hovering = false
 
     var body: some View {
+        let quoted: Color = open != nil && hovering ? .primary : .secondary
         HStack(spacing: 6) {
             // Curved connector from the avatar column to the replied message.
             ReplySpine()
@@ -764,12 +786,12 @@ private struct ReplyLine: View {
                     .lineLimit(1)
                     .fixedSize()
                 if reply.excerpt.isEmpty && reply.hasMedia {
-                    Text(LocalizedString.string("chat.row.clickToSeeAttachment")).font(.system(size: 12.5).italic()).foregroundStyle(.secondary).lineLimit(1)
-                    Image(systemName: "photo").font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text(LocalizedString.string("chat.row.clickToSeeAttachment")).font(.system(size: 12.5).italic()).foregroundStyle(quoted).lineLimit(1)
+                    Image(systemName: "photo").font(.system(size: 11)).foregroundStyle(quoted)
                 } else {
                     Text(SpoilerParser.preview(reply.excerpt, mayBeTruncated: true).replacingOccurrences(of: "\n", with: " "))
                         .font(.system(size: 12.5))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(quoted)
                         .lineLimit(1)
                 }
             case .deleted, .unknown:
@@ -777,11 +799,17 @@ private struct ReplyLine: View {
                     .frame(width: 16, height: 16)
                 Text(reply.state == .deleted ? LocalizedString.string("chat.row.originalDeleted") : LocalizedString.string("chat.row.originalUnavailable"))
                     .font(.system(size: 12.5).italic())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(quoted)
                     .lineLimit(1)
             }
         }
         .frame(height: 18)
+        .contentShape(Rectangle())
+        .onTapGesture { open?() }
+        .allowsHitTesting(open != nil)
+        .onHover { hovering = $0 }
+        .pointerStyle(open == nil ? nil : .link)
+        .help(open == nil ? "" : LocalizedString.string("chat.pins.jump"))
         .padding(.top, 2)
     }
 }
@@ -810,11 +838,13 @@ private struct MessageBody: View {
     var body: some View {
         let mentions = MessageContentRenderer.mentionTable(message)
         let accent = context.accent
+        // A link stands in for its embed when embeds are turned off.
+        let hidesContent = message.hideContent && context.display.showsEmbeds
         VStack(alignment: .leading, spacing: 6) {
             if message.usesComponentsV2 {
-                ComponentsView(message: message, accent: accent, options: selectOptions, send: actions?.componentInteraction)
+                ComponentsView(message: message, accent: accent, options: selectOptions, playsGIFs: context.display.playsGIFs, send: actions?.componentInteraction)
             } else {
-                if message.tts && !message.hideContent && !message.content.isEmpty {
+                if message.tts && !hidesContent && !message.content.isEmpty {
                     Text(LocalizedString.string("chat.row.tts"))
                         .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(.secondary)
@@ -823,7 +853,7 @@ private struct MessageBody: View {
                         .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 3))
                         .accessibilityLabel(LocalizedString.string("chat.row.ttsSpoken"))
                 }
-                if !message.hideContent && !message.content.isEmpty {
+                if !hidesContent && !message.content.isEmpty {
                     if let jumbo = MessageContentRenderer.jumbo(message.content, emoji: message.customEmoji) {
                         JumboEmoji(items: jumbo, animatesEmoji: context.display.animatesEmoji).accessibilityHidden(true)
                     } else if MessageContentRenderer.hasRelativeTimestamp(message.content) {
@@ -865,12 +895,12 @@ private struct MessageBody: View {
                 if let info = cards?.threadCard?(message) {
                     ThreadCard(info: info) { actions?.openThread?(info.id) }
                 }
-                if cards?.invitePreview != nil, !message.hideContent {
+                if cards?.invitePreview != nil, !hidesContent {
                     ForEach(InviteLinks.codes(in: message.content), id: \.self) { InviteCard(code: $0, actions: actions) }
                 }
                 if !message.stickers.isEmpty { StickersView(stickers: message.stickers, animatesEmoji: context.display.animatesEmoji) }
                 if !message.embeds.isEmpty && context.display.showsEmbeds {
-                    EmbedsView(embeds: message.embeds, sourceContent: message.content, mentions: mentions, emoji: message.customEmoji, accent: accent)
+                    EmbedsView(embeds: message.embeds, playsGIFs: context.display.playsGIFs, sourceContent: message.content, mentions: mentions, emoji: message.customEmoji, accent: accent)
                 }
             }
             // A Components v2 message draws its own action rows, so the parsed payload only

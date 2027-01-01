@@ -272,7 +272,7 @@ struct VoiceMessageRecorderTests {
         #expect(MessageDraft(content: "", nonce: "2", files: [voice]).uploadPath == .staged)
     }
 
-    @Test func allFifteenLocalizationsIncludeVoiceMessageKeys() throws {
+    @Test func allSixteenLocalizationsIncludeVoiceMessageKeys() throws {
         let requiredKeys = [
             "chat.composer.recordVoice",
             "chat.composer.recordVoiceHint",
@@ -295,7 +295,7 @@ struct VoiceMessageRecorderTests {
         ]
         let languages = [
             "en", "pl", "de", "fr", "es", "it", "pt-BR", "cs",
-            "ru", "tr", "vi", "ja", "ko", "zh-Hans", "zh-Hant",
+            "ru", "tr", "vi", "sl", "ja", "ko", "zh-Hans", "zh-Hant",
         ]
         let bundle = Bundle.module
         for lang in languages {

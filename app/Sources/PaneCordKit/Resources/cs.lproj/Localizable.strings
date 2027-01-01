@@ -503,6 +503,7 @@
 "sidebar.category.collapsed" = "%@, sbaleno";
 "sidebar.category.expanded" = "%@, rozbaleno";
 "sidebar.channel.unread" = "nepřečtené";
+"sidebar.channel.private" = "soukromý";
 "sidebar.channel.mention.one" = "1 zmínka";
 "sidebar.channel.mention.other" = "%lld zmiňuje";
 "sidebar.channel.callDuration" = "Hovor běží na %@";
@@ -1419,7 +1420,7 @@
 "permissions.manageChannels.name" = "Správa kanálů";
 "permissions.manageChannels.explanation" = "Přejmenujte, upravte a smažte tento kanál.";
 "permissions.manageRoles.name" = "Správa rolí";
-"permissions.manageRoles.explanation" = "Změňte přepsání oprávnění tohoto kanálu.";
+"permissions.manageRoles.explanation" = "Měnit oprávnění tohoto kanálu.";
 "permissions.createInvite.name" = "Vytvořit pozvánku";
 "permissions.createInvite.explanation" = "Pozvěte ostatní na tento kanál.";
 "permissions.connect.name" = "Připojte se";
@@ -1901,9 +1902,9 @@
    forwarding, polls, pins, forum lists, the stage and the voice panel. */
 "common.loadMore" = "Načíst více";
 "sidebar.permissions.title" = "Oprávnění";
-"sidebar.permissions.inherit" = "Zdědit";
+"sidebar.permissions.inherit" = "Neutrální";
 "sidebar.permissions.allow" = "Povolit";
-"sidebar.permissions.deny" = "Odmítnout";
+"sidebar.permissions.deny" = "Zakázat";
 "sidebar.groupDm.title" = "Nová skupina DM";
 "sidebar.groupDm.noFriends" = "Nejprve přidejte přátele a poté vytvořte skupinu.";
 "sidebar.join.title" = "Připojte se k serveru";
@@ -2085,10 +2086,34 @@
 "sidebar.channel.nameField" = "Název kanálu";
 "sidebar.channel.topicField" = "Téma";
 "sidebar.permissions.open" = "Oprávnění…";
-"sidebar.permissions.openHint" = "Upravit roli tohoto kanálu a přepsání členů";
+"sidebar.permissions.openHint" = "Zvolit, kdo může tento kanál vidět a používat";
 "sidebar.permissions.loading" = "Načítání oprávnění…";
-"sidebar.permissions.addOverwrite" = "Přidat přepsat";
-"sidebar.permissions.addOverwriteHint" = "Přidejte roli nebo přepište člena";
+"sidebar.permissions.addOverwrite" = "Přidat roli nebo člena";
+"sidebar.permissions.addOverwriteHint" = "Nastavit oprávnění pro další roli nebo člena";
+"sidebar.permissions.privateChannel" = "Soukromý kanál";
+"sidebar.permissions.privateCategory" = "Soukromá kategorie";
+"sidebar.permissions.privateDetail" = "Uvidí ho jen role a členové, kterým to níže povolíte. Vlastník a administrátoři ho vidí vždy.";
+"sidebar.permissions.lockout" = "Po uložení byste tento kanál sami neviděli. Chcete-li si přístup ponechat, povolte „Zobrazit kanál“ sobě nebo některé ze svých rolí.";
+"sidebar.permissions.roles" = "Role";
+"sidebar.permissions.members" = "Členové";
+"sidebar.permissions.groupGeneral" = "Obecná oprávnění";
+"sidebar.permissions.groupText" = "Textová oprávnění";
+"sidebar.permissions.groupVoice" = "Hlasová oprávnění";
+"sidebar.permissions.neutralHint" = "Neutrální (/) ponechá rozhodnutí na oprávněních rolí serveru.";
+"sidebar.permissions.search" = "Hledat role a členy";
+"sidebar.permissions.noMatches" = "Žádné odpovídající role ani členové";
+"sidebar.permissions.remove" = "Odebrat z kanálu";
+"sidebar.permissions.restore" = "Ponechat";
+"sidebar.permissions.removed" = "Zde nastavená oprávnění budou po uložení odebrána.";
+"sidebar.permissions.clear" = "Nastavit vše na neutrální";
+"sidebar.permissions.unsaved" = "Neuložené změny";
+"sidebar.permissions.reset" = "Obnovit";
+"sidebar.permissions.save" = "Uložit";
+"sidebar.permissions.saving" = "Ukládání…";
+"sidebar.permissions.saveFailed" = "Položku %@ se nepodařilo uložit: %@";
+"sidebar.permissions.closeTitle" = "Uložit změny před zavřením?";
+"sidebar.permissions.discard" = "Zahodit změny";
+"sidebar.permissions.keepEditing" = "Pokračovat v úpravách";
 "sidebar.join.lookUp" = "Podívejte se nahoru";
 "sidebar.groupDm.searchFriends" = "Hledat přátele";
 "sidebar.groupDm.noFriendsTitle" = "Nejsou k dispozici žádní přátelé";
@@ -2393,6 +2418,40 @@
 "cosmetics.nameStyles" = "Zobrazit styly jmen";
 "cosmetics.effects" = "Zobrazit efekty profilu a rámečky";
 "cosmetics.note" = "Platí pro ostatní lidi. Vždy se zobrazí vaše vlastní.";
+"localCosmetics.section" = "Místní kosmetika";
+"localCosmetics.note" = "Vidíte ji jen vy. Zůstává na tomto Macu a nikdy se neodesílá na Discord.";
+"localCosmetics.add" = "Přidat úpravu…";
+"localCosmetics.edit" = "Upravit…";
+"localCosmetics.remove" = "Odebrat";
+"localCosmetics.reveal" = "Zobrazit JSON ve Finderu";
+"localCosmetics.reload" = "Znovu načíst z disku";
+"localCosmetics.missing" = "Obrázek chybí nebo není podporován";
+"localCosmetics.addTitle" = "Přidat místní kosmetiku";
+"localCosmetics.editTitle" = "Upravit místní kosmetiku";
+"localCosmetics.userID" = "ID uživatele";
+"localCosmetics.useMine" = "Použít moje ID";
+"localCosmetics.slot.avatarDecoration" = "Dekorace avataru";
+"localCosmetics.slot.nameplate" = "Jmenovka";
+"localCosmetics.slot.profileEffect" = "Efekt profilu";
+"localCosmetics.url" = "Odkaz na obrázek z Discordu";
+"localCosmetics.choose" = "Vybrat obrázek…";
+"localCosmetics.clear" = "Vymazat";
+"localCosmetics.localFile" = "Obrázek na tomto Macu";
+"localCosmetics.animated" = "Animovaný";
+"localCosmetics.palette" = "Odstín";
+"localCosmetics.palette.none" = "Žádný";
+"localCosmetics.effectSKU" = "SKU efektu (volitelné)";
+"localCosmetics.catalog" = "Katalog Discordu…";
+"localCosmetics.search" = "Hledat";
+"localCosmetics.preview" = "Náhled";
+"localCosmetics.catalogNote" = "Oficiální grafika z obchodu Discordu. Výběrem nic nekoupíte a změní se jen tento Mac.";
+"localCosmetics.catalogEmpty" = "Nic nenalezeno.";
+"localCosmetics.error.url" = "Použijte odkaz https na obrázek na Discordu nebo vyberte obrázek z Macu.";
+"localCosmetics.error.type" = "Vyberte obrázek PNG, JPEG, GIF, WebP nebo APNG.";
+"localCosmetics.error.size" = "Tento obrázek je větší než 20 MB.";
+"localCosmetics.error.unreadable" = "Tento obrázek se nepodařilo načíst.";
+"localCosmetics.error.json" = "Soubor local-cosmetics.json se nepodařilo přečíst. Opravte ho nebo smažte a načtěte znovu.";
+"localCosmetics.error.save" = "Místní kosmetiku se nepodařilo uložit.";
 
 /* Recordable actions */
 "app.menu.voice" = "Hlas";
@@ -2974,9 +3033,6 @@
 "forum.tagSelected" = "Vybráno";
 "forum.tagNotSelected" = "Nevybráno";
 "forum.showAllPostsHint" = "Zobrazit znovu všechny příspěvky";
-"permissions.overwriteKind.role" = "role";
-"permissions.overwriteKind.member" = "člen";
-"permissions.overwriteLabel" = "%@, přepsání pro: %@";
 "search.historyLimit" = "Dosažen limit hledání. Zužte období.";
 "chat.modal.invalidForm" = "Aplikace vrátila neplatný formulář.";
 "session.clearFailed" = "Místní mezipaměť se nepodařilo vymazat.";
@@ -3076,8 +3132,6 @@
 "updates.manual" = "Stáhněte si novou verzi. Pokud používáte Homebrew, spusťte brew upgrade panecord.";
 "session.previousLogin" = "PaneCord nemůže použít přihlášení z předchozí verze. Přihlaste se znovu ke každému uloženému účtu.";
 "session.unlockKeychain" = "Odemkněte klíčenku a zkuste to znovu. Přihlašovací údaje nebyly odstraněny.";
-
-// Texts that used to be written in the code.
 "sidebar.channel.editTitle" = "Upravit kanál";
 "sidebar.channel.createTitle" = "Vytvořit kanál";
 "sidebar.channel.ageRestricted" = "Věkově omezený (NSFW)";
@@ -3203,3 +3257,7 @@
 "activity.time.ended" = "Skončilo";
 "activity.time.elapsed" = "Uplynulo %@";
 "activity.party" = "%lld z %lld";
+
+"chat.mention.channelsAndRoles" = "Kanály a role";
+"chat.mention.serverGuide" = "Průvodce serverem";
+"chat.mention.linkedRoles" = "Propojené role";
