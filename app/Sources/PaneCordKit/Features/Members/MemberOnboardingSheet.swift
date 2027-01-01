@@ -29,7 +29,7 @@ struct MemberOnboardingSheet: View {
                 if prompts.isEmpty {
                     emptyState
                 } else {
-                    ScrollView {
+                    SheetScrollView {
                         VStack(alignment: .leading, spacing: 14) {
                             ForEach(prompts, id: \.self) { prompt in
                                 promptSection(prompt)
@@ -125,7 +125,7 @@ struct MemberOnboardingSheet: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, 4)
             } else {
-                ScrollView {
+                SheetScrollView {
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(browser.sections) { section in
                             VStack(alignment: .leading, spacing: 2) {

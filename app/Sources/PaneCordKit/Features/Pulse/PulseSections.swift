@@ -452,7 +452,7 @@ struct PulseFooter: View {
     private var privacy: some View {
         HStack(spacing: 4) {
             Label(model.pulse.isYoung
-                  ? LocalizedString.string("pulse.collecting", model.pulse.startedAt.formatted(date: .abbreviated, time: .omitted))
+                  ? LocalizedString.string("pulse.collecting", model.pulse.startedAt.localized(date: .abbreviated, time: .omitted))
                   : LocalizedString.string("pulse.localOnly"), systemImage: "lock")
                 .font(.callout)
                 .lineLimit(1)

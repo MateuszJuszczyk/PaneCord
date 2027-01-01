@@ -1,6 +1,24 @@
 import Foundation
 import PaneCordCore
 
+/// A page of a server that Discord writes as `<id:browse>`.
+public enum GuildPage: String, Equatable, Sendable {
+    case customize, browse, guide
+    case linkedRoles = "linked-roles"
+
+    var title: String {
+        switch self {
+        case .customize: LocalizedString.string("chat.mention.channelsAndRoles")
+        case .browse: LocalizedString.string("sidebar.browse.title")
+        case .guide: LocalizedString.string("chat.mention.serverGuide")
+        case .linkedRoles: LocalizedString.string("chat.mention.linkedRoles")
+        }
+    }
+
+    /// The pages this app has a view for.
+    var opens: Bool { self == .customize || self == .browse }
+}
+
 /// A Discord link resolved to the values it names. The accepted shapes are a core contract —
 /// `pc_model::links::parse_link` decides them and `parseDiscordLink` projects the result — so
 /// the app only maps the projection onto its own cases.
@@ -11,6 +29,8 @@ public enum DeepLink: Equatable, Sendable {
     case directMessageChannel(channel: Snowflake, message: Snowflake?)
     /// A channel mentioned in a message, which does not say what server it is in.
     case mentionedChannel(Snowflake)
+    /// A page of the server a message is in, mentioned like a channel.
+    case guildPage(GuildPage)
     /// A user, which the app opens as a direct message.
     case user(Snowflake)
     /// A guild, which the app opens on its first readable channel.

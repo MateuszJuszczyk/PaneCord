@@ -146,6 +146,6 @@ struct GuildNotificationsView: View {
             return LocalizedString.string("members.notifications.mutedFor", title)
         }
         return LocalizedString.string("members.notifications.mutedUntil", title,
-                                      end.formatted(date: .abbreviated, time: .shortened))
+                                      end.localized(date: .abbreviated, time: .shortened))
     }
 }
