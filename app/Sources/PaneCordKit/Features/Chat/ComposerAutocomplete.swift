@@ -103,7 +103,7 @@ enum ComposerAutocomplete {
                 collect({
                     ComposerSuggestion(id: "role:\(role.id)", kind: .role,
                                        title: role.name,
-                                       subtitle: "Role",
+                                       subtitle: LocalizedString.string("chat.composer.role"),
                                        insert: "<@&\(role.id)>",
                                        avatarURL: nil,
                                        color: role.color,
@@ -122,7 +122,7 @@ enum ComposerAutocomplete {
                 let make = {
                     ComposerSuggestion(id: "channel:\(channel.id)", kind: .channel,
                                        title: channel.name,
-                                       subtitle: channel.threadKind == nil ? nil : "Thread",
+                                       subtitle: channel.threadKind == nil ? nil : LocalizedString.string("chat.composer.thread"),
                                        insert: "<#\(channel.id)>",
                                        avatarURL: nil,
                                        color: nil,
@@ -153,7 +153,7 @@ enum ComposerAutocomplete {
                 let make = {
                     ComposerSuggestion(id: "emoji:\(emoji.id)", kind: .emoji,
                                        title: emoji.name,
-                                       subtitle: emoji.animated ? "Animated" : nil,
+                                       subtitle: emoji.animated ? LocalizedString.string("members.emoji.badgeAnimated") : nil,
                                        insert: emoji.token,
                                        avatarURL: emoji.url,
                                        color: nil,

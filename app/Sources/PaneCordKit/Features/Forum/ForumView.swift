@@ -243,7 +243,7 @@ struct ForumView: View {
                 TextField(LocalizedString.string("forum.postTitle"), text: $title).textFieldStyle(.roundedBorder)
                 TextEditor(text: $content).frame(minHeight: 90, maxHeight: 160).accessibilityLabel(LocalizedString.string("forum.firstMessage"))
                 if let details = forum.details {
-                    Text(details.requireTag ? "Select at least one tag" : "Tags (up to 5)").font(.caption).foregroundStyle(.secondary)
+                    Text(LocalizedString.string(details.requireTag ? "forum.tags.selectOne" : "forum.tags.upToFive")).font(.caption).foregroundStyle(.secondary)
                     ScrollView(.horizontal) {
                         HStack {
                             ForEach(details.tags) { tag in
@@ -309,12 +309,11 @@ struct ForumView: View {
     }
     private static func failureText(_ failure: AttachmentDraftStore.Failure) -> String {
         switch failure {
-        case .tooManyFiles: "At most \(AttachmentDraftStore.maximumFiles) files."
-        case .fileTooLarge: "A file may be at most 8 MB."
-        case .totalTooLarge: "The files together may be at most 9 MB."
-        case .duplicate: "That file is already attached."
-        case .invalidURL: "That file cannot be read."
-        case .unreadable: "That file could not be opened."
+        case .tooManyFiles: LocalizedString.string("chat.composer.attachmentTooMany")
+        case .fileTooLarge: LocalizedString.string("chat.composer.attachmentTooLarge")
+        case .totalTooLarge: LocalizedString.string("chat.composer.attachmentTotalTooLarge")
+        case .duplicate: LocalizedString.string("chat.composer.attachmentDuplicate")
+        case .invalidURL, .unreadable: LocalizedString.string("chat.composer.attachmentUnreadable")
         }
     }
 }

@@ -237,7 +237,7 @@ import Observation
             }
         } catch {
             guard ticket == id else { return }
-            if !Task.isCancelled { self.error = ServiceErrorMessage.text(error) + " Check the post list before trying again; the request may have succeeded." }
+            if !Task.isCancelled { self.error = ServiceErrorMessage.text(error) + " " + LocalizedString.string("forum.post.checkList") }
         }
         if ticket == id { creating = false }
     }

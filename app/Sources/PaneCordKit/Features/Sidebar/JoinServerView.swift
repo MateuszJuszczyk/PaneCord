@@ -40,7 +40,7 @@ struct JoinServerView: View {
                         MediaImage(url: preview.guildIconURL, size: 44, initials: initials(preview.guildName))
                             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(preview.guildName ?? "Unknown server").font(.headline)
+                            Text(preview.guildName ?? LocalizedString.string("invite.card.unknownServer")).font(.headline)
                             if let channel = preview.channelName {
                                 Text("#\(channel)").font(.caption).foregroundStyle(.secondary)
                             }
@@ -52,10 +52,10 @@ struct JoinServerView: View {
                     }
                     HStack(spacing: 14) {
                         if let members = preview.memberCount {
-                            Label("\(members) members", systemImage: "person.2")
+                            Label(LocalizedString.string("invite.card.members", members.localized), systemImage: "person.2")
                         }
                         if let online = preview.presenceCount {
-                            Label("\(online) online", systemImage: "circle.fill")
+                            Label(LocalizedString.string("invite.card.online", online.localized), systemImage: "circle.fill")
                         }
                     }
                     .font(.caption).foregroundStyle(.secondary)
@@ -77,7 +77,7 @@ struct JoinServerView: View {
             HStack {
                 Button(LocalizedString.string("server.create.open")) { model.presentCreateServer() }
                 Spacer()
-                Button(isJoining ? "Joining…" : "Join Server") { join() }
+                Button(isJoining ? LocalizedString.string("invite.card.joining") : LocalizedString.string("sidebar.join.action")) { join() }
                     .buttonStyle(.mainAction)
                     .keyboardShortcut(.defaultAction)
                     .disabled(preview == nil || isJoining || isResolving)
@@ -142,7 +142,7 @@ struct JoinServerView: View {
                 await model.select(scope: .guild(guild.id))
                 dismiss()
             } else {
-                self.error = "Could not join this server. The invite may have expired."
+                self.error = LocalizedString.string("sidebar.join.failed")
             }
         }
     }

@@ -4,7 +4,7 @@ import Foundation
 public enum VoiceInputMode: String, CaseIterable, Identifiable, Codable, Sendable {
     case voiceActivity, pushToTalk
     public var id: String { rawValue }
-    public var title: String { self == .voiceActivity ? "Voice Activity" : "Push to Talk" }
+    public var title: String { LocalizedString.string(self == .voiceActivity ? "settings.voice.modeActivity" : "settings.voice.modePushToTalk") }
 }
 
 /// Selected audio endpoints and levels, persisted in UserDefaults.

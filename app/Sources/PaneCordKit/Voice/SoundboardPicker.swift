@@ -21,7 +21,7 @@ struct SoundboardPicker: View {
                 if loading { ProgressView().controlSize(.mini) }
             }
             if sounds.isEmpty {
-                Text(loading ? "Loading sounds…" : "No sounds available")
+                Text(LocalizedString.string(loading ? "members.soundboard.loading" : "voice.soundboard.empty"))
                     .font(.system(size: 11)).foregroundStyle(.secondary)
             } else {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 62), spacing: 4)], spacing: 4) {
@@ -81,7 +81,7 @@ struct SoundboardPicker: View {
         }
         .disabled(!sound.available)
         .opacity(sound.available ? 1 : 0.45)
-        .help(sound.available ? "Play \(sound.name)" : "\(sound.name) is unavailable")
+        .help(LocalizedString.string(sound.available ? "voice.soundboard.play" : "common.unavailableNamed", sound.name))
         .accessibilityLabel(LocalizedString.string("voice.soundboard.play", sound.name))
     }
 }

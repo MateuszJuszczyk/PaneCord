@@ -177,7 +177,7 @@ enum SignInFailureMessage {
         if let status = number(in: message, matching: LocalizedString.string("signIn.failure.rejected"), range: 100...599) {
             return text(.Rejected(status: UInt16(status)))
         }
-        if let status = number(in: message, matching: "Nie udało się uzyskać dostępu do pęku kluczy (%lld).",
+        if let status = number(in: message, matching: LocalizedString.string("login.failure.keychain"),
                                range: Int64(Int32.min)...Int64(Int32.max)) {
             return LocalizedString.string("login.failure.keychain", status)
         }

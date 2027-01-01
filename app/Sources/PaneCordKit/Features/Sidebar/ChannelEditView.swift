@@ -78,8 +78,8 @@ struct ChannelEditView: View {
 
     private var title: String {
         switch mode {
-        case .edit: "Edit Channel"
-        case .create: "Create Channel"
+        case .edit: LocalizedString.string("sidebar.channel.editTitle")
+        case .create: LocalizedString.string("sidebar.channel.createTitle")
         }
     }
 
@@ -93,9 +93,9 @@ struct ChannelEditView: View {
                         TextField(LocalizedString.string("sidebar.channel.topicField"), text: $topic, axis: .vertical)
                             .lineLimit(2...4)
                     }
-                    Toggle("Age-restricted (NSFW)", isOn: $nsfw)
+                    Toggle(LocalizedString.string("sidebar.channel.ageRestricted"), isOn: $nsfw)
                     if case .edit = mode {
-                        Picker("Slowmode", selection: $slowmode) {
+                        Picker(LocalizedString.string("chat.composer.slowmodeLabel"), selection: $slowmode) {
                             ForEach(Self.slowmodeChoices, id: \.self) { seconds in
                                 Text(Self.slowmodeLabel(seconds)).tag(seconds)
                             }
@@ -122,7 +122,7 @@ struct ChannelEditView: View {
                     }
                 }
                 if case .create = mode {
-                    Picker("Type", selection: $kind) {
+                    Picker(LocalizedString.string("sidebar.channel.type"), selection: $kind) {
                         Text(LocalizedString.string("sidebar.channelKind.text")).tag(ChannelKind.text)
                         Text(LocalizedString.string("sidebar.channelKind.announcement")).tag(ChannelKind.announcement)
                         Text(LocalizedString.string("sidebar.channelKind.forum")).tag(ChannelKind.forum)
@@ -131,7 +131,7 @@ struct ChannelEditView: View {
                         Text(LocalizedString.string("sidebar.channelKind.category")).tag(ChannelKind.category)
                     }
                     if kind != .category {
-                        Picker("Category", selection: $parent) {
+                        Picker(LocalizedString.string("sidebar.channelKind.category"), selection: $parent) {
                             Text(LocalizedString.string("sidebar.channelKind.none")).tag(Optional<Snowflake>.none)
                             ForEach(categories) { category in
                                 Text(category.name).tag(Optional(category.id))
@@ -159,7 +159,7 @@ struct ChannelEditView: View {
                 }
                 Spacer()
                 Button(LocalizedString.string("common.cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(saving ? "Saving…" : "Save") { save() }
+                Button(LocalizedString.string(saving ? "settings.common.saving" : "settings.common.save")) { save() }
                     .keyboardShortcut(.defaultAction)
                     .disabled(saving || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !forum.isValid)
             }
@@ -187,20 +187,17 @@ struct ChannelEditView: View {
     /// Cooldown labels match the Discord client: seconds under a minute, then minutes and hours.
     static func slowmodeLabel(_ seconds: Int) -> String {
         switch seconds {
-        case 0: "Off"
-        case 1..<60: "\(seconds) seconds"
-        case 60: "1 minute"
-        case 3600: "1 hour"
-        case 7200: "2 hours"
-        case 21600: "6 hours"
-        default: "\(seconds / 60) minutes"
+        case 0: LocalizedString.string("settings.common.off")
+        case 1..<60: Duration.seconds(seconds).localized(in: .seconds)
+        case 60..<3600: Duration.seconds(seconds).localized(in: .minutes)
+        default: Duration.seconds(seconds).localized(in: .hours)
         }
     }
 
     private func save() {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed.count <= 100, !trimmed.contains(where: { $0.isNewline }) else {
-            error = "Channel names must be 1–100 characters on one line."
+            error = LocalizedString.string("sidebar.channel.nameInvalid")
             return
         }
         saving = true
@@ -242,7 +239,7 @@ struct ChannelEditView: View {
             if success {
                 dismiss()
             } else {
-                error = "Discord rejected the change. Check your permissions and try again."
+                error = LocalizedString.string("sidebar.channel.saveFailed")
             }
         }
     }

@@ -53,7 +53,7 @@ struct ForumTagsSheet: View {
                     Task {
                         let ok = await onSave(selected)
                         saving = false
-                        if ok { dismiss() } else { failure = "The tags were not saved. Check the post list before trying again." }
+                        if ok { dismiss() } else { failure = LocalizedString.string("forum.tags.saveFailed") }
                     }
                 }
                 .keyboardShortcut(.defaultAction)

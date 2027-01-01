@@ -4,14 +4,20 @@ import Foundation
 public enum AppearanceMode: String, CaseIterable, Identifiable, Codable, Sendable {
     case system, light, dark
     public var id: String { rawValue }
-    public var title: String { rawValue.capitalized }
+    public var title: String {
+        switch self {
+        case .system: LocalizedString.string("settings.appearance.modeSystem")
+        case .light: LocalizedString.string("themeEditor.light")
+        case .dark: LocalizedString.string("themeEditor.dark")
+        }
+    }
 }
 
 /// Window background preference. System retains the default glass appearance.
 public enum BackgroundStyle: String, CaseIterable, Identifiable, Codable, Sendable {
     case system, opaque
     public var id: String { rawValue }
-    public var title: String { self == .system ? "Glass" : "Opaque" }
+    public var title: String { LocalizedString.string(self == .system ? "settings.appearance.glass" : "settings.appearance.opaque") }
 }
 
 /// Optional accent color; monochrome remains the default.
@@ -65,7 +71,13 @@ public enum AccentChoice: Hashable, Codable, Sendable {
 public enum Density: String, CaseIterable, Identifiable, Codable, Sendable {
     case compact, cozy, roomy
     public var id: String { rawValue }
-    public var title: String { rawValue.capitalized }
+    public var title: String {
+        switch self {
+        case .compact: LocalizedString.string("settings.appearance.densityCompact")
+        case .cozy: LocalizedString.string("settings.appearance.densityCozy")
+        case .roomy: LocalizedString.string("settings.appearance.densityRoomy")
+        }
+    }
 }
 
 /// Theme tokens, persisted in UserDefaults.

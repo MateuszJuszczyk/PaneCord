@@ -16,9 +16,10 @@ struct ChannelNotificationsView: View {
                 ProgressView(LocalizedString.string("chat.notifications.loading"))
             } else if let settings = model.settings, settings.known {
                 Text(LocalizedString.string("chat.notifications.messageSection")).font(.subheadline.weight(.medium))
-                ForEach([(UInt64(3), "Use server default"), (0, "All messages"), (1, "Only mentions"), (2, "Nothing")], id: \.0) { level, title in
+                ForEach([(UInt64(3), "chat.notifications.useServerDefault"), (0, "members.notifications.level.all"),
+                         (1, "members.notifications.level.mentions"), (2, "members.notifications.level.nothing")], id: \.0) { level, title in
                     Button { Task { await model.save(level: level) } } label: {
-                        HStack { Text(title); Spacer(); if (settings.messageNotifications ?? 3) == level { Image(systemName: "checkmark") } }
+                        HStack { Text(LocalizedString.string(title)); Spacer(); if (settings.messageNotifications ?? 3) == level { Image(systemName: "checkmark") } }
                     }.buttonStyle(.plain).disabled(model.saving)
                 }
                 if let level = settings.messageNotifications, level > 3 {

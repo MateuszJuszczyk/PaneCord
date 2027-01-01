@@ -132,6 +132,7 @@ struct FriendsView: View {
         .paneMotion(value: phaseKey, duration: 0.18)
         .confirmationDialog(confirmation?.label ?? LocalizedString.string("friends.confirm"), isPresented: Binding(get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }), presenting: confirmation) { item in
             Button(item.label, role: .destructive) { Task { await model.performFriendAction(item.action, user: item.id, expectedKind: item.kind) } }
+            Button(LocalizedString.string("common.cancel"), role: .cancel) {}
         } message: { item in Text(LocalizedString.string("friends.confirmDetail", item.label, String(item.id))) }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

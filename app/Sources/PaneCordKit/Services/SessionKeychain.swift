@@ -221,6 +221,6 @@ public struct KeychainFailure: Error, LocalizedError {
     public var errorDescription: String? {
         if readingLogin && status == errSecAuthFailed { return PreviousLogin().errorDescription }
         if status == errSecInteractionNotAllowed { return LocalizedString.string("session.unlockKeychain") }
-        return "Nie udało się uzyskać dostępu do pęku kluczy (\(status))."
+        return LocalizedString.string("login.failure.keychain", Int64(status))
     }
 }

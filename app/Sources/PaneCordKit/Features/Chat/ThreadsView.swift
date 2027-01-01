@@ -32,8 +32,8 @@ struct ThreadsView: View {
                     Button(LocalizedString.string("chat.threads.new")) { creatingStandalone = true }
                 }
             }.padding()
-            Picker("Thread list", selection: $kind) {
-                ForEach(ThreadListKind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            Picker(LocalizedString.string("chat.threads.title"), selection: $kind) {
+                ForEach(ThreadListKind.allCases, id: \.self) { Text($0.title).tag($0) }
             }.pickerStyle(.segmented).padding(.horizontal).padding(.bottom)
             Divider()
             if list.loading && list.threads.isEmpty {
@@ -57,7 +57,7 @@ struct ThreadsView: View {
                                 Menu {
                                     Button(LocalizedString.string("chat.threads.rename")) { renaming = thread; renameDraft = thread.name; renameFocused = true }
                                     if let archived = thread.threadArchived {
-                                        Button(archived ? "Unarchive thread" : "Archive thread") { changeThread(thread, action: .archive(!archived)) }
+                                        Button(LocalizedString.string(archived ? "chat.threads.unarchive" : "chat.threads.archive")) { changeThread(thread, action: .archive(!archived)) }
                                     } else {
                                         Button(LocalizedString.string("chat.threads.archiveUnavailable")) {}.disabled(true)
                                     }
@@ -139,7 +139,7 @@ struct ThreadsView: View {
         .task(id: "\(kind.rawValue)-\(reloadID)") { await list.reload(kind) }
         .task(id: retry) { if retry > 0 { await list.load() } }
         .task(id: list.threads.map(\.id)) { await loadRosters() }
-        .confirmationDialog("Leave this thread?", isPresented: $confirmLeave, titleVisibility: .visible) {
+        .confirmationDialog(LocalizedString.string("chat.threads.leaveTitle"), isPresented: $confirmLeave, titleVisibility: .visible) {
             if let leaving { Button(LocalizedString.string("chat.threads.leaveConfirm"), role: .destructive) { changeMembership(leaving, join: false) } }
             Button(LocalizedString.string("common.cancel"), role: .cancel) {}
         } message: {

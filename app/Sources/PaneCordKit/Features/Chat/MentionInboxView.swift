@@ -108,7 +108,7 @@ struct MentionInboxView: View {
         Task { @MainActor in
             await model.open(channel: entry.channel)
             guard model.selectedChannelID == entry.channel else {
-                openError = "That channel is no longer available."
+                openError = LocalizedString.string("chat.inbox.channelGone")
                 return
             }
             await model.timeline(for: entry.channel).jump(to: entry.message)
@@ -124,7 +124,7 @@ struct MentionInboxView: View {
         if let dm = model.privateChannels.first(where: { $0.id == entry.channel }) {
             return dm.displayName
         }
-        return "Unknown channel"
+        return LocalizedString.string("members.settings.unknownChannel")
     }
 
     /// The author may sit outside the current scope, so fall back to a placeholder

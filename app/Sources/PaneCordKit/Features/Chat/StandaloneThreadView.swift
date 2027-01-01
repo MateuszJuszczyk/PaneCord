@@ -24,8 +24,8 @@ struct StandaloneThreadView: View {
                 Button(LocalizedString.string("common.done")) { dismiss() }
             } else {
                 TextField(LocalizedString.string("chat.threads.nameField"), text: $name).textFieldStyle(.roundedBorder)
-                Toggle("Private thread", isOn: $privateThread)
-                if privateThread { Toggle("Allow members to invite others", isOn: $invitable) }
+                Toggle(LocalizedString.string("chat.threads.private"), isOn: $privateThread)
+                if privateThread { Toggle(LocalizedString.string("chat.threads.invitable"), isOn: $invitable) }
                 if let error {
                     Text(error).foregroundStyle(.secondary).textSelection(.enabled)
                     Text(LocalizedString.string("chat.thread.refreshList")).font(.caption).foregroundStyle(.secondary)

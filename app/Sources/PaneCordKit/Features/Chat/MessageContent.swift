@@ -113,7 +113,7 @@ extension RichText {
         for (index, segment) in segments.enumerated() {
             let visible: RichText
             if segment.concealed && !revealed.contains(index) {
-                var placeholder = AttributedString("[Reveal spoiler]")
+                var placeholder = AttributedString("[\(LocalizedString.string("chat.media.revealSpoiler"))]")
                 placeholder.link = Self.revealURL(index)
                 visible = RichText(parts: [placeholder], emoji: [])
             } else {
@@ -258,7 +258,7 @@ enum SpoilerParser {
     }
 
     static func preview(_ source: String, mayBeTruncated: Bool = false) -> String {
-        spans(source, concealUnclosed: mayBeTruncated).map { $0.concealed ? "[Spoiler]" : $0.text }.joined()
+        spans(source, concealUnclosed: mayBeTruncated).map { $0.concealed ? "[\(LocalizedString.string("composer.format.spoiler"))]" : $0.text }.joined()
     }
 }
 

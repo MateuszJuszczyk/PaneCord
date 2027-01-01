@@ -66,6 +66,12 @@ public struct RichActivity: Hashable, Sendable {
         return text
     }
 
+    /// The summary in the interface language. The core always writes its line in English.
+    public var line: String? {
+        guard let summary, kind != Self.customStatusKind, let name, let key = type.lineKey else { return summary }
+        return LocalizedString.string(key, name)
+    }
+
     /// Discord's activity type, with the verb the summary line uses and the symbol the
     /// profile card shows beside it. An unknown or absent type keeps the bare name.
     public var type: RichActivityType { RichActivityType(kind: kind) }
@@ -76,15 +82,15 @@ public struct RichActivity: Hashable, Sendable {
         guard let start else { return nil }
         if let end {
             let remaining = end.timeIntervalSince(now)
-            return remaining > 0 ? "\(clock(remaining)) left" : "Ended"
+            return remaining > 0 ? LocalizedString.string("activity.time.left", clock(remaining)) : LocalizedString.string("activity.time.ended")
         }
-        return "\(clock(now.timeIntervalSince(start))) elapsed"
+        return LocalizedString.string("activity.time.elapsed", clock(now.timeIntervalSince(start)))
     }
 
     /// `2 of 5` when the party reports both its size and its cap.
     public var partyText: String? {
         guard let partyCurrent, let partyMax else { return nil }
-        return "\(partyCurrent) of \(partyMax)"
+        return LocalizedString.string("activity.party", partyCurrent, partyMax)
     }
 
     /// Hours are dropped below an hour, so a short session reads `04:12` rather than `00:04:12`.
@@ -124,7 +130,19 @@ public enum RichActivityType: Hashable, Sendable, CaseIterable {
         }
     }
 
-    /// The word the summary line puts before the activity name. Nil keeps the bare name.
+    /// The sentence around the activity name in the interface language. Nil keeps the bare name.
+    var lineKey: String? {
+        switch self {
+        case .playing: "activity.line.playing"
+        case .streaming: "activity.line.streaming"
+        case .listening: "activity.line.listening"
+        case .watching: "activity.line.watching"
+        case .competing: "activity.line.competing"
+        case .custom, .unknown: nil
+        }
+    }
+
+    /// The word the core's English summary line puts before the activity name.
     public var verb: String? {
         switch self {
         case .playing: "Playing"

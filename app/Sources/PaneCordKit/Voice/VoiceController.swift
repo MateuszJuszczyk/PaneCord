@@ -743,7 +743,7 @@ extension VideoDecoder: VideoFrameDecoding {}
             guard left else {
                 stop(sendLeave: false)
                 failedChannel = channel
-                error = "Discord did not confirm leaving the previous call. Try joining again."
+                error = LocalizedString.string("voice.error.leaveUnconfirmed")
                 return
             }
             let access = await service.voiceAccess(guild: guild, channel: channel)
@@ -958,7 +958,7 @@ extension VideoDecoder: VideoFrameDecoding {}
                 guard ticket == id else { return }
                 let message = String(describing: error).contains("Gateway is not ready")
                     ? LocalizedString.string("session.connection.reconnecting")
-                    : "Voice connection failed. Try joining again."
+                    : LocalizedString.string("voice.error.connectFailed")
                 fail(message)
             }
         }
@@ -2132,15 +2132,15 @@ extension VideoDecoder: VideoFrameDecoding {}
 
     private static let cameraProfile = VideoSendPath.Profile(
         configuration: videoConfiguration,
-        encoderFailure: "The camera could not start: the encoder did not open.",
-        captureFailure: "The camera could not start, so nothing is being sent.",
-        flagFailure: "The camera could not be turned on for the call.",
-        sendFailure: "The camera stopped: the video frame could not be sent.")
+        encoderFailure: LocalizedString.string("voice.camera.failed.encoder"),
+        captureFailure: LocalizedString.string("voice.camera.failed.capture"),
+        flagFailure: LocalizedString.string("voice.camera.failed.flag"),
+        sendFailure: LocalizedString.string("voice.camera.failed.send"))
 
     private static let screenProfile = VideoSendPath.Profile(
         configuration: screenConfiguration,
-        encoderFailure: "The screen could not start: the encoder did not open.",
-        captureFailure: "The screen could not start, so nothing is being sent.",
-        flagFailure: "The screen could not be shared with the call.",
-        sendFailure: "The screen stopped: the video frame could not be sent.")
+        encoderFailure: LocalizedString.string("voice.screen.failed.encoder"),
+        captureFailure: LocalizedString.string("voice.screen.failed.capture"),
+        flagFailure: LocalizedString.string("voice.screen.failed.flag"),
+        sendFailure: LocalizedString.string("voice.screen.failed.send"))
 }

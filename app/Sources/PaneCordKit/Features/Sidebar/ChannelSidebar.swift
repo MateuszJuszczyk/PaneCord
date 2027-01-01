@@ -179,7 +179,7 @@ private struct VoiceStatusLine: View {
 /// Spoken form of one channel row: name, kind, then unread and mention state.
 enum ChannelAnnouncement {
     static func text(for channel: Channel) -> String {
-        var parts = [channel.name, LocalizedString.string("sidebar.channel.kind", channel.kind.rawValue)]
+        var parts = [channel.name, LocalizedString.string("sidebar.channel.spoken.\(channel.kind.rawValue)")]
         if channel.isPrivate { parts.append(LocalizedString.string("sidebar.channel.private")) }
         if channel.hasUnread { parts.append(LocalizedString.string("sidebar.channel.unread")) }
         if channel.mentionCount > 0 {
@@ -397,7 +397,7 @@ struct DirectMessageList: View {
                     let subtitle = call?.label
                         ?? (dm.isGroup
                             ? LocalizedString.string("sidebar.dm.memberCount", dm.recipients.count + 1)
-                            : dm.recipients.first?.activities.first ?? dm.recipients.first?.status.label ?? "")
+                            : dm.recipients.first?.activityLine ?? dm.recipients.first?.status.label ?? "")
                     if !subtitle.isEmpty {
                         Text(subtitle)
                             .font(.subheadline).foregroundStyle(.secondary)
@@ -594,7 +594,7 @@ struct UserPanel: View {
                             StyledName(text: me.displayName, style: me.shownNameStyle)
                                 .font(.headline)
                                 .lineLimit(1)
-                            Text(me.activities.first ?? me.status.label).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                            Text(me.activityLine ?? me.status.label).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
                     .contentShape(Rectangle())
