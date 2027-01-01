@@ -6,6 +6,9 @@ import PaneCordCore
 public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService {
     public nonisolated let loadsChannelsOnDemand = true
     public nonisolated let supportsReadStates = true
+    public func guildMentionCounts() async -> [Snowflake: Int] {
+        Dictionary(client.guildMentionCounts().map { ($0.guild, Int(clamping: $0.count)) }, uniquingKeysWith: +)
+    }
     public func readStates(ids: [Snowflake]) async throws -> [ChannelReadState] {
         try client.channelReadStates(ids: ids).map { ChannelReadState(channelID: $0.channelId, known: $0.known, acknowledgedID: $0.lastMessageId, projectedMentionCount: $0.mentionCount) }
     }

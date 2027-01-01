@@ -1060,7 +1060,13 @@ pub struct ChannelReadState {
     pub flags: Option<u64>,
     pub last_pin_timestamp: Option<String>,
     pub last_viewed: Option<u64>,
+    /// Messages that pinged the account since READY and are not read yet, oldest first, so that
+    /// reading up to one of them leaves the later ones counted.
+    pub pings: Vec<u64>,
 }
+
+/// Unread ping ids kept per channel. Further ones are still counted.
+const MAX_CHANNEL_PINGS: usize = 1_000;
 
 fn update_read_state(
     states: &mut BTreeMap<String, ChannelReadState>,
@@ -1072,7 +1078,8 @@ fn update_read_state(
         return;
     }
     let state = states.entry(id).or_default();
-    // Reading up to or past the marker clears the pings, and Discord sends no count for it.
+    // Reading up to or past the marker clears the pings up to that message, and Discord sends no
+    // count for it.
     // Only a manual acknowledge (mark as unread) keeps the count it does not mention.
     if ack
         && v.get("manual").and_then(Value::as_bool) != Some(true)
@@ -1083,7 +1090,8 @@ fn update_read_state(
             .and_then(|id| id.parse::<u64>().ok())
             .is_none_or(|marker| message >= marker)
     {
-        state.mention_count = Some(0);
+        state.pings.retain(|ping| *ping > message);
+        state.mention_count = Some(state.pings.len() as u64);
     }
     if let Some(value) = field(v, if ack { "message_id" } else { "last_message_id" }) {
         state.last_message_id = Some(value);
@@ -3211,6 +3219,68 @@ impl AccountState {
     pub fn acknowledge(&self, channel: u64, message: u64) {
         let mut s = self.inner.write_recover();
         advance_read_state(&mut s.read_states, channel.to_string(), message);
+    }
+    /// Adds one ping to a channel's count. Discord counts a new message on its side and sends no
+    /// event for it, so without this the count stays at what READY said. A message at or before
+    /// the read marker is already read and changes nothing. Returns whether the count changed.
+    pub fn record_ping(&self, channel: u64, message: u64) -> bool {
+        let mut s = self.inner.write_recover();
+        let id = channel.to_string();
+        if !s.read_states.contains_key(&id) && s.read_states.len() >= MAX_CHANNEL_READ_STATES {
+            return false;
+        }
+        let state = s.read_states.entry(id).or_default();
+        let marker = state
+            .last_message_id
+            .as_ref()
+            .and_then(|id| id.parse::<u64>().ok());
+        if marker.is_some_and(|marker| message <= marker) || state.pings.contains(&message) {
+            return false;
+        }
+        // A conversation or channel Discord never described has no marker, and without one it
+        // could not be read again. This message is the first thing known to be unread in it.
+        if marker.is_none() {
+            state.last_message_id = Some(message.saturating_sub(1).to_string());
+        }
+        if state.pings.len() < MAX_CHANNEL_PINGS {
+            state.pings.push(message);
+        }
+        state.mention_count = Some(state.mention_count.unwrap_or(0).saturating_add(1));
+        true
+    }
+    /// Whether this account blocked or ignored a user, whose messages Discord never counts.
+    pub fn is_silenced(&self, user: u64) -> bool {
+        self.inner
+            .read_recover()
+            .relationships
+            .get(&user.to_string())
+            .is_some_and(|r| r.ignored || r.kind == Some(RelationshipKind::Blocked))
+    }
+    /// Unread pings per guild, for the server icons of guilds the app has not opened. Threads
+    /// and channels the account may not see are left out, as they have no row to clear them in.
+    pub fn guild_mention_counts(&self) -> Vec<(String, u64)> {
+        let s = self.inner.read_recover();
+        let mut counts = Vec::new();
+        for (guild, channels) in &s.guild_channels {
+            let mut total = 0_u64;
+            for (id, channel) in channels {
+                let count = s.read_states.get(id).and_then(|state| state.mention_count);
+                let Some(count) = count.filter(|count| *count > 0) else {
+                    continue;
+                };
+                let hidden = matches!(channel.kind, Some(10..=12))
+                    || s.current_user_id.as_deref().is_some_and(|me| {
+                        s.channel_visibility(guild, id, me) == permissions::Visibility::Denied
+                    });
+                if !hidden {
+                    total = total.saturating_add(count);
+                }
+            }
+            if total > 0 {
+                counts.push((guild.clone(), total));
+            }
+        }
+        counts
     }
     /// Reads one channel's projected state without cloning the account snapshot.
     pub fn channel_read_state(&self, channel_id: &str) -> Option<ChannelReadState> {
@@ -5931,6 +6001,83 @@ mod read_state_projection_tests {
         // A late acknowledgement never undoes a newer one.
         state.acknowledge(1, 4);
         assert_eq!(read("1"), ("5".into(), Some(0)));
+    }
+
+    #[test]
+    fn a_new_ping_raises_the_count_until_it_is_read() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"user":{"id":"1"},"read_state":{"entries":[
+                {"id":"10","last_message_id":"100","mention_count":2}
+            ]}}))
+            .unwrap();
+        let count = |id: &str| state.channel_read_state(id).and_then(|s| s.mention_count);
+        assert!(state.record_ping(10, 101));
+        assert_eq!(count("10"), Some(3));
+        // Already read: at the marker, or before it.
+        assert!(!state.record_ping(10, 100));
+        assert_eq!(count("10"), Some(3));
+        // The same message is counted once.
+        assert!(!state.record_ping(10, 101));
+        state.acknowledge(10, 101);
+        assert_eq!(count("10"), Some(0));
+    }
+
+    #[test]
+    fn reading_an_older_message_keeps_the_later_pings() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"user":{"id":"1"},"read_state":{"entries":[
+                {"id":"10","last_message_id":"100","mention_count":4}
+            ]}}))
+            .unwrap();
+        let count = || state.channel_read_state("10").unwrap().mention_count;
+        for message in [101, 102, 103] {
+            assert!(state.record_ping(10, message));
+        }
+        assert_eq!(count(), Some(7));
+        state.acknowledge(10, 101);
+        assert_eq!(count(), Some(2));
+        let ack = json!({"channel_id":"10","message_id":"103","mention_count":null});
+        state.apply_dispatch("MESSAGE_ACK", ack).unwrap();
+        assert_eq!(count(), Some(0));
+    }
+
+    /// A first message from someone new: Discord has sent no read state for the conversation.
+    #[test]
+    fn a_ping_where_nothing_was_read_before_can_be_read() {
+        let state = AccountState::default();
+        state.apply_ready(json!({"user":{"id":"1"}})).unwrap();
+        assert!(state.record_ping(11, 50));
+        assert!(state.record_ping(11, 51));
+        let read = || {
+            let s = state.channel_read_state("11").unwrap();
+            (s.last_message_id.unwrap(), s.mention_count)
+        };
+        assert_eq!(read(), ("49".into(), Some(2)));
+        state.acknowledge(11, 51);
+        assert_eq!(read(), ("51".into(), Some(0)));
+    }
+
+    #[test]
+    fn guild_counts_leave_out_threads_and_hidden_channels() {
+        let state = AccountState::default();
+        state
+            .apply_ready(json!({"user":{"id":"9"},"guilds":[
+                {"id":"1","owner_id":"5","roles":[{"id":"1","permissions":"1024"}],
+                 "members":[{"user":{"id":"9"},"roles":[]}],
+                 "channels":[
+                    {"id":"20","type":0,"permission_overwrites":[]},
+                    {"id":"21","type":0,"permission_overwrites":[{"id":"1","type":0,"allow":"0","deny":"1024"}]},
+                    {"id":"22","type":0,"permission_overwrites":[]}],
+                 "threads":[{"id":"30","type":11,"parent_id":"20"}]},
+                {"id":"2","channels":[{"id":"40","type":0}]}],
+                "read_state":{"entries":[
+                    {"id":"20","mention_count":2},{"id":"21","mention_count":5},
+                    {"id":"22","mention_count":1},{"id":"30","mention_count":7},
+                    {"id":"40","mention_count":0}]}}))
+            .unwrap();
+        assert_eq!(state.guild_mention_counts(), vec![("1".to_owned(), 3)]);
     }
 
     #[test]

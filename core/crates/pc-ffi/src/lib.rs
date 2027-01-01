@@ -1935,6 +1935,7 @@ impl PaneClient {
                             if let Some(effect) = voice_channel_effect(kind, &payload.d) {
                                 hub.push(pc_store::Change::VoiceChannelEffect { effect });
                             }
+                            let ping = message_ping(&account, kind, &payload.d, navigation.user_id(), is_dm);
                             let changed_guild = channel_change_guild(&account, kind, &payload.d);
                             let narrow = account_delta(&account, kind, &payload.d);
                             // Sparse thread updates/deletes and unarchives depend on prior state.
@@ -1964,6 +1965,14 @@ impl PaneClient {
                                     hub.push(pc_store::Change::ChannelsChanged { guild });
                                 }
                                 for change in narrow { hub.push(change); }
+                                if let Some((channel, message)) = ping
+                                    && account.record_ping(channel, message)
+                                {
+                                    hub.push(pc_store::Change::ReadStatesChanged {
+                                        ids: vec![channel],
+                                        all: false,
+                                    });
+                                }
                                 let selection = forum_selection.borrow();
                                 if *selection == selected {
                                     for activity in forum_activity.into_iter().chain(visibility_changes) {
@@ -2523,6 +2532,20 @@ impl PaneClient {
                 .map(|id| project_read_state(id, s.read_states.get(&id.to_string()).cloned()))
                 .collect()
         }))
+    }
+    /// Unread pings of every guild that has any, so a server the app has not opened yet can
+    /// still show its count.
+    pub fn guild_mention_counts(&self) -> Vec<GuildMentionCount> {
+        self.account
+            .guild_mention_counts()
+            .into_iter()
+            .filter_map(|(guild, count)| {
+                Some(GuildMentionCount {
+                    guild: guild.parse().ok()?,
+                    count,
+                })
+            })
+            .collect()
     }
     /// Acknowledge several channels in one go, so "mark all as read" reaches Discord instead
     /// of only clearing the local badge. Returns how many channels were acknowledged; a
@@ -8370,6 +8393,21 @@ fn direct_allows_desktop_notification(
     }
 }
 
+/// The `@everyone` and role pings that are left once the server's, category's and channel's own
+/// suppression settings are applied.
+fn unsuppressed_pings(
+    context: &pc_account::GuildNotificationContext<'_>,
+    broadcast: bool,
+    role: bool,
+) -> (bool, bool) {
+    let overrides = [context.channel, context.category].into_iter().flatten();
+    let everyone_off = context.guild.and_then(|g| g.suppress_everyone) == Some(true)
+        || overrides.clone().any(|c| c.suppress_everyone == Some(true));
+    let roles_off = context.guild.and_then(|g| g.suppress_roles) == Some(true)
+        || overrides.clone().any(|c| c.suppress_roles == Some(true));
+    (broadcast && !everyone_off, role && !roles_off)
+}
+
 fn guild_allows_desktop_notification(
     context: &pc_account::GuildNotificationContext<'_>,
     personal: bool,
@@ -8387,12 +8425,7 @@ fn guild_allows_desktop_notification(
     {
         return false;
     }
-    let broadcast_ping = broadcast
-        && settings.suppress_everyone != Some(true)
-        && !overrides.clone().any(|c| c.suppress_everyone == Some(true));
-    let role_ping = role
-        && settings.suppress_roles != Some(true)
-        && !overrides.clone().any(|c| c.suppress_roles == Some(true));
+    let (broadcast_ping, role_ping) = unsuppressed_pings(context, broadcast, role);
     if notification_mute_active(settings.muted, settings.mute_config.as_ref()) && !broadcast_ping {
         return false;
     }
@@ -8409,6 +8442,76 @@ fn guild_allows_desktop_notification(
         Some(NotificationLevel::Mentions) => ping,
         _ => true,
     }
+}
+
+/// The channel and message when a new message adds to the red count: every message in a
+/// conversation that is not muted, and in a server a ping its settings do not suppress. A muted
+/// server or channel still counts pings, as Discord does.
+fn message_ping(
+    account: &pc_account::AccountState,
+    kind: &str,
+    data: &serde_json::Value,
+    own: Option<u64>,
+    is_dm: bool,
+) -> Option<(u64, u64)> {
+    fn id(value: &serde_json::Value, key: &str) -> Option<u64> {
+        value.get(key)?.as_str()?.parse().ok()
+    }
+    if kind != "MESSAGE_CREATE" {
+        return None;
+    }
+    let me = own?;
+    let author = id(data.get("author")?, "id")?;
+    if author == me || account.is_silenced(author) {
+        return None;
+    }
+    let (channel, message) = (id(data, "channel_id")?, id(data, "id")?);
+    let personal = data
+        .get("mentions")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|users| users.iter().any(|user| id(user, "id") == Some(me)));
+    let broadcast = data
+        .get("mention_everyone")
+        .and_then(serde_json::Value::as_bool)
+        == Some(true);
+    let pings = match id(data, "guild_id").filter(|_| !is_dm) {
+        Some(guild) => {
+            let roles = data
+                .get("mention_roles")
+                .and_then(serde_json::Value::as_array)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            personal
+                || account.with_guild_notifications(
+                    &guild.to_string(),
+                    &channel.to_string(),
+                    Some(&me.to_string()),
+                    |context| {
+                        let role = context.mentions_recipient_role(
+                            roles
+                                .iter()
+                                .filter_map(|value| value.as_str()?.parse().ok()),
+                        );
+                        let (broadcast, role) = unsuppressed_pings(&context, broadcast, role);
+                        broadcast || role
+                    },
+                )
+        }
+        None => {
+            personal
+                || account.with_guild_notifications(
+                    pc_account::DIRECT_NOTIFICATIONS,
+                    &channel.to_string(),
+                    None,
+                    |context| {
+                        !context.channel.is_some_and(|c| {
+                            notification_mute_active(c.muted, c.mute_config.as_ref())
+                        })
+                    },
+                )
+        }
+    };
+    pings.then_some((channel, message))
 }
 
 fn notification_event(
@@ -8706,6 +8809,11 @@ fn project_permission_overwrites(
             })
             .collect()
     })
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct GuildMentionCount {
+    pub guild: u64,
+    pub count: u64,
 }
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct GuildChannelListing {
@@ -9656,6 +9764,7 @@ mod tests {
                 flags: Some(128),
                 last_pin_timestamp: Some("date".into()),
                 last_viewed: Some(9),
+                pings: vec![],
             }),
         );
         assert!(view.known);
@@ -13615,6 +13724,76 @@ mod tests {
             1
         );
     }
+    struct PingFlowTransport;
+    #[async_trait::async_trait]
+    impl WsTransport for PingFlowTransport {
+        async fn connect(
+            &self,
+            _: String,
+            _: Vec<HttpHeader>,
+            _: u32,
+        ) -> Result<Arc<WsConnectionHandle>, TransportError> {
+            let message = |s: u64, id: &str, extra: serde_json::Value| {
+                let mut d = serde_json::json!({"id":id,"author":{"id":"7","username":"bob"},"content":"hi","timestamp":"2026-11-09T10:00:00Z"});
+                for (key, value) in extra.as_object().unwrap() {
+                    d[key] = value.clone();
+                }
+                serde_json::json!({"op":0,"s":s,"t":"MESSAGE_CREATE","d":d})
+            };
+            let frames = [
+                serde_json::json!({"op":10,"d":{"heartbeat_interval":41250}}),
+                serde_json::json!({"op":0,"s":1,"t":"READY","d":{"session_id":"test","user":{"id":"1"},
+                    "private_channels":[{"id":"4","type":1,"recipient_ids":["7"]}],
+                    "guilds":[{"id":"2","name":"Guild","channels":[{"id":"3","name":"general","type":0}]}],
+                    "read_state":{"entries":[{"id":"3","last_message_id":"5","mention_count":1}]}}}),
+                message(2, "10", serde_json::json!({"channel_id":"3","guild_id":"2"})),
+                message(3, "11", serde_json::json!({"channel_id":"3","guild_id":"2","mentions":[{"id":"1","username":"me"}]})),
+                message(4, "12", serde_json::json!({"channel_id":"4"})),
+                message(5, "13", serde_json::json!({"channel_id":"4"})),
+            ]
+            .into_iter()
+            .map(|v| WsFrame::Text {
+                text: v.to_string(),
+            })
+            .collect();
+            Ok(WsConnectionHandle::new(Arc::new(ReadyConnection(
+                Mutex::new(frames),
+            ))))
+        }
+    }
+    #[tokio::test]
+    async fn received_messages_raise_the_red_counts_and_announce_it() {
+        let client = PaneClient::new(
+            ClientConfig {
+                locale: "en".into(),
+                cache_dir: "".into(),
+            },
+            Arc::new(Http),
+            Arc::new(PingFlowTransport),
+        );
+        client.start("fixture-token".into()).unwrap();
+        let count = |channel| client.channel_read_states(vec![channel]).unwrap()[0].mention_count;
+        let mut announced = std::collections::BTreeSet::new();
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while count(4) != Some(2) || !announced.contains(&4) {
+                for change in client.next_changes().await.unwrap().changes {
+                    if let Change::ReadStatesChanged { ids, .. } = change {
+                        announced.extend(ids);
+                    }
+                }
+            }
+        })
+        .await
+        .unwrap();
+        // One ping on top of the one READY reported; the plain message adds nothing.
+        assert_eq!(count(3), Some(2));
+        assert!(announced.contains(&3));
+        assert_eq!(
+            client.guild_mention_counts(),
+            vec![GuildMentionCount { guild: 2, count: 2 }]
+        );
+        client.shutdown(false).await;
+    }
     #[tokio::test]
     async fn gateway_message_events_reach_open_channel_merged() {
         let client = PaneClient::new(
@@ -13929,6 +14108,57 @@ mod tests {
             .len(),
             2
         );
+    }
+
+    #[test]
+    fn a_new_message_counts_by_the_rules_of_the_red_badge() {
+        use serde_json::json;
+        let account = pc_account::AccountState::default();
+        account
+            .apply_ready(json!({
+                "user":{"id":"1"},
+                "relationships":[{"id":"6","type":2,"user":{"id":"6","username":"blocked"}}],
+                "private_channels":[{"id":"10","type":1},{"id":"11","type":1}],
+                "guilds":[{"id":"7","channels":[{"id":"20","type":0},{"id":"21","type":0}],
+                           "members":[{"user":{"id":"1"},"roles":["31"]}]}],
+                "user_guild_settings":{"entries":[
+                    {"guild_id":null,"channel_overrides":[{"channel_id":"11","muted":true}]},
+                    {"guild_id":"7","muted":true,"channel_overrides":[
+                        {"channel_id":"21","suppress_everyone":true,"suppress_roles":true}]}]}
+            }))
+            .unwrap();
+        let ping = |mut data: serde_json::Value, is_dm: bool| {
+            data["id"] = json!("500");
+            if data.get("author").is_none() {
+                data["author"] = json!({"id":"2"});
+            }
+            message_ping(&account, "MESSAGE_CREATE", &data, Some(1), is_dm)
+        };
+        // Conversations: every message, unless muted or from someone blocked.
+        assert_eq!(ping(json!({"channel_id":"10"}), true), Some((10, 500)));
+        assert_eq!(ping(json!({"channel_id":"11"}), true), None);
+        for author in ["1", "6"] {
+            let data = json!({"channel_id":"10","author":{"id":author}});
+            assert_eq!(ping(data, true), None);
+        }
+        // Servers: only pings, which a muted server still counts.
+        let guild = |channel: &str, extra: serde_json::Value| {
+            let mut data = json!({"channel_id":channel,"guild_id":"7"});
+            for (key, value) in extra.as_object().unwrap() {
+                data[key] = value.clone();
+            }
+            ping(data, false).is_some()
+        };
+        assert!(!guild("20", json!({})));
+        assert!(guild("20", json!({"mentions":[{"id":"1"}]})));
+        assert!(!guild("20", json!({"mentions":[{"id":"3"}]})));
+        assert!(guild("20", json!({"mention_everyone":true})));
+        assert!(guild("20", json!({"mention_roles":["31"]})));
+        assert!(!guild("20", json!({"mention_roles":["32"]})));
+        // Suppressed broadcasts and roles do not count; a personal ping still does.
+        assert!(!guild("21", json!({"mention_everyone":true})));
+        assert!(!guild("21", json!({"mention_roles":["31"]})));
+        assert!(guild("21", json!({"mentions":[{"id":"1"}]})));
     }
 
     #[test]

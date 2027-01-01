@@ -576,7 +576,7 @@ public final class AppModel {
     @ObservationIgnored private var accountRefreshGeneration: UInt64 = 0
     @ObservationIgnored var resetGeneration: UInt64 = 0
     @ObservationIgnored var selectionGeneration: UInt64 = 0 {
-        didSet { threadCreations = [:]; threadActions = [:]; channelReadAction = .idle; autoRead.update(nil); visibleReadTarget = nil; manualUnreadChannels.removeAll(); clearTyping() }
+        didSet { threadCreations = [:]; threadActions = [:]; channelReadAction = .idle; autoRead.update(nil); visibleReadTarget = nil; manualUnreadChannels.removeAll(); clearTyping(); followReadingInCounts() }
     }
     @ObservationIgnored private var searchNavigationGeneration: UInt64 = 0
     @ObservationIgnored private var channelReadGeneration: UInt64 = 0
@@ -686,6 +686,11 @@ public final class AppModel {
     @ObservationIgnored var manualUnreadChannels: Set<Snowflake> = []
     @ObservationIgnored private(set) weak var visibleReadWindow: NSWindow?
     @ObservationIgnored private var visibleReadTarget: (channel: Snowflake, message: Snowflake)?
+    /// The channel that was being read when the counts were last written. Its new pings are not
+    /// shown, because they are on screen and are about to be marked read.
+    @ObservationIgnored private var channelReadWhenApplied: Snowflake?
+    /// Unread pings of guilds whose channels are not loaded yet.
+    @ObservationIgnored private var guildMentionCounts: [Snowflake: Int] = [:]
     @ObservationIgnored private lazy var autoRead = AutoReadScheduler { [weak self] target in
         guard let self, self.autoReadTarget() == target else { throw CancellationError() }
         try await self.acknowledgeAndUpdateInbox(channel: target.channel, message: target.message)
@@ -694,11 +699,28 @@ public final class AppModel {
     }
 
     func updateAutoReadVisibility(channel: Snowflake, message: Snowflake?, window: NSWindow? = nil) {
+        defer { followReadingInCounts() }
         guard selectedChannelID == channel else { return }
         visibleReadWindow = window
         visibleReadTarget = message.map { (channel, $0) }
         reevaluateAutoRead()
     }
+
+    /// Writes the counts again when the reader turns to a channel or leaves it: they are held back
+    /// for the one being read and come back for the one left behind.
+    private func followReadingInCounts() {
+        guard service.supportsReadStates, channelBeingRead != channelReadWhenApplied else { return }
+        applyReadStates()
+    }
+
+    /// The channel whose newest messages the reader is looking at right now.
+    private var channelBeingRead: Snowflake? {
+        guard let target = visibleReadTarget, target.channel == selectedChannelID,
+              !manualUnreadChannels.contains(target.channel), isInFront(visibleReadWindow) else { return nil }
+        return target.channel
+    }
+    /// Whether a window is the one being used. Replaced in tests, which have no key window.
+    @ObservationIgnored var isInFront: (NSWindow?) -> Bool = { NSApp?.isActive == true && $0?.isKeyWindow == true }
 
     func reevaluateAutoRead() { autoRead.update(autoReadTarget()) }
     private func autoReadTarget() -> AutoReadScheduler.Target? {
@@ -1333,7 +1355,7 @@ public final class AppModel {
                     visibilityByGuild[guild.id] = policy
                     manageableByGuild[guild.id] = await service.manageableChannels(guild: guild.id)
                     unfilteredChannelsByGuild[guild.id] = raw
-                    channelsByGuild[guild.id] = service.visibleChannels(raw, policy: policy)
+                    listChannels(service.visibleChannels(raw, policy: policy), guild: guild.id)
                 }
                 #if DEBUG
                 if MockStress.enabled, service is MockDiscordClient {
@@ -4031,7 +4053,8 @@ public final class AppModel {
         visibilityByGuild[guild] = policy
         staleGuildProjections.remove(guild)
         manageableByGuild[guild] = manageable
-        channelsByGuild[guild] = unfilteredChannelsByGuild[guild].map { service.visibleChannels($0, policy: policy) }
+        if let known = unfilteredChannelsByGuild[guild] { listChannels(service.visibleChannels(known, policy: policy), guild: guild) }
+        else { channelsByGuild[guild] = nil }
         for (id, thread) in threads where thread.guildID == guild && policy[id] == .denied { threads.removeValue(forKey: id) }
         guard let listing else {
             if selectionGeneration == selection, scope == .guild(guild), let selected = selectedChannelID, policy[selected] == .denied { await clearGuildSelection(guild, generation: selection) }
@@ -4047,7 +4070,7 @@ public final class AppModel {
             unfilteredChannelsByGuild.removeValue(forKey: guild)
         } else if listing.received && listing.usable {
             unfilteredChannelsByGuild[guild] = listing.channels
-            channelsByGuild[guild] = service.visibleChannels(listing.channels, policy: policy)
+            listChannels(service.visibleChannels(listing.channels, policy: policy), guild: guild)
         }
         await refreshReadStates(ids: Set((channelsByGuild[guild] ?? []).map(\.id)))
         guard selectionGeneration == selection, scope == .guild(guild) else { return }
@@ -4127,7 +4150,7 @@ public final class AppModel {
                 visibilityByGuild[id] = policy
                 manageableByGuild[id] = manageable
                 unfilteredChannelsByGuild[id] = channels
-                channelsByGuild[id] = service.visibleChannels(channels, policy: policy)
+                listChannels(service.visibleChannels(channels, policy: policy), guild: id)
                 staleGuildProjections.remove(id)
                 loadError = nil
             } catch {
@@ -4525,7 +4548,7 @@ public final class AppModel {
                     guard generation == selectionGeneration, read == channelReadGeneration, guildReadGenerations[guild] == guildRead else { return }
                     visibilityByGuild[guild] = policy
                     unfilteredChannelsByGuild[guild] = channels
-                    channelsByGuild[guild] = service.visibleChannels(channels, policy: policy)
+                    listChannels(service.visibleChannels(channels, policy: policy), guild: guild)
                     loadError = nil
                 } catch {
                     guard generation == selectionGeneration, read == channelReadGeneration, guildReadGenerations[guild] == guildRead else { return }
@@ -6293,6 +6316,7 @@ public final class AppModel {
         readStates.invalidate(requested)
         reevaluateAutoRead()
         await readStates.refresh(ids: requested, service: service)
+        guildMentionCounts = await service.guildMentionCounts()
         for id in requested {
             if let marker = readStates.states[id]?.acknowledgedID { autoRead.observeAcknowledged(channel: id, message: marker) }
         }
@@ -6306,15 +6330,34 @@ public final class AppModel {
         reevaluateAutoRead()
     }
 
+    /// Replaces one guild's list. A list from the core says nothing about unread state, so what is
+    /// shown is carried over until it is read again, or every new message would blink the badges.
+    private func listChannels(_ channels: [Channel], guild: Snowflake) {
+        guard service.supportsReadStates, let shown = channelsByGuild[guild] else { channelsByGuild[guild] = channels; return }
+        let known = Dictionary(shown.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        channelsByGuild[guild] = channels.map { channel in
+            guard let old = known[channel.id] else { return channel }
+            var channel = channel
+            channel.hasUnread = old.hasUnread
+            channel.mentionCount = old.mentionCount
+            return channel
+        }
+    }
+
     /// Projects read state onto the lists. Only what changed is written: every write to
     /// an observed list redraws its sidebar, so an unchanged pass must write nothing.
     func applyReadStates() {
+        let reading = channelBeingRead
+        channelReadWhenApplied = reading
+        func pings(_ id: Snowflake, _ state: ChannelReadState?) -> Int {
+            id == reading ? 0 : Int(clamping: state?.projectedMentionCount ?? 0)
+        }
         var dms = privateChannels
         var dmsChanged = false
-        for index in dms.indices {
+        for index in dms.indices where !readStates.refreshing.contains(dms[index].id) {
             let state = readStates.states[dms[index].id]
             let unread = state?.unread(latest: dms[index].latestMessageID) == true
-            let mentions = Int(clamping: state?.projectedMentionCount ?? 0)
+            let mentions = pings(dms[index].id, state)
             if dms[index].hasUnread != unread || dms[index].mentionCount != mentions {
                 dms[index].hasUnread = unread
                 dms[index].mentionCount = mentions
@@ -6327,10 +6370,10 @@ public final class AppModel {
         for guild in Array(channelSnapshot.keys) {
             var list = channelSnapshot[guild]!
             var changed = false
-            for index in list.indices {
+            for index in list.indices where !readStates.refreshing.contains(list[index].id) {
                 let state = readStates.states[list[index].id]
                 let unread = state?.unread(latest: list[index].latestMessageID) == true
-                let mentions = Int(clamping: state?.projectedMentionCount ?? 0)
+                let mentions = pings(list[index].id, state)
                 if list[index].hasUnread != unread || list[index].mentionCount != mentions {
                     list[index].hasUnread = unread
                     list[index].mentionCount = mentions
@@ -6341,16 +6384,20 @@ public final class AppModel {
         }
         if guildsChanged { channelsByGuild = channelSnapshot }
         var nodesChanged = false
+        let totals = guildMentionCounts, refreshing = readStates.refreshing
         let nodes = guildNodes.map { node -> GuildNode in
             func project(_ value: Guild) -> Guild {
                 guard let channels = channelSnapshot[value.id] else {
-                    // Unloaded guilds project as read, as before; skip the copy when they already are.
-                    if !value.hasUnread && value.mentionCount == 0 { return value }
+                    // The core knows an unloaded guild's pings; plain unread messages need its list.
+                    let mentions = totals[value.id] ?? 0
+                    if value.hasUnread == (mentions > 0) && value.mentionCount == mentions { return value }
                     var value = value
-                    value.hasUnread = false; value.mentionCount = 0
+                    value.hasUnread = mentions > 0; value.mentionCount = mentions
                     nodesChanged = true
                     return value
                 }
+                // A list being read for the first time has no counts yet; keep the guild's own.
+                if channels.contains(where: { refreshing.contains($0.id) }) { return value }
                 let unread = channels.contains { $0.hasUnread }
                 let mentions = channels.reduce(0) { $0 + $1.mentionCount }
                 guard value.hasUnread != unread || value.mentionCount != mentions else { return value }

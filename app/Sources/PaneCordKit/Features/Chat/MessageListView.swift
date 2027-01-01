@@ -381,7 +381,9 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
         DispatchQueue.main.async { [weak self] in self?.reportVisibility() }
     }
     private func reportVisibility() {
-        guard !isDismantled else { return }
+        // While the newest row slides in it is not in place yet, but the reader has not left. The
+        // end of the slide reports again.
+        guard !isDismantled, !isAnimatingToBottom else { return }
         guard NSApp?.isActive == true, let window = scrollView.window, window.isKeyWindow,
               window.isVisible, !window.isMiniaturized, window.occlusionState.contains(.visible),
               clip.bounds.height > 0 else { onVisibleNewest(nil, nil); return }
@@ -1041,6 +1043,7 @@ final class MessageListController: NSObject, NSTableViewDataSource, NSTableViewD
                     guard let self, self.bottomAnimation == animation else { return }
                     self.isAnimatingToBottom = false
                     self.scrollView.reflectScrolledClipView(self.clip)
+                    self.queueVisibilityReport()
                 }
             }
         } else {
