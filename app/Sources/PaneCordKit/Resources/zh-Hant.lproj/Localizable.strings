@@ -1545,6 +1545,9 @@
 "login.approvalInstructions" = "批准在手機上登入 Discord。";
 "login.restartApproval" = "不是我，重新開始";
 "login.keychainNote" = "該會話儲存在該 Mac 的鑰匙圈中。";
+"login.saved.title" = "你的登入資訊仍已儲存";
+"login.saved.detail" = "儲存此登入資訊後 PaneCord 已變更，因此 macOS 需要你的許可，PaneCord 才能使用它。系統可能會要求輸入 Mac 密碼。";
+"login.saved.use" = "使用已儲存的登入";
 
 /* Search filter suggestions. The filter keys themselves are Discord syntax and stay
    untranslated; only the hint under each one is text. */

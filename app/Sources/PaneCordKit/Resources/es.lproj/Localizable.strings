@@ -1545,6 +1545,9 @@
 "login.approvalInstructions" = "Aprueba el inicio de sesión en Discord desde el teléfono.";
 "login.restartApproval" = "No soy yo, empezar de nuevo";
 "login.keychainNote" = "La sesión se guarda en el llavero de este Mac.";
+"login.saved.title" = "Tu inicio de sesión sigue guardado";
+"login.saved.detail" = "PaneCord ha cambiado desde que guardó este inicio de sesión, así que macOS necesita tu permiso para que PaneCord pueda usarlo. Es posible que te pida la contraseña del Mac.";
+"login.saved.use" = "Usar inicio de sesión guardado";
 
 /* Search filter suggestions. The filter keys themselves are Discord syntax and stay
    untranslated; only the hint under each one is text. */

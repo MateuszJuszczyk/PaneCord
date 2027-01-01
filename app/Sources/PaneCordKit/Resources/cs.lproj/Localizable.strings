@@ -1545,6 +1545,9 @@
 "login.approvalInstructions" = "Schvalte přihlášení v aplikaci Discord na svém telefonu.";
 "login.restartApproval" = "Ne já, začni znovu";
 "login.keychainNote" = "Relace je uložena v klíčence tohoto Macu.";
+"login.saved.title" = "Tvoje přihlášení je stále uložené";
+"login.saved.detail" = "PaneCord se od uložení tohoto přihlášení změnil, a proto macOS potřebuje tvoje povolení, než ho PaneCord bude moct použít. Může se zeptat na heslo k Macu.";
+"login.saved.use" = "Použít uložené přihlášení";
 
 /* Search filter suggestions. The filter keys themselves are Discord syntax and stay
    untranslated; only the hint under each one is text. */

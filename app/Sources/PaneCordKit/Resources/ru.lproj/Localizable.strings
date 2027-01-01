@@ -1545,6 +1545,9 @@
 "login.approvalInstructions" = "Подтвердите вход в Discord на телефоне.";
 "login.restartApproval" = "Это не я, начать сначала";
 "login.keychainNote" = "Сеанс хранится в связке ключей этого Mac.";
+"login.saved.title" = "Данные для входа всё ещё сохранены";
+"login.saved.detail" = "С момента сохранения этих данных PaneCord изменился, поэтому macOS нужно ваше разрешение, чтобы PaneCord мог их использовать. Система может запросить пароль от Mac.";
+"login.saved.use" = "Использовать сохранённый вход";
 
 /* Search filter suggestions. The filter keys themselves are Discord syntax and stay
    untranslated; only the hint under each one is text. */

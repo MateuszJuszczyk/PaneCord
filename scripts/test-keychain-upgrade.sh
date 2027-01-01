@@ -7,6 +7,9 @@ cd "$(dirname "$0")/.."
 work="$(mktemp -d /private/tmp/panecord-upgrade.XXXXXXXX)"
 export PANECORD_SIGNING_DIR="$work/signing" PANECORD_REGISTER_APP=0
 chain="$PANECORD_SIGNING_DIR/release.keychain-db"
+# macOS ties an item to the build that wrote it only in keychains of a folder with this name,
+# as the login keychain is. Anywhere else every build of one certificate may read it.
+logins="$work/Library/Keychains/logins.keychain-db"
 trap 'rm -rf "$work"' EXIT
 security list-keychains -d user > "$work/list"
 security default-keychain -d user > "$work/default"
@@ -21,9 +24,11 @@ cleanup() {
   result=$?
   trap - EXIT
   set +e
-  if [[ -f "$chain" ]]; then
-    security delete-keychain "$chain" || result=1
-  fi
+  for file in "$chain" "$logins"; do
+    if [[ -f "$file" ]]; then
+      security delete-keychain "$file" || result=1
+    fi
+  done
   if ! security list-keychains -d user | cmp -s - "$work/list"; then
     security list-keychains -d user -s "${previous[@]}" || result=1
   fi
@@ -67,11 +72,7 @@ private struct ProbeBackend: SessionKeychainBackend, @unchecked Sendable {
     func copy(_ query: [String: Any]) -> (OSStatus, Any?) { system.copy(scoped(query, adding: false)) }
     func add(_ attributes: [String: Any]) -> OSStatus { system.add(scoped(attributes, adding: true)) }
     func update(_ query: [String: Any], values: [String: Any]) -> OSStatus {
-        // Account saves try update before add. Only allow the missing-item path.
-        var request = query
-        request[kSecReturnAttributes as String] = true
-        let (status, _) = copy(request)
-        return status == errSecSuccess ? errSecDuplicateItem : status
+        system.update(scoped(query, adding: false), values: values)
     }
     func delete(_ query: [String: Any]) -> OSStatus { errSecParam }
 }
@@ -85,10 +86,17 @@ public func runUpgradeProbe() throws {
     let backend = ProbeBackend(chain: chain, nonce: args[2])
     let session = SessionKeychain(backend: backend, suffix: CredentialSlot.suffix)
     let accounts = KeychainAccountTokenStore(backend: backend, suffix: CredentialSlot.suffix)
-    if args[3] == "write" {
+    switch args[3] {
+    case "write":
         try session.save("session-" + args[2])
         try accounts.save("account-" + args[2], for: 42)
-    } else {
+    case "refused":
+        // The item is there, and the app can tell that only the person may open it.
+        for read in [{ try session.load() }, { try accounts.token(for: 42) }] {
+            do { _ = try read(); throw KeychainFailure(status: errSecSuccess) }
+            catch let failure as KeychainFailure where failure.needsPermission {}
+        }
+    default:
         guard try session.load() == "session-" + args[2],
               try accounts.token(for: 42) == "account-" + args[2] else {
             throw KeychainFailure(status: errSecDecode)
@@ -105,5 +113,18 @@ for n in 1 2; do
   codesign -d -r- "$app" 2>&1 | grep '^designated =>' > "$work/$n/dr"
 done
 cmp "$work/1/dr" "$work/2/dr"
-"$work/1/PaneCord.app/Contents/MacOS/PaneCord" "$chain" "$nonce" write | grep -Fx 'PASS write'
-"$work/2/PaneCord.app/Contents/MacOS/PaneCord" "$chain" "$nonce" read | grep -Fx 'PASS read'
+# Created last: a new keychain locks itself after five minutes.
+mkdir -p "$(dirname "$logins")"
+password="$(openssl rand -hex 32)"
+security create-keychain -p "$password" "$logins"
+security list-keychains -d user -s "${previous[@]}"
+security unlock-keychain -p "$password" "$logins"
+probe() { "$work/$1/PaneCord.app/Contents/MacOS/PaneCord" "$logins" "$nonce" "$2" | grep -Fx "PASS $2"; }
+probe 1 write
+probe 1 read
+# The update finds the login of the first version and may not read it without the person.
+probe 2 refused
+# Saving, which the app also does right after they allowed it, makes the login its own.
+probe 2 write
+probe 2 read
+probe 1 refused

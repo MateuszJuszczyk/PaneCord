@@ -1545,6 +1545,9 @@
 "login.approvalInstructions" = "スマートフォンのDiscordでログインを承認してください。";
 "login.restartApproval" = "自分ではないので最初からやり直す";
 "login.keychainNote" = "セッションはこのMacのキーチェーンに保存されます。";
+"login.saved.title" = "ログイン情報はまだ保存されています";
+"login.saved.detail" = "このログイン情報の保存後にPaneCordが変更されたため、PaneCordが使用するにはmacOSでの許可が必要です。Macのパスワードを求められることがあります。";
+"login.saved.use" = "保存済みのログインを使う";
 
 /* Search filter suggestions. The filter keys themselves are Discord syntax and stay
    untranslated; only the hint under each one is text. */

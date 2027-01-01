@@ -20,8 +20,14 @@ public struct SavedAccount: Codable, Equatable, Identifiable, Hashable, Sendable
 /// current one.
 public protocol AccountTokenStore: Sendable {
     func token(for account: Snowflake) throws -> String?
+    /// Like `token(for:)`, but macOS may ask the person whether this build may read it.
+    func tokenAskingPermission(for account: Snowflake) throws -> String?
     func save(_ token: String, for account: Snowflake) throws
     func remove(_ account: Snowflake) throws
+}
+
+public extension AccountTokenStore {
+    func tokenAskingPermission(for account: Snowflake) throws -> String? { try token(for: account) }
 }
 
 /// Process-local store for tests and mock sessions: nothing reaches the Keychain.
@@ -51,12 +57,15 @@ public final class KeychainAccountTokenStore: AccountTokenStore, @unchecked Send
          kSecAttrService as String: "app.panecord.account" + suffix, kSecAttrAccount as String: String(account)]
     }
 
-    public func token(for account: Snowflake) throws -> String? {
+    public func token(for account: Snowflake) throws -> String? { try token(for: account, asking: false) }
+    public func tokenAskingPermission(for account: Snowflake) throws -> String? { try token(for: account, asking: true) }
+
+    private func token(for account: Snowflake, asking: Bool) throws -> String? {
         try lock.withLock {
             var request = query(account)
             request[kSecReturnData as String] = true
             request[kSecMatchLimit as String] = kSecMatchLimitOne
-            let (status, result) = backend.copy(request)
+            let (status, result) = asking ? backend.copyAskingPermission(request) : backend.copy(request)
             if status == errSecItemNotFound {
                 if !suffix.isEmpty,
                    try CredentialSlot.hasLegacyItem(query(account), service: "app.panecord.account", backend: backend) {
@@ -68,6 +77,8 @@ public final class KeychainAccountTokenStore: AccountTokenStore, @unchecked Send
             guard let data = result as? Data, let token = String(data: data, encoding: .utf8) else {
                 throw KeychainFailure(status: errSecDecode)
             }
+            // As in `SessionKeychain`: the item becomes this build's own.
+            if asking { _ = backend.update(query(account), values: [kSecValueData as String: data]) }
             return token
         }
     }
@@ -121,6 +132,9 @@ struct SystemKeychainBackend: SessionKeychainBackend {
         var result: CFTypeRef?
         let status = perform { SecItemCopyMatching(query as CFDictionary, &result) }
         return (status, result)
+    }
+    func copyAskingPermission(_ query: [String: Any]) -> (OSStatus, Any?) {
+        SystemKeychainBackend(silent: false).copy(query)
     }
     func add(_ attributes: [String: Any]) -> OSStatus { perform { SecItemAdd(attributes as CFDictionary, nil) } }
     func update(_ query: [String: Any], values: [String: Any]) -> OSStatus {
@@ -234,6 +248,9 @@ public final class AccountRoster: @unchecked Sendable {
                 }
             } catch is PreviousLogin {
                 // A fresh login can populate the new slot even if the old mark matches.
+            } catch let failure as KeychainFailure where failure.needsPermission {
+                // Another build of the app wrote this item. By the mark it holds this very
+                // token, so saving it again loses nothing and makes the item this build's own.
             }
             lock.withLock {
                 var marks = defaults.dictionary(forKey: Self.markKey) as? [String: String] ?? [:]

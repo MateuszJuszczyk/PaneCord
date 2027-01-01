@@ -35,10 +35,10 @@ After acceptance, ensure the reviewed commit is on GitHub and the version tag is
 
 ## Login and privacy checks after an update
 
-Run `scripts/test-keychain-upgrade.sh` from a clean commit on macOS. It builds two versions in a temporary clone with a test-only entry point. The first saves synthetic session and account values in the disposable signing keychain. The second must read both with system interaction disabled. The script restores the keychain search list and default on exit.
+Run `scripts/test-keychain-upgrade.sh` from a clean commit on macOS. It builds two versions in a temporary clone with a test-only entry point. The first saves synthetic session and account values in a disposable keychain that behaves like the login keychain. macOS ties them to the code hash of that build, because a self-signed certificate has no Apple team. The second must find both, be refused without a dialog, and read them after saving them itself. The dialog in between needs a person, so it belongs to the checks below. The script restores the keychain search list and default on exit.
 
 Check these separately by hand in a disposable macOS user with test accounts.
 
-- Update between releases signed with the same certificate. Relaunch and switch between accounts without a password prompt. Lock the keychain, retry after unlocking and confirm that all accounts remain.
+- Update between releases signed with the same certificate. Expect the login screen to offer the saved login. Allow it in the macOS dialog, relaunch and expect no further question. Switching to another saved account asks once for that account. Refuse once as well and confirm that the login is still offered. Lock the keychain, retry after unlocking and confirm that all accounts remain.
 - Upgrade from ad hoc 0.1.0. Expect one explanation on the login screen. Sign in again for each saved account and relaunch. The old secrets stay in the keychain under their original names. Removing a new login does not revoke those old sessions. Revoke them in Discord’s session settings if needed.
 - Grant microphone, camera and screen recording access before each upgrade. Test a call, camera preview and screen sharing afterwards. macOS normally recognizes a stable signing requirement, but a change from ad hoc signing may require fresh consent. Check System Settings → Privacy & Security for each permission and restart PaneCord if macOS asks. Screen sharing can still require choosing a window or display each time. The keychain check cannot verify consent dialogs or actual capture.

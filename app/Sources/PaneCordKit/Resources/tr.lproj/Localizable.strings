@@ -1545,6 +1545,9 @@
 "login.approvalInstructions" = "Girişi telefonunuzdaki Discord’da onaylayın.";
 "login.restartApproval" = "Bu ben değilim, baştan başla";
 "login.keychainNote" = "Oturum bu Mac’in anahtar zincirinde saklanır.";
+"login.saved.title" = "Oturum bilgilerin hâlâ kayıtlı";
+"login.saved.detail" = "PaneCord, bu oturumu kaydettiğinden beri değişti. Bu yüzden PaneCord onu kullanmadan önce macOS’in senden izin alması gerekiyor. Mac parolan sorulabilir.";
+"login.saved.use" = "Kayıtlı Oturumu Kullan";
 
 /* Search filter suggestions. The filter keys themselves are Discord syntax and stay
    untranslated; only the hint under each one is text. */

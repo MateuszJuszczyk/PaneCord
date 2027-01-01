@@ -1527,6 +1527,9 @@
 "login.approvalInstructions" = "Zatwierdź logowanie w aplikacji Discord na telefonie.";
 "login.restartApproval" = "To nie ja, zacznij od nowa";
 "login.keychainNote" = "Sesja jest przechowywana w pęku kluczy tego Maca.";
+"login.saved.title" = "Dane logowania są nadal zapisane";
+"login.saved.detail" = "PaneCord zmienił się od zapisania tych danych logowania, dlatego macOS potrzebuje Twojej zgody, zanim PaneCord ich użyje. System może poprosić o hasło do Maca.";
+"login.saved.use" = "Użyj zapisanych danych";
 
 /* Search filter suggestions. The filter keys themselves are Discord syntax and stay
    untranslated; only the hint under each one is text. */

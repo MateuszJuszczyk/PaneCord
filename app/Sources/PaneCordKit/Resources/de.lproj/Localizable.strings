@@ -1546,6 +1546,9 @@
 "login.approvalInstructions" = "Bestätige die Anmeldung in Discord auf deinem Handy.";
 "login.restartApproval" = "Das bin ich nicht, neu starten";
 "login.keychainNote" = "Die Sitzung wird im Schlüsselbund dieses Macs gespeichert.";
+"login.saved.title" = "Deine Anmeldung ist noch gespeichert";
+"login.saved.detail" = "PaneCord hat sich seit dem Speichern dieser Anmeldung geändert. Deshalb braucht macOS deine Erlaubnis, bevor PaneCord sie verwenden kann. Eventuell wirst du nach deinem Mac-Passwort gefragt.";
+"login.saved.use" = "Gespeicherte Anmeldung verwenden";
 
 /* Search filter suggestions. The filter keys themselves are Discord syntax and stay
    untranslated; only the hint under each one is text. */

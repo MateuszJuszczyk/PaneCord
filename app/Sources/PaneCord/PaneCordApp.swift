@@ -333,6 +333,7 @@ private struct MainWindowRoot: View {
                     onWebLogin: webLoginAction
                 )
                 .safeAreaInset(edge: .bottom) { SignInAccountsBar(session: session) }
+                .disabled(session.isAwaitingPermission)
                 .transition(.opacity)
             } else {
                 LoginView(qrCode: session.qrCode, status: session.status, error: session.error, isBusy: session.isBusy,
@@ -344,8 +345,11 @@ private struct MainWindowRoot: View {
                     }
                 }, onUsePassword: {
                     session.usePasswordSignIn()
-                }, onWebLogin: webLoginAction)
+                }, onWebLogin: webLoginAction,
+                   onUseSavedLogin: session.savedLoginNeedsPermission ? { session.useSavedLogin() } : nil,
+                   isAwaitingPermission: session.isAwaitingPermission)
                 .safeAreaInset(edge: .bottom) { SignInAccountsBar(session: session) }
+                .disabled(session.isAwaitingPermission)
                 .transition(.opacity)
             }
         }

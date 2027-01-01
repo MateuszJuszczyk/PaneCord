@@ -1545,6 +1545,9 @@
 "login.approvalInstructions" = "Approva l'accesso a Discord sul tuo telefono.";
 "login.restartApproval" = "Non io, ricomincia da capo";
 "login.keychainNote" = "La sessione è archiviata nel portachiavi di questo Mac.";
+"login.saved.title" = "Il tuo accesso è ancora salvato";
+"login.saved.detail" = "PaneCord è cambiato da quando ha salvato questo accesso, quindi macOS ha bisogno del tuo permesso prima che PaneCord possa usarlo. Potrebbe chiederti la password del Mac.";
+"login.saved.use" = "Usa l’accesso salvato";
 
 /* Search filter suggestions. The filter keys themselves are Discord syntax and stay
    untranslated; only the hint under each one is text. */
