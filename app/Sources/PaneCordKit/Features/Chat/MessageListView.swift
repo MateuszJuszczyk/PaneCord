@@ -32,6 +32,14 @@ struct MessageListView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSScrollView { context.coordinator.scrollView }
 
+    /// Always the size on offer. By default the empty space above a short conversation, which is
+    /// a content inset, counts as the least height of the list. The list could then not shrink for
+    /// a banner. It pushed the window taller, that made more empty space, and AppKit ended the
+    /// endless layout with an exception.
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: .zero)
+    }
+
     /// The controller goes away with the view (a guild switch rebuilds it), so its channel's
     /// heights go to the shared store first.
     static func dismantleNSView(_ view: NSScrollView, coordinator: MessageListController) {
