@@ -14,7 +14,7 @@ public struct ReportProblemView: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text(LocalizedString.string("report.detail")).fixedSize(horizontal: false, vertical: true)
-            ScrollView {
+            SheetScrollView(margin: 20) {
                 if let preview {
                     Text(verbatim: preview)
                         .font(.system(.caption, design: .monospaced))

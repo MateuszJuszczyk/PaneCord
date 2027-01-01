@@ -60,3 +60,26 @@ remain partial and synthetic fixtures do not establish live-account completeness
 
 Validation uses only hand-written synthetic JSON and offline account-crate tests.
 No account, Keychain, live cache, application launch, or screenshots are involved.
+
+## The editor in the app
+
+Edit Channel › Permissions… opens `ChannelPermissionsView`. Its logic is in
+`ChannelPermissionDraft`, which has no UI and is covered by `ChannelPermissionDraftTests`.
+
+- **Private channel** denies `@everyone` View Channel, and Connect too in voice and stage
+  channels. Turning it off returns those bits to neutral. Every other bit is kept.
+- **Roles and members** are listed on the left. `@everyone` is always first, also when the
+  channel has no overwrite for it; that row is only sent once it holds a permission.
+- **Permissions** are grouped into general, text and voice, and limited to what Discord applies
+  to the channel kind (`ChannelPermissionGroup`). Bits without a row are never changed by a
+  row or by the private switch. "Set All to Neutral" on `@everyone` and removing an entry do
+  clear them.
+- **Unsaved changes** to all roles and members, removals included, stay in the draft while the
+  selection changes. Save sends them all, Reset drops them all, and closing the sheet with
+  unsaved changes asks first.
+- **Save order:** entries that allow View Channel, then `@everyone`, then the rest and the
+  removals. If one step has a refused change, later steps are not sent, so a refused grant
+  cannot end in a locked channel. Refused and unsent changes stay pending.
+- **Lockout warning:** shown, without blocking, when saving would take View Channel from the
+  signed-in member. It needs the member's own roles and a definite answer that they are neither
+  owner nor administrator. If either is missing, no warning is shown.

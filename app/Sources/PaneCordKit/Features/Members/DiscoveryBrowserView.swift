@@ -137,7 +137,7 @@ struct DiscoveryBrowserView: View {
             } else if guilds.isEmpty {
                 placeholder(LocalizedString.string("members.discovery.noServers"))
             } else {
-                ScrollView {
+                SheetScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(guilds) { row($0) }
                     }

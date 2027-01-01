@@ -47,7 +47,7 @@ struct ForwardPickerView: View {
                                        description: Text(LocalizedString.string("chat.forward.openServer")))
                     .frame(minHeight: 160)
             } else {
-                ScrollView {
+                SheetScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(filtered) { target in
                             Button {

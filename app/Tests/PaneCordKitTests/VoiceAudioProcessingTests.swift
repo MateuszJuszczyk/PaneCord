@@ -1,4 +1,6 @@
+@preconcurrency import AVFoundation
 import Foundation
+import Synchronization
 import Testing
 @testable import PaneCordKit
 
@@ -62,6 +64,49 @@ import Testing
         conditioner.configure(gain: 2, activity: .passThrough)
         #expect(conditioner.process([1_000, -1_000])?.first == 2_000)
         #expect(conditioner.readMeter().transmitting)
+    }
+
+    /// A word that starts with a soft consonant: 60 ms below the threshold, then the vowel.
+    @Test func theSoftStartOfAWordIsSent() {
+        let conditioner = VoiceInputConditioner()
+        conditioner.configure(gain: 1, activity: manual)
+        let level: [Int16] = [1, 2, 3, 101, 102, 103, 8_000, 8_001]
+        var sent: [Int16] = []
+        for value in level {
+            sent += conditioner.admit([Int16](repeating: value, count: 1_920)).map { $0[0] }
+        }
+        #expect(sent == [101, 102, 103, 8_000, 8_001])
+    }
+
+    /// Audio from before a mute stays private after the unmute.
+    @Test func framesHeldBeforeAMuteAreNotSentAfterIt() throws {
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+        let output = try #require(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48_000,
+                                                channels: 2, interleaved: true))
+        let conditioner = VoiceInputConditioner()
+        conditioner.configure(gain: 1, activity: manual)
+        let gate = VoiceCaptureGate()
+        let sent = Mutex<[Int16]>([])
+        let collect: @Sendable ([Int16]) -> Void = { frame in
+            for admitted in conditioner.admit(frame) { sent.withLock { $0.append(admitted[960]) } }
+        }
+        let forget: @Sendable () -> Void = { conditioner.forgetHeldFrames() }
+        let made = CaptureProcessor(inputFormat: format, outputFormat: output, gate: gate,
+                                    callback: collect, onInterval: forget)
+        let processor = try #require(made)
+        func speak(_ value: Float) throws {
+            let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 960))
+            buffer.frameLength = 960
+            try #require(buffer.floatChannelData?[0]).update(repeating: value, count: 960)
+            processor.process(buffer, acceptedDuring: gate.openInterval)
+        }
+        try speak(0.003)
+        try speak(0.003)
+        gate.set(.closed)
+        gate.set(PushToTalkGate())
+        try speak(0.5)
+        #expect(sent.withLock { $0.count } == 1)
+        #expect(sent.withLock { $0.allSatisfy { $0 > 16_000 } })
     }
 
     @Test func limiterPassesBelowTheKneeAndStaysInsideFullScale() {
