@@ -29,6 +29,9 @@ import Testing
     AppearanceSettings().save(to: store)
     #expect(AppearanceSettings.load(from: store) == AppearanceSettings())
     #expect(AppIcon.image() != nil)
+    // The one the running app keeps is small, and as sharp as the Dock can show it.
+    let dock = try #require(AppIcon.dockImage())
+    #expect(dock.representations.map(\.pixelsWide) == [512])
     for level in [SurfaceLevel.sidebar, .panel, .content] {
         #expect(level.veilOpacity(reduceTransparency: false, contrast: .standard, scheme: .light, background: .opaque) == 1)
         #expect(level.veilOpacity(reduceTransparency: true, contrast: .standard, scheme: .dark) == 1)

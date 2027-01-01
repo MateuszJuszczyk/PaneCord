@@ -21,7 +21,10 @@ final class ReadStateStore {
     private(set) var states: [Snowflake: ChannelReadState] = [:]
     private var versions: [Snowflake: UInt64] = [:]
     private var epoch: UInt64 = 0
-    func reset() { epoch += 1; states.removeAll(); versions.removeAll() }
+    /// Channels being read again. Their state is missing for a moment, which is not the same as
+    /// having nothing unread, so the lists keep what they show until the read ends.
+    private(set) var refreshing: Set<Snowflake> = []
+    func reset() { epoch += 1; states.removeAll(); versions.removeAll(); refreshing.removeAll() }
     func invalidate(_ ids: Set<Snowflake>) { for id in ids { states.removeValue(forKey: id) } }
     // PaneClient.channel_read_states accepts at most 256 IDs.
     static func batches(_ ids: [Snowflake]) -> [[Snowflake]] {
@@ -37,6 +40,11 @@ final class ReadStateStore {
             versions[id, default: 0] += 1
             requestVersions[id] = versions[id]
             states.removeValue(forKey: id)
+            refreshing.insert(id)
+        }
+        defer {
+            // A newer read of the same channel ends it instead.
+            if self.epoch == epoch { refreshing.subtract(ordered.filter { requestVersions[$0] == versions[$0] }) }
         }
         for chunk in Self.batches(ordered) {
             guard self.epoch == epoch else { return }

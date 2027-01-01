@@ -57,7 +57,7 @@ struct ScheduledEventsView: View {
                     Button(LocalizedString.string("members.events.tryAgain")) { retry += 1 }.controlSize(.small)
                 }
             } else {
-                ScrollView {
+                SheetScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         if let editor { editorRow(editor) }
                         ForEach(events) { event in
@@ -245,7 +245,7 @@ struct ScheduledEventsView: View {
 
     /// The start time, then where the event happens. An unparseable timestamp shows raw.
     private func summary(_ event: ScheduledEvent) -> String {
-        let start = event.start.map { $0.formatted(date: .abbreviated, time: .shortened) }
+        let start = event.start.map { $0.localized(date: .abbreviated, time: .shortened) }
             ?? event.rawStart ?? LocalizedString.string("members.events.timeUnknown")
         let place = event.entityType == .external
             ? event.location ?? LocalizedString.string("members.events.noLocation")

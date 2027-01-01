@@ -26,9 +26,11 @@ struct RowContext: Equatable {
     /// per-person tables below, this reloads only those rows — it is not part of
     /// `sharesRows` or the layout key.
     var pluginDisplayLandings: Set<Snowflake> = []
+    /// Kept, not looked up: heights are saved with their context and compared after a switch.
+    var language = LocalizedString.override
 
     /// Only these fields change row height.
-    var layoutKey: RowLayoutKey { RowLayoutKey(density: density, display: display, type: type) }
+    var layoutKey: RowLayoutKey { RowLayoutKey(density: density, display: display, type: type, language: language) }
 
     /// What every row draws. The per-person name and colour tables are compared separately
     /// (`peopleChanged`), so a member-list update reloads only the rows of people whose name
@@ -65,6 +67,8 @@ struct RowContext: Equatable {
 
 @MainActor @Observable
 final class RowActions {
+    /// The message the composer edits. Its row is marked, and the others step back.
+    @ObservationIgnored var editing: EditComposerState?
     enum KeyboardDestination { case edit, reactions }
     @ObservationIgnored private var keyboardReturn: (KeyboardDestination, () -> Void)?
 
@@ -102,6 +106,13 @@ final class RowActions {
     var reactionUsers: (@MainActor (Message, Reaction, Snowflake?) async -> [User])?
     var retry: (String) -> Void = { _ in }
     var reply: (Message) -> Void = { _ in }
+    /// Shows a message of this channel, also one that is not loaded.
+    var openMessage: ((Snowflake) -> Void)?
+    /// Goes to the message that one answers. Nil when there is none to show.
+    func openReplied(by message: Message) -> (() -> Void)? {
+        guard let reply = message.reply, reply.state != .deleted, let openMessage else { return nil }
+        return { openMessage(reply.messageID) }
+    }
     var edit: (Message) -> Void = { _ in }
     /// Asks first.
     var delete: (Message) -> Void = { _ in }
@@ -224,25 +235,25 @@ enum MessageAnnouncement {
                 anchor = (tStart, yStart)
             }
             let minute = Int64(floor(date.timeIntervalSince1970 / 60.0))
-            let key = TimestampCacheKey(minuteBucket: minute, dayEpoch: Int64(anchor.todayStart), tzOffset: tzOffset, localeID: Locale.current.identifier)
+            let key = TimestampCacheKey(minuteBucket: minute, dayEpoch: Int64(anchor.todayStart), tzOffset: tzOffset, localeID: LocalizedString.locale.identifier)
             if let hit = timestampCache[key] { return hit }
             let t = date.timeIntervalSinceReferenceDate
             let formatted: String
             if t >= anchor.todayStart && t < anchor.todayStart + 86_400 {
-                formatted = LocalizedString.string("chat.row.todayAt", date.formatted(date: .omitted, time: .shortened))
+                formatted = LocalizedString.string("chat.row.todayAt", date.localized(date: .omitted, time: .shortened))
             } else if t >= anchor.yesterdayStart && t < anchor.todayStart {
-                formatted = LocalizedString.string("chat.row.yesterdayAt", date.formatted(date: .omitted, time: .shortened))
+                formatted = LocalizedString.string("chat.row.yesterdayAt", date.localized(date: .omitted, time: .shortened))
             } else {
-                formatted = date.formatted(date: .numeric, time: .shortened)
+                formatted = date.localized(date: .numeric, time: .shortened)
             }
             if timestampCache.count > 4_000 { timestampCache.removeAll(keepingCapacity: true) }
             timestampCache[key] = formatted
             return formatted
         }
-        let time = date.formatted(date: .omitted, time: .shortened)
+        let time = date.localized(date: .omitted, time: .shortened)
         if calendar.isDateInToday(date) { return LocalizedString.string("chat.row.todayAt", time) }
         if calendar.isDateInYesterday(date) { return LocalizedString.string("chat.row.yesterdayAt", time) }
-        return date.formatted(date: .numeric, time: .shortened)
+        return date.localized(date: .numeric, time: .shortened)
     }
 
     /// Markdown, mentions and custom emoji resolved to the text a reader would say aloud.
@@ -397,7 +408,7 @@ private struct DaySeparator: View {
     static func shortTime(_ date: Date) -> String {
         let bucket = Int((date.timeIntervalSinceReferenceDate / 60).rounded(.down))
         if let hit = times[bucket] { return hit }
-        let value = date.formatted(date: .omitted, time: .shortened)
+        let value = date.localized(date: .omitted, time: .shortened)
         if times.count >= limit { times.removeAll(keepingCapacity: true) }
         times[bucket] = value
         return value
@@ -406,7 +417,7 @@ private struct DaySeparator: View {
     static func dayLabel(_ date: Date) -> String {
         let key = Int(date.timeIntervalSinceReferenceDate.rounded(.down))
         if let hit = days[key] { return hit }
-        let value = date.formatted(.dateTime.weekday(.wide).month(.wide).day().year())
+        let value = date.formatted(.dateTime.weekday(.wide).month(.wide).day().year().locale(LocalizedString.locale))
         if days.count >= limit { days.removeAll(keepingCapacity: true) }
         days[key] = value
         return value
@@ -428,6 +439,7 @@ struct MessageRowQuickActions: View {
     var body: some View {
         if message.delivery == .sent, let actions {
             Button(LocalizedString.string("chat.row.reply")) { actions.reply(message) }
+            if let open = actions.openReplied(by: message) { Button(LocalizedString.string("chat.pins.jump"), action: open) }
             if let choose = actions.chooseReaction {
                 Button(LocalizedString.string("chat.row.moreReactions")) {
                     beginKeyboardAction?(.reactions)
@@ -464,17 +476,19 @@ private struct MessageRow: View {
     @State private var inlineEmoji: CustomEmoji?
 
     private var metrics: DensityMetrics { DensityMetrics(context.density) }
+    private var editedID: Snowflake? { actions?.editing?.message?.id }
+    private var isEdited: Bool { editedID == message.id }
     private var nameColor: Color {
         context.roleColors[message.author.id].map { Color.roleColor($0, for: colorScheme) } ?? .primary
     }
 
     /// The row's stack, built once per render. The measuring host gets no interactive
-    /// modifiers and no actions; the cards and poll buttons, which add height, still come
+    /// modifiers and no actions; the thread and invite cards, which add height, still come
     /// from `cards` so the sizer measures what the row draws.
     private var stack: some View {
         VStack(alignment: .leading, spacing: 4) {
             if groupStart, let reply = message.reply {
-                ReplyLine(reply: reply, context: context, avatar: metrics.avatar)
+                ReplyLine(reply: reply, context: context, avatar: metrics.avatar, open: isMeasuring ? nil : actions?.openReplied(by: message))
                     .accessibilityHidden(true)
             }
             HStack(alignment: .top, spacing: 12) {
@@ -517,7 +531,10 @@ private struct MessageRow: View {
             .padding(.top, groupStart ? metrics.groupSpacing / 2 : metrics.rowVertical)
             .padding(.bottom, metrics.rowVertical)
             .background {
-                if message.mentionsMe {
+                if isEdited {
+                    Rectangle().fill(context.accent.color.opacity(0.12))
+                        .overlay(alignment: .leading) { Rectangle().fill(context.accent.color).frame(width: 3) }
+                } else if message.mentionsMe {
                     Rectangle().fill(Color.yellow.opacity(0.1))
                         .overlay(alignment: .leading) { Rectangle().fill(Color.yellow.opacity(0.8)).frame(width: 2) }
                 } else if hovering {
@@ -525,6 +542,8 @@ private struct MessageRow: View {
                 }
             }
             .padding(.top, groupStart ? metrics.groupSpacing / 2 : 0)
+            .opacity(editedID == nil || isEdited ? 1 : 0.5)
+            .paneMotion(value: editedID, duration: 0.15)
             .onHover { inside in
                 hovering = inside
             }
@@ -744,9 +763,13 @@ private struct ReplyLine: View {
     var reply: ReplyPreview
     var context: RowContext
     var avatar: CGFloat
+    /// Goes to the original message.
+    var open: (() -> Void)?
     @Environment(\.colorScheme) private var colorScheme
+    @State private var hovering = false
 
     var body: some View {
+        let quoted: Color = open != nil && hovering ? .primary : .secondary
         HStack(spacing: 6) {
             // Curved connector from the avatar column to the replied message.
             ReplySpine()
@@ -763,12 +786,12 @@ private struct ReplyLine: View {
                     .lineLimit(1)
                     .fixedSize()
                 if reply.excerpt.isEmpty && reply.hasMedia {
-                    Text(LocalizedString.string("chat.row.clickToSeeAttachment")).font(.system(size: 12.5).italic()).foregroundStyle(.secondary).lineLimit(1)
-                    Image(systemName: "photo").font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text(LocalizedString.string("chat.row.clickToSeeAttachment")).font(.system(size: 12.5).italic()).foregroundStyle(quoted).lineLimit(1)
+                    Image(systemName: "photo").font(.system(size: 11)).foregroundStyle(quoted)
                 } else {
                     Text(SpoilerParser.preview(reply.excerpt, mayBeTruncated: true).replacingOccurrences(of: "\n", with: " "))
                         .font(.system(size: 12.5))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(quoted)
                         .lineLimit(1)
                 }
             case .deleted, .unknown:
@@ -776,11 +799,17 @@ private struct ReplyLine: View {
                     .frame(width: 16, height: 16)
                 Text(reply.state == .deleted ? LocalizedString.string("chat.row.originalDeleted") : LocalizedString.string("chat.row.originalUnavailable"))
                     .font(.system(size: 12.5).italic())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(quoted)
                     .lineLimit(1)
             }
         }
         .frame(height: 18)
+        .contentShape(Rectangle())
+        .onTapGesture { open?() }
+        .allowsHitTesting(open != nil)
+        .onHover { hovering = $0 }
+        .pointerStyle(open == nil ? nil : .link)
+        .help(open == nil ? "" : LocalizedString.string("chat.pins.jump"))
         .padding(.top, 2)
     }
 }
@@ -800,9 +829,8 @@ private struct MessageBody: View {
     var message: Message
     var context: RowContext
     var actions: RowActions?
-    /// Decides which thread and invite cards and which poll buttons the body shows. Set in the
-    /// measuring host too (where `actions` is nil): whatever is left out of the measurement
-    /// would overflow the row.
+    /// Decides which thread and invite cards the body shows. Set in the measuring host too
+    /// (where `actions` is nil): a card left out of the measurement would overflow the row.
     var cards: RowActions?
     var components: MessageComponents
     var selectOptions: MessageSelectOptions = .none
@@ -841,7 +869,7 @@ private struct MessageBody: View {
                 if !message.pendingUploadNames.isEmpty {
                     if message.delivery == .sending {
                         if let counts = message.uploadProgress?.counts, counts.total > 0 {
-                            let detail = LocalizedString.string("chat.row.uploadBytes", counts.sent.formatted(), counts.total.formatted())
+                            let detail = LocalizedString.string("chat.row.uploadBytes", counts.sent.localized, counts.total.localized)
                             ProgressView(value: Double(counts.sent), total: Double(counts.total)) {
                                 HStack {
                                     Text(LocalizedString.string("chat.row.uploadingAttachments"))
@@ -881,7 +909,7 @@ private struct MessageBody: View {
                 MessageComponentsView(components: components, message: message, options: selectOptions,
                                       send: actions?.componentInteraction)
             }
-            if let poll = message.poll { PollMessageView(poll: poll, message: message, meID: context.meID, actions: cards) }
+            if let poll = message.poll { PollMessageView(poll: poll, message: message, meID: context.meID, actions: actions) }
             if let forward = message.forward { ForwardedView(forward: forward, mentions: mentions, emoji: message.customEmoji, accent: accent, display: context.display) }
             if !message.reactions.isEmpty { ReactionsRow(reactions: message.reactions, accent: accent.color, onToggle: actions?.react == nil ? nil : { actions?.react?(message, $0) }, onToggleBurst: actions?.reactBurst == nil ? nil : { actions?.reactBurst?(message, $0) }, isPending: { actions?.reactionPending(message, $0) == true }, users: actions?.reactionUsers == nil ? nil : { reaction, after in await actions?.reactionUsers?(message, reaction, after) ?? [] }, me: context.meID) }
             if message.delivery == .failed, let nonce = message.nonce {
@@ -957,7 +985,7 @@ private struct SystemMessageRow: View {
     var body: some View {
         let notice = Text(SystemMessageNotice.text(message, names: context.displayNames, links: actions?.loadProfile != nil))
             .font(.system(size: 14)).foregroundStyle(.secondary)
-        let time = Text(message.timestamp.formatted(date: .omitted, time: .shortened))
+        let time = Text(message.timestamp.localized(date: .omitted, time: .shortened))
             .font(.system(size: 11)).foregroundStyle(.secondary)
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Image(systemName: symbol)
