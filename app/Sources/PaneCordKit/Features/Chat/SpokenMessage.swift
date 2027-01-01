@@ -50,6 +50,8 @@ public struct SpokenMessage: Equatable, Sendable {
     private static let replacements: [(String, String)] = [
         // `<a:name:id>` and `<:name:id>` become the name.
         (#"<a?:([A-Za-z0-9_~]+):\d+>"#, "$1"),
+        // `</command:id>` becomes the command.
+        (#"</([^:<>]+):\d+>"#, "$1"),
         // `<@id>`, `<@!id>`, `<@&id>` and `<#id>` have no name here, so they say nothing.
         (#"<@[!&]?\d+>"#, ""),
         (#"<#\d+>"#, ""),

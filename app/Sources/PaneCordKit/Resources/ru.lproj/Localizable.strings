@@ -45,6 +45,7 @@
 "settings.language.picker" = "Язык";
 "settings.language.system" = "Как в системе";
 "settings.language.note" = "Меняется только интерфейс приложения, по умолчанию английский. Язык сообщений самого Discord задаётся в разделе «Моя учётная запись».";
+"settings.language.menusNote" = "macOS задаёт названия меню, например «Файл» и «Правка», при запуске PaneCord. Они изменятся при следующем запуске.";
 "settings.tab.about" = "О программе";
 
 /* Keyboard shortcut settings */
@@ -504,6 +505,7 @@
 "sidebar.category.expanded" = "%@, развёрнуто";
 "sidebar.channel.kind" = "Канал %@";
 "sidebar.channel.unread" = "непрочитано";
+"sidebar.channel.private" = "приватный";
 "sidebar.channel.mention.one" = "1 упоминание";
 "sidebar.channel.mention.other" = "Упоминаний: %lld";
 "sidebar.channel.callDuration" = "Идёт звонок: %@";
@@ -1420,7 +1422,7 @@
 "permissions.manageChannels.name" = "Управлять каналами";
 "permissions.manageChannels.explanation" = "Переименовывать, изменять и удалять этот канал.";
 "permissions.manageRoles.name" = "Управлять ролями";
-"permissions.manageRoles.explanation" = "Менять права именно в этом канале.";
+"permissions.manageRoles.explanation" = "Менять права этого канала.";
 "permissions.createInvite.name" = "Создать приглашение";
 "permissions.createInvite.explanation" = "Приглашать других людей в этот канал.";
 "permissions.connect.name" = "Подключаться";
@@ -1902,7 +1904,7 @@
    forwarding, polls, pins, forum lists, the stage and the voice panel. */
 "common.loadMore" = "Загрузить ещё";
 "sidebar.permissions.title" = "Права";
-"sidebar.permissions.inherit" = "Наследовать";
+"sidebar.permissions.inherit" = "Нейтрально";
 "sidebar.permissions.allow" = "Разрешить";
 "sidebar.permissions.deny" = "Запретить";
 "sidebar.groupDm.title" = "Новая группа";
@@ -2086,10 +2088,34 @@
 "sidebar.channel.nameField" = "Название канала";
 "sidebar.channel.topicField" = "Тема";
 "sidebar.permissions.open" = "Права…";
-"sidebar.permissions.openHint" = "Изменить права ролей и участников в этом канале";
+"sidebar.permissions.openHint" = "Выбрать, кто может видеть этот канал и пользоваться им";
 "sidebar.permissions.loading" = "Загрузка прав…";
-"sidebar.permissions.addOverwrite" = "Добавить переопределение";
-"sidebar.permissions.addOverwriteHint" = "Добавить права для роли или участника";
+"sidebar.permissions.addOverwrite" = "Добавить роль или участника";
+"sidebar.permissions.addOverwriteHint" = "Настроить права ещё одной роли или участника";
+"sidebar.permissions.privateChannel" = "Приватный канал";
+"sidebar.permissions.privateCategory" = "Приватная категория";
+"sidebar.permissions.privateDetail" = "Видеть смогут только роли и участники, которым вы разрешите ниже. Владелец и администраторы видят всегда.";
+"sidebar.permissions.lockout" = "После сохранения вы сами не сможете видеть этот канал. Чтобы сохранить доступ, разрешите «Просмотр канала» себе или одной из своих ролей.";
+"sidebar.permissions.roles" = "Роли";
+"sidebar.permissions.members" = "Участники";
+"sidebar.permissions.groupGeneral" = "Общие права";
+"sidebar.permissions.groupText" = "Права в тексте";
+"sidebar.permissions.groupVoice" = "Права в голосе";
+"sidebar.permissions.neutralHint" = "Нейтрально (/) — решают права ролей на сервере.";
+"sidebar.permissions.search" = "Поиск ролей и участников";
+"sidebar.permissions.noMatches" = "Нет подходящих ролей и участников";
+"sidebar.permissions.remove" = "Убрать из канала";
+"sidebar.permissions.restore" = "Оставить";
+"sidebar.permissions.removed" = "Заданные здесь права будут удалены при сохранении.";
+"sidebar.permissions.clear" = "Сделать всё нейтральным";
+"sidebar.permissions.unsaved" = "Несохранённые изменения";
+"sidebar.permissions.reset" = "Сбросить";
+"sidebar.permissions.save" = "Сохранить";
+"sidebar.permissions.saving" = "Сохранение…";
+"sidebar.permissions.saveFailed" = "Не удалось сохранить %@: %@";
+"sidebar.permissions.closeTitle" = "Сохранить изменения перед закрытием?";
+"sidebar.permissions.discard" = "Отменить изменения";
+"sidebar.permissions.keepEditing" = "Продолжить редактирование";
 "sidebar.join.lookUp" = "Поиск";
 "sidebar.groupDm.searchFriends" = "Поиск друзей";
 "sidebar.groupDm.noFriendsTitle" = "Нет доступных друзей";
@@ -2394,6 +2420,40 @@
 "cosmetics.nameStyles" = "Показывать стили имён";
 "cosmetics.effects" = "Показывать эффекты и рамки профиля";
 "cosmetics.note" = "Действует для других людей. Ваши всегда видны.";
+"localCosmetics.section" = "Локальные украшения";
+"localCosmetics.note" = "Их видите только вы. Они остаются на этом Mac и никогда не отправляются в Discord.";
+"localCosmetics.add" = "Добавить украшения…";
+"localCosmetics.edit" = "Изменить…";
+"localCosmetics.remove" = "Удалить";
+"localCosmetics.reveal" = "Показать JSON в Finder";
+"localCosmetics.reload" = "Перезагрузить с диска";
+"localCosmetics.missing" = "Изображение отсутствует или не поддерживается";
+"localCosmetics.addTitle" = "Добавить локальные украшения";
+"localCosmetics.editTitle" = "Изменить локальные украшения";
+"localCosmetics.userID" = "ID пользователя";
+"localCosmetics.useMine" = "Использовать мой ID";
+"localCosmetics.slot.avatarDecoration" = "Украшение аватара";
+"localCosmetics.slot.nameplate" = "Табличка с именем";
+"localCosmetics.slot.profileEffect" = "Эффект профиля";
+"localCosmetics.url" = "Ссылка на изображение в Discord";
+"localCosmetics.choose" = "Выбрать изображение…";
+"localCosmetics.clear" = "Очистить";
+"localCosmetics.localFile" = "Изображение на этом Mac";
+"localCosmetics.animated" = "Анимация";
+"localCosmetics.palette" = "Оттенок";
+"localCosmetics.palette.none" = "Нет";
+"localCosmetics.effectSKU" = "SKU эффекта (необязательно)";
+"localCosmetics.catalog" = "Каталог Discord…";
+"localCosmetics.search" = "Поиск";
+"localCosmetics.preview" = "Предпросмотр";
+"localCosmetics.catalogNote" = "Официальная графика из магазина Discord. Выбор ничего не покупает и меняет вид только на этом Mac.";
+"localCosmetics.catalogEmpty" = "Ничего не найдено.";
+"localCosmetics.error.url" = "Укажите https-ссылку на изображение в Discord или выберите изображение на Mac.";
+"localCosmetics.error.type" = "Выберите изображение PNG, JPEG, GIF, WebP или APNG.";
+"localCosmetics.error.size" = "Это изображение больше 20 МБ.";
+"localCosmetics.error.unreadable" = "Не удалось загрузить это изображение.";
+"localCosmetics.error.json" = "Не удалось прочитать local-cosmetics.json. Исправьте или удалите файл, затем перезагрузите.";
+"localCosmetics.error.save" = "Не удалось сохранить локальные украшения.";
 
 /* Recordable actions */
 "app.menu.voice" = "Голос";
@@ -2975,9 +3035,6 @@
 "forum.tagSelected" = "Выбрано";
 "forum.tagNotSelected" = "Не выбрано";
 "forum.showAllPostsHint" = "Снова показать все сообщения";
-"permissions.overwriteKind.role" = "роль";
-"permissions.overwriteKind.member" = "участник";
-"permissions.overwriteLabel" = "%@, переопределение: %@";
 "search.historyLimit" = "Достигнут предел поиска. Сузьте диапазон дат.";
 "chat.modal.invalidForm" = "Приложение вернуло некорректную форму.";
 "session.clearFailed" = "Не удалось очистить локальный кеш.";
@@ -3077,3 +3134,7 @@
 "updates.manual" = "Скачайте новую версию. Если вы установили приложение через Homebrew, выполните brew upgrade panecord.";
 "session.previousLogin" = "PaneCord не может использовать данные входа из предыдущей версии. Войдите заново в каждую сохранённую учётную запись.";
 "session.unlockKeychain" = "Разблокируйте связку ключей и повторите попытку. Данные входа не удалены.";
+
+"chat.mention.channelsAndRoles" = "Каналы и роли";
+"chat.mention.serverGuide" = "Путеводитель по серверу";
+"chat.mention.linkedRoles" = "Связанные роли";

@@ -93,7 +93,7 @@ struct SoundboardManagementView: View {
                     Button(LocalizedString.string("members.soundboard.tryAgain")) { retry += 1 }.controlSize(.small)
                 }
             } else {
-                ScrollView {
+                SheetScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(sounds) { sound in
                             row(sound)

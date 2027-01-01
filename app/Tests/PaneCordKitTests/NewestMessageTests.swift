@@ -29,6 +29,11 @@ import Testing
         }
         // Reports wait for the end of the pass they are asked for in.
         func settle() async throws { for _ in 0..<3 { try await Task.sleep(for: .milliseconds(5)) } }
+        // However busy the computer is.
+        func hear(_ count: Int) async throws {
+            for _ in 0..<400 where heard.count < count { try await Task.sleep(for: .milliseconds(5)) }
+            try await settle()
+        }
         func scroll(up distance: CGFloat) {
             list.contentView.scroll(to: NSPoint(x: 0, y: list.contentView.bounds.minY - distance))
             list.reflectScrolledClipView(list.contentView)
@@ -39,10 +44,10 @@ import Testing
         #expect(heard.isEmpty && controller.pinnedToBottom)
 
         scroll(up: 100)
-        try await settle()
+        try await hear(1)
         #expect(heard.last == .init(isAtNewest: false, isFar: false))
         scroll(up: 900)
-        try await settle()
+        try await hear(2)
         #expect(heard.last == .init(isAtNewest: false, isFar: true))
         // Somebody writes: the reader stays where they are.
         messages.append(Self.message(81))
@@ -52,7 +57,7 @@ import Testing
 
         controller.scrollToNewest(request: 8)
         #expect(controller.pinnedToBottom)
-        try await settle()
+        try await hear(3)
         #expect(heard.last == .init())
         #expect(heard.count == 3)
     }

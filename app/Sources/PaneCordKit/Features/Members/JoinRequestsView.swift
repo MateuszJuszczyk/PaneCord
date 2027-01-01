@@ -41,7 +41,7 @@ struct JoinRequestsView: View {
                         .controlSize(.small)
                 }
             } else {
-                ScrollView {
+                SheetScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(requests) { row($0) }
                     }
@@ -110,7 +110,7 @@ struct JoinRequestsView: View {
                     }
                     if let actionedAt = request.actionedAt {
                         Text(LocalizedString.string("members.requests.actionedAt",
-                                                    actionedAt.formatted(date: .abbreviated, time: .shortened)))
+                                                    actionedAt.localized(date: .abbreviated, time: .shortened)))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)

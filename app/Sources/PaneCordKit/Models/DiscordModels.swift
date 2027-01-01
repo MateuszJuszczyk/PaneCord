@@ -848,6 +848,8 @@ public struct Channel: Identifiable, Hashable, Sendable {
     /// Whether the signed-in account is a member of this thread. Only threads carry it; the
     /// gateway reports membership for the current account alone.
     public var isThreadMember: Bool = false
+    /// Closed to `@everyone`, so its icon carries a lock. False also when that is not known.
+    public var isPrivate: Bool = false
     /// Whether the thread is locked. Nil means the response did not say.
     public var threadLocked: Bool? = nil
     /// Who started the thread, when the response says.
@@ -1643,7 +1645,11 @@ public struct EmbedMedia: Hashable, Sendable {
     public var proxyURL: URL?
     public var width: Int?
     public var height: Int?
-    public init(url: URL?, proxyURL: URL? = nil, width: Int? = nil, height: Int? = nil) { self.url = url; self.proxyURL = proxyURL; self.width = width; self.height = height }
+    /// A moving picture, such as a GIF someone linked to.
+    public var isAnimated: Bool
+    public init(url: URL?, proxyURL: URL? = nil, width: Int? = nil, height: Int? = nil, isAnimated: Bool = false) {
+        self.url = url; self.proxyURL = proxyURL; self.width = width; self.height = height; self.isAnimated = isAnimated
+    }
     /// Discord-proxied URL when available (no third-party requests from the client).
     public var loadURL: URL? { proxyURL ?? url }
 }
@@ -1890,8 +1896,8 @@ public struct DiscoveryGuild: Identifiable, Hashable, Sendable {
     /// "1,234 members · 56 online", skipping a count the core did not report.
     public var counts: String {
         var parts: [String] = []
-        if let memberCount { parts.append("\(memberCount.formatted()) member\(memberCount == 1 ? "" : "s")") }
-        if let presenceCount { parts.append("\(presenceCount.formatted()) online") }
+        if let memberCount { parts.append("\(memberCount.localized) member\(memberCount == 1 ? "" : "s")") }
+        if let presenceCount { parts.append("\(presenceCount.localized) online") }
         return parts.joined(separator: " · ")
     }
 
@@ -1937,7 +1943,7 @@ public struct GuildTemplate: Hashable, Sendable {
     public var usageText: String {
         usageCount == 1
             ? LocalizedString.string("members.templates.usage.one")
-            : LocalizedString.string("members.templates.usage.other", usageCount.formatted())
+            : LocalizedString.string("members.templates.usage.other", usageCount.localized)
     }
 }
 
@@ -2391,7 +2397,7 @@ public enum PermissionState: Hashable, Sendable, CaseIterable {
     case inherit, allow, deny
 }
 
-/// One permission the channel overwrite editor offers. `bit` is the Discord
+/// One permission the role and channel editors offer. `bit` is the Discord
 /// permission bit, so it can be tested against an overwrite's allow/deny pair.
 public struct PermissionFlag: Identifiable, Hashable, Sendable {
     public var id: UInt64 { bit }
@@ -2440,7 +2446,8 @@ public struct PermissionFlag: Identifiable, Hashable, Sendable {
     /// channel overwrite, so the editor never offers it.
     public static let administrator = PermissionFlag(bit: 1 << 3, key: "administrator")
 
-    /// Every permission the editor offers, in display order.
+    /// Every permission the server role editor offers, in display order. The channel editor
+    /// shows only what a channel can grant; see `ChannelPermissionGroup`.
     public static let all: [PermissionFlag] = [
         .viewChannel, .sendMessages, .readMessageHistory, .attachFiles, .addReactions, .embedLinks,
         .manageMessages, .manageChannels, .manageRoles, .createInvite,

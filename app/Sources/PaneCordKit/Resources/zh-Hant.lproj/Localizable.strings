@@ -45,6 +45,7 @@
 "settings.language.picker" = "語言";
 "settings.language.system" = "系統預設";
 "settings.language.note" = "這僅更改應用程式自己的介面；它以英語開頭。 Discord 訊息使用的語言在「我的帳戶」中設定。";
+"settings.language.menusNote" = "「檔案」和「編輯」等選單由 macOS 在打開 PaneCord 時命名，下次打開時會更改。";
 "settings.tab.about" = "關於";
 
 /* Keyboard shortcut settings */
@@ -504,6 +505,7 @@
 "sidebar.category.expanded" = "%@，展開";
 "sidebar.channel.kind" = "%@通道";
 "sidebar.channel.unread" = "未讀";
+"sidebar.channel.private" = "私人";
 "sidebar.channel.mention.one" = "1 次提及";
 "sidebar.channel.mention.other" = "%lld 提及";
 "sidebar.channel.callDuration" = "為 %@ 呼叫運行";
@@ -1420,7 +1422,7 @@
 "permissions.manageChannels.name" = "管理管道";
 "permissions.manageChannels.explanation" = "重新命名、編輯和刪除該頻道。";
 "permissions.manageRoles.name" = "管理角色";
-"permissions.manageRoles.explanation" = "變更此頻道的權限覆蓋。";
+"permissions.manageRoles.explanation" = "變更此頻道的權限。";
 "permissions.createInvite.name" = "創建邀請";
 "permissions.createInvite.explanation" = "邀請其他人加入此頻道。";
 "permissions.connect.name" = "連接";
@@ -1902,9 +1904,9 @@
    forwarding, polls, pins, forum lists, the stage and the voice panel. */
 "common.loadMore" = "加載更多";
 "sidebar.permissions.title" = "權限";
-"sidebar.permissions.inherit" = "繼承";
+"sidebar.permissions.inherit" = "中立";
 "sidebar.permissions.allow" = "允許";
-"sidebar.permissions.deny" = "否認";
+"sidebar.permissions.deny" = "拒絕";
 "sidebar.groupDm.title" = "新群組DM";
 "sidebar.groupDm.noFriends" = "先加入好友，再建群。";
 "sidebar.join.title" = "加入伺服器";
@@ -2086,10 +2088,34 @@
 "sidebar.channel.nameField" = "頻道名稱";
 "sidebar.channel.topicField" = "主題";
 "sidebar.permissions.open" = "權限...";
-"sidebar.permissions.openHint" = "編輯此頻道的角色和成員覆蓋";
+"sidebar.permissions.openHint" = "選擇誰可以查看和使用此頻道";
 "sidebar.permissions.loading" = "正在加載權限...";
-"sidebar.permissions.addOverwrite" = "添加覆蓋";
-"sidebar.permissions.addOverwriteHint" = "新增角色或成員覆蓋";
+"sidebar.permissions.addOverwrite" = "新增角色或成員";
+"sidebar.permissions.addOverwriteHint" = "為其他角色或成員設定權限";
+"sidebar.permissions.privateChannel" = "私人頻道";
+"sidebar.permissions.privateCategory" = "私人類別";
+"sidebar.permissions.privateDetail" = "只有你在下方允許的角色和成員可以查看。擁有者和管理員一律可以查看。";
+"sidebar.permissions.lockout" = "儲存後，你自己也將無法查看此頻道。若要保留存取權，請為自己或自己的某個角色允許「查看頻道」。";
+"sidebar.permissions.roles" = "角色";
+"sidebar.permissions.members" = "成員";
+"sidebar.permissions.groupGeneral" = "一般權限";
+"sidebar.permissions.groupText" = "文字權限";
+"sidebar.permissions.groupVoice" = "語音權限";
+"sidebar.permissions.neutralHint" = "中立（/）表示由伺服器的角色權限決定。";
+"sidebar.permissions.search" = "搜尋角色和成員";
+"sidebar.permissions.noMatches" = "沒有符合的角色或成員";
+"sidebar.permissions.remove" = "從頻道移除";
+"sidebar.permissions.restore" = "保留";
+"sidebar.permissions.removed" = "儲存後，此處設定的權限將被移除。";
+"sidebar.permissions.clear" = "全部設為中立";
+"sidebar.permissions.unsaved" = "未儲存的變更";
+"sidebar.permissions.reset" = "重設";
+"sidebar.permissions.save" = "儲存";
+"sidebar.permissions.saving" = "正在儲存…";
+"sidebar.permissions.saveFailed" = "%@未儲存：%@";
+"sidebar.permissions.closeTitle" = "關閉前要儲存變更嗎？";
+"sidebar.permissions.discard" = "捨棄變更";
+"sidebar.permissions.keepEditing" = "繼續編輯";
 "sidebar.join.lookUp" = "尋找";
 "sidebar.groupDm.searchFriends" = "搜尋好友";
 "sidebar.groupDm.noFriendsTitle" = "沒有可用的朋友";
@@ -2394,6 +2420,40 @@
 "cosmetics.nameStyles" = "顯示名稱樣式";
 "cosmetics.effects" = "顯示個人資料效果和框架";
 "cosmetics.note" = "適用於其他人。您自己的始終會顯示。";
+"localCosmetics.section" = "本機裝飾";
+"localCosmetics.note" = "只有您看得到。它們保存在這部 Mac 上，絕不會傳送到 Discord。";
+"localCosmetics.add" = "加入裝飾…";
+"localCosmetics.edit" = "編輯…";
+"localCosmetics.remove" = "移除";
+"localCosmetics.reveal" = "在 Finder 中顯示 JSON";
+"localCosmetics.reload" = "從磁碟重新載入";
+"localCosmetics.missing" = "影像遺失或不支援";
+"localCosmetics.addTitle" = "加入本機裝飾";
+"localCosmetics.editTitle" = "編輯本機裝飾";
+"localCosmetics.userID" = "使用者 ID";
+"localCosmetics.useMine" = "使用我的使用者 ID";
+"localCosmetics.slot.avatarDecoration" = "頭像裝飾";
+"localCosmetics.slot.nameplate" = "銘牌";
+"localCosmetics.slot.profileEffect" = "個人資料效果";
+"localCosmetics.url" = "Discord 影像連結";
+"localCosmetics.choose" = "選擇影像…";
+"localCosmetics.clear" = "清除";
+"localCosmetics.localFile" = "這部 Mac 上的影像";
+"localCosmetics.animated" = "動畫";
+"localCosmetics.palette" = "色調";
+"localCosmetics.palette.none" = "無";
+"localCosmetics.effectSKU" = "效果 SKU（選填）";
+"localCosmetics.catalog" = "Discord 目錄…";
+"localCosmetics.search" = "搜尋";
+"localCosmetics.preview" = "預覽";
+"localCosmetics.catalogNote" = "來自 Discord 商店的官方圖像。選擇不會產生購買，只會變更這部 Mac 上的顯示。";
+"localCosmetics.catalogEmpty" = "找不到任何內容。";
+"localCosmetics.error.url" = "請使用 Discord 影像的 https 連結，或從 Mac 選擇影像。";
+"localCosmetics.error.type" = "請選擇 PNG、JPEG、GIF、WebP 或 APNG 影像。";
+"localCosmetics.error.size" = "該影像大於 20 MB。";
+"localCosmetics.error.unreadable" = "該影像無法載入。";
+"localCosmetics.error.json" = "無法讀取 local-cosmetics.json。請修正或刪除該檔案，然後重新載入。";
+"localCosmetics.error.save" = "無法儲存本機裝飾。";
 
 /* Recordable actions */
 "app.menu.voice" = "語音";
@@ -2975,9 +3035,6 @@
 "forum.tagSelected" = "已選取";
 "forum.tagNotSelected" = "未選取";
 "forum.showAllPostsHint" = "再次顯示所有貼文";
-"permissions.overwriteKind.role" = "角色";
-"permissions.overwriteKind.member" = "成員";
-"permissions.overwriteLabel" = "%@，%@覆寫";
 "search.historyLimit" = "已達搜尋上限。請縮小日期範圍。";
 "chat.modal.invalidForm" = "應用程式傳回無效的表單。";
 "session.clearFailed" = "無法清除本機快取。";
@@ -3077,3 +3134,7 @@
 "updates.manual" = "請下載新版本。若是透過 Homebrew 安裝，請執行 brew upgrade panecord。";
 "session.previousLogin" = "PaneCord 無法使用上一版儲存的登入資訊。請重新登入每個已儲存的帳號。";
 "session.unlockKeychain" = "請解鎖鑰匙圈後再試一次。已儲存的登入資訊並未刪除。";
+
+"chat.mention.channelsAndRoles" = "頻道與身分組";
+"chat.mention.serverGuide" = "伺服器指南";
+"chat.mention.linkedRoles" = "連結身分組";

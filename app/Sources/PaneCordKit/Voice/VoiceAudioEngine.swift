@@ -5,15 +5,34 @@ import Foundation
 import Synchronization
 
 /// Bounded interleaved stereo sample queue. Overflow discards the oldest complete frames.
+///
+/// With `prebufferFrames` the queue holds the start of each phrase until that much audio is
+/// waiting, or that much time has passed for a phrase shorter than it. Ticks that arrive a little
+/// late then find audio still queued. A phrase that does run dry fades out instead of clicking.
+/// Audio that piles up, after a device change or behind a slow output clock, would delay the rest
+/// of the call, so beyond `maximumFrames` the queue drops back to its normal depth.
 final class VoiceSampleQueue: @unchecked Sendable {
+    /// 5 ms, long enough to hide the step to and from silence.
+    static let fadeFrames = 240
+
     private let lock = NSLock()
     private var storage: [Int16]
     private var head = 0
     private var count = 0
+    private let prebufferFrames: Int
+    private let maximumFrames: Int?
+    private var waited = 0
+    private var playing = false
+    private var fadeIn = 0
+    private var fadeOut = 0
+    private var last: (left: Float, right: Float) = (0, 0)
 
-    init(capacity: Int) {
+    init(capacity: Int, prebufferFrames: Int = 0, maximumFrames: Int? = nil) {
         precondition(capacity >= 2 && capacity.isMultiple(of: 2))
+        precondition(prebufferFrames * 2 <= capacity)
         storage = Array(repeating: 0, count: capacity)
+        self.prebufferFrames = prebufferFrames
+        self.maximumFrames = maximumFrames
     }
 
     func append(_ samples: [Int16]) {
@@ -29,15 +48,28 @@ final class VoiceSampleQueue: @unchecked Sendable {
             storage[(head + count) % storage.count] = samples[index]
             count += 1
         }
+        if let maximumFrames, count / 2 > maximumFrames {
+            let late = count - prebufferFrames * 2
+            head = (head + late) % storage.count
+            count -= late
+            fadeIn = Self.fadeFrames
+        }
     }
 
     func read(left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>,
               frames: Int, addingToOutput: Bool = false) {
         lock.lock(); defer { lock.unlock() }
-        let availableFrames = min(frames, count / 2)
+        let availableFrames = startPhrase(frames: frames) ? min(frames, count / 2) : 0
         for frame in 0..<availableFrames {
-            let leftSample = Float(storage[head]) / 32768
-            let rightSample = Float(storage[(head + 1) % storage.count]) / 32768
+            var leftSample = Float(storage[head]) / 32768
+            var rightSample = Float(storage[(head + 1) % storage.count]) / 32768
+            if fadeIn > 0 {
+                let level = 1 - Float(fadeIn) / Float(Self.fadeFrames)
+                leftSample *= level
+                rightSample *= level
+                fadeIn -= 1
+            }
+            last = (leftSample, rightSample)
             if addingToOutput {
                 left[frame] = min(1, max(-1, left[frame] + leftSample))
                 right[frame] = min(1, max(-1, right[frame] + rightSample))
@@ -48,26 +80,61 @@ final class VoiceSampleQueue: @unchecked Sendable {
             head = (head + 2) % storage.count
             count -= 2
         }
+        if prebufferFrames > 0, playing, availableFrames < frames {
+            playing = false
+            waited = 0
+            fadeOut = Self.fadeFrames
+        }
         if !addingToOutput {
             for frame in availableFrames..<frames {
-                left[frame] = 0
-                right[frame] = 0
+                let level = Float(fadeOut) / Float(Self.fadeFrames)
+                left[frame] = last.left * level
+                right[frame] = last.right * level
+                fadeOut = max(0, fadeOut - 1)
             }
         }
+    }
+
+    /// Whether queued audio may play in this read. Called with the lock held.
+    private func startPhrase(frames: Int) -> Bool {
+        guard prebufferFrames > 0, !playing else { return true }
+        guard count > 0 else { return false }
+        guard count / 2 >= prebufferFrames || waited >= prebufferFrames else {
+            waited += frames
+            return false
+        }
+        playing = true
+        fadeIn = Self.fadeFrames
+        fadeOut = 0
+        return true
     }
 
     func clear() {
         lock.lock(); defer { lock.unlock() }
         head = 0
         count = 0
+        waited = 0
+        playing = false
+        fadeIn = 0
+        fadeOut = 0
+        last = (0, 0)
     }
 }
 
 struct VoicePlayback: Sendable {
-    let call = VoiceSampleQueue(capacity: 48_000 * 2) // one second
+    /// 40 ms: two playout ticks, enough for scheduling jitter plus one device buffer.
+    static let callPrebufferFrames = 1_920
+    /// The core holds at most 240 ms and may hand all of it over at once, on top of the prebuffer.
+    static let callMaximumFrames = callPrebufferFrames + 11_520
+    let call: VoiceSampleQueue
     let screen = VoiceSampleQueue(capacity: 9_600 * 2) // 200 ms
     /// Output level, 0...200 %. Read on the render thread without locking.
     let gain = VoiceOutputGain()
+
+    init(callPrebufferFrames: Int = Self.callPrebufferFrames) {
+        call = VoiceSampleQueue(capacity: 48_000 * 2, prebufferFrames: callPrebufferFrames, // one second
+                                maximumFrames: Self.callMaximumFrames)
+    }
 
     func read(left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>, frames: Int) {
         call.read(left: left, right: right, frames: frames)
@@ -121,19 +188,31 @@ final class VoiceCaptureGate: @unchecked Sendable {
     // Odd values identify distinct open intervals, even values mean closed.
     // Reapplying the same controls must not discard partial frames.
     private let state = Atomic<UInt64>(1)
+    /// Host time at which the current interval opened. Published before `state`.
+    private let openedAt = Atomic<UInt64>(0)
 
-    func set(_ gate: PushToTalkGate) {
+    func set(_ gate: PushToTalkGate, now: UInt64 = mach_absolute_time()) {
         var current = state.load(ordering: .relaxed)
         while (current & 1 == 1) != gate.forwards {
-            let result = state.compareExchange(expected: current, desired: current &+ 1, ordering: .relaxed)
+            if gate.forwards { openedAt.store(now, ordering: .relaxed) }
+            let result = state.compareExchange(expected: current, desired: current &+ 1, ordering: .acquiringAndReleasing)
             if result.exchanged { return }
             current = result.original
         }
     }
 
     var openInterval: UInt64? {
-        let value = state.load(ordering: .relaxed)
+        let value = state.load(ordering: .acquiring)
         return value & 1 == 1 ? value : nil
+    }
+
+    /// How many frames at the start of a buffer were recorded before the gate opened. A tap hands
+    /// over up to 100 ms at once, so the first buffer after unmuting starts while still muted.
+    func framesBeforeOpening(start: UInt64, frames: Int, sampleRate: Double) -> Int {
+        let opened = openedAt.load(ordering: .relaxed)
+        guard opened > start, frames > 0, sampleRate > 0 else { return 0 }
+        let seconds = AVAudioTime.seconds(forHostTime: opened - start)
+        return min(frames, Int((seconds * sampleRate).rounded(.up)))
     }
 
     var isOpen: Bool { openInterval != nil }
@@ -254,6 +333,8 @@ public final class VoiceAudioEngine: @unchecked Sendable {
         stop()
         do {
             try start(with: settings)
+            // The call went on while the new device started; what piled up is late by now.
+            playback.call.clear()
         } catch {
             // A later hot-plug/settings event can repair a failed restart.
             runningCall = true
@@ -469,8 +550,8 @@ public final class VoiceAudioEngine: @unchecked Sendable {
         guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0,
               let outputFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48_000, channels: 2, interleaved: true),
               let processor = CaptureProcessor(inputFormat: inputFormat, outputFormat: outputFormat, gate: captureGate, callback: { [conditioner, onCapture] frame in
-                  if let admitted = conditioner.process(frame) { onCapture(admitted) }
-              }) else {
+                  for admitted in conditioner.admit(frame) { onCapture(admitted) }
+              }, onInterval: { [conditioner] in conditioner.forgetHeldFrames() }) else {
             throw VoiceAudioError.unsupportedFormat
         }
         stateLock.lock()
@@ -478,9 +559,14 @@ public final class VoiceAudioEngine: @unchecked Sendable {
         let currentGeneration = generation
         stateLock.unlock()
         let gate = captureGate
-        input.installTap(onBus: 0, bufferSize: 1024, format: tapFormat == .explicit ? inputFormat : nil) { [weak self] buffer, _ in
+        input.installTap(onBus: 0, bufferSize: 1024, format: tapFormat == .explicit ? inputFormat : nil) { [weak self] buffer, time in
             guard let interval = gate.openInterval else { return }
-            self?.accept(buffer, interval: interval, generation: currentGeneration, processor: processor)
+            let frames = Int(buffer.frameLength), rate = buffer.format.sampleRate
+            // Without a time of its own, the buffer is taken to end now.
+            let start = time.isHostTimeValid ? time.hostTime
+                : mach_absolute_time() &- AVAudioTime.hostTime(forSeconds: rate > 0 ? Double(frames) / rate : 0)
+            self?.accept(buffer, skipping: gate.framesBeforeOpening(start: start, frames: frames, sampleRate: rate),
+                         interval: interval, generation: currentGeneration, processor: processor)
         }
         hasInputTap = true
     }
@@ -533,19 +619,25 @@ public final class VoiceAudioEngine: @unchecked Sendable {
         playback.call.append(samples)
     }
 
+    /// Queues call audio from any thread; the queue locks itself.
+    var playbackSink: (@Sendable ([Int16]) -> Void)? {
+        let playback = self.playback
+        return { playback.call.append($0) }
+    }
+
     public func clearScreenPlayback() { playback.screen.clear() }
 
     public func enqueueScreenPlayback(_ samples: [Int16]) {
         playback.screen.append(samples)
     }
 
-    func accept(_ buffer: AVAudioPCMBuffer, interval: UInt64, generation: Int, processor: CaptureProcessor) {
-        guard buffer.frameLength > 0 else { return }
+    func accept(_ buffer: AVAudioPCMBuffer, skipping skipped: Int = 0, interval: UInt64, generation: Int, processor: CaptureProcessor) {
+        guard buffer.frameLength > 0, skipped < Int(buffer.frameLength) else { return }
         stateLock.lock()
         guard self.generation == generation, pendingBuffers < 8 else { stateLock.unlock(); return }
         pendingBuffers += 1
         stateLock.unlock()
-        guard let copy = Self.copyFrames(buffer) else {
+        guard let copy = Self.copyFrames(buffer, skipping: skipped) else {
             stateLock.lock(); pendingBuffers -= 1; stateLock.unlock(); return
         }
         captureQueue.async { [weak self] in
@@ -560,23 +652,25 @@ public final class VoiceAudioEngine: @unchecked Sendable {
 
     /// Copy only the live frames, even if a driver reports spare capacity.
     /// Never queue partially populated channel planes during route changes.
-    private static func copyFrames(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+    private static func copyFrames(_ buffer: AVAudioPCMBuffer, skipping skipped: Int) -> AVAudioPCMBuffer? {
         guard buffer.frameLength > 0, buffer.frameLength <= buffer.frameCapacity,
+              skipped >= 0, skipped < Int(buffer.frameLength),
               let copy = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: buffer.frameLength) else { return nil }
-        copy.frameLength = buffer.frameLength
+        copy.frameLength = buffer.frameLength - AVAudioFrameCount(skipped)
         let from = UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList)
         let to = UnsafeMutableAudioBufferListPointer(copy.mutableAudioBufferList)
-        return copyPlanes(from, into: to) ? copy : nil
+        let offset = skipped * Int(buffer.format.streamDescription.pointee.mBytesPerFrame)
+        return copyPlanes(from, into: to, skippingBytes: offset) ? copy : nil
     }
 
     static func copyPlanes(_ from: UnsafeMutableAudioBufferListPointer,
-                           into to: UnsafeMutableAudioBufferListPointer) -> Bool {
-        guard from.count == to.count, from.count > 0 else { return false }
+                           into to: UnsafeMutableAudioBufferListPointer, skippingBytes offset: Int = 0) -> Bool {
+        guard from.count == to.count, from.count > 0, offset >= 0 else { return false }
         for index in 0..<to.count {
-            let bytes = to[index].mDataByteSize
-            guard bytes > 0, from[index].mDataByteSize >= bytes,
+            let bytes = Int(to[index].mDataByteSize)
+            guard bytes > 0, Int(from[index].mDataByteSize) >= bytes + offset,
                   let src = from[index].mData, let dst = to[index].mData else { return false }
-            memcpy(dst, src, Int(bytes))
+            memcpy(dst, src + offset, bytes)
         }
         return true
     }
@@ -591,6 +685,8 @@ final class CaptureProcessor: @unchecked Sendable {
     /// The capture gate, rechecked on the worker: a buffer the tap accepted
     /// while the gate was open must not be emitted after it closed.
     private let gate: VoiceCaptureGate?
+    /// Runs when the gate reopened, before the first frame of the new interval.
+    private let onInterval: @Sendable () -> Void
     private var assembler = VoiceFrameAssembler()
 
     /// Maps mono or multi-channel discrete hardware formats (such as Apple Silicon VPIO's
@@ -607,12 +703,13 @@ final class CaptureProcessor: @unchecked Sendable {
     }
 
     init?(inputFormat: AVAudioFormat, outputFormat: AVAudioFormat, gate: VoiceCaptureGate? = nil,
-          callback: @escaping @Sendable ([Int16]) -> Void) {
+          callback: @escaping @Sendable ([Int16]) -> Void, onInterval: @escaping @Sendable () -> Void = {}) {
         guard let converter = Self.makeConverter(from: inputFormat, to: outputFormat) else { return nil }
         self.converter = converter
         self.outputFormat = outputFormat
         self.gate = gate
         self.callback = callback
+        self.onInterval = onInterval
     }
 
     init(converter: AVAudioConverter, outputFormat: AVAudioFormat, gate: VoiceCaptureGate? = nil,
@@ -622,6 +719,7 @@ final class CaptureProcessor: @unchecked Sendable {
         self.outputFormat = outputFormat
         self.gate = gate
         self.callback = callback
+        onInterval = {}
     }
 
     private var lastInterval: UInt64?
@@ -633,6 +731,7 @@ final class CaptureProcessor: @unchecked Sendable {
             if current != lastInterval {
                 if lastInterval != nil { converter.reset() }
                 assembler.reset()
+                onInterval()
                 lastInterval = current
             }
         }

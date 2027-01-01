@@ -83,7 +83,7 @@ private struct PulseHero: View {
                     .contentTransition(.numericText())
                 HStack(spacing: 10) {
                     if model.pulse.isYoung {
-                        Label(LocalizedString.string("pulse.collecting", model.pulse.startedAt.formatted(date: .abbreviated, time: .omitted)),
+                        Label(LocalizedString.string("pulse.collecting", model.pulse.startedAt.localized(date: .abbreviated, time: .omitted)),
                               systemImage: "lock")
                             .font(.caption)
                             .foregroundStyle(.tertiary)

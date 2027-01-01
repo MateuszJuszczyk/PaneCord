@@ -63,10 +63,10 @@ import Testing
         }
     }
 
-    @Test func nitroStringsExistInAllFifteenLocalizations() throws {
+    @Test func nitroStringsExistInAllSixteenLocalizations() throws {
         let root = try #require(LocalizedString.bundle.resourceURL)
         let languages = try FileManager.default.contentsOfDirectory(atPath: root.path).filter { $0.hasSuffix(".lproj") }
-        #expect(languages.count == 15)
+        #expect(languages.count == 16)
         let keys = [
             "settings.tab.nitro", "chat.composer.gift", "nitro.subscription.section", "nitro.status.none",
             "nitro.status.classic", "nitro.status.nitro", "nitro.status.basic", "nitro.status.unknown",

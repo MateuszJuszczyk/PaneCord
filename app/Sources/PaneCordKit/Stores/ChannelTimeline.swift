@@ -22,6 +22,15 @@ public final class ChannelTimeline {
         keyboardTarget = nil
         return true
     }
+    @ObservationIgnored private var shownFocus: UUID?
+
+    /// A jump moves the list once. The reader who comes back to the channel, or whose
+    /// table was rebuilt, must not be taken there again.
+    func takeFocus(_ token: UUID) -> Bool {
+        guard shownFocus != token else { return false }
+        shownFocus = token
+        return true
+    }
     private var contextMutations: [Snowflake: Message] = [:]
     private var contextMutationsOverflowed = false
     public private(set) var contextTarget: Snowflake?

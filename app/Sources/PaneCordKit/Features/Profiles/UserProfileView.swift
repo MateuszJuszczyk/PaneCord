@@ -93,6 +93,7 @@ struct UserProfileView: View {
     @State private var sendingMessage = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(AppModel.self) private var model: AppModel?
 
     var body: some View {
         ViewThatFits(in: .vertical) {
@@ -136,7 +137,7 @@ struct UserProfileView: View {
                 if !Task.isCancelled { badges = UserBadge.profileBadges(loaded) }
             }
         }
-        .task(id: profile?.profileEffectSKU) { await loadEffect() }
+        .task(id: [user.id, profile?.profileEffectSKU ?? 0, UInt64(LocalCosmeticsStore.shared.revision)]) { await loadEffect() }
         .task(id: profile?.profileFrameSKU) { await loadFrame() }
     }
 
@@ -216,11 +217,20 @@ struct UserProfileView: View {
         }
     }
 
+    /// A banner picked on this Mac, then the profile's own.
+    private var bannerRequest: MediaRequest? {
+        if let local = LocalCosmeticsStore.shared.banner(for: user.id) {
+            return MediaRequest(url: local.url, maxPixel: 600, animated: local.isAnimated && !reduceMotion
+                && model?.userSettings?.gifAutoPlay != false)
+        }
+        return profile?.bannerURL.map { MediaRequest(url: $0, maxPixel: 600, animated: false) }
+    }
+
     @ViewBuilder private var banner: some View {
-        if let profile, profile.bannerURL != nil || profile.accentColor != nil || theme != nil {
-            RemoteImage(request: profile.bannerURL.map { MediaRequest(url: $0, maxPixel: 600, animated: false) },
-                        cornerRadius: 0,
-                        placeholder: theme?.primary ?? profile.accentColor.map { Color(rgb: $0) } ?? .secondary.opacity(0.12))
+        let request = bannerRequest
+        if request != nil || profile?.accentColor != nil || theme != nil {
+            RemoteImage(request: request, cornerRadius: 0,
+                        placeholder: theme?.primary ?? profile?.accentColor.map { Color(rgb: $0) } ?? .secondary.opacity(0.12))
                 .frame(height: 96)
                 .frame(maxWidth: .infinity)
                 .clipped()
@@ -259,6 +269,8 @@ struct UserProfileView: View {
                 .textSelection(.enabled)
                 .padding(.horizontal, activeNameplate == nil ? 0 : 8)
                 .padding(.vertical, activeNameplate == nil ? 0 : 2)
+                // The artwork sits at the trailing edge, so it needs the card's width beside a short name.
+                .frame(maxWidth: activeNameplate == nil ? nil : .infinity, alignment: .leading)
                 .background {
                     if let nameplate = activeNameplate { NameplateBackdrop(nameplate: nameplate) }
                 }
@@ -522,7 +534,7 @@ struct UserProfileView: View {
 
     /// The nameplate to draw, or nil when the user has none or the rental ran out.
     private var activeNameplate: Nameplate? {
-        guard let nameplate = profile?.user.nameplate ?? user.nameplate, nameplate.isActive() else { return nil }
+        guard let nameplate = profile?.user.shownNameplate ?? user.shownNameplate, nameplate.isActive() else { return nil }
         return nameplate
     }
 
@@ -530,16 +542,11 @@ struct UserProfileView: View {
         profile?.guildNick ?? member?.displayName ?? extras?.friendNickname ?? user.displayName
     }
 
-    /// Fetches the effect artwork once the profile names a SKU. A profile without one
-    /// clears any effect left over from a previous user.
+    /// Fetches the effect artwork once the profile names a SKU or this Mac has its own effect for
+    /// the user. A profile without either clears any effect left over from a previous user.
     private func loadEffect() async {
-        guard let loadProfileEffect else { return }
         let sku = CosmeticPreferences.shared.allows(.effects, for: user.id) ? profile?.profileEffectSKU : nil
-        guard let sku else {
-            profileEffect = nil
-            return
-        }
-        let loaded = await loadProfileEffect(sku)
+        let loaded = await LocalCosmeticsStore.shared.profileEffect(for: user.id, equipped: sku, load: loadProfileEffect)
         if !Task.isCancelled { profileEffect = loaded }
     }
 
