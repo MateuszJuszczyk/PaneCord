@@ -1,42 +1,26 @@
 import SwiftUI
 
 enum PulseMetrics {
-    static let cardRadius: CGFloat = 18
-    static let rowHeight: CGFloat = 40
+    static let rowHeight: CGFloat = 44
     static let twoColumnWidth: CGFloat = 720
-    static let gutter: CGFloat = 20
+    static let gutter: CGFloat = 32
+    static let icon: CGFloat = 32
+    /// How far a row's highlight reaches past its text, so the text lines up with the headings.
+    static let bleed: CGFloat = 10
 }
 
-/// One single-level glass surface. Reduce Transparency and the opaque background swap the
-/// glass for a solid raised fill; Increase Contrast adds a hairline. Never nest these.
-struct PulseGlass: ViewModifier {
-    var radius: CGFloat = PulseMetrics.cardRadius
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.backgroundStylePreference) private var backgroundStyle
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.communityThemePalette) private var palette
+/// The square before a row that has no face: a channel or a room.
+struct PulseTile: View {
+    var symbol: String
 
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        let themed = SurfaceLevel.panel.themeColor(in: palette, scheme: scheme)
-        Group {
-            if reduceTransparency || backgroundStyle == .opaque {
-                content.background(themed ?? Color(nsColor: .controlBackgroundColor), in: shape)
-            } else {
-                content.glassEffect(.regular.tint(themed?.opacity(0.35)), in: shape)
-            }
-        }
-        .overlay {
-            if contrast == .increased || reduceTransparency || backgroundStyle == .opaque {
-                shape.strokeBorder(.primary.opacity(contrast == .increased ? 0.45 : 0.08), lineWidth: contrast == .increased ? 1 : 0.5)
-            }
-        }
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.callout.weight(.medium))
+            .foregroundStyle(.secondary)
+            .frame(width: PulseMetrics.icon, height: PulseMetrics.icon)
+            .background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .accessibilityHidden(true)
     }
-}
-
-extension View {
-    func pulseGlass(radius: CGFloat = PulseMetrics.cardRadius) -> some View { modifier(PulseGlass(radius: radius)) }
 }
 
 /// A quiet section heading: plain text, an optional count and an optional trailing note.
@@ -130,34 +114,52 @@ struct PulseRow<Content: View, Trailing: View, Actions: View, Menu: View>: View 
     var body: some View {
         HStack(spacing: 8) {
             Button(action: action) {
-                HStack(spacing: 10) { content() }
+                HStack(spacing: 12) { content() }
                     .frame(minHeight: PulseMetrics.rowHeight)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            // Over the row's own text, so the button after it stays where it is.
+            .overlay(alignment: .trailing) {
+                if Actions.self != EmptyView.self { hoverActions }
+            }
             trailing()
-                .padding(.trailing, hovering ? 34 : 0)
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, PulseMetrics.bleed)
         .frame(minHeight: PulseMetrics.rowHeight)
         .background {
             RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.primary.opacity(hovering ? 0.06 : 0))
         }
         .contentShape(Rectangle())
-        .overlay(alignment: .trailing) {
-            HStack(spacing: 2) { actions() }
-                .padding(.horizontal, 4)
-                .padding(.vertical, 2)
-                .background(.regularMaterial, in: Capsule())
-                .padding(.trailing, 6)
-                .opacity(hovering ? 1 : 0)
-                .allowsHitTesting(hovering)
-                .accessibilityHidden(!hovering)
-        }
         .contextMenu { menu() }
         .onHover { hovering = $0 }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovering)
+        .padding(.horizontal, -PulseMetrics.bleed)
+    }
+
+    private var hoverActions: some View {
+        HStack(spacing: 2) { actions() }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 2)
+            .background(.regularMaterial, in: Capsule())
+            .opacity(hovering ? 1 : 0)
+            .allowsHitTesting(hovering)
+            .accessibilityHidden(!hovering)
+    }
+}
+
+/// A row's name with one quiet line under it.
+struct PulseRowText: View {
+    var title: String
+    var subtitle: String
+    var emphasized = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.body.weight(emphasized ? .bold : .medium)).lineLimit(1)
+            if !subtitle.isEmpty { Text(subtitle).font(.callout).foregroundStyle(.secondary).lineLimit(1) }
+        }
     }
 }
 
@@ -168,7 +170,7 @@ struct PulseHoverButton: View {
     var action: () -> Void
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.caption.weight(.semibold)).frame(width: 24, height: 22).contentShape(Rectangle())
+            Image(systemName: symbol).font(.caption.weight(.semibold)).frame(width: 24, height: 24).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .foregroundStyle(.secondary)

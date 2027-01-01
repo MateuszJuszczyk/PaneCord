@@ -3002,10 +3002,12 @@
 "pulse.summary.waiting" = "Čaka nate: %d";
 "pulse.summary.voice" = "Glasovne sobe v živo: %d";
 "pulse.summary.mentions" = "Omembe brez pinga: %d";
+"pulse.summary.unread" = "Neprebrani kanali: %d";
 "pulse.summary.calm" = "Vse prebrano";
 "pulse.collecting" = "Samo lokalno · zbira se od %@";
 "pulse.localOnly" = "Samo lokalno";
 "pulse.waiting.title" = "Čaka nate";
+"pulse.continue.title" = "Nadaljuj";
 "pulse.about.title" = "O tebi";
 "pulse.about.week" = "Ta teden: %d";
 "pulse.voice.title" = "V glasovnih kanalih";

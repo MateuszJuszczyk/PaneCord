@@ -582,7 +582,7 @@ public final class AppModel {
     @ObservationIgnored private var channelReadGeneration: UInt64 = 0
     private var guildReadGenerations: [Snowflake: UInt64] = [:]
     var unfilteredChannelsByGuild: [Snowflake: [Channel]] = [:]
-    private var visibilityByGuild: [Snowflake: [Snowflake: ChannelVisibilityState]] = [:]
+    private(set) var visibilityByGuild: [Snowflake: [Snowflake: ChannelVisibilityState]] = [:]
     /// Channels where the current user may delete other members' messages.
     private var manageableByGuild: [Snowflake: Set<Snowflake>] = [:]
     private var projectedIDs: [Snowflake: Set<Snowflake>] = [:]
