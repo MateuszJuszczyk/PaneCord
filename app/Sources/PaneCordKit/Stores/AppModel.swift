@@ -578,7 +578,7 @@ public final class AppModel {
     @ObservationIgnored private var accountRefreshGeneration: UInt64 = 0
     @ObservationIgnored var resetGeneration: UInt64 = 0
     @ObservationIgnored var selectionGeneration: UInt64 = 0 {
-        didSet { threadCreations = [:]; threadActions = [:]; channelReadAction = .idle; autoRead.update(nil); visibleReadTarget = nil; manualUnreadChannels.removeAll(); clearTyping() }
+        didSet { threadCreations = [:]; threadActions = [:]; channelReadAction = .idle; autoRead.update(nil); visibleReadTarget = nil; manualUnreadChannels.removeAll(); clearTyping(); followReadingInCounts() }
     }
     @ObservationIgnored private var searchNavigationGeneration: UInt64 = 0
     @ObservationIgnored private var channelReadGeneration: UInt64 = 0
@@ -688,6 +688,11 @@ public final class AppModel {
     @ObservationIgnored var manualUnreadChannels: Set<Snowflake> = []
     @ObservationIgnored private(set) weak var visibleReadWindow: NSWindow?
     @ObservationIgnored private var visibleReadTarget: (channel: Snowflake, message: Snowflake)?
+    /// The channel that was being read when the counts were last written. Its new pings are not
+    /// shown, because they are on screen and are about to be marked read.
+    @ObservationIgnored private var channelReadWhenApplied: Snowflake?
+    /// Unread pings of guilds whose channels are not loaded yet.
+    @ObservationIgnored private var guildMentionCounts: [Snowflake: Int] = [:]
     @ObservationIgnored private lazy var autoRead = AutoReadScheduler { [weak self] target in
         guard let self, self.autoReadTarget() == target else { throw CancellationError() }
         try await self.acknowledgeAndUpdateInbox(channel: target.channel, message: target.message)
@@ -696,11 +701,28 @@ public final class AppModel {
     }
 
     func updateAutoReadVisibility(channel: Snowflake, message: Snowflake?, window: NSWindow? = nil) {
+        defer { followReadingInCounts() }
         guard selectedChannelID == channel else { return }
         visibleReadWindow = window
         visibleReadTarget = message.map { (channel, $0) }
         reevaluateAutoRead()
     }
+
+    /// Writes the counts again when the reader turns to a channel or leaves it: they are held back
+    /// for the one being read and come back for the one left behind.
+    private func followReadingInCounts() {
+        guard service.supportsReadStates, channelBeingRead != channelReadWhenApplied else { return }
+        applyReadStates()
+    }
+
+    /// The channel whose newest messages the reader is looking at right now.
+    private var channelBeingRead: Snowflake? {
+        guard let target = visibleReadTarget, target.channel == selectedChannelID,
+              !manualUnreadChannels.contains(target.channel), isInFront(visibleReadWindow) else { return nil }
+        return target.channel
+    }
+    /// Whether a window is the one being used. Replaced in tests, which have no key window.
+    @ObservationIgnored var isInFront: (NSWindow?) -> Bool = { NSApp?.isActive == true && $0?.isKeyWindow == true }
 
     func reevaluateAutoRead() { autoRead.update(autoReadTarget()) }
     private func autoReadTarget() -> AutoReadScheduler.Target? {
@@ -1171,19 +1193,23 @@ public final class AppModel {
                 self?.syncIncomingCallAlert()
             }
         }
+        followOutgoingRing()
     }
 
     /// Notification tokens removed in `deinit`, so a discarded model (account switch,
     /// logout) leaves no observer behind.
     @ObservationIgnored nonisolated(unsafe) private var observers: [any NSObjectProtocol] = []
     @ObservationIgnored private let incomingRingOwner = UUID()
+    @ObservationIgnored let outgoingRingOwner = UUID()
     @ObservationIgnored private var notifiedIncomingCallIDs: Set<Snowflake> = []
 
     deinit {
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        let caller = outgoingRingOwner
+        Task { @MainActor in DiscordSound.outgoingCall.setRinging(false, for: caller) }
         if ownsSessionServices {
             let owner = incomingRingOwner
-            Task { @MainActor in DiscordSound.setRinging(false, for: owner) }
+            Task { @MainActor in DiscordSound.incomingCall.setRinging(false, for: owner) }
         }
     }
 
@@ -1192,8 +1218,9 @@ public final class AppModel {
     func retireWindow(sendVoiceLeave: Bool = true) {
         guard !isRetired else { return }
         isRetired = true
+        DiscordSound.outgoingCall.setRinging(false, for: outgoingRingOwner)
         if ownsSessionServices {
-            DiscordSound.setRinging(false, for: incomingRingOwner)
+            DiscordSound.incomingCall.setRinging(false, for: incomingRingOwner)
             notifiedIncomingCallIDs.removeAll()
             voice.stop(sendLeave: sendVoiceLeave)
             pulse.flush()
@@ -1335,7 +1362,7 @@ public final class AppModel {
                     visibilityByGuild[guild.id] = policy
                     manageableByGuild[guild.id] = await service.manageableChannels(guild: guild.id)
                     unfilteredChannelsByGuild[guild.id] = raw
-                    channelsByGuild[guild.id] = service.visibleChannels(raw, policy: policy)
+                    listChannels(service.visibleChannels(raw, policy: policy), guild: guild.id)
                 }
                 #if DEBUG
                 if MockStress.enabled, service is MockDiscordClient {
@@ -1548,7 +1575,7 @@ public final class AppModel {
         guard ownsSessionServices, !isRetired else { return }
         let activeIncoming = incomingCallChannel
         let shouldRing = activeIncoming.map { ringsAloud($0.id) } ?? false
-        DiscordSound.setRinging(shouldRing, for: incomingRingOwner)
+        DiscordSound.incomingCall.setRinging(shouldRing, for: incomingRingOwner)
         let activeIDs = Set(dmCalls.filter { isIncomingCall($0) }.map(\.channelID))
         notifiedIncomingCallIDs.formIntersection(activeIDs)
         if let channel = activeIncoming, shouldRing, notifiedIncomingCallIDs.insert(channel.id).inserted {
@@ -3748,13 +3775,18 @@ public final class AppModel {
         // Children grouped once (order kept), instead of one full scan per category.
         var childrenByParent: [Snowflake: [Channel]] = [:]
         for channel in all { if let parent = channel.parentID { childrenByParent[parent, default: []].append(channel) } }
+        let managesChannels = can(.manageChannels, in: guild)
+        // Discord also names the channels the account must not see.
+        let holdingAny = managesChannels ? Set((unfilteredChannelsByGuild[guild] ?? []).compactMap(\.parentID)) : []
         for category in all where category.kind == .category {
             // A category the list leaves out takes its channels with it, but one holding the
             // open channel stays so the way back to it is visible.
             let children = childrenByParent[category.id] ?? []
             guard isListed(category, category: nil) || children.contains(where: { $0.id == selectedChannelID }) else { continue }
             let listed = children.filter { isListed($0, category: category) }
-            if listed.isEmpty && !children.isEmpty { continue }
+            // A category without a channel the account sees is private, or empty. Only those who can
+            // put a channel in it get the bare heading, and only when there really is none.
+            if listed.isEmpty && !(children.isEmpty && !holdingAny.contains(category.id) && managesChannels) { continue }
             sections.append((category, listed))
         }
         return sections.filter { $0.0 != nil || !$0.1.isEmpty }
@@ -3816,13 +3848,14 @@ public final class AppModel {
         scopeReadRequest = nil
         scopeReadAction = .idle
         notificationScopes = [:]
-        guildPermissionBits = [:]
+        // The channel list follows them, so on a reconnect they stay until they are read again.
+        if !reconcilingSameAccount { guildPermissionBits = [:] }
         guildStandings = [:]
-        menuRequest = nil
-        if !reconcilingSameAccount { composerLocks = [:] }
+        // A reconnect must not close a sheet over unsaved changes.
+        if !reconcilingSameAccount { menuRequest = nil; composerLocks = [:] }
         projectedRail = nil
         if ownsSessionServices {
-            DiscordSound.setRinging(false, for: incomingRingOwner)
+            DiscordSound.incomingCall.setRinging(false, for: incomingRingOwner)
             notifiedIncomingCallIDs.removeAll()
             voice.stop(sendLeave: false)
         }
@@ -4035,7 +4068,8 @@ public final class AppModel {
         staleGuildProjections.remove(guild)
         manageableByGuild[guild] = manageable
         if case .guild(guild) = scope, let selected = selectedChannelID { Task { await refreshComposerLock(selected) } }
-        channelsByGuild[guild] = unfilteredChannelsByGuild[guild].map { service.visibleChannels($0, policy: policy) }
+        if let known = unfilteredChannelsByGuild[guild] { listChannels(service.visibleChannels(known, policy: policy), guild: guild) }
+        else { channelsByGuild[guild] = nil }
         for (id, thread) in threads where thread.guildID == guild && policy[id] == .denied { threads.removeValue(forKey: id) }
         guard let listing else {
             if selectionGeneration == selection, scope == .guild(guild), let selected = selectedChannelID, policy[selected] == .denied { await clearGuildSelection(guild, generation: selection) }
@@ -4051,7 +4085,7 @@ public final class AppModel {
             unfilteredChannelsByGuild.removeValue(forKey: guild)
         } else if listing.received && listing.usable {
             unfilteredChannelsByGuild[guild] = listing.channels
-            channelsByGuild[guild] = service.visibleChannels(listing.channels, policy: policy)
+            listChannels(service.visibleChannels(listing.channels, policy: policy), guild: guild)
         }
         await refreshReadStates(ids: Set((channelsByGuild[guild] ?? []).map(\.id)))
         guard selectionGeneration == selection, scope == .guild(guild) else { return }
@@ -4131,7 +4165,7 @@ public final class AppModel {
                 visibilityByGuild[id] = policy
                 manageableByGuild[id] = manageable
                 unfilteredChannelsByGuild[id] = channels
-                channelsByGuild[id] = service.visibleChannels(channels, policy: policy)
+                listChannels(service.visibleChannels(channels, policy: policy), guild: id)
                 staleGuildProjections.remove(id)
                 loadError = nil
             } catch {
@@ -4465,6 +4499,13 @@ public final class AppModel {
             guard self.guild(guild) != nil else { deepLinkError = Self.unavailableLink; return }
             await select(scope: .guild(guild))
             guard scope == .guild(guild) else { deepLinkError = Self.unavailableLink; return }
+        case .guildPage(let page):
+            guard let guild = selectedGuild?.id else { deepLinkError = Self.unavailableLink; return }
+            switch page {
+            case .browse: menuRequest = .browseChannels(guild)
+            case .customize: menuRequest = .serverAdmin(.memberOnboarding, guild)
+            case .guide, .linkedRoles: break
+            }
         case .invite(let code):
             // Joining is an explicit step, so the link only opens the sheet with the code.
             presentJoinServer(code: code)
@@ -4505,7 +4546,7 @@ public final class AppModel {
         isCreateServerPresented = true
     }
 
-    private static let unavailableLink = LocalizedString.string("deeplink.unavailable")
+    private static var unavailableLink: String { LocalizedString.string("deeplink.unavailable") }
 
     /// Re-selects the channel a previous launch ended on. A guild the account has left falls
     /// through to the default scope; a channel it can no longer see leaves the scope's own
@@ -4530,7 +4571,7 @@ public final class AppModel {
                     guard generation == selectionGeneration, read == channelReadGeneration, guildReadGenerations[guild] == guildRead else { return }
                     visibilityByGuild[guild] = policy
                     unfilteredChannelsByGuild[guild] = channels
-                    channelsByGuild[guild] = service.visibleChannels(channels, policy: policy)
+                    listChannels(service.visibleChannels(channels, policy: policy), guild: guild)
                     loadError = nil
                 } catch {
                     guard generation == selectionGeneration, read == channelReadGeneration, guildReadGenerations[guild] == guildRead else { return }
@@ -5801,6 +5842,23 @@ public final class AppModel {
 
     public func isRinging(_ channel: Snowflake) -> Bool { ringingChannels.contains(channel) }
 
+    /// Whether the caller hears it ring: while the caller waits alone and Discord still rings
+    /// somebody. In a group it is quiet as soon as one person has joined, though others still ring.
+    private var hearsOutgoingRing: Bool {
+        guard !isRetired, let channel = voice.channel, isRinging(channel), !voice.outputBlocked,
+              let me = currentUser?.id, let call = dmCall(channel: channel) else { return false }
+        return !call.unavailable && call.ringing.contains { $0 != me }
+            && !voice.participants.contains { $0.user != me }
+    }
+
+    /// Follows the state itself, so the tone also stops with no window open.
+    private func followOutgoingRing() {
+        let rings = withObservationTracking { hearsOutgoingRing } onChange: { [weak self] in
+            Task { @MainActor in self?.followOutgoingRing() }
+        }
+        DiscordSound.outgoingCall.setRinging(rings, for: outgoingRingOwner)
+    }
+
     private func canCall(_ channel: PrivateChannel) -> Bool {
         channel.isGroup || (!channel.isMessageRequest && relationship(of: channel)?.kind != RelationshipKind.blocked.rawValue)
     }
@@ -6298,6 +6356,7 @@ public final class AppModel {
         readStates.invalidate(requested)
         reevaluateAutoRead()
         await readStates.refresh(ids: requested, service: service)
+        guildMentionCounts = await service.guildMentionCounts()
         for id in requested {
             if let marker = readStates.states[id]?.acknowledgedID { autoRead.observeAcknowledged(channel: id, message: marker) }
         }
@@ -6311,15 +6370,34 @@ public final class AppModel {
         reevaluateAutoRead()
     }
 
+    /// Replaces one guild's list. A list from the core says nothing about unread state, so what is
+    /// shown is carried over until it is read again, or every new message would blink the badges.
+    private func listChannels(_ channels: [Channel], guild: Snowflake) {
+        guard service.supportsReadStates, let shown = channelsByGuild[guild] else { channelsByGuild[guild] = channels; return }
+        let known = Dictionary(shown.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        channelsByGuild[guild] = channels.map { channel in
+            guard let old = known[channel.id] else { return channel }
+            var channel = channel
+            channel.hasUnread = old.hasUnread
+            channel.mentionCount = old.mentionCount
+            return channel
+        }
+    }
+
     /// Projects read state onto the lists. Only what changed is written: every write to
     /// an observed list redraws its sidebar, so an unchanged pass must write nothing.
     func applyReadStates() {
+        let reading = channelBeingRead
+        channelReadWhenApplied = reading
+        func pings(_ id: Snowflake, _ state: ChannelReadState?) -> Int {
+            id == reading ? 0 : Int(clamping: state?.projectedMentionCount ?? 0)
+        }
         var dms = privateChannels
         var dmsChanged = false
-        for index in dms.indices {
+        for index in dms.indices where !readStates.refreshing.contains(dms[index].id) {
             let state = readStates.states[dms[index].id]
             let unread = state?.unread(latest: dms[index].latestMessageID) == true
-            let mentions = Int(clamping: state?.projectedMentionCount ?? 0)
+            let mentions = pings(dms[index].id, state)
             if dms[index].hasUnread != unread || dms[index].mentionCount != mentions {
                 dms[index].hasUnread = unread
                 dms[index].mentionCount = mentions
@@ -6332,10 +6410,10 @@ public final class AppModel {
         for guild in Array(channelSnapshot.keys) {
             var list = channelSnapshot[guild]!
             var changed = false
-            for index in list.indices {
+            for index in list.indices where !readStates.refreshing.contains(list[index].id) {
                 let state = readStates.states[list[index].id]
                 let unread = state?.unread(latest: list[index].latestMessageID) == true
-                let mentions = Int(clamping: state?.projectedMentionCount ?? 0)
+                let mentions = pings(list[index].id, state)
                 if list[index].hasUnread != unread || list[index].mentionCount != mentions {
                     list[index].hasUnread = unread
                     list[index].mentionCount = mentions
@@ -6346,16 +6424,20 @@ public final class AppModel {
         }
         if guildsChanged { channelsByGuild = channelSnapshot }
         var nodesChanged = false
+        let totals = guildMentionCounts, refreshing = readStates.refreshing
         let nodes = guildNodes.map { node -> GuildNode in
             func project(_ value: Guild) -> Guild {
                 guard let channels = channelSnapshot[value.id] else {
-                    // Unloaded guilds project as read, as before; skip the copy when they already are.
-                    if !value.hasUnread && value.mentionCount == 0 { return value }
+                    // The core knows an unloaded guild's pings; plain unread messages need its list.
+                    let mentions = totals[value.id] ?? 0
+                    if value.hasUnread == (mentions > 0) && value.mentionCount == mentions { return value }
                     var value = value
-                    value.hasUnread = false; value.mentionCount = 0
+                    value.hasUnread = mentions > 0; value.mentionCount = mentions
                     nodesChanged = true
                     return value
                 }
+                // A list being read for the first time has no counts yet; keep the guild's own.
+                if channels.contains(where: { refreshing.contains($0.id) }) { return value }
                 let unread = channels.contains { $0.hasUnread }
                 let mentions = channels.reduce(0) { $0 + $1.mentionCount }
                 guard value.hasUnread != unread || value.mentionCount != mentions else { return value }

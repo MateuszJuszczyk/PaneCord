@@ -369,7 +369,7 @@ private struct ForumPostCard: View {
         if post.threadReplyCount != nil || latest != nil || reaction != nil {
             WrapLayout(spacing: 8) {
                 if let reaction {
-                    Text("\(reaction.custom.map { ":\($0.name):" } ?? reaction.emoji) \(reaction.count.formatted())")
+                    Text("\(reaction.custom.map { ":\($0.name):" } ?? reaction.emoji) \(reaction.count.localized)")
                         .contentTransition(.numericText())
                         .paneMotion(value: reaction.count, duration: 0.15)
                         .monospacedDigit()
@@ -380,10 +380,10 @@ private struct ForumPostCard: View {
                                                                    reaction.custom?.name ?? reaction.emoji, reaction.count))
                 }
                 if let count = post.threadReplyCount {
-                    Text(LocalizedString.string("forum.post.replyCount", count.formatted()))
+                    Text(LocalizedString.string("forum.post.replyCount", count.localized))
                 }
                 if let latest {
-                    let date = SnowflakeCodec.date(of: latest).formatted(date: .abbreviated, time: .shortened)
+                    let date = SnowflakeCodec.date(of: latest).localized(date: .abbreviated, time: .shortened)
                     Text(LocalizedString.string("forum.post.lastActivity", date))
                 }
             }

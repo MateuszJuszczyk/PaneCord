@@ -322,10 +322,23 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     public func guilds() async throws -> [GuildNode] { try await delay(); return world.nodes + createdGuilds.map(GuildNode.guild) }
     public func shopCollections() async throws -> [ShopCollection]? {
         try await delay()
-        return [ShopCollection(id: 1, name: "Fantasy", summary: "Demo collection", items: [
-            .init(id: 2, name: "Golden Halo", summary: "An avatar decoration"),
-            .init(id: 3, name: "Starfall", summary: "A profile effect"),
-        ])]
+        func art(_ kind: String, _ name: String, _ hue: String) -> URL { MockMedia.url(kind, name, ["hue": hue, "animated": "1"]) }
+        return [
+            ShopCollection(id: 1, name: "Fantasy", summary: "Demo collection", banner: art("image", "fantasy", "0.78"), items: [
+                .init(id: 2, name: "Golden Halo", summary: "An avatar decoration", cosmetics: [
+                    .decoration(AvatarDecoration(asset: "halo", sku: 2, url: art("sticker", "halo", "0.12"), isAnimated: true)),
+                ]),
+                .init(id: 3, name: "Starfall", summary: "A profile effect", cosmetics: [
+                    .effect(sku: 3, preview: art("sticker", "starfall", "0.6")),
+                ]),
+            ]),
+            ShopCollection(id: 5, name: "Neon Nights", summary: "Demo collection", banner: art("image", "neon", "0.9"), items: [
+                .init(id: 6, name: "Skyline", summary: "A nameplate", cosmetics: [
+                    .nameplate(Nameplate(asset: "skyline", sku: 6, label: "Skyline", palette: .violet,
+                                         url: art("image", "skyline", "0.7"), animatedURL: art("gif", "skyline", "0.7"))),
+                ]),
+            ]),
+        ]
     }
     public func activeQuests() async throws -> [ShopQuest]? {
         try await delay()
@@ -990,10 +1003,15 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
         }
         return scopes
     }
-    /// The mock account owns its servers.
+    /// The mock account owns its servers, unless a test says otherwise.
     public func guildPermissions() async -> [Snowflake: UInt64] {
         let owned = (world.nodes + createdGuilds.map(GuildNode.guild)).flatMap(\.allGuilds)
         return Dictionary(owned.map { ($0.id, UInt64.max) }, uniquingKeysWith: { first, _ in first })
+            .merging(setPermissions) { $1 }
+    }
+    private var setPermissions: [Snowflake: UInt64] = [:]
+    func mockSetPermissions(_ flags: [PermissionFlag], guild: Snowflake) {
+        setPermissions[guild] = flags.reduce(0) { $0 | $1.bit }
     }
 
     public func readGuildNotifications(guild: Snowflake) async throws -> GuildNotificationSettings {

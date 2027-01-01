@@ -20,6 +20,8 @@ struct LanguagePane: View {
                 }
                 Text(LocalizedString.string("settings.language.note"))
                     .font(.caption).foregroundStyle(.secondary)
+                Text(LocalizedString.string("settings.language.menusNote"))
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)

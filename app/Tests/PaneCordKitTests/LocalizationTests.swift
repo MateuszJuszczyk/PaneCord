@@ -159,6 +159,7 @@ private let chatKeys = [
     "chat.start.title",
     "chat.start.channel",
     "chat.start.thread",
+    "chat.mention.channelsAndRoles", "chat.mention.serverGuide", "chat.mention.linkedRoles",
     "chat.composer.lockedPermission", "chat.composer.lockedThread", "forum.newPostDenied",
     "chat.start.direct",
     "chat.start.group",

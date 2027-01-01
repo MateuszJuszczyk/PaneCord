@@ -197,3 +197,260 @@ private struct BareService: DiscordClientService {
         }
     }
 }
+
+/// The draft behind the channel permission editor: what it shows, what counts as a change and
+/// what is sent.
+@Suite struct ChannelPermissionDraftTests {
+    private let guild: Snowflake = 1
+    private let role: Snowflake = 20
+    private let member: Snowflake = 30
+    /// A bit the editor has no row for (USE_EXTERNAL_EMOJIS).
+    private let hidden: UInt64 = 1 << 18
+    private let view = PermissionFlag.viewChannel.bit
+    private let connect = PermissionFlag.connect.bit
+
+    private struct Refused: Error {}
+
+    private func draft(_ kind: ChannelKind = .text, _ overwrites: [PermissionOverwrite] = []) -> ChannelPermissionDraft {
+        ChannelPermissionDraft(guild: guild, kind: kind, overwrites: overwrites)
+    }
+
+    // MARK: Filtering and grouping
+
+    @Test func textChannelsOfferNoVoiceOrServerPermissions() {
+        for kind in [ChannelKind.text, .announcement, .forum, .media] {
+            #expect(ChannelPermissionGroup.groups(for: kind).map(\.group) == [.general, .text])
+        }
+    }
+
+    @Test func voiceStageAndCategoryOfferWhatAppliesToThem() {
+        func flags(_ kind: ChannelKind) -> [PermissionFlag] { ChannelPermissionGroup.groups(for: kind).flatMap(\.flags) }
+        #expect(ChannelPermissionGroup.groups(for: .voice).map(\.group) == [.general, .voice, .text])
+        #expect(flags(.voice).contains(.speak))
+        #expect(flags(.voice).contains(.sendMessages), "a voice channel has a text chat")
+        #expect(flags(.stage).contains(.connect))
+        #expect(!flags(.stage).contains(.speak))
+        #expect(!flags(.stage).contains(.deafenMembers))
+        #expect(ChannelPermissionGroup.groups(for: .category).map(\.group) == [.general, .text, .voice])
+    }
+
+    @Test func noChannelOffersServerWidePermissionsOrRepeatsOne() {
+        for kind in [ChannelKind.category, .text, .announcement, .forum, .media, .voice, .stage] {
+            let flags = ChannelPermissionGroup.groups(for: kind).flatMap(\.flags)
+            #expect(Set(flags).count == flags.count)
+            for flag in [PermissionFlag.kickMembers, .banMembers, .manageNicknames, .moderateMembers, .administrator] {
+                #expect(!flags.contains(flag))
+            }
+        }
+    }
+
+    // MARK: Dirty tracking
+
+    @Test func everyoneIsAlwaysFirstAndNotAChangeByItself() {
+        #expect(draft().entries.map(\.target) == [guild])
+        #expect(!draft().isDirty)
+        let filled = draft(.text, [.init(target: role, isRole: true, allow: view, deny: 0),
+                                   .init(target: guild, isRole: true, allow: 0, deny: view)])
+        #expect(filled.entries.map(\.target) == [guild, role])
+        #expect(!filled.isDirty)
+    }
+
+    @Test func settingAndRevertingAPermissionIsClean() {
+        var draft = draft()
+        draft.setState(.deny, of: .sendMessages, for: guild)
+        #expect(draft.hasChange(guild))
+        draft.setState(.inherit, of: .sendMessages, for: guild)
+        #expect(!draft.isDirty)
+    }
+
+    @Test func editsToSeveralEntriesAreKeptUntilReset() {
+        var draft = draft(.text, [.init(target: role, isRole: true, allow: 0, deny: 0)])
+        draft.setState(.allow, of: .viewChannel, for: role)
+        draft.setState(.deny, of: .viewChannel, for: guild)
+        draft.add(member, isRole: false)
+        #expect([guild, role, member].allSatisfy(draft.hasChange))
+        draft.reset()
+        #expect(!draft.isDirty)
+        #expect(draft.entries.map(\.target) == [guild, role])
+    }
+
+    @Test func removalCanBeUndoneAndANewEntryJustDisappears() {
+        var draft = draft(.text, [.init(target: role, isRole: true, allow: view, deny: 0)])
+        draft.remove(role)
+        #expect(draft.isRemoved(role))
+        #expect(draft.pendingChanges == [.delete(role)])
+        draft.restore(role)
+        #expect(!draft.isDirty)
+
+        draft.add(member, isRole: false)
+        draft.remove(member)
+        #expect(!draft.isDirty)
+        #expect(draft.entry(member) == nil)
+
+        draft.remove(guild)
+        #expect(draft.entry(guild) != nil, "@everyone cannot leave the list")
+        #expect(!draft.isDirty)
+    }
+
+    // MARK: Bits
+
+    @Test func bitsWithoutARowSurviveEveryEdit() {
+        let start = PermissionOverwrite(target: guild, isRole: true, allow: hidden | 1 << 50, deny: 1 << 12)
+        var draft = draft(.text, [start])
+        for flag in ChannelPermissionGroup.groups(for: .text).flatMap(\.flags) {
+            draft.setState(.allow, of: flag, for: guild)
+            draft.setState(.deny, of: flag, for: guild)
+            draft.setState(.inherit, of: flag, for: guild)
+        }
+        draft.setPrivate(true)
+        draft.setPrivate(false)
+        #expect(draft.entry(guild) == start)
+        #expect(!draft.isDirty)
+    }
+
+    @Test func clearingAnEntryDropsHiddenBitsToo() {
+        var draft = draft(.text, [.init(target: guild, isRole: true, allow: hidden, deny: view)])
+        draft.clear(guild)
+        #expect(draft.pendingChanges == [.set(.init(target: guild, isRole: true, allow: 0, deny: 0))])
+    }
+
+    // MARK: Private switch
+
+    @Test func privateTextChannelDeniesOnlyViewChannel() {
+        var draft = draft(.text, [.init(target: guild, isRole: true, allow: view | hidden, deny: connect)])
+        #expect(!draft.isPrivate)
+        draft.setPrivate(true)
+        #expect(draft.isPrivate)
+        #expect(draft.entry(guild) == .init(target: guild, isRole: true, allow: hidden, deny: connect | view))
+        // Turning it off again takes back exactly what it changed.
+        draft.setPrivate(false)
+        #expect(draft.entry(guild) == .init(target: guild, isRole: true, allow: view | hidden, deny: connect))
+        #expect(!draft.isDirty)
+    }
+
+    /// A voice channel nobody may join must not open up because the switch was tried out.
+    @Test func thePrivateSwitchPutsBackAConnectDenyOfItsOwn() {
+        var draft = draft(.voice, [.init(target: guild, isRole: true, allow: 0, deny: connect)])
+        draft.setPrivate(true)
+        #expect(draft.entry(guild)?.deny == view | connect)
+        draft.setPrivate(false)
+        #expect(draft.entry(guild)?.deny == connect && !draft.isDirty)
+        // One that was saved as private opens for everyone.
+        var saved = self.draft(.voice, [.init(target: guild, isRole: true, allow: 0, deny: view | connect)])
+        saved.setPrivate(false)
+        #expect(saved.entry(guild)?.deny == 0)
+    }
+
+    @Test(arguments: [ChannelKind.voice, .stage])
+    func privateVoiceChannelAlsoDeniesConnect(kind: ChannelKind) {
+        var draft = draft(kind)
+        draft.setPrivate(true)
+        #expect(draft.entry(guild)?.deny == view | connect)
+        draft.setPrivate(false)
+        #expect(draft.entry(guild)?.deny == 0)
+        #expect(!draft.isDirty)
+    }
+
+    /// A reconnect must not close the editor over unsaved changes.
+    @MainActor @Test func aNewSessionOfTheSameAccountKeepsTheEditorOpen() async throws {
+        let model = AppModel(service: MockDiscordClient(), persistsAppearance: false, persistsDrafts: false)
+        await model.bootstrap()
+        let server = try #require(model.allGuilds.first)
+        await model.select(scope: .guild(server.id))
+        model.menuRequest = .channelPermissions(try #require(model.channelsByGuild[server.id]?.first))
+        model.handleSessionReset(reconcilingSameAccount: true)
+        #expect(model.menuRequest != nil)
+        model.handleSessionReset()
+        #expect(model.menuRequest == nil)
+    }
+
+    // MARK: Self-lockout
+
+    @Test func goingPrivateWithoutAnOwnGrantLosesAccess() {
+        var draft = draft()
+        #expect(!draft.losesAccess(member: member, roles: [role]))
+        draft.setPrivate(true)
+        #expect(draft.losesAccess(member: member, roles: [role]))
+        draft.add(role, isRole: true)
+        #expect(draft.losesAccess(member: member, roles: [role]), "a neutral entry grants nothing")
+        draft.setState(.allow, of: .viewChannel, for: role)
+        #expect(!draft.losesAccess(member: member, roles: [role]))
+        #expect(draft.losesAccess(member: member, roles: []), "someone else's role does not help")
+        draft.add(member, isRole: false)
+        draft.setState(.deny, of: .viewChannel, for: member)
+        #expect(draft.losesAccess(member: member, roles: [role]), "the member's own entry wins")
+    }
+
+    @Test func removingTheOnlyOwnGrantLosesAccessButAnOldLockoutDoesNotWarn() {
+        let everyone = PermissionOverwrite(target: guild, isRole: true, allow: 0, deny: view)
+        var granted = draft(.text, [everyone, .init(target: role, isRole: true, allow: view, deny: 0)])
+        granted.remove(role)
+        #expect(granted.losesAccess(member: member, roles: [role]))
+        #expect(!draft(.text, [everyone]).losesAccess(member: member, roles: [role]))
+    }
+
+    // MARK: Saving
+
+    @Test func grantsGoOutBeforeEveryoneAndRemovalsLast() async {
+        var draft = draft(.text, [.init(target: 21, isRole: true, allow: view, deny: 0)])
+        draft.setPrivate(true)
+        draft.remove(21)
+        draft.add(role, isRole: true)
+        draft.setState(.allow, of: .viewChannel, for: role)
+        var sent: [Snowflake] = []
+        let failures = await draft.save { sent.append($0.target) }
+        #expect(sent == [role, guild, 21])
+        #expect(failures.isEmpty)
+        #expect(!draft.isDirty)
+        #expect(draft.entries.map(\.target) == [guild, role])
+    }
+
+    @Test func aFailedGrantKeepsItsRowAndHoldsBackTheLockingChange() async {
+        var draft = draft()
+        draft.setPrivate(true)
+        for target in [role, 21] {
+            draft.add(target, isRole: true)
+            draft.setState(.allow, of: .viewChannel, for: target)
+        }
+        let refused = role
+        var sent: [Snowflake] = []
+        let failures = await draft.save { change in
+            sent.append(change.target)
+            if change.target == refused { throw Refused() }
+        }
+        #expect(sent == [role, 21], "@everyone is not denied while a grant is missing")
+        #expect(failures.map(\.target) == [role])
+        #expect(draft.hasChange(role))
+        #expect(draft.hasChange(guild))
+        #expect(!draft.hasChange(21))
+        #expect(draft.isPrivate, "the unsaved switch keeps its position")
+        // The next attempt sends only what is left.
+        sent = []
+        _ = await draft.save { sent.append($0.target) }
+        #expect(sent == [role, guild])
+        #expect(!draft.isDirty)
+    }
+
+    @Test func aFailedRemovalStaysPending() async {
+        var draft = draft(.text, [.init(target: member, isRole: false, allow: 0, deny: view)])
+        draft.remove(member)
+        let failures = await draft.save { _ in throw Refused() }
+        #expect(failures.count == 1)
+        #expect(draft.isRemoved(member))
+        #expect(draft.isDirty)
+    }
+
+    @Test func savedDraftMatchesTheService() async throws {
+        let mock = MockDiscordClient()
+        let guild = try #require(try await mock.guilds().flatMap(\.allGuilds).first).id
+        let channel = try #require(try await mock.channels(guild: guild).first { $0.kind == .text })
+        let before = try await mock.channelPermissionOverwrites(channel: channel.id)
+        var draft = ChannelPermissionDraft(guild: guild, kind: channel.kind, overwrites: before)
+        draft.setPrivate(true)
+        draft.remove(before[1].target)
+        let failures = await draft.save { try await $0.send(to: mock, channel: channel.id) }
+        #expect(failures.isEmpty)
+        let after = try await mock.channelPermissionOverwrites(channel: channel.id)
+        #expect(Set(after) == [before[0], .init(target: guild, isRole: true, allow: 0, deny: view)])
+    }
+}

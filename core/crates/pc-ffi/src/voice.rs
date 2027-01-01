@@ -1706,6 +1706,19 @@ impl PaneClient {
     /// audio, matching the conditions under which `receive_voice_pcm` returns `None`.
     pub async fn receive_voice_pcm_per_user(&self, generation: u64) -> Vec<VoiceUserPcmFrame> {
         loop {
+            let activity = self
+                .voice
+                .state
+                .lock_recover()
+                .runtime
+                .as_ref()
+                .map(|runtime| runtime.pcm_activity());
+            // Register before draining, so a tick queued in between still wakes this wait.
+            let queued = activity.as_ref().map(|activity| activity.notified());
+            tokio::pin!(queued);
+            if let Some(queued) = queued.as_mut().as_pin_mut() {
+                queued.enable();
+            }
             {
                 let mut s = self.voice.state.lock_recover();
                 if generation != s.generation || s.target.is_none() || s.error.is_some() {
@@ -1731,7 +1744,14 @@ impl PaneClient {
                     continue;
                 }
             }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            // The tick itself wakes the wait; the deadline only notices a call that ended.
+            match queued.as_pin_mut() {
+                Some(queued) => {
+                    let recheck = std::time::Duration::from_millis(100);
+                    let _ = tokio::time::timeout(recheck, queued).await;
+                }
+                None => tokio::time::sleep(std::time::Duration::from_millis(10)).await,
+            }
         }
     }
     /// Drain DAVE-authenticated camera frames for the active call.
