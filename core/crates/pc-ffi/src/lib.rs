@@ -9374,8 +9374,8 @@ fn project_account(snapshot: &pc_account::AccountSnapshot) -> AccountProjection 
                 recipients: c
                     .recipient_ids
                     .iter()
-                    .filter_map(|id| match snapshot.user(id) {
-                        Some(user) => project_user(user),
+                    .filter_map(|id| match snapshot.contact(id) {
+                        Some(user) => project_user(&user),
                         None if c.kind == Some(3) => project_user(&pc_account::User {
                             id: id.clone(),
                             ..Default::default()
@@ -14188,6 +14188,43 @@ mod tests {
         };
         assert!(announced("1"));
         assert!(!announced("2"));
+    }
+
+    #[test]
+    fn a_conversation_partner_has_one_status_however_the_list_is_read() {
+        use serde_json::json;
+        let account = pc_account::AccountState::default();
+        account
+            .apply_ready(json!({
+                "user":{"id":"1"},
+                "users":[{"id":"2","username":"away"}],
+                "private_channels":[{"id":"10","type":1,"recipient_ids":["2"]}]
+            }))
+            .unwrap();
+        let statuses = || {
+            let listed = |snapshot: &pc_account::AccountSnapshot| {
+                let channels = project_account(snapshot).private_channels;
+                channels[0].recipients[0].status.clone()
+            };
+            let changed = account.users(&["2".into()]);
+            [
+                listed(&account.private_channel_snapshot()),
+                listed(&account.snapshot()),
+                project_user(&changed[0]).unwrap().status,
+            ]
+        };
+        assert_eq!(statuses(), [None, None, None]);
+        account
+            .apply_dispatch(
+                "READY_SUPPLEMENTAL",
+                json!({"merged_presences":{"friends":[],"guilds":[]}}),
+            )
+            .unwrap();
+        assert_eq!(statuses(), [(); 3].map(|()| Some("offline".to_owned())));
+        account
+            .apply_dispatch("PRESENCE_UPDATE", json!({"user":{"id":"2"},"status":"dnd"}))
+            .unwrap();
+        assert_eq!(statuses(), [(); 3].map(|()| Some("dnd".to_owned())));
     }
 
     #[test]
