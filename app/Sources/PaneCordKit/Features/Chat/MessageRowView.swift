@@ -106,6 +106,13 @@ final class RowActions {
     var reactionUsers: (@MainActor (Message, Reaction, Snowflake?) async -> [User])?
     var retry: (String) -> Void = { _ in }
     var reply: (Message) -> Void = { _ in }
+    /// Shows a message of this channel, also one that is not loaded.
+    var openMessage: ((Snowflake) -> Void)?
+    /// Goes to the message that one answers. Nil when there is none to show.
+    func openReplied(by message: Message) -> (() -> Void)? {
+        guard let reply = message.reply, reply.state != .deleted, let openMessage else { return nil }
+        return { openMessage(reply.messageID) }
+    }
     var edit: (Message) -> Void = { _ in }
     /// Asks first.
     var delete: (Message) -> Void = { _ in }
@@ -432,6 +439,7 @@ struct MessageRowQuickActions: View {
     var body: some View {
         if message.delivery == .sent, let actions {
             Button(LocalizedString.string("chat.row.reply")) { actions.reply(message) }
+            if let open = actions.openReplied(by: message) { Button(LocalizedString.string("chat.pins.jump"), action: open) }
             if let choose = actions.chooseReaction {
                 Button(LocalizedString.string("chat.row.moreReactions")) {
                     beginKeyboardAction?(.reactions)
@@ -480,7 +488,7 @@ private struct MessageRow: View {
     private var stack: some View {
         VStack(alignment: .leading, spacing: 4) {
             if groupStart, let reply = message.reply {
-                ReplyLine(reply: reply, context: context, avatar: metrics.avatar)
+                ReplyLine(reply: reply, context: context, avatar: metrics.avatar, open: isMeasuring ? nil : actions?.openReplied(by: message))
                     .accessibilityHidden(true)
             }
             HStack(alignment: .top, spacing: 12) {
@@ -755,9 +763,13 @@ private struct ReplyLine: View {
     var reply: ReplyPreview
     var context: RowContext
     var avatar: CGFloat
+    /// Goes to the original message.
+    var open: (() -> Void)?
     @Environment(\.colorScheme) private var colorScheme
+    @State private var hovering = false
 
     var body: some View {
+        let quoted: Color = open != nil && hovering ? .primary : .secondary
         HStack(spacing: 6) {
             // Curved connector from the avatar column to the replied message.
             ReplySpine()
@@ -774,12 +786,12 @@ private struct ReplyLine: View {
                     .lineLimit(1)
                     .fixedSize()
                 if reply.excerpt.isEmpty && reply.hasMedia {
-                    Text(LocalizedString.string("chat.row.clickToSeeAttachment")).font(.system(size: 12.5).italic()).foregroundStyle(.secondary).lineLimit(1)
-                    Image(systemName: "photo").font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text(LocalizedString.string("chat.row.clickToSeeAttachment")).font(.system(size: 12.5).italic()).foregroundStyle(quoted).lineLimit(1)
+                    Image(systemName: "photo").font(.system(size: 11)).foregroundStyle(quoted)
                 } else {
                     Text(SpoilerParser.preview(reply.excerpt, mayBeTruncated: true).replacingOccurrences(of: "\n", with: " "))
                         .font(.system(size: 12.5))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(quoted)
                         .lineLimit(1)
                 }
             case .deleted, .unknown:
@@ -787,11 +799,17 @@ private struct ReplyLine: View {
                     .frame(width: 16, height: 16)
                 Text(reply.state == .deleted ? LocalizedString.string("chat.row.originalDeleted") : LocalizedString.string("chat.row.originalUnavailable"))
                     .font(.system(size: 12.5).italic())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(quoted)
                     .lineLimit(1)
             }
         }
         .frame(height: 18)
+        .contentShape(Rectangle())
+        .onTapGesture { open?() }
+        .allowsHitTesting(open != nil)
+        .onHover { hovering = $0 }
+        .pointerStyle(open == nil ? nil : .link)
+        .help(open == nil ? "" : LocalizedString.string("chat.pins.jump"))
         .padding(.top, 2)
     }
 }

@@ -38,6 +38,37 @@ private actor JumpService: DiscordClientService {
     func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message { throw DiscordServiceError.unknownChannel }
 }
 @Suite @MainActor struct MessageJumpTests {
+    @Test func aReplyOpensTheMessageItAnswers() async throws {
+        let service = JumpService(), timeline = ChannelTimeline(channelID: 3, service: service)
+        await timeline.loadInitial()
+        let actions = RowActions()
+        var answer = jumpMessage(100)
+        #expect(actions.openReplied(by: answer) == nil)
+        answer.reply = ReplyPreview(messageID: 10, author: answer.author, excerpt: "fixture")
+        // Nothing to click where the list cannot open a message, such as in the pins.
+        #expect(actions.openReplied(by: answer) == nil)
+        var opened: Task<Void, Never>?
+        actions.openMessage = { id in opened = Task { await timeline.open(target: id) } }
+        let click = try #require(actions.openReplied(by: answer))
+        click()
+        await opened?.value
+        // It was not loaded, so the messages around it are.
+        #expect(await service.calls == [10])
+        #expect(timeline.focus?.id == 10)
+        // A loaded one only takes the focus.
+        answer.reply?.messageID = 11
+        let again = try #require(actions.openReplied(by: answer))
+        again()
+        await opened?.value
+        #expect(await service.calls == [10])
+        #expect(timeline.focus?.id == 11)
+        // One whose text did not arrive may still be there. A deleted one is not.
+        answer.reply?.state = .unknown
+        #expect(actions.openReplied(by: answer) != nil)
+        answer.reply?.state = .deleted
+        #expect(actions.openReplied(by: answer) == nil)
+    }
+
     @Test func historicalResultSupportsEditsAndRestoresLiveHistoryForAReply() async throws {
         let service = JumpService()
         let timeline = ChannelTimeline(channelID: 3, service: service)
