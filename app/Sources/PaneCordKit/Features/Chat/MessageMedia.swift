@@ -7,13 +7,62 @@ import SwiftUI
 
 // MARK: - Layer-backed image
 
-/// Shows a `DecodedImage` as layer contents. Animated images run as a Core Animation keyframe
-/// animation (off the main thread, no per-frame view updates) and pause while the view is
-/// not in a window (scrolled away rows are removed from the table). Images that arrive
+/// A view that plays once when it is seen, and goes on moving while the pointer is over it.
+@MainActor private protocol PointerWatching: NSView {}
+extension PointerWatching {
+    /// Whether at least half of the view, or of what there is room for, can be seen in the list it
+    /// is in. A list prepares rows before they are scrolled to, and a GIF must not play its only
+    /// round there.
+    fileprivate var isInSight: Bool {
+        guard window != nil, !bounds.isEmpty else { return false }
+        let room = enclosingScrollView?.contentView.bounds.height ?? .infinity
+        return visibleRect.height >= min(bounds.height, room) / 2
+    }
+
+    /// Calls `action` whenever the list around the view scrolls or its rows move.
+    fileprivate func observeScrolling(_ action: @escaping @MainActor () -> Void) -> [NSObjectProtocol] {
+        guard let clip = enclosingScrollView?.contentView else { return [] }
+        clip.postsBoundsChangedNotifications = true
+        var changes: [(Notification.Name, NSView)] = [(NSView.boundsDidChangeNotification, clip)]
+        if let document = clip.documentView {
+            document.postsFrameChangedNotifications = true
+            changes.append((NSView.frameDidChangeNotification, document))
+        }
+        return changes.map { name, view in
+            NotificationCenter.default.addObserver(forName: name, object: view, queue: .main) { _ in
+                MainActor.assumeIsolated { action() }
+            }
+        }
+    }
+
+    /// Where the pointer is now. AppKit reports only that it came or went, and neither when the
+    /// view arrived under it. Nil while the window is not the one in use.
+    fileprivate var pointerIsOver: Bool? {
+        guard let window, window.isKeyWindow else { return nil }
+        return visibleRect.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
+    }
+}
+
+/// Shows a `DecodedImage` as layer contents. Short animations run as a Core Animation keyframe
+/// animation (off the main thread, no per-frame view updates), longer ones are decoded frame by
+/// frame as they play. Both pause while the view is not in a window (scrolled away rows are
+/// removed from the table), and the decoded ones also while the window is hidden. A GIF of a
+/// message plays once when it is scrolled to, and again while the pointer is over it. Images that arrive
 /// asynchronously cross-fade in; images already cached appear immediately.
-final class MediaLayerNSView: NSView {
+final class MediaLayerNSView: NSView, PointerWatching {
     private(set) var image: DecodedImage?
+    /// The frames of the image when they are drawn as it plays.
+    private var stream: AnimationStream?
     private var paused = false
+    private var playback: Task<Void, Never>?
+    /// The frame on screen, so a pause goes on where it stopped.
+    private(set) var frameIndex = 0
+    /// Set before the image.
+    var playsOnce = false
+    private var hasPlayed = false
+    private var isHovered = false
+    var isPlaying: Bool { playback != nil }
+    private var observers: [NSObjectProtocol] = []
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -39,7 +88,11 @@ final class MediaLayerNSView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer.removeAnimation(forKey: "frames")
+        playback?.cancel(); playback = nil
+        frameIndex = 0
+        hasPlayed = false
         image = new
+        stream = new?.stream?.copy()
         if fade, new != nil, window != nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             let transition = CATransition()
             transition.type = .fade
@@ -47,7 +100,7 @@ final class MediaLayerNSView: NSView {
             layer.add(transition, forKey: "fade")
         }
         layer.contents = new?.first
-        if let new, new.isAnimated, new.duration > 0 {
+        if let new, !isPlayedByFrames, new.frames.count > 1, new.duration > 0 {
             let animation = CAKeyframeAnimation(keyPath: "contents")
             animation.values = new.frames
             var time = 0.0
@@ -63,15 +116,102 @@ final class MediaLayerNSView: NSView {
             layer.add(animation, forKey: "frames")
         }
         CATransaction.commit()
+        observeWindow()
         updatePlayback()
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        observeWindow()
         updatePlayback()
     }
 
+    /// Whether the frames are shown one by one from here, instead of by Core Animation.
+    private var isPlayedByFrames: Bool { image.map { $0.stream != nil || (playsOnce && $0.isAnimated) } ?? false }
+
+    /// Only for the few images that need it: most are avatars and pictures.
+    private func observeWindow() {
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
+        trackingAreas.forEach(removeTrackingArea)
+        guard let window, isPlayedByFrames else { isHovered = false; return }
+        func observe(_ name: Notification.Name, _ action: @escaping @MainActor (MediaLayerNSView) -> Void) {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { if let self { action(self) } }
+            })
+        }
+        observe(NSWindow.didChangeOcclusionStateNotification) { $0.updatePlayback() }
+        observers += observeScrolling { [weak self] in
+            if let self, !hasPlayed, playback == nil { updateFrames() }
+        }
+        guard playsOnce else { return }
+        // Another app in front gets the pointer without this view hearing of it.
+        observe(NSWindow.didResignKeyNotification) { $0.isHovered = false }
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+
+    /// The view gets its size after its place in the list, which is final once this pass is over.
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        guard !hasPlayed, isPlayedByFrames, window != nil else { return }
+        DispatchQueue.main.async { [weak self] in self?.updateFrames() }
+    }
+
+    override func mouseEntered(with event: NSEvent) { hover(true) }
+    override func mouseExited(with event: NSEvent) { hover(false) }
+
+    /// The pointer came over the image or left it. A round that has started is played to its end.
+    func hover(_ inside: Bool) {
+        isHovered = inside
+        updatePlayback()
+    }
+
+    /// Whether a decoded animation is worth its work now. Tests, whose windows are never on
+    /// screen, turn the check off.
+    var playsOnlyWhileVisible = true
+
+    private func updateFrames() {
+        guard let image, isPlayedByFrames, let window, !hasPlayed || isHovered,
+              !playsOnlyWhileVisible || window.occlusionState.contains(.visible) else {
+            // A round that is on its way ends by itself.
+            if window == nil || !hasPlayed { playback?.cancel(); playback = nil; stream?.rest() }
+            return
+        }
+        guard playback == nil, isHovered || isInSight else { return }
+        let delays = image.stream?.delays ?? image.delays, stream = stream
+        playback = Task { [weak self] in
+            let clock = ContinuousClock()
+            var due = clock.now
+            while !Task.isCancelled {
+                guard let index = self?.frameIndex else { return }
+                let next = (index + 1) % delays.count
+                due += .seconds(delays[index])
+                // Every round ends on the first frame, which is there already.
+                let frame = if let stream, next > 0 { await stream.frame(next) } else { image.frames[next] }
+                if next == 0 { stream?.rest() }
+                // A late frame is shown at once, and the ones after it keep their own pace.
+                if due < clock.now { due = clock.now } else { try? await clock.sleep(until: due, tolerance: .milliseconds(5)) }
+                guard !Task.isCancelled, let self else { return }
+                if let frame {
+                    CATransaction.begin()
+                    CATransaction.setDisableActions(true)
+                    layer?.contents = frame
+                    CATransaction.commit()
+                }
+                frameIndex = next
+                // One that never ends goes on when it is scrolled back to.
+                if !playsOnce, visibleRect.isEmpty { playback = nil; stream?.rest(); return }
+                if next == 0, playsOnce {
+                    hasPlayed = true
+                    isHovered = pointerIsOver ?? isHovered
+                    if !isHovered { playback = nil; return }
+                }
+            }
+        }
+    }
+
     private func updatePlayback() {
+        updateFrames()
         guard let layer else { return }
         let shouldPause = window == nil
         guard shouldPause != paused else { return }
@@ -94,9 +234,11 @@ struct MediaLayer: NSViewRepresentable {
     var image: DecodedImage?
     var fill = true
     var cornerRadius: CGFloat = 0
+    var playsOnce = false
 
     func makeNSView(context: Context) -> MediaLayerNSView {
         let view = MediaLayerNSView(frame: .zero)
+        view.playsOnce = playsOnce
         view.configure(fill: fill, cornerRadius: cornerRadius)
         view.set(image, fade: false)
         return view
@@ -120,6 +262,8 @@ struct RemoteImage: View {
     var cached: DecodedImage? = nil
     /// Stands in until the image is there.
     var still: NSImage? = nil
+    /// An animation plays once, and then while the pointer is over it.
+    var playsOnce = false
     @State private var loaded: DecodedImage?
     @State private var loadedKey: String?
 
@@ -129,7 +273,7 @@ struct RemoteImage: View {
         ZStack {
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(placeholder)
             if image == nil, let still { Image(nsImage: still).resizable() }
-            MediaLayer(image: image, fill: fill, cornerRadius: cornerRadius)
+            MediaLayer(image: image, fill: fill, cornerRadius: cornerRadius, playsOnce: playsOnce)
         }
         .onDisappear { loaded = nil; loadedKey = nil }
         .task(id: key) {
@@ -377,17 +521,35 @@ enum SpoilerPresentation {
     }, current: { owner in owner == nil || MediaPipeline.shared.isCurrent(owner) }, teardown: teardown)
 }
 
-final class PlayerLayerNSView: NSView {
+/// Plays the short silent video of a GIF once, and again while the pointer is over it. Between
+/// the rounds there is no player, which takes far more memory than the picture behind this view.
+final class PlayerLayerNSView: NSView, PointerWatching {
     private let playerLayer = AVPlayerLayer()
     private var player: AVQueuePlayer?
     private var looper: AVPlayerLooper?
     private var readyObservation: NSKeyValueObservation?
     private var itemObservation: NSKeyValueObservation?
+    private var loopObservation: NSKeyValueObservation?
     private(set) var source: URL?
+    /// The video on disk, which stays there while the view shows it.
+    private var file: URL?
+    private var isHovered = false
+    private var observers: [NSObjectProtocol] = []
+    /// Whether the first round waits until the video is scrolled to. Set before the source.
+    var waitsForSight = false
+    /// The first round was started, so scrolling back does not start another.
+    private var hasStarted = false
+    var isPlaying: Bool { player != nil }
+    var hasFile: Bool { file != nil }
     var onFailure: (() -> Void)?
     private lazy var ownership = playerOwnership { [weak self] in
-        guard let self else { return }
-        readyObservation = nil; itemObservation = nil
+        self?.removePlayer()
+        self?.file = nil
+        self?.isLoading = false
+    }
+    private var isLoading = false
+    private func removePlayer() {
+        readyObservation = nil; itemObservation = nil; loopObservation = nil
         player?.pause(); looper?.disableLooping(); looper = nil
         playerLayer.player = nil; player = nil; playerLayer.opacity = 0
     }
@@ -408,49 +570,122 @@ final class PlayerLayerNSView: NSView {
         layer?.cornerRadius = cornerRadius; layer?.cornerCurve = .continuous
         guard new != source else { return }
         source = new; ownership.stop()
-        guard let new else { return }
-        let owner = new.scheme == MediaPipeline.mockScheme ? nil : MediaPipeline.shared.sessionID
-        ownership.load(new, owner: owner) { [weak self] url in
-            guard let self else { return }
-            guard let url else { onFailure?(); return }
-            let player = AVQueuePlayer(); player.isMuted = true
-            player.preventsDisplaySleepDuringVideoPlayback = false
-            let looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url))
-            self.looper = looper
-            itemObservation = looper.observe(\.status, options: [.initial, .new]) { [weak self] looper, _ in
-                guard looper.status == .failed else { return }
-                Task { @MainActor [weak self] in
-                    guard let self, source == new else { return }
-                    ownership.stop()
-                    onFailure?()
-                }
-            }
-            self.player = player; playerLayer.player = player
-            readyObservation = playerLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
-                guard layer.isReadyForDisplay else { return }
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, playerLayer.isReadyForDisplay else { return }
-                    playerLayer.opacity = 1
-                }
-            }
-            if window != nil { player.play() }
+        hasStarted = false
+        updateSight()
+    }
+
+    /// Loads the video when it is seen for the first time. Once it is scrolled away again it gives
+    /// its file back: only a few can be kept at the same time, and without one a GIF stays still.
+    private func updateSight() {
+        if !hasStarted {
+            if !waitsForSight || isInSight { load() }
+        } else if waitsForSight, player == nil, file != nil, visibleRect.isEmpty {
+            ownership.stop()
         }
     }
+
+    private func load() {
+        guard let source else { return }
+        hasStarted = true
+        let owner = source.scheme == MediaPipeline.mockScheme ? nil : MediaPipeline.shared.sessionID
+        ownership.load(source, owner: owner) { [weak self] url in
+            guard let self else { return }
+            isLoading = false
+            guard let url else { onFailure?(); return }
+            // Scrolled past before it was there: it still has its first round to play.
+            if waitsForSight, !isInSight, !isHovered { ownership.stop(); hasStarted = false; return }
+            file = url
+            play()
+        }
+        isLoading = true
+    }
+
+    private func play() {
+        guard player == nil, let source else { return }
+        guard let file else {
+            if !isLoading { load() }
+            return
+        }
+        let player = AVQueuePlayer(); player.isMuted = true
+        player.preventsDisplaySleepDuringVideoPlayback = false
+        let looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: file))
+        self.looper = looper
+        itemObservation = looper.observe(\.status, options: [.initial, .new]) { [weak self] looper, _ in
+            guard looper.status == .failed else { return }
+            Task { @MainActor [weak self] in
+                guard let self, self.source == source else { return }
+                ownership.stop()
+                onFailure?()
+            }
+        }
+        // The next round shows the first picture again, as the one behind this view does.
+        loopObservation = looper.observe(\.loopCount) { [weak self] looper, _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.looper === looper else { return }
+                isHovered = pointerIsOver ?? isHovered
+                guard !isHovered else { return }
+                removePlayer()
+                updateSight()
+            }
+        }
+        self.player = player; playerLayer.player = player
+        readyObservation = playerLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
+            guard layer.isReadyForDisplay else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, playerLayer.isReadyForDisplay else { return }
+                playerLayer.opacity = 1
+            }
+        }
+        if window != nil { player.play() }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        guard trackingAreas.isEmpty else { return }
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+    override func mouseEntered(with event: NSEvent) { hover(true) }
+    override func mouseExited(with event: NSEvent) { hover(false) }
+
+    /// The pointer came over the video or left it. A round that has started is played to its end.
+    func hover(_ inside: Bool) {
+        isHovered = inside
+        if inside { play() }
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window != nil {
-            if player == nil, let source { self.source = nil; configure(source: source, cornerRadius: layer?.cornerRadius ?? 0) }
-            else { player?.play() }
-        } else { ownership.stop() }
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
+        guard let window else { isHovered = false; ownership.stop(); return }
+        observers.append(NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.isHovered = false }
+        })
+        if waitsForSight { observers += observeScrolling { [weak self] in self?.updateSight() } }
+        if file == nil {
+            hasStarted = false
+            updateSight()
+        } else { player?.play() }
+    }
+
+    /// The view gets its size after its place in the list, which is final once this pass is over.
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        guard waitsForSight, !hasStarted, window != nil else { return }
+        DispatchQueue.main.async { [weak self] in self?.updateSight() }
     }
 }
 
 struct LoopingVideo: NSViewRepresentable {
     var url: URL?
     var cornerRadius: CGFloat = 0
+    var waitsForSight = false
     var onFailure: () -> Void = {}
     func makeNSView(context: Context) -> PlayerLayerNSView { PlayerLayerNSView(frame: .zero) }
-    func updateNSView(_ view: PlayerLayerNSView, context: Context) { view.onFailure = onFailure; view.configure(source: url, cornerRadius: cornerRadius) }
+    func updateNSView(_ view: PlayerLayerNSView, context: Context) {
+        view.onFailure = onFailure; view.waitsForSight = waitsForSight
+        view.configure(source: url, cornerRadius: cornerRadius)
+    }
     static func dismantleNSView(_ view: PlayerLayerNSView, coordinator: ()) { view.configure(source: nil, cornerRadius: 0) }
 }
 
@@ -536,7 +771,6 @@ struct PlayBadge: View {
         Image(systemName: "play.fill")
             .font(.system(size: 20, weight: .semibold))
             .foregroundStyle(.white)
-            .offset(x: 1)
             .frame(width: 52, height: 52)
             .background(Circle().fill(.black.opacity(0.55)))
             .accessibilityHidden(true)

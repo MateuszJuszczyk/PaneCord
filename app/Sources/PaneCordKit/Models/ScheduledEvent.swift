@@ -183,8 +183,7 @@ public struct RecurrenceRule: Hashable, Sendable {
     }
 
     /// A short human summary, such as "Every 2 weeks on Monday and Wednesday". The weekday
-    /// names come from the user's calendar, so they are localized by the system rather than
-    /// by the catalog.
+    /// names come from the system rather than from the catalog, in the interface language.
     public var summary: String {
         let every = interval <= 1
             ? LocalizedString.string("members.events.recurrence.every", frequency.unit)
@@ -209,7 +208,9 @@ public struct RecurrenceRule: Hashable, Sendable {
     /// The localized name of a weekday, where 0 is Monday. An out-of-range day falls back to
     /// its number rather than crashing.
     public static func weekdayName(_ day: Int) -> String {
-        let names = Calendar.current.weekdaySymbols
+        var calendar = Calendar.current
+        calendar.locale = LocalizedString.locale
+        let names = calendar.weekdaySymbols
         // `weekdaySymbols` starts at Sunday, while Discord starts at Monday.
         guard (0...6).contains(day) else { return "\(day)" }
         return names[(day + 1) % 7]
@@ -220,13 +221,14 @@ public struct RecurrenceRule: Hashable, Sendable {
     public static func ordinal(_ n: Int) -> String {
         if n == -1 { return LocalizedString.string("members.events.recurrence.last") }
         let formatter = NumberFormatter()
+        formatter.locale = LocalizedString.locale
         formatter.numberStyle = .ordinal
         return formatter.string(from: NSNumber(value: n)) ?? "\(n)"
     }
 
     /// Joins names the way the locale does, so a two-item list reads "A and B".
     static func list(_ items: [String]) -> String {
-        ListFormatter.localizedString(byJoining: items)
+        items.formatted(.list(type: .and).locale(LocalizedString.locale))
     }
 }
 

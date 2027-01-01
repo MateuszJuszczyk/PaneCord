@@ -45,6 +45,7 @@
 "settings.language.picker" = "Dil";
 "settings.language.system" = "Sistem varsayılanı";
 "settings.language.note" = "Yalnızca uygulamanın arayüzünü değiştirir; arayüz İngilizce başlar. Discord’un kendi mesajlarında kullandığı dil Hesabım bölümünden ayarlanır.";
+"settings.language.menusNote" = "macOS, Dosya ve Düzen gibi menüleri PaneCord açılırken adlandırır. Uygulamayı bir sonraki açışında değişirler.";
 "settings.tab.about" = "Hakkında";
 
 /* Keyboard shortcut settings */
@@ -503,6 +504,7 @@
 "sidebar.category.expanded" = "%@, genişletilmiş";
 "sidebar.channel.kind" = "Kanal %@";
 "sidebar.channel.unread" = "okunmamış";
+"sidebar.channel.private" = "özel";
 "sidebar.channel.mention.one" = "1 bahsetme";
 "sidebar.channel.mention.other" = "%lld bahsetme";
 "sidebar.channel.callDuration" = "Arama sürüyor: %@";
@@ -1419,7 +1421,7 @@
 "permissions.manageChannels.name" = "Kanalları yönet";
 "permissions.manageChannels.explanation" = "Bu kanalı yeniden adlandırır, düzenler ve siler.";
 "permissions.manageRoles.name" = "Rolleri yönet";
-"permissions.manageRoles.explanation" = "Bu kanala özel izinleri değiştirir.";
+"permissions.manageRoles.explanation" = "Bu kanalın izinlerini değiştirir.";
 "permissions.createInvite.name" = "Davet oluştur";
 "permissions.createInvite.explanation" = "Bu kanala başkalarını davet eder.";
 "permissions.connect.name" = "Bağlan";
@@ -1901,7 +1903,7 @@
    forwarding, polls, pins, forum lists, the stage and the voice panel. */
 "common.loadMore" = "Daha fazla yükle";
 "sidebar.permissions.title" = "İzinler";
-"sidebar.permissions.inherit" = "Devral";
+"sidebar.permissions.inherit" = "Nötr";
 "sidebar.permissions.allow" = "İzin ver";
 "sidebar.permissions.deny" = "Engelle";
 "sidebar.groupDm.title" = "Yeni mesaj grubu";
@@ -2085,10 +2087,34 @@
 "sidebar.channel.nameField" = "Kanal adı";
 "sidebar.channel.topicField" = "Konu";
 "sidebar.permissions.open" = "İzinler…";
-"sidebar.permissions.openHint" = "Bu kanalın rol ve üye izinlerini düzenle";
+"sidebar.permissions.openHint" = "Bu kanalı kimlerin görüp kullanabileceğini seç";
 "sidebar.permissions.loading" = "İzinler yükleniyor…";
-"sidebar.permissions.addOverwrite" = "Özel izin ekle";
-"sidebar.permissions.addOverwriteHint" = "Bir rol veya üye için izin ekle";
+"sidebar.permissions.addOverwrite" = "Rol veya üye ekle";
+"sidebar.permissions.addOverwriteHint" = "Başka bir rol veya üye için izinleri ayarla";
+"sidebar.permissions.privateChannel" = "Özel kanal";
+"sidebar.permissions.privateCategory" = "Özel kategori";
+"sidebar.permissions.privateDetail" = "Yalnızca aşağıda izin verdiğin roller ve üyeler görebilir. Sunucu sahibi ve yöneticiler her zaman görebilir.";
+"sidebar.permissions.lockout" = "Kaydettikten sonra bu kanalı sen de göremezsin. Erişimini korumak için kendine veya rollerinden birine “Kanalı görüntüle” izni ver.";
+"sidebar.permissions.roles" = "Roller";
+"sidebar.permissions.members" = "Üyeler";
+"sidebar.permissions.groupGeneral" = "Genel izinler";
+"sidebar.permissions.groupText" = "Metin izinleri";
+"sidebar.permissions.groupVoice" = "Ses izinleri";
+"sidebar.permissions.neutralHint" = "Nötr (/), kararı sunucunun rol izinlerine bırakır.";
+"sidebar.permissions.search" = "Rol ve üye ara";
+"sidebar.permissions.noMatches" = "Eşleşen rol veya üye yok";
+"sidebar.permissions.remove" = "Kanaldan kaldır";
+"sidebar.permissions.restore" = "Koru";
+"sidebar.permissions.removed" = "Burada ayarlanan izinler kaydettiğinde kaldırılacak.";
+"sidebar.permissions.clear" = "Tümünü nötr yap";
+"sidebar.permissions.unsaved" = "Kaydedilmemiş değişiklikler";
+"sidebar.permissions.reset" = "Sıfırla";
+"sidebar.permissions.save" = "Kaydet";
+"sidebar.permissions.saving" = "Kaydediliyor…";
+"sidebar.permissions.saveFailed" = "%@ kaydedilmedi: %@";
+"sidebar.permissions.closeTitle" = "Kapatmadan önce değişiklikler kaydedilsin mi?";
+"sidebar.permissions.discard" = "Değişiklikleri at";
+"sidebar.permissions.keepEditing" = "Düzenlemeye devam et";
 "sidebar.join.lookUp" = "Ara";
 "sidebar.groupDm.searchFriends" = "Arkadaşlarda ara";
 "sidebar.groupDm.noFriendsTitle" = "Uygun arkadaş yok";
@@ -2393,6 +2419,40 @@
 "cosmetics.nameStyles" = "İsim stillerini göster";
 "cosmetics.effects" = "Profil efektlerini ve çerçevelerini göster";
 "cosmetics.note" = "Diğer kişiler için geçerlidir. Sizinkiler her zaman gösterilir.";
+"localCosmetics.section" = "Yerel süsler";
+"localCosmetics.note" = "Bunları yalnızca siz görürsünüz. Bu Mac’te kalır ve Discord’a asla gönderilmez.";
+"localCosmetics.add" = "Süs ekle…";
+"localCosmetics.edit" = "Düzenle…";
+"localCosmetics.remove" = "Kaldır";
+"localCosmetics.reveal" = "JSON’u Finder’da göster";
+"localCosmetics.reload" = "Diskten yeniden yükle";
+"localCosmetics.missing" = "Görüntü yok veya desteklenmiyor";
+"localCosmetics.addTitle" = "Yerel süs ekle";
+"localCosmetics.editTitle" = "Yerel süsleri düzenle";
+"localCosmetics.userID" = "Kullanıcı kimliği";
+"localCosmetics.useMine" = "Kendi kimliğimi kullan";
+"localCosmetics.slot.avatarDecoration" = "Avatar süslemesi";
+"localCosmetics.slot.nameplate" = "İsim plakası";
+"localCosmetics.slot.profileEffect" = "Profil efekti";
+"localCosmetics.url" = "Discord görüntü bağlantısı";
+"localCosmetics.choose" = "Görüntü seç…";
+"localCosmetics.clear" = "Temizle";
+"localCosmetics.localFile" = "Bu Mac’teki görüntü";
+"localCosmetics.animated" = "Animasyonlu";
+"localCosmetics.palette" = "Renk tonu";
+"localCosmetics.palette.none" = "Yok";
+"localCosmetics.effectSKU" = "Efekt SKU’su (isteğe bağlı)";
+"localCosmetics.catalog" = "Discord kataloğu…";
+"localCosmetics.search" = "Ara";
+"localCosmetics.preview" = "Önizleme";
+"localCosmetics.catalogNote" = "Discord Mağazası’ndan resmi görseller. Seçmek satın alma yapmaz ve yalnızca bu Mac’i değiştirir.";
+"localCosmetics.catalogEmpty" = "Hiçbir şey bulunamadı.";
+"localCosmetics.error.url" = "Discord’daki bir görüntünün https bağlantısını kullanın veya Mac’inizden bir görüntü seçin.";
+"localCosmetics.error.type" = "PNG, JPEG, GIF, WebP veya APNG görüntüsü seçin.";
+"localCosmetics.error.size" = "Bu görüntü 20 MB’tan büyük.";
+"localCosmetics.error.unreadable" = "Bu görüntü yüklenemedi.";
+"localCosmetics.error.json" = "local-cosmetics.json okunamadı. Dosyayı düzeltin veya silin, ardından yeniden yükleyin.";
+"localCosmetics.error.save" = "Yerel süsler kaydedilemedi.";
 
 /* Recordable actions */
 "app.menu.voice" = "Ses";
@@ -2974,9 +3034,6 @@
 "forum.tagSelected" = "Seçildi";
 "forum.tagNotSelected" = "Seçilmedi";
 "forum.showAllPostsHint" = "Tüm gönderileri yeniden göster";
-"permissions.overwriteKind.role" = "rol";
-"permissions.overwriteKind.member" = "üye";
-"permissions.overwriteLabel" = "%@, %@ geçersiz kılma";
 "search.historyLimit" = "Arama sınırına ulaşıldı. Tarih aralığını daraltın.";
 "chat.modal.invalidForm" = "Uygulama geçersiz bir form döndürdü.";
 "session.clearFailed" = "Yerel önbellek temizlenemedi.";
@@ -3076,3 +3133,7 @@
 "updates.manual" = "Yeni sürümü indirin. Homebrew ile yüklediyseniz brew upgrade panecord komutunu çalıştırın.";
 "session.previousLogin" = "PaneCord önceki sürümde kaydedilen oturum bilgilerini kullanamıyor. Kayıtlı her hesapta yeniden oturum açın.";
 "session.unlockKeychain" = "Anahtar zincirinin kilidini açıp tekrar deneyin. Oturum bilgileriniz silinmedi.";
+
+"chat.mention.channelsAndRoles" = "Kanallar ve Roller";
+"chat.mention.serverGuide" = "Sunucu Rehberi";
+"chat.mention.linkedRoles" = "Bağlantılı Roller";

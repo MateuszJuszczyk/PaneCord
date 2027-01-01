@@ -165,22 +165,39 @@ private extension String {
     }
 }
 
+/// The session of the player requests. It stays the same until the proxy changes: a session and its
+/// connections stay in memory even after it was closed, so with one for each request the app
+/// grew for as long as it was open.
+final class SpotifySession: @unchecked Sendable {
+    static let shared = SpotifySession()
+    private let lock = NSLock()
+    private var session: URLSession?
+    private var sessionProxy: NetworkProxy?
+
+    func current(proxy: NetworkProxy? = NetworkProxy.current) -> URLSession {
+        lock.withLock {
+            if let session, sessionProxy == proxy { return session }
+            // Not at once: a request that already has it must still be able to start.
+            if let old = session { DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 30) { old.finishTasksAndInvalidate() } }
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.urlCache = nil
+            configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+            configuration.httpCookieStorage = nil
+            configuration.urlCredentialStorage = nil
+            configuration.timeoutIntervalForRequest = 10
+            proxy?.apply(to: configuration)
+            let fresh = URLSession(configuration: configuration)
+            session = fresh
+            sessionProxy = proxy
+            return fresh
+        }
+    }
+}
+
 /// The Spotify Web API reader, through a session that carries the app's proxy settings.
 /// Tokens travel in the Authorization header only and are never logged.
 struct SpotifyPlayerClient: Sendable {
-    var makeSession: @Sendable () -> URLSession = { SpotifyPlayerClient.proxySession() }
-
-    /// A fresh ephemeral session per request, so a proxy change applies at once.
-    static func proxySession() -> URLSession {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.urlCache = nil
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.httpCookieStorage = nil
-        configuration.urlCredentialStorage = nil
-        configuration.timeoutIntervalForRequest = 10
-        NetworkProxy.current?.apply(to: configuration)
-        return URLSession(configuration: configuration)
-    }
+    var makeSession: @Sendable () -> URLSession = { SpotifySession.shared.current() }
 
     /// Longest `Retry-After` the player will honour. Matches the `.forbidden` backoff.
     static let maxRetryAfter: TimeInterval = 300
@@ -200,15 +217,15 @@ struct SpotifyPlayerClient: Sendable {
         request.httpMethod = "GET"
         request.timeoutInterval = 10
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
-        let session = makeSession()
-        defer { session.invalidateAndCancel() }
         let bytes: URLSession.AsyncBytes
         let response: URLResponse
         do {
-            (bytes, response) = try await session.bytes(for: request)
+            (bytes, response) = try await makeSession().bytes(for: request)
         } catch {
             return .failed
         }
+        // The session stays, so an answer that is not read to its end has to be stopped here.
+        defer { bytes.task.cancel() }
         guard let http = response as? HTTPURLResponse else {
             return .failed
         }

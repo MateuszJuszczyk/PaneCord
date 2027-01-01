@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import SwiftUI
 
 // MARK: - Tokens
@@ -13,11 +14,6 @@ enum LayoutMetrics {
     static let sidebarRow: CGFloat = 44
     static let rowRadius: CGFloat = 8
     static let columnInset: CGFloat = 16
-    /// The corner of a shape inside another one: their curves run in parallel when the inner
-    /// radius is smaller by the inset. With a large inset it stays at half, or it looks square.
-    static func innerRadius(_ outer: CGFloat, inset: CGFloat) -> CGFloat { max(outer - inset, outer / 2) }
-    /// Cards in a message or a sheet, and what lies in them at their usual inset of 12.
-    static let cardRadius: CGFloat = 16
     static let control: CGFloat = 32
     /// The sidebar user panel and the chat composer form one line across the window:
     /// same single-line height, same distance from the window's bottom edge.
@@ -32,10 +28,28 @@ enum LayoutMetrics {
 public enum AppIcon {
     /// Loads the bundled application icon, falling back to `PaneCordKit`'s resource bundle
     /// so unbundled runs and Dock refreshes show the current artwork.
-    public static func image() -> NSImage? {
-        let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns")
+    public static func image() -> NSImage? { url.flatMap { NSImage(contentsOf: $0) } }
+
+    /// The icon to set on the running app, which keeps it for good. The Dock shows it at up to 256
+    /// pixels, and drawn from the full one of 1024 it takes 8 MB.
+    public static func dockImage() -> NSImage? {
+        guard let url, let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        for index in 0..<CGImageSourceGetCount(source) {
+            let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
+            guard properties?[kCGImagePropertyPixelWidth] as? Int == 512, let picture = CGImageSourceCreateImageAtIndex(source, index, nil) else { continue }
+            // Unlike the one `NSImage(cgImage:size:)` makes, this one has its size on every screen.
+            let drawn = NSBitmapImageRep(cgImage: picture)
+            drawn.size = NSSize(width: 256, height: 256)
+            let icon = NSImage(size: drawn.size)
+            icon.addRepresentation(drawn)
+            return icon
+        }
+        return image()
+    }
+
+    private static var url: URL? {
+        Bundle.main.url(forResource: "AppIcon", withExtension: "icns")
             ?? Bundle.module.url(forResource: "AppIcon", withExtension: "icns")
-        return url.flatMap { NSImage(contentsOf: $0) }
     }
 }
 
@@ -334,7 +348,7 @@ struct AvatarView: View {
     }
 }
 
-private struct AvatarDecorationArtwork: View {
+struct AvatarDecorationArtwork: View {
     let decoration: AvatarDecoration
     let size: CGFloat
     let animates: Bool
@@ -346,7 +360,7 @@ private struct AvatarDecorationArtwork: View {
         let playsAnimation = decoration.isAnimated && animates && !reduceMotion
             && model?.userSettings?.gifAutoPlay != false
         // The CDN's PNG endpoint serves the animation without converting it in passthrough mode.
-        let url = playsAnimation
+        let url = playsAnimation && decoration.url.scheme != MediaPipeline.localCosmeticScheme
             ? decoration.url.appending(queryItems: [URLQueryItem(name: "passthrough", value: "true")])
             : decoration.url
         RemoteImage(request: MediaRequest(url: url, maxPixel: min(512, max(16, Int(size * scale))),
@@ -416,9 +430,12 @@ struct StyledName: View {
 
 /// A profile effect drawn behind a card: every layer scaled from the authored 450 x 880 canvas
 /// onto the card, painted back to front. The layers are animated artwork, but only their first
-/// frame is drawn, so the effect is a still backdrop rather than a playing animation.
+/// frame is drawn, so the effect is a still backdrop rather than a playing animation. An image the
+/// person picked on this Mac does play: it is one loop, not a layer of a timed sequence.
 struct ProfileEffectBackdrop: View {
     var effect: ProfileEffect
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(AppModel.self) private var model: AppModel?
     /// When the card appeared, so the timeline starts at the effect's first frame rather than
     /// at an arbitrary point in its loop.
     @State private var started = Date()
@@ -448,11 +465,14 @@ struct ProfileEffectBackdrop: View {
                 ForEach(Array(effect.layers.enumerated()), id: \.offset) { index, layer in
                     let width = CGFloat(layer.width ?? Int(ProfileEffect.canvas.width)) * scale
                     let height = CGFloat(layer.height ?? Int(ProfileEffect.canvas.height)) * scale
+                    let plays = layer.url.scheme == MediaPipeline.localCosmeticScheme && !reduceMotion
+                        && model?.userSettings?.gifAutoPlay != false
                     RemoteImage(
                         request: MediaRequest(
                             url: layer.url,
-                            maxPixel: min(1024, max(64, Int(max(width, height) * mediaScale))),
-                            animated: false),
+                            // Smaller frames leave room in the frame budget for a smooth loop.
+                            maxPixel: min(plays ? 512 : 1024, max(64, Int(max(width, height) * mediaScale))),
+                            animated: plays),
                         fill: true, placeholder: .clear)
                         .frame(width: width, height: height)
                         .offset(x: CGFloat(layer.x) * scale, y: CGFloat(layer.y) * scale)
@@ -514,7 +534,8 @@ struct NameplateBackdrop: View {
             }
             .frame(width: width, height: height)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+        // Without a minimum of 0 the frame would grow to the artwork, which is wider than a short row.
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .trailing)
         // Track height only: horizontal sidebar resizing never changes row height and must not
         // re-evaluate every nameplate row on each drag pixel.
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newHeight in
@@ -582,7 +603,7 @@ struct MentionBadge: View {
             .font(.system(size: 10, weight: .bold, design: .rounded))
             .monospacedDigit()
             .foregroundStyle(.white)
-            .padding(.horizontal, count < 10 ? 4 : 5.5)
+            .padding(.horizontal, 4)
             .frame(minWidth: 16, minHeight: 16)
             .fixedSize()
             .background(Capsule().fill(Color(nsColor: .systemRed)))

@@ -143,6 +143,12 @@ public final class NotificationService: NSObject, UNUserNotificationCenterDelega
         center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
     }
 
+    /// The buttons of a notification are registered with their titles.
+    func languageChanged() {
+        guard requestedAuthorization else { return }
+        UNUserNotificationCenter.current().setNotificationCategories([Self.category])
+    }
+
     /// The category a posted notification uses: a reply field and a mark-as-read button.
     private static var category: UNNotificationCategory {
         let reply = UNTextInputNotificationAction(
