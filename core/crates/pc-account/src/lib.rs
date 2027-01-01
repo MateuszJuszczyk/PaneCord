@@ -491,6 +491,8 @@ pub struct ChannelNotificationSettings {
     pub mute_config: Option<ChannelMuteConfig>,
     pub suppress_everyone: Option<bool>,
     pub suppress_roles: Option<bool>,
+    /// The account picked this channel, or everything in this category, for its channel list.
+    pub opted_in: bool,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GuildNotificationSettings {
@@ -500,6 +502,9 @@ pub struct GuildNotificationSettings {
     pub suppress_everyone: Option<bool>,
     pub suppress_roles: Option<bool>,
     pub mobile_push: Option<bool>,
+    /// Only the channels the account opted in to are shown in the channel list.
+    pub opt_in_channels: Option<bool>,
+    pub hide_muted_channels: Option<bool>,
     pub channel_overrides: BTreeMap<String, ChannelNotificationSettings>,
 }
 /// Borrowed inputs for one incoming guild message, from the same gateway projection.
@@ -699,6 +704,11 @@ fn channel_notification_fields(entry: &mut ChannelNotificationSettings, v: &Valu
         entry.suppress_roles = Some(b);
     }
 }
+/// `OPT_IN_CHANNELS_ON` in a guild's settings and `OPT_IN_ENABLED` in a channel override. Both
+/// come from the community documentation; Discord does not document user settings.
+const OPT_IN_CHANNELS_ON: u64 = 1 << 14;
+const OPT_IN_ENABLED: u64 = 1 << 12;
+
 /// The `guild_notifications` key for direct and group messages. Discord sends their
 /// overrides in one entry whose `guild_id` is an explicit null.
 pub const DIRECT_NOTIFICATIONS: &str = "0";
@@ -723,6 +733,12 @@ fn guild_notification(s: &mut AccountSnapshot, v: &Value) {
     if let Some(b) = v.get("mobile_push").and_then(Value::as_bool) {
         g.mobile_push = Some(b);
     }
+    if let Some(flags) = v.get("flags").and_then(Value::as_u64) {
+        g.opt_in_channels = Some(flags & OPT_IN_CHANNELS_ON != 0);
+    }
+    if let Some(b) = v.get("hide_muted_channels").and_then(Value::as_bool) {
+        g.hide_muted_channels = Some(b);
+    }
     // A supplied array is the complete override list; an omitted one leaves it unchanged.
     if let Some(overrides) = v.get("channel_overrides").and_then(Value::as_array) {
         let mut channels = BTreeMap::new();
@@ -730,6 +746,9 @@ fn guild_notification(s: &mut AccountSnapshot, v: &Value) {
             if let Some(id) = field(c, "channel_id") {
                 let mut entry = g.channel_overrides.get(&id).cloned().unwrap_or_default();
                 channel_notification_fields(&mut entry, c);
+                // Discord leaves the flags out when none is set, so a missing field is a choice too.
+                let flags = c.get("flags").and_then(Value::as_u64).unwrap_or(0);
+                entry.opted_in = flags & OPT_IN_ENABLED != 0;
                 channels.insert(id, entry);
             }
         }
@@ -3711,6 +3730,45 @@ mod tests {
         state
             .apply_dispatch("USER_GUILD_SETTINGS_UPDATE", json!({"guild_id":null}))
             .unwrap();
+    }
+    #[test]
+    fn channel_list_choices_follow_the_account() {
+        let state = AccountState::default();
+        state.apply_ready(json!({"user_guild_settings":{"entries":[{"guild_id":"1","flags":16384,"hide_muted_channels":true,"channel_overrides":[{"channel_id":"2","flags":4096},{"channel_id":"3","flags":2048},{"channel_id":"4"}]}]}})).unwrap();
+        let read = || state.snapshot().guild_notifications["1"].clone();
+        let guild = read();
+        assert_eq!(guild.opt_in_channels, Some(true));
+        assert_eq!(guild.hide_muted_channels, Some(true));
+        let picked = |guild: &GuildNotificationSettings| {
+            guild
+                .channel_overrides
+                .iter()
+                .filter(|(_, c)| c.opted_in)
+                .map(|(id, _)| id.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(picked(&guild), ["2"]);
+        // Another device removes one channel and adds another. Flags left out are no flags.
+        state.apply_dispatch("USER_GUILD_SETTINGS_UPDATE", json!({"guild_id":"1","channel_overrides":[{"channel_id":"2"},{"channel_id":"3","flags":6144}]})).unwrap();
+        let guild = read();
+        assert_eq!(picked(&guild), ["3"]);
+        assert_eq!(guild.opt_in_channels, Some(true));
+        // An update about something else keeps the choice, and turning it off lists everything.
+        state
+            .apply_dispatch(
+                "USER_GUILD_SETTINGS_UPDATE",
+                json!({"guild_id":"1","muted":true}),
+            )
+            .unwrap();
+        assert_eq!(read().opt_in_channels, Some(true));
+        state
+            .apply_dispatch(
+                "USER_GUILD_SETTINGS_UPDATE",
+                json!({"guild_id":"1","flags":8192,"hide_muted_channels":false}),
+            )
+            .unwrap();
+        assert_eq!(read().opt_in_channels, Some(false));
+        assert_eq!(read().hide_muted_channels, Some(false));
     }
     #[test]
     fn channel_mute_config_windows() {

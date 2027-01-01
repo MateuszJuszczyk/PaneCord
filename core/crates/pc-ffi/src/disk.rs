@@ -346,6 +346,7 @@ fn retain_offline_fields(value: &mut serde_json::Value, parent: &str) {
                             | "suppress_everyone"
                             | "suppress_roles"
                             | "mobile_push"
+                            | "hide_muted_channels"
                             | "mute"
                             | "deaf"
                             | "self_mute"

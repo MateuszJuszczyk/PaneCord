@@ -11,8 +11,8 @@ struct ChannelListMenuItems: View {
         if model.hasListableChannels(in: guild) {
             Button(LocalizedString.string("sidebar.browse.menu"), systemImage: "list.bullet.indent", action: browse)
             Toggle(LocalizedString.string("sidebar.browse.hideMuted"), isOn: Binding(
-                get: { model.channelList.hidingMuted.contains(guild) },
-                set: { value in withAnimation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .paneStandard) { model.channelList.setHidingMuted(value, guild: guild) } }))
+                get: { model.hidesMutedChannels(guild) },
+                set: { value in withAnimation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .paneStandard) { model.setHidesMutedChannels(value, guild: guild) } }))
         }
     }
 }
@@ -25,7 +25,7 @@ struct ChannelListItem: View {
     var body: some View {
         // The open channel stays listed, so it cannot be removed from under the user.
         Button(LocalizedString.string("sidebar.browse.remove"), systemImage: "eye.slash") {
-            withAnimation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .paneStandard) { model.channelList.setRemoved(channel.id, guild: channel.guildID, true) }
+            withAnimation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .paneStandard) { model.setListed(channel, false) }
         }
         .disabled(channel.id == model.selectedChannelID)
     }
@@ -46,15 +46,15 @@ struct BrowseChannelsSheet: View {
     }
 
     var body: some View {
-        let hiddenCount = model.channelList.removed[guild]?.count ?? 0
+        let hasHidden = (model.channelsByGuild[guild] ?? []).contains { $0.threadKind == nil && !model.isSwitchedOn($0) }
         VStack(spacing: 0) {
             HStack {
                 Text(LocalizedString.string("sidebar.browse.title")).font(.headline)
                 Spacer()
                 Button(LocalizedString.string("sidebar.browse.showAll")) {
-                    withAnimation(reduceMotion ? nil : .paneStandard) { model.channelList.showAll(guild: guild) }
+                    withAnimation(reduceMotion ? nil : .paneStandard) { model.listAllChannels(guild: guild) }
                 }
-                .disabled(hiddenCount == 0)
+                .disabled(!hasHidden)
             }
             .padding(16)
             Divider()
@@ -86,9 +86,9 @@ struct BrowseChannelsSheet: View {
 
     private func row(_ channel: Channel, isHeader: Bool = false) -> some View {
         Toggle(isOn: Binding(
-            get: { !model.channelList.isRemoved(channel.id, guild: guild) },
+            get: { model.isSwitchedOn(channel) },
             set: { listed in
-                withAnimation(reduceMotion ? nil : .paneStandard) { model.channelList.setRemoved(channel.id, guild: guild, !listed) }
+                withAnimation(reduceMotion ? nil : .paneStandard) { model.setListed(channel, listed) }
             })) {
             Label(channel.name, systemImage: channel.kind.symbol)
                 .font(isHeader ? .subheadline.weight(.semibold) : .body)

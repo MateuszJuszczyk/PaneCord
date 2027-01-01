@@ -602,7 +602,9 @@ public actor CoreDiscordClient: DiscordClientService, AccountGIFFavoritesService
                                            level: scope.messageNotifications),
                 suppressEveryone: scope.suppressEveryone, suppressRoles: scope.suppressRoles,
                 mobilePush: scope.mobilePush ?? true,
-                channels: Dictionary(channels, uniquingKeysWith: { _, new in new })))
+                channels: Dictionary(channels, uniquingKeysWith: { _, new in new }),
+                listed: scope.optInChannels ? Set(scope.channels.filter(\.optedIn).map(\.channelId)) : nil,
+                hidesMuted: scope.hideMutedChannels))
         }, uniquingKeysWith: { _, new in new })
     }
     public func guildPermissions() async -> [Snowflake: UInt64] {

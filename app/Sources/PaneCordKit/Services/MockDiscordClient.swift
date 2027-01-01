@@ -53,6 +53,11 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
     private var notificationSettings: [Snowflake: [Snowflake: ChannelNotificationSettings]] = [:]
     /// Guild-wide settings written in this session; a guild with no entry reads its default.
     private var guildNotificationSettings: [Snowflake: GuildNotificationSettings] = [:]
+    /// The account's channel list as another device would have set it. A test seeds one.
+    private var channelLists: [Snowflake: (listed: Set<Snowflake>?, hidesMuted: Bool)] = [:]
+    func mockSetChannelList(guild: Snowflake, listed: Set<Snowflake>?, hidesMuted: Bool = false) {
+        channelLists[guild] = (listed, hidesMuted)
+    }
     private let world: World
     /// Layout, pin and forum-settings changes made through `NavigationAdminService`.
     let navigationState = MockNavigationState()
@@ -1001,6 +1006,10 @@ public actor MockDiscordClient: DiscordClientService, ForumClientService, Thread
             scopes[guild]?.suppressEveryone = settings.suppressEveryone ?? false
             scopes[guild]?.suppressRoles = settings.suppressRoles ?? false
             scopes[guild]?.mobilePush = settings.mobilePush ?? true
+        }
+        for (guild, list) in channelLists {
+            scopes[guild, default: NotificationScope()].listed = list.listed
+            scopes[guild]?.hidesMuted = list.hidesMuted
         }
         return scopes
     }

@@ -106,6 +106,31 @@ private let layout = [
     }
 }
 
+/// One server with an open channel, 21, and an unread one, 20.
+private actor ListedChannelFixture: DiscordClientService {
+    nonisolated let supportsReadStates = true
+    nonisolated let loadsChannelsOnDemand = true
+    private var listed: Set<Snowflake>?
+    private var mentions: UInt64 = 0
+    func set(listed: Set<Snowflake>?) { self.listed = listed }
+    func set(mentions: UInt64) { self.mentions = mentions }
+    func notificationScopes() async -> [Snowflake: NotificationScope] { [100: NotificationScope(listed: listed)] }
+    func readStates(ids: [Snowflake]) async throws -> [ChannelReadState] {
+        ids.map { ChannelReadState(channelID: $0, known: true, acknowledgedID: 10, projectedMentionCount: $0 == 20 ? mentions : 0) }
+    }
+    func currentUser() async throws -> User { User(id: 1, username: "me", displayName: "Me", avatarHue: 0) }
+    func guilds() async throws -> [GuildNode] { [.guild(Guild(id: 100, name: "Open", iconHue: 0))] }
+    func channels(guild: Snowflake) async throws -> [Channel] {
+        var unread = Channel(id: 20, guildID: guild, name: "unread", kind: .text, position: 1)
+        unread.latestMessageID = 30
+        return [Channel(id: 21, guildID: guild, name: "general", kind: .text, position: 0), unread]
+    }
+    func privateChannels() async throws -> [PrivateChannel] { [] }
+    func messages(channel: Snowflake, before: Snowflake?, limit: Int) async throws -> [Message] { [] }
+    func members(guild: Snowflake) async throws -> [Member] { [] }
+    func sendMessage(channel: Snowflake, draft: MessageDraft) async throws -> Message { throw DiscordServiceError.unknownChannel }
+}
+
 @Suite @MainActor struct NavigationAdminModelTests {
     private func bootstrapped(_ service: MockDiscordClient) async -> AppModel {
         let model = AppModel(service: service, persistsAppearance: false, persistsDrafts: false)
@@ -174,6 +199,103 @@ private let layout = [
         #expect(await headings(holding: .viewChannel) == all)
     }
 
+    /// Channels hidden in Discord itself, for example on a phone, are hidden here as well.
+    @Test func theListFollowsTheOneKeptInDiscord() async throws {
+        let service = MockDiscordClient()
+        let model = await bootstrapped(service)
+        let guild = try await forumGuild(model)
+        func shown() -> Set<Snowflake> { Set(model.sidebarSections(guild: guild).flatMap(\.channels).map(\.id)) }
+        func discord(lists listed: Set<Snowflake>?, hidesMuted: Bool = false) async {
+            await service.mockSetChannelList(guild: guild, listed: listed, hidesMuted: hidesMuted)
+            await model.refreshMenuState()
+        }
+        let all = shown()
+        let categories = model.sidebarSections(guild: guild).filter { $0.category != nil && $0.channels.count > 1 }
+        let section = try #require(categories.first)
+        let category = try #require(section.category)
+        let one = try #require(section.channels.first { $0.id != model.selectedChannelID })
+        let open = Set([model.selectedChannelID].compactMap(\.self)).intersection(all)
+
+        // One channel picked in a category that is not picked itself: only it, under its heading.
+        await discord(lists: [one.id])
+        #expect(shown() == open.union([one.id]))
+        #expect(model.sidebarSections(guild: guild).contains { $0.category?.id == category.id })
+        // A picked category lists everything inside it.
+        await discord(lists: [category.id])
+        #expect(shown() == open.union(section.channels.map(\.id)))
+
+        // A choice made here wins, and one that matches Discord goes on following it.
+        let hidden = try #require(model.channelsByGuild[guild]?.first { $0.kind == .text && $0.parentID != category.id && !shown().contains($0.id) })
+        model.setListed(hidden, true)
+        #expect(shown().contains(hidden.id) && model.isSwitchedOn(hidden))
+        model.setListed(one, false)
+        #expect(!shown().contains(one.id))
+        model.setListed(one, true)
+        await discord(lists: [hidden.id])
+        #expect(shown() == open.union([hidden.id]))
+        model.setListed(hidden, false)
+        model.setListed(hidden, true)
+        await discord(lists: [one.id])
+        #expect(shown() == open.union([one.id]))
+
+        model.listAllChannels(guild: guild)
+        #expect(shown() == all)
+        await discord(lists: nil)
+        #expect(shown() == all)
+    }
+
+    /// A channel the account keeps out of its Discord list has no row, so it must not mark its
+    /// server either. A ping brings both.
+    @Test func aChannelOutsideTheListMarksItsServerOnlyForAPing() async throws {
+        let service = ListedChannelFixture()
+        let model = AppModel(service: service, persistsAppearance: false)
+        await service.set(listed: [21])
+        await model.bootstrap()
+        await model.refreshMenuState()
+        func rows() -> [Snowflake] { model.sidebarSections(guild: 100).flatMap(\.channels).map(\.id) }
+        #expect(model.channelsByGuild[100]?.first { $0.id == 20 }?.hasUnread == true)
+        #expect(model.allGuilds.first?.hasUnread == false)
+        #expect(rows() == [21])
+        await service.set(mentions: 1)
+        await model.refreshReadStates(ids: [20])
+        #expect(model.allGuilds.first?.hasUnread == true)
+        #expect(rows().contains(20))
+        await service.set(mentions: 0)
+        await model.refreshReadStates(ids: [20])
+        #expect(model.allGuilds.first?.hasUnread == false)
+        // Listing every channel again in Discord brings the mark back at once.
+        await service.set(listed: nil)
+        await model.refreshMenuState()
+        #expect(model.allGuilds.first?.hasUnread == true && rows().contains(20))
+        // So does leaving it out here, and a new session does not bring it back in between.
+        let channel = try #require(model.channelsByGuild[100]?.first { $0.id == 20 })
+        model.setListed(channel, false)
+        #expect(model.allGuilds.first?.hasUnread == false)
+        model.setListed(channel, true)
+        #expect(model.allGuilds.first?.hasUnread == true)
+        await service.set(listed: [21])
+        await model.refreshMenuState()
+        model.handleSessionReset(reconcilingSameAccount: true)
+        #expect(!rows().contains(20))
+    }
+
+    @Test func hidingMutedChannelsFollowsDiscordUntilChangedHere() async throws {
+        let service = MockDiscordClient()
+        let model = await bootstrapped(service)
+        let guild = try await forumGuild(model)
+        await service.mockSetChannelList(guild: guild, listed: nil, hidesMuted: true)
+        await model.refreshMenuState()
+        #expect(model.hidesMutedChannels(guild))
+        model.setHidesMutedChannels(false, guild: guild)
+        #expect(!model.hidesMutedChannels(guild))
+        model.setHidesMutedChannels(true, guild: guild)
+        await service.mockSetChannelList(guild: guild, listed: nil, hidesMuted: false)
+        await model.refreshMenuState()
+        #expect(!model.hidesMutedChannels(guild))
+        model.setHidesMutedChannels(true, guild: guild)
+        #expect(model.hidesMutedChannels(guild))
+    }
+
     @Test func listChoicesAreKeptPerAccount() throws {
         let name = "NavigationAdminTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: name))
@@ -182,11 +304,14 @@ private let layout = [
         first.activate(account: 1)
         first.setFavourite(7, true)
         first.setHidingMuted(true, guild: 2)
+        first.setListed(true, channels: [8, 9], guild: 2)
+        first.setHidingMuted(false, guild: 4, discord: true)
         first.activate(account: 3)
-        #expect(first.favourites.isEmpty && first.hidingMuted.isEmpty)
+        #expect(first.favourites.isEmpty && first.hidingMuted.isEmpty && first.kept.isEmpty && first.showingMuted.isEmpty)
         let again = ChannelListPreferences(defaults: defaults)
         again.activate(account: 1)
         #expect(again.favourites == [7] && again.hidingMuted == [2])
+        #expect(again.kept == [2: [8, 9]] && again.showingMuted == [4])
     }
 
     @Test func forumPostModerationUpdatesTheLoadedList() async throws {
