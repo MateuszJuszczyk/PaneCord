@@ -1,4 +1,5 @@
 import Foundation
+import PaneCordCore
 import Testing
 @testable import PaneCordKit
 
@@ -518,6 +519,17 @@ private final class SpotifyPlayerProtocol: URLProtocol, @unchecked Sendable {
             configuration.protocolClasses = [SpotifyPlayerProtocol.self]
             return URLSession(configuration: configuration)
         })
+    }
+
+    /// A session is never freed, even once it was closed. One was made for every request.
+    @Test func requestsShareASessionUntilTheProxyChanges() {
+        let sessions = SpotifySession()
+        let direct = sessions.current(proxy: nil)
+        #expect(sessions.current(proxy: nil) === direct)
+        let proxy = NetworkProxy(kind: .http, host: "127.0.0.1", port: 8080)
+        let routed = sessions.current(proxy: proxy)
+        #expect(routed !== direct)
+        #expect(sessions.current(proxy: proxy) === routed)
     }
 
     @Test func fetchHandlesSuccessFailureAndRateLimit() async {

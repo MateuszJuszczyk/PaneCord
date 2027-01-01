@@ -86,7 +86,7 @@ and `y`, so the artwork covers the card instead of letterboxing inside it.
 
 ## What is drawn
 
-`ProfileEffectBackdrop` paints every layer with `RemoteImage(animated: false)`,
+`ProfileEffectBackdrop` paints every catalog layer with `RemoteImage(animated: false)`,
 back to front, at the moment `ProfileEffectTimeline` says it is on screen. It
 takes no hit test and is hidden from VoiceOver: the effect is decoration, and the
 card's own text already carries the information.
@@ -107,6 +107,9 @@ all, and `isAnimated` skips the `TimelineView` for it.
 
 The backdrop sits behind the card body, so the profile text stays legible over
 it.
+
+A person can also pick an effect for a user on this Mac only, including images of their own, which
+do play. See [local cosmetics](local-cosmetics.md).
 
 ## What is not drawn
 

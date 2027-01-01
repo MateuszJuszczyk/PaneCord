@@ -70,29 +70,74 @@ pub enum Error {
     InvalidFrame,
 }
 
+/// How many 20 ms ticks a phrase is held back before it plays. Capture arrives in bursts
+/// (AVAudioEngine fills an input tap every 100 ms), so a burst may be this late without a gap.
+const MICROPHONE_LEAD_TICKS: usize = 2;
+const PCM_BYTES_PER_FRAME: usize = PCM_SAMPLES_PER_FRAME * size_of::<f32>();
+
+/// Turns bursty capture into one frame per mixer tick, with silence between phrases.
 struct PcmReader {
     rx: Arc<Mutex<Receiver<Vec<u8>>>>,
     pending: Vec<u8>,
     offset: usize,
+    /// The first frame of a phrase, held until its lead has passed.
+    held: Option<Vec<u8>>,
+    waited: usize,
+    playing: bool,
+}
+impl PcmReader {
+    fn new(rx: Arc<Mutex<Receiver<Vec<u8>>>>) -> Self {
+        Self {
+            rx,
+            pending: Vec::new(),
+            offset: 0,
+            held: None,
+            waited: 0,
+            playing: false,
+        }
+    }
+
+    /// The frame for this tick, or `None` for silence.
+    fn next_frame(&mut self) -> Option<Vec<u8>> {
+        if !self.playing {
+            if self.held.is_none() {
+                self.held = self.rx.lock_recover().try_recv().ok();
+                self.waited = 0;
+            }
+            self.held.as_ref()?;
+            if self.waited < MICROPHONE_LEAD_TICKS {
+                self.waited += 1;
+                return None;
+            }
+            self.playing = true;
+            return self.held.take();
+        }
+        let frame = self.rx.lock_recover().try_recv().ok();
+        self.playing = frame.is_some();
+        frame
+    }
 }
 impl Read for PcmReader {
+    /// Returns at most the rest of one frame. Symphonia reads ahead in blocks of up to 32 KiB,
+    /// four frames; filling those from a live queue would splice silence into speech.
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
-        let mut pos = 0;
-        while pos < out.len() {
-            if self.offset == self.pending.len() {
-                self.pending = self.rx.lock_recover().try_recv().unwrap_or_default();
-                self.offset = 0;
-                if self.pending.is_empty() {
-                    out[pos..].fill(0);
-                    break;
+        if out.is_empty() {
+            return Ok(0);
+        }
+        if self.offset == self.pending.len() {
+            self.offset = 0;
+            match self.next_frame() {
+                Some(frame) => self.pending = frame,
+                None => {
+                    self.pending.clear();
+                    self.pending.resize(PCM_BYTES_PER_FRAME, 0);
                 }
             }
-            let n = (out.len() - pos).min(self.pending.len() - self.offset);
-            out[pos..pos + n].copy_from_slice(&self.pending[self.offset..self.offset + n]);
-            pos += n;
-            self.offset += n;
         }
-        Ok(out.len())
+        let n = out.len().min(self.pending.len() - self.offset);
+        out[..n].copy_from_slice(&self.pending[self.offset..self.offset + n]);
+        self.offset += n;
+        Ok(n)
     }
 }
 impl Seek for PcmReader {
@@ -569,16 +614,7 @@ fn split_tick<'a>(
 }
 
 fn microphone_input(rx: Arc<Mutex<Receiver<Vec<u8>>>>) -> Input {
-    RawAdapter::new(
-        PcmReader {
-            rx,
-            pending: Vec::new(),
-            offset: 0,
-        },
-        48_000,
-        2,
-    )
-    .into()
+    RawAdapter::new(PcmReader::new(rx), 48_000, 2).into()
 }
 #[cfg(test)]
 mod runtime_tests {
@@ -805,18 +841,98 @@ mod runtime_tests {
     #[test]
     fn pcm_reader_preserves_bytes_and_fills_silence() {
         let (tx, rx) = mpsc::sync_channel(1);
-        tx.send(vec![1, 2, 3, 4]).unwrap();
-        let mut reader = PcmReader {
-            rx: Arc::new(Mutex::new(rx)),
-            pending: vec![],
-            offset: 0,
-        };
+        tx.send((0..PCM_BYTES_PER_FRAME).map(|n| n as u8 | 1).collect())
+            .unwrap();
+        let mut reader = PcmReader::new(Arc::new(Mutex::new(rx)));
+        let mut frame = vec![9; PCM_BYTES_PER_FRAME];
+        for _ in 0..MICROPHONE_LEAD_TICKS {
+            reader.read_exact(&mut frame).unwrap();
+            assert!(frame.iter().all(|byte| *byte == 0));
+        }
         let mut first = [0; 2];
         reader.read_exact(&mut first).unwrap();
-        assert_eq!(first, [1, 2]);
-        let mut second = [9; 4];
-        reader.read_exact(&mut second).unwrap();
-        assert_eq!(second, [3, 4, 0, 0]);
+        assert_eq!(first, [1, 1]);
+        // A read never runs past the frame, however much Symphonia asks for.
+        let mut rest = vec![0; 32 * 1024];
+        assert_eq!(reader.read(&mut rest).unwrap(), PCM_BYTES_PER_FRAME - 2);
+        assert_eq!(&rest[..2], &[3, 3]);
+        reader.read_exact(&mut frame).unwrap();
+        assert!(frame.iter().all(|byte| *byte == 0));
+    }
+
+    /// Drives the reader the way the mixer does, one 20 ms packet per tick, while capture
+    /// delivers its frames in bursts. Returns the first sample of every packet read.
+    fn play_bursts(bursts: impl Iterator<Item = usize>) -> Vec<f32> {
+        use songbird::input::{LiveInput, codecs};
+        use symphonia::core::audio::{AudioBufferRef, Signal};
+        let (tx, rx) = mpsc::sync_channel(QUEUE_FRAMES);
+        let Input::Live(input, _) = microphone_input(Arc::new(Mutex::new(rx))) else {
+            panic!("expected a live PCM stream");
+        };
+        let LiveInput::Parsed(mut input) = input
+            .promote(codecs::get_codec_registry(), codecs::get_probe())
+            .unwrap()
+        else {
+            panic!("expected parsed PCM");
+        };
+        let mut next = 1.0_f32;
+        let mut heard = Vec::new();
+        for burst in bursts {
+            for _ in 0..burst {
+                let bytes = next.to_le_bytes().repeat(PCM_SAMPLES_PER_FRAME);
+                tx.try_send(bytes).expect("the queue holds a normal burst");
+                next += 1.0;
+            }
+            let packet = input.format.next_packet().unwrap();
+            let AudioBufferRef::F32(decoded) = input.decoder.decode(&packet).unwrap() else {
+                panic!("expected f32 PCM");
+            };
+            let plane = decoded.chan(0);
+            assert!(
+                plane.iter().all(|sample| *sample == plane[0]),
+                "a packet mixes two frames or part of a gap"
+            );
+            heard.push(plane[0]);
+        }
+        heard
+    }
+
+    /// AVAudioEngine delivers its input tap every 100 ms, five frames at a time.
+    #[test]
+    fn capture_bursts_play_without_gaps_or_lost_frames() {
+        for late in [0, 1, 2] {
+            // Every third burst arrives `late` ticks behind schedule.
+            let mut arrivals = vec![0; 600];
+            for burst in 0..110 {
+                let delay = if burst % 3 == 2 { late } else { 0 };
+                arrivals[burst * 5 + delay] += 5;
+            }
+            let heard = play_bursts(arrivals.into_iter());
+            let start = heard.iter().position(|sample| *sample != 0.0).unwrap();
+            for (offset, sample) in heard[start..start + 500].iter().enumerate() {
+                assert_eq!(*sample, offset as f32 + 1.0, "late {late}, tick {offset}");
+            }
+        }
+    }
+
+    /// The voice gate stops submitting between phrases. The last frame must still be sent,
+    /// and the next phrase must not be cut up either.
+    #[test]
+    fn every_phrase_after_a_pause_is_continuous() {
+        let mut arrivals = Vec::new();
+        for _ in 0..8 {
+            for _ in 0..6 {
+                arrivals.extend([5, 0, 0, 0, 0]);
+            }
+            arrivals.extend([0; 20]);
+        }
+        let heard = play_bursts(arrivals.into_iter());
+        let phrases: Vec<_> = heard
+            .split(|sample| *sample == 0.0)
+            .filter(|phrase| !phrase.is_empty())
+            .map(<[f32]>::len)
+            .collect();
+        assert_eq!(phrases, vec![30; 8]);
     }
 
     #[tokio::test]
@@ -866,6 +982,11 @@ mod runtime_tests {
         else {
             panic!("expected parsed PCM");
         };
+        // The lead that absorbs capture bursts is silent.
+        for _ in 0..MICROPHONE_LEAD_TICKS {
+            let packet = input.format.next_packet().unwrap();
+            assert!(packet.buf().iter().all(|byte| *byte == 0));
+        }
         let packet = input.format.next_packet().unwrap();
         let AudioBufferRef::F32(decoded) = input.decoder.decode(&packet).unwrap() else {
             panic!("expected f32 PCM");

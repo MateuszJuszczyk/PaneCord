@@ -135,7 +135,7 @@ private struct StorageSection: View {
     }
 
     private static func format(_ bytes: Int64) -> String {
-        bytes.formatted(.byteCount(style: .file))
+        bytes.localizedFileSize
     }
 
     private func measure() async {
@@ -183,7 +183,7 @@ private struct DiagnosticsSection: View {
         .sheet(isPresented: $showingPreview, onDismiss: { preview = "" }) {
             VStack(alignment: .leading, spacing: 16) {
                 Text(LocalizedString.string("diagnostics.section")).font(.headline)
-                ScrollView {
+                SheetScrollView(margin: 20) {
                     Text(verbatim: preview).font(.system(.caption, design: .monospaced))
                         .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                 }

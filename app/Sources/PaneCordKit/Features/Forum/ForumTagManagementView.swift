@@ -126,7 +126,7 @@ struct ForumTagManagementSheet: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                ScrollView {
+                SheetScrollView {
                     LazyVStack(alignment: .leading, spacing: 4) {
                         ForEach(Array($rows.enumerated()), id: \.element.id) { index, $row in
                             self.row($row, at: index)

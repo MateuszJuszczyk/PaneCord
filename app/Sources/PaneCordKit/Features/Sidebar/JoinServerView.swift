@@ -63,7 +63,7 @@ struct JoinServerView: View {
                         Text(LocalizedString.string("sidebar.join.invitedBy", inviter.displayName)).font(.caption).foregroundStyle(.secondary)
                     }
                     if let expires = preview.expiresAt {
-                        Text(LocalizedString.string("sidebar.join.expires", expires.formatted(date: .abbreviated, time: .shortened)))
+                        Text(LocalizedString.string("sidebar.join.expires", expires.localized(date: .abbreviated, time: .shortened)))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
