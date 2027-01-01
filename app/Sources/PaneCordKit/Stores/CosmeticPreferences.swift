@@ -34,12 +34,17 @@ public final class CosmeticPreferences {
     private static func key(_ kind: Kind) -> String { "PaneCord.cosmetics.hide.\(kind.rawValue)" }
 }
 
+/// A cosmetic picked on this Mac is drawn even where the preferences hide other people's own.
 extension User {
-    @MainActor var shownDecoration: AvatarDecoration? {
-        CosmeticPreferences.shared.allows(.decorations, for: id) ? avatarDecoration : nil
+    @MainActor var shownDecoration: AvatarDecoration? { shownDecoration(local: .shared) }
+    @MainActor func shownDecoration(local: LocalCosmeticsStore) -> AvatarDecoration? {
+        local.avatarDecoration(for: id)
+            ?? (CosmeticPreferences.shared.allows(.decorations, for: id) ? avatarDecoration : nil)
     }
-    @MainActor var shownNameplate: Nameplate? {
-        CosmeticPreferences.shared.allows(.nameplates, for: id) ? nameplate : nil
+    @MainActor var shownNameplate: Nameplate? { shownNameplate(local: .shared) }
+    @MainActor func shownNameplate(local: LocalCosmeticsStore) -> Nameplate? {
+        local.nameplate(for: id)
+            ?? (CosmeticPreferences.shared.allows(.nameplates, for: id) ? nameplate : nil)
     }
     @MainActor var shownNameStyle: NameStyle? {
         CosmeticPreferences.shared.allows(.nameStyles, for: id) ? nameStyle : nil

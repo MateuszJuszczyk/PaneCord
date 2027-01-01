@@ -24,6 +24,7 @@ public enum LocalizedString {
         ("zh-Hans", "简体中文"),
         ("zh-Hant", "繁體中文"),
         ("vi", "Tiếng Việt"),
+        ("sl", "Slovenščina"),
     ]
 
     /// Where the interface language is stored. Nothing stored means English, which is the
@@ -95,12 +96,37 @@ public enum LocalizedString {
     /// rendered string goes through here. `LocalizationStore.setLanguage` and any write to
     /// the standard defaults (observed through `UserDefaults.didChangeNotification`) drop
     /// the cached value, so a switch is picked up on the next resolve.
-    static var override: String? {
-        installDefaultsObserver
-        if let cached = lock.withLock({ cachedOverride }) { return cached.value }
-        let value = resolveOverride(UserDefaults.standard.string(forKey: languageDefaultsKey))
-        lock.withLock { cachedOverride = CachedOverride(value: value) }
+    static var override: String? { choice.language }
+
+    /// How dates, numbers and sizes are written: in the interface language, with the region
+    /// and the clock of the system. `Date.localized` alone would use the system's language.
+    public static var locale: Locale { choice.locale }
+
+    private static var choice: Choice {
+        installObservers
+        let (cached, revision) = lock.withLock { (cachedChoice, choiceRevision) }
+        if let cached { return cached }
+        let language = resolveOverride(UserDefaults.standard.string(forKey: languageDefaultsKey))
+        let value = Choice(language: language, locale: locale(for: language ?? followedLanguage(), system: .current))
+        // A switch while this was being read must not leave the old language behind.
+        lock.withLock { if choiceRevision == revision { cachedChoice = value } }
         return value
+    }
+
+    /// The language `catalog(for:)` finds while the system is followed, or English without one.
+    static func followedLanguage(_ languages: [String] = Locale.preferredLanguages) -> String {
+        languages.first { language in catalogNames(for: language).contains { catalogPath($0) != nil } } ?? defaultLanguage
+    }
+
+    static func locale(for language: String, system: Locale) -> Locale {
+        let chosen = Locale.Language(identifier: language)
+        if chosen.languageCode == system.language.languageCode, chosen.script == system.language.script { return system }
+        var parts = Locale.Components(locale: system)
+        parts.languageComponents = Locale.Language.Components(identifier: language)
+        parts.languageComponents.region = system.region
+        parts.hourCycle = system.hourCycle
+        parts.firstDayOfWeek = system.firstDayOfWeek
+        return Locale(components: parts)
     }
 
     static func resolveOverride(_ stored: String?) -> String? {
@@ -109,18 +135,21 @@ public enum LocalizedString {
         return supportedLanguages.contains(where: { $0.code == stored }) ? stored : defaultLanguage
     }
 
-    private struct CachedOverride { let value: String? }
-    nonisolated(unsafe) private static var cachedOverride: CachedOverride?
+    private struct Choice { let language: String?; let locale: Locale }
+    nonisolated(unsafe) private static var cachedChoice: Choice?
+    nonisolated(unsafe) private static var choiceRevision = 0
 
     /// Drops the cached interface language so the next resolve rereads the defaults.
     public static func invalidateLanguageCache() {
-        lock.withLock { cachedOverride = nil }
+        lock.withLock { cachedChoice = nil; choiceRevision += 1 }
     }
 
-    private static let installDefaultsObserver: Void = {
-        _ = NotificationCenter.default.addObserver(
-            forName: UserDefaults.didChangeNotification, object: nil, queue: nil
-        ) { _ in LocalizedString.invalidateLanguageCache() }
+    private static let installObservers: Void = {
+        for name in [UserDefaults.didChangeNotification, NSLocale.currentLocaleDidChangeNotification] {
+            _ = NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in
+                LocalizedString.invalidateLanguageCache()
+            }
+        }
     }()
 
     /// Cached catalog tables by language key, always read and written under `lock`.

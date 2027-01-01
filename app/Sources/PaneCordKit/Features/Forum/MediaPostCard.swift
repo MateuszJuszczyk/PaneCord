@@ -27,7 +27,7 @@ struct MediaPostCard: View {
                 Text(post.name).font(.headline).lineLimit(2, reservesSpace: true)
             }
             if let count = post.threadReplyCount {
-                Text(LocalizedString.string("forum.post.replyCount", count.formatted()))
+                Text(LocalizedString.string("forum.post.replyCount", count.localized))
                     .font(.caption).foregroundStyle(.secondary)
             }
             if !tags.isEmpty {

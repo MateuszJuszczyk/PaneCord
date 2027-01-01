@@ -31,7 +31,7 @@ struct ActivitiesView: View {
                     Button(LocalizedString.string("activities.tryAgain")) { retry += 1 }.controlSize(.small)
                 }
             } else {
-                ScrollView {
+                SheetScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(model.embeddedApplications) { application in
                             row(application)

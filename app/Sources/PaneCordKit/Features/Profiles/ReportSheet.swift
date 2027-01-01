@@ -327,7 +327,7 @@ struct ReportSheet: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            ScrollView {
+            SheetScrollView(margin: 20) {
                 VStack(alignment: .leading, spacing: 14) {
                     if !node.children.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
@@ -480,7 +480,7 @@ struct ReportSheet: View {
                     .font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            ScrollView {
+            SheetScrollView(margin: 20) {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(flow.reasons) { reason in
                         Button {

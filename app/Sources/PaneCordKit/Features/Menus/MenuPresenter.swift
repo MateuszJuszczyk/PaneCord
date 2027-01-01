@@ -9,6 +9,7 @@ enum MenuRequest: Identifiable {
     case badgeDirectory(Snowflake)
     case invites(guild: Snowflake, channel: Snowflake?)
     case editChannel(Channel)
+    case channelPermissions(Channel)
     case createChannel(guild: Snowflake, parent: Snowflake?)
     case bulkDelete(Channel)
     case voiceStatus(Channel)
@@ -36,6 +37,7 @@ enum MenuRequest: Identifiable {
         case .badgeDirectory(let user): "badges-\(user)"
         case .invites(let guild, let channel): "invites-\(guild)-\(channel ?? 0)"
         case .editChannel(let channel): "edit-\(channel.id)"
+        case .channelPermissions(let channel): "permissions-\(channel.id)"
         case .createChannel(let guild, let parent): "create-\(guild)-\(parent ?? 0)"
         case .bulkDelete(let channel): "bulk-\(channel.id)"
         case .voiceStatus(let channel): "status-\(channel.id)"
@@ -173,6 +175,7 @@ struct MenuPresenter: ViewModifier {
             InvitesView(channel: channel ?? (model.channelsByGuild[guild] ?? []).first { $0.kind == .text }?.id,
                         guild: guild)
         case .editChannel(let channel): ChannelEditView(mode: .edit(channel))
+        case .channelPermissions(let channel): ChannelPermissionsView(channel: channel)
         case .createChannel(let guild, let parent): ChannelEditView(mode: .create(guild: guild, parent: parent))
         case .bulkDelete(let channel): BulkDeleteView(channel: channel)
         case .voiceStatus(let channel): VoiceStatusSheet(channel: channel)

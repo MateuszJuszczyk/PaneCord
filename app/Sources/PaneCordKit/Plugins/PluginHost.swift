@@ -503,6 +503,15 @@ public final class PluginHost {
         return current
     }
 
+    /// The built-ins name themselves, their settings and their notes on messages.
+    func languageChanged() {
+        for plugin in plugins.values { plugin.languageChanged() }
+        for index in entries.indices {
+            if let manifest = plugins[entries[index].id]?.manifest { entries[index].manifest = manifest }
+        }
+        invalidateDisplay()
+    }
+
     func invalidateDisplay() {
         displayCache = DisplayCache()
         landedDisplayMessageIDs = []

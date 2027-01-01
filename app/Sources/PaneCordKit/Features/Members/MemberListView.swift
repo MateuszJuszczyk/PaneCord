@@ -630,7 +630,7 @@ private struct MemberRow: View {
                     }
                     if let until = member.timeoutUntil, until > Date() {
                         Text(LocalizedString.string("members.list.timedOutUntil",
-                                                    until.formatted(date: .abbreviated, time: .shortened)))
+                                                    until.localized(date: .abbreviated, time: .shortened)))
                             .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
@@ -695,7 +695,7 @@ struct MemberTimeoutOption: Identifiable, Hashable {
     let title: String
     let seconds: TimeInterval
 
-    static let all: [MemberTimeoutOption] = [
+    static var all: [MemberTimeoutOption] { [
         .init(id: "60", title: LocalizedString.string("members.list.timeoutOption.60Seconds"), seconds: 60),
         .init(id: "300", title: LocalizedString.string("members.list.timeoutOption.5Minutes"), seconds: 300),
         .init(id: "600", title: LocalizedString.string("members.list.timeoutOption.10Minutes"), seconds: 600),
@@ -703,7 +703,7 @@ struct MemberTimeoutOption: Identifiable, Hashable {
         .init(id: "86400", title: LocalizedString.string("members.list.timeoutOption.1Day"), seconds: 86_400),
         .init(id: "604800", title: LocalizedString.string("members.list.timeoutOption.1Week"), seconds: 604_800),
         .init(id: "2419200", title: LocalizedString.string("members.list.timeoutOption.4Weeks"), seconds: 2_419_200),
-    ]
+    ] }
 
     func deadline(from now: Date) -> Date { now.addingTimeInterval(seconds) }
 }

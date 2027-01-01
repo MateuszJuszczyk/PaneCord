@@ -66,6 +66,41 @@ private actor MediaDownloadSlots {
     }
 }
 
+/// The frames of a longer animation, drawn one at a time while it is on screen. It costs the
+/// encoded file and the frame being shown, where keeping every decoded frame takes tens of
+/// megabytes for one GIF.
+final class AnimationStream: @unchecked Sendable {
+    struct Drawer {
+        let draw: (Int) -> CGImage?
+        /// Lets go of what drawing the next frame would need.
+        var pause: () -> Void = {}
+    }
+    let delays: [Double]
+    let encodedBytes: Int
+    private let makeDrawer: () -> Drawer
+    /// Only used on the queue.
+    private lazy var drawer = makeDrawer()
+    private let queue = DispatchQueue(label: "PaneCord.media.animation", qos: .userInitiated)
+
+    init(delays: [Double], encodedBytes: Int, drawer: @escaping () -> Drawer) {
+        self.delays = delays; self.encodedBytes = encodedBytes; makeDrawer = drawer
+    }
+
+    /// For one view. Two that show the same GIF are not at the same frame, and each keeps what it
+    /// needs for its next one.
+    func copy() -> AnimationStream { AnimationStream(delays: delays, encodedBytes: encodedBytes, drawer: makeDrawer) }
+
+    /// No frame is needed for now.
+    func rest() { queue.async { self.drawer.pause() } }
+
+    /// Draws off the main thread.
+    func frame(_ index: Int) async -> CGImage? {
+        await withCheckedContinuation { continuation in
+            queue.async { continuation.resume(returning: self.drawer.draw(index)) }
+        }
+    }
+}
+
 /// A picture in memory that a layer shows as it is. Core Animation makes a copy of a `CGImage` it
 /// shows and keeps it as long as the image, so every picture took its size twice.
 struct SharedPicture: @unchecked Sendable {
@@ -112,27 +147,29 @@ struct SharedPicture: @unchecked Sendable {
     }
 }
 
-/// A decoded, display-ready image: one frame (static) or several with per-frame delays.
+/// A decoded, display-ready image: one frame (static), several with per-frame delays, or the
+/// first frame of an animation that is drawn while it plays.
 /// Frames are already downsampled and decoded, so the main thread only hands them to a layer.
 final class DecodedImage: @unchecked Sendable {
     let frames: [CGImage]
     /// The frames for a layer: surfaces, or the images themselves when there are none.
     let contents: [Any]
     let delays: [Double]
+    let stream: AnimationStream?
     private let frameLeases: [AnimationFrameBudget.Lease]
     /// What the image takes in memory once it is shown.
     let cost: Int
-    var isAnimated: Bool { frames.count > 1 }
+    var isAnimated: Bool { frames.count > 1 || stream != nil }
     var first: CGImage { frames[0] }
     var duration: Double { delays.reduce(0, +) }
     var pixelSize: CGSize { CGSize(width: first.width, height: first.height) }
-    init(frames: [CGImage], delays: [Double], leases: [AnimationFrameBudget.Lease] = []) {
+    init(frames: [CGImage], delays: [Double], stream: AnimationStream? = nil, leases: [AnimationFrameBudget.Lease] = []) {
         let shared = frames.compactMap(SharedPicture.init)
         let isShared = shared.count == frames.count
         self.frames = isShared ? shared.map(\.image) : frames
         contents = isShared ? shared.map(\.surface) : frames
-        cost = self.frames.reduce(0) { $0 + $1.bytesPerRow * $1.height * (isShared ? 1 : 2) }
-        self.delays = delays; self.frameLeases = leases
+        cost = self.frames.reduce(stream?.encodedBytes ?? 0) { $0 + $1.bytesPerRow * $1.height * (isShared ? 1 : 2) }
+        self.delays = delays; self.stream = stream; self.frameLeases = leases
     }
 }
 
@@ -211,6 +248,11 @@ final class MediaPipeline: @unchecked Sendable {
     /// Set while the app runs on mock data: `panecord-mock://` URLs are rendered locally.
     nonisolated(unsafe) static var mockSchemeEnabled = false
     static let mockScheme = "panecord-mock"
+    /// Images picked for local cosmetics: `panecord-local-cosmetic://<file name>`, read only from
+    /// the folder `LocalCosmeticsStore` copies them into.
+    static let localCosmeticScheme = "panecord-local-cosmetic"
+    /// Media that is on this Mac, so it needs no signed-in account.
+    private static func isLocal(_ url: URL) -> Bool { url.scheme == mockScheme || url.scheme == localCosmeticScheme }
 
     private let memory = NSCache<NSString, DecodedImage>()
     private var memoryPressure: DispatchSourceMemoryPressure?
@@ -256,6 +298,7 @@ final class MediaPipeline: @unchecked Sendable {
     private var byteTasks: [UUID: Task<Data?, Never>] = [:]
     private let beforeCacheWrite: (@Sendable () async -> Void)?
     private let downloader: (@Sendable (URL, Int) async -> Data?)?
+    private let localCosmetics: URL
 
     var byteConsumerCount: Int { lock.withLock { byteTasks.count } }
     var imageConsumerCount: Int { lock.withLock { inFlight.values.reduce(0) { $0 + $1.consumers.count } } }
@@ -353,7 +396,7 @@ final class MediaPipeline: @unchecked Sendable {
         set { lock.withLock { refresher = newValue } }
     }
 
-    init(session injectedSession: URLSession? = nil, diskCache: Bool = true, cacheRoot: URL? = nil, downloader: (@Sendable (URL, Int) async -> Data?)? = nil, beforeCacheWrite: (@Sendable () async -> Void)? = nil, downloadLimit: Int = 12, diskOperation: (@Sendable (String) -> Void)? = nil, diskFactory: (@Sendable (URL) -> any MediaDiskStore)? = nil) {
+    init(session injectedSession: URLSession? = nil, diskCache: Bool = true, cacheRoot: URL? = nil, downloader: (@Sendable (URL, Int) async -> Data?)? = nil, beforeCacheWrite: (@Sendable () async -> Void)? = nil, downloadLimit: Int = 12, diskOperation: (@Sendable (String) -> Void)? = nil, diskFactory: (@Sendable (URL) -> any MediaDiskStore)? = nil, localCosmetics: URL = LocalCosmeticsStore.assetDirectory(in: LocalCosmeticsStore.defaultDirectory)) {
         let config = URLSessionConfiguration.ephemeral
         config.httpMaximumConnectionsPerHost = 6
         config.timeoutIntervalForRequest = 20
@@ -371,6 +414,7 @@ final class MediaPipeline: @unchecked Sendable {
         self.diskFactory = diskFactory ?? { DiskCache(directory: $0, limit: { MediaCacheLimit.current().bytes }) }
         self.diskOperation = diskOperation
         self.downloader = downloader
+        self.localCosmetics = localCosmetics
         self.beforeCacheWrite = beforeCacheWrite
         diskRoot = diskCache ? (cacheRoot ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.appendingPathComponent("app.panecord.PaneCord/Media-v2", isDirectory: true)) : nil
         let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .global(qos: .utility))
@@ -460,6 +504,7 @@ final class MediaPipeline: @unchecked Sendable {
 
     static func allowed(_ url: URL) -> Bool {
         if url.scheme == mockScheme { return mockSchemeEnabled }
+        if url.scheme == localCosmeticScheme { return LocalCosmeticsStore.assetName(url) != nil }
         guard url.scheme?.lowercased() == "https", url.user == nil, url.password == nil, url.port == nil || url.port == 443,
               let host = url.host?.lowercased() else { return false }
         // Spotify album art, which a Listening to Spotify activity names by hash.
@@ -510,7 +555,7 @@ final class MediaPipeline: @unchecked Sendable {
     /// Lock-free: NSCache is thread-safe, and a logout empties it under the lock before any
     /// new session can fill it again.
     func cached(_ request: MediaRequest) -> DecodedImage? {
-        guard activeFlag.load() || request.url.scheme == Self.mockScheme else { return nil }
+        guard activeFlag.load() || Self.isLocal(request.url) else { return nil }
         if let expiry = request.expiry, expiry <= Date() { return nil }
         return memory.object(forKey: request.key as NSString)
     }
@@ -524,7 +569,7 @@ final class MediaPipeline: @unchecked Sendable {
         let key = request.key
         let consumer = UUID()
         let task: Task<DecodedImage?, Never> = lock.withLock {
-            guard generation == owner, active || request.url.scheme == Self.mockScheme else { return Task { nil } }
+            guard generation == owner, active || Self.isLocal(request.url) else { return Task { nil } }
             if var running = inFlight[key] {
                 running.consumers.insert(consumer)
                 inFlight[key] = running
@@ -575,7 +620,8 @@ final class MediaPipeline: @unchecked Sendable {
         }
     }
 
-    static func decode(_ data: Data, maxPixel: Int, animated: Bool, frameBudget: AnimationFrameBudget = .shared) -> DecodedImage? {
+    static func decode(_ data: Data, maxPixel: Int, animated: Bool, frameBudget: AnimationFrameBudget = .shared,
+                       keptBytes: Int = keptAnimationBytes) -> DecodedImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -589,36 +635,38 @@ final class MediaPipeline: @unchecked Sendable {
             guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
             return DecodedImage(frames: [image], delays: [0])
         }
-        // Keep decoded animation memory bounded: drop frames evenly beyond the budget.
-        guard let first = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        let webP = AnimatedWebP(data, maxPixel: max(16, min(maxImagePixels, maxPixel))).flatMap { $0.count == count ? $0 : nil }
+        // Holds on to one of the two, not to the file twice.
+        let draw: (Int) -> CGImage? = if let webP { { webP.image(at: $0) } }
+            else { { CGImageSourceCreateThumbnailAtIndex(source, $0, options as CFDictionary) } }
+        guard let first = draw(0) else { return nil }
         let frameBytes = max(1, first.bytesPerRow * first.height)
-        let budget = 48 << 20
-        let maxFrames = max(2, min(240, budget / frameBytes))
-        let stride = max(1, Int((Double(count) / Double(maxFrames)).rounded(.up)))
-        guard let firstLease = frameBudget.reserve(frameBytes) else {
-            return DecodedImage(frames: [first], delays: [0])
+        let delays = (0..<count).map { frameDelay(source, $0) }
+        // Everything that does not fit plays from a stream. It must never end up as a still picture:
+        // that one would stay in the cache after the others let go of their frames.
+        func streamed() -> DecodedImage {
+            webP?.reset()
+            return DecodedImage(frames: [first], delays: [0], stream: AnimationStream(delays: delays, encodedBytes: data.count) {
+                guard let own = webP?.copy() else { return AnimationStream.Drawer(draw: draw) }
+                return AnimationStream.Drawer(draw: { own.image(at: $0) }, pause: { own.reset() })
+            })
         }
-        var leases = [firstLease]
+        guard count <= keptBytes / frameBytes else { return streamed() }
+        var leases: [AnimationFrameBudget.Lease] = []
         var frames: [CGImage] = []
-        var delays: [Double] = []
-        var index = 0
-        while index < count {
-            var delay = 0.0
-            for i in index..<min(count, index + stride) { delay += frameDelay(source, i) }
+        for index in 0..<count {
             // Reserve before allocating another decoded frame, including concurrent decoders.
-            let lease = index == 0 ? firstLease : frameBudget.reserve(frameBytes)
-            guard let lease else { return DecodedImage(frames: [first], delays: [0]) }
-            if let frame = index == 0 ? first : CGImageSourceCreateThumbnailAtIndex(source, index, options as CFDictionary) {
-                guard frame.bytesPerRow * frame.height <= frameBytes else {
-                    return DecodedImage(frames: [first], delays: [0])
-                }
-                if index != 0 { leases.append(lease) }
-                frames.append(frame); delays.append(delay)
-            }
-            index += stride
+            guard let lease = frameBudget.reserve(frameBytes),
+                  let frame = index == 0 ? first : draw(index),
+                  frame.bytesPerRow * frame.height <= frameBytes else { return streamed() }
+            leases.append(lease); frames.append(frame)
         }
-        return frames.isEmpty ? nil : DecodedImage(frames: frames, delays: delays, leases: leases)
+        return DecodedImage(frames: frames, delays: delays, leases: leases)
     }
+
+    /// Emoji and other short, small animations keep their decoded frames, which costs nothing
+    /// while they play. A larger one is decoded as it plays.
+    static let keptAnimationBytes = 6 << 20
 
     private static func frameDelay(_ source: CGImageSource, _ index: Int) -> Double {
         guard let props = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any] else { return 0.1 }
@@ -692,6 +740,8 @@ final class MediaPipeline: @unchecked Sendable {
 
     private func data(for url: URL, limit: Int, expectedOwner: UUID? = nil, awaitWrite: Bool = true) async -> Data? {
         if url.scheme == Self.mockScheme { return Self.mockSchemeEnabled ? MockMedia.data(for: url) : nil }
+        // Imports have their own size limit, and a copy in the disk cache would only repeat the file.
+        if url.scheme == Self.localCosmeticScheme { return LocalCosmeticsStore.assetData(for: url, in: localCosmetics) }
         let id = UUID()
         let owner = lock.withLock { generation }
         let task: Task<Data?, Never>? = lock.withLock {

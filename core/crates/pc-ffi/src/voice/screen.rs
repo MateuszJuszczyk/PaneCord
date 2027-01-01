@@ -874,10 +874,11 @@ fn can_watch(account: &pc_account::AccountState, target: StreamTarget) -> bool {
         stream.stream_key == key
             && stream.guild_id == guild
             && stream.user_id.as_deref() == Some(&owner)
-    }) || (guild.is_some()
-        && account.voice_states(&channel).iter().any(|participant| {
-            participant.guild_id == guild && participant.user_id == owner && participant.self_stream
-        }))
+    }) || account.voice_states(&channel).iter().any(|participant| {
+        // STREAM_CREATE answers a request to watch. That somebody shares is known from the voice
+        // state before it, in a private call too.
+        participant.guild_id == guild && participant.user_id == owner && participant.self_stream
+    })
 }
 
 fn deletion_error(data: &Value) -> Option<&'static str> {
@@ -1370,6 +1371,30 @@ mod tests {
         account
             .apply_dispatch("STREAM_DELETE", json!({"stream_key":"call:7:4"}))
             .unwrap();
+        assert!(!can_watch(&account, dm));
+
+        // Began while both were in the call: only the voice state names it before the request.
+        for sharing in [true, false] {
+            account
+                .apply_dispatch(
+                    "VOICE_STATE_UPDATE",
+                    json!({"guild_id":null,"channel_id":"7","user_id":"4","self_stream":sharing}),
+                )
+                .unwrap();
+            assert_eq!(can_watch(&account, dm), sharing);
+        }
+
+        // Began before this client joined: the call names it.
+        let call = |sharing: bool| {
+            json!({"channel_id":"7","ringing":[],"voice_states":[
+                {"user_id":"4","channel_id":"7","self_stream":sharing}
+            ]})
+        };
+        account.apply_dispatch("CALL_CREATE", call(true)).unwrap();
+        assert!(can_watch(&account, dm));
+        assert!(!can_watch(&account, target(None, 7, 5).unwrap()));
+        assert!(!can_watch(&account, target(None, 8, 4).unwrap()));
+        account.apply_dispatch("CALL_CREATE", call(false)).unwrap();
         assert!(!can_watch(&account, dm));
     }
 

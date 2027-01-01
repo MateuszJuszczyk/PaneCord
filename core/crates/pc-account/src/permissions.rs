@@ -14,6 +14,7 @@ pub const VIEW_CHANNEL: u64 = 1024;
 pub const ADMINISTRATOR: u64 = 8;
 pub const MANAGE_MESSAGES: u64 = 8192;
 pub const MANAGE_CHANNELS: u64 = 1 << 4;
+pub const CONNECT: u64 = 1 << 20;
 pub const MANAGE_THREADS: u64 = 1 << 34;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PermissionOverwrite {
@@ -200,6 +201,42 @@ impl AccountSnapshot {
                 Some(result)
             }
         }
+    }
+
+    /// Channels a member with no roles cannot use, which Discord marks with a lock: hidden from
+    /// `@everyone`, or for voice and stage channels closed to it. Categories and threads carry no
+    /// mark, and a channel whose permissions are not fully known is left out rather than guessed.
+    pub fn guild_private_channels(&self, guild: &str) -> HashSet<String> {
+        let everyone = self
+            .guilds
+            .get(guild)
+            .and_then(|g| g.roles.as_ref()?.iter().find(|role| role.id == guild))
+            .and_then(|role| bits(role.permissions.as_deref()?));
+        let (Some(base), Some(channels)) = (everyone, self.guild_channels.get(guild)) else {
+            return HashSet::new();
+        };
+        if base & ADMINISTRATOR != 0 {
+            return HashSet::new();
+        }
+        let private = |channel: &crate::GuildChannel| -> Option<bool> {
+            let needed = match channel.kind? {
+                0 | 5 | 14 | 15 | 16 => VIEW_CHANNEL,
+                2 | 13 => VIEW_CHANNEL | CONNECT,
+                _ => return None,
+            };
+            let mut result = base;
+            for o in channel.permission_overwrites.as_ref()? {
+                if o.kind == 0 && o.id == guild {
+                    result = (result & !bits(o.deny.as_deref()?)?) | bits(o.allow.as_deref()?)?;
+                }
+            }
+            Some(result & needed != needed)
+        };
+        channels
+            .iter()
+            .filter(|(_, channel)| private(channel) == Some(true))
+            .map(|(id, _)| id.clone())
+            .collect()
     }
 
     /// Final permission bitfield for one user in one channel, or `None` when the
@@ -737,6 +774,41 @@ mod current_user_permission_tests {
             s.current_user_channel_permission("g", "c", MUTE_MEMBERS),
             Visibility::Denied
         );
+    }
+
+    #[test]
+    fn private_channels_are_the_ones_everyone_cannot_use() {
+        let s = AccountState::default();
+        // VIEW_CHANNEL | CONNECT for everyone.
+        s.apply_ready(json!({"user":{"id":"u"},"guilds":[
+            {"id":"g","roles":[{"id":"g","permissions":"1049600"}],"channels":[
+                {"id":"open","type":0,"permission_overwrites":[]},
+                {"id":"hidden","type":0,"permission_overwrites":[{"id":"g","type":0,"allow":"0","deny":"1024"}]},
+                {"id":"staff","type":0,"permission_overwrites":[{"id":"r","type":0,"allow":"0","deny":"1024"}]},
+                {"id":"text-no-connect","type":0,"permission_overwrites":[{"id":"g","type":0,"allow":"0","deny":"1048576"}]},
+                {"id":"voice-closed","type":2,"permission_overwrites":[{"id":"g","type":0,"allow":"0","deny":"1048576"}]},
+                {"id":"category","type":4,"permission_overwrites":[{"id":"g","type":0,"allow":"0","deny":"1024"}]},
+                {"id":"unknown","type":0}]},
+            // Hidden for the whole server, opened in one channel.
+            {"id":"h","roles":[{"id":"h","permissions":"0"}],"channels":[
+                {"id":"closed","type":0,"permission_overwrites":[]},
+                {"id":"opened","type":0,"permission_overwrites":[{"id":"h","type":0,"allow":"1024","deny":"0"}]}]},
+            {"id":"admin","roles":[{"id":"admin","permissions":"8"}],"channels":[
+                {"id":"x","type":0,"permission_overwrites":[{"id":"admin","type":0,"allow":"0","deny":"1024"}]}]}
+        ]}))
+        .unwrap();
+        let private = |guild: &str| {
+            let mut ids: Vec<_> = s
+                .with_snapshot(|s| s.guild_private_channels(guild))
+                .into_iter()
+                .collect();
+            ids.sort();
+            ids
+        };
+        assert_eq!(private("g"), ["hidden", "voice-closed"]);
+        assert_eq!(private("h"), ["closed"]);
+        assert!(private("admin").is_empty());
+        assert!(private("missing").is_empty());
     }
 
     #[test]
