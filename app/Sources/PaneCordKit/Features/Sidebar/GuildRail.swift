@@ -17,15 +17,14 @@ struct GuildRail: View {
                          help: LocalizedString.string("sidebar.title.directMessages")) {
                     Task { await model.select(scope: .home) }
                 } icon: { _ in
-                    // Two separate glass layers (no shared container, so they don't merge):
-                    // a rounded-square slab, and the glass mark floating on it.
-                    Color.clear
-                        .glassEffect(.regular, in: .rect(cornerRadius: LayoutMetrics.railIcon * 0.32, style: .continuous))
-                        .overlay {
-                            Color.clear
-                                .glassEffect(.regular.interactive(), in: PaneCordGlyph())
-                                .padding(10)
-                        }
+                    // One slab with a solid mark. A mark of glass was hard to see in the dark
+                    // and invisible in light mode.
+                    let slab = RoundedRectangle(cornerRadius: LayoutMetrics.railIcon * 0.32, style: .continuous)
+                    let tint = model.scope == .home ? model.appearance.accent.color.opacity(0.35) : nil
+                    slab.fill(.primary.opacity(0.08))
+                        .glassEffect(.regular.tint(tint).interactive(), in: slab)
+                        // Over the glass, which would fade it.
+                        .overlay { PaneCordGlyph().fill(.primary).padding(11) }
                         .accessibilityHidden(true)
                 }
 
