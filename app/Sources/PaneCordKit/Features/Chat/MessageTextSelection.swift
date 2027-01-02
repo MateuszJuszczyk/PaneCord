@@ -215,7 +215,10 @@ final class SelectableTextView: NSView {
     private(set) var source = Source.code("", marker: "")
     private var layout: Text.Layout?
     private var origin = CGPoint.zero
-    var openLink: (URL) -> Void = { _ in }
+    /// Where this text starts in the body of its message.
+    var place = CGPoint.zero
+    /// Gets the link and where it is in the body of the message.
+    var openLink: (URL, CGRect?) -> Void = { _, _ in }
     /// Whether the text has mentions, whose background is drawn here with round corners.
     var hasPills = false
     private var parsed: SelectableContent?
@@ -255,6 +258,15 @@ final class SelectableTextView: NSView {
     func link(at point: CGPoint) -> URL? {
         guard let offset = geometry?.character(at: point) else { return nil }
         return content.links.first { $0.range.contains(offset) }?.url
+    }
+
+    /// Follows the link at a point. One that goes on in the next line is where it was clicked.
+    func open(_ url: URL, at point: CGPoint) {
+        let offset = geometry?.character(at: point)
+        let range = offset.flatMap { offset in content.links.first { $0.range.contains(offset) }?.range }
+        let rects = range.flatMap { geometry?.pillRects(for: $0) } ?? []
+        let rect = rects.min { abs($0.midY - point.y) < abs($1.midY - point.y) }
+        openLink(url, rect?.offsetBy(dx: place.x, dy: place.y))
     }
 
     private weak var owner: MessageTextSelection?
@@ -323,11 +335,13 @@ private struct SelectionLayer: NSViewRepresentable {
     let source: SelectableTextView.Source
     let layout: Text.Layout
     let origin: CGPoint
-    let openLink: (URL) -> Void
+    let place: CGPoint
+    let openLink: (URL, CGRect?) -> Void
     let hasPills: Bool
 
     func makeNSView(context: Context) -> SelectableTextView { SelectableTextView() }
     func updateNSView(_ view: SelectableTextView, context: Context) {
+        view.place = place
         view.openLink = openLink
         view.hasPills = hasPills
         view.configure(source, layout: layout, origin: origin)
@@ -337,7 +351,7 @@ private struct SelectionLayer: NSViewRepresentable {
 /// Makes a text selectable: by the message list inside it, and by SwiftUI anywhere else.
 struct SelectableText: ViewModifier {
     let source: SelectableTextView.Source
-    var openLink: (URL) -> Void = { _ in }
+    var openLink: (URL, CGRect?) -> Void = { _, _ in }
     var hasPills = false
     @Environment(\.selectsAcrossMessages) private var inList
 
@@ -346,11 +360,44 @@ struct SelectableText: ViewModifier {
             content
                 .backgroundPreferenceValue(Text.LayoutKey.self) { texts in
                     if let text = texts.first {
-                        GeometryReader { SelectionLayer(source: source, layout: text.layout, origin: $0[text.origin], openLink: openLink, hasPills: hasPills) }
+                        GeometryReader {
+                            SelectionLayer(source: source, layout: text.layout, origin: $0[text.origin],
+                                           place: $0.frame(in: .messageBody).origin, openLink: openLink, hasPills: hasPills)
+                        }
                     }
                 }
         } else {
             content.textSelection(.enabled)
+        }
+    }
+}
+
+extension CoordinateSpaceProtocol where Self == NamedCoordinateSpace {
+    /// The body of one message, for what opens from a place in its text.
+    static var messageBody: NamedCoordinateSpace { .named("messageBody") }
+}
+
+/// A text as it was last drawn, which is only looked into when a link in it is clicked.
+@MainActor final class DrawnText {
+    fileprivate var layout: Text.Layout?
+    fileprivate var origin = CGPoint.zero
+
+    /// Where a link of `text` is, in the view that draws it.
+    func place(of url: URL, in text: AttributedString) -> CGRect? {
+        let content = SelectableContent(RichText(parts: [text], emoji: []))
+        guard let layout, let range = content.links.first(where: { $0.url == url })?.range else { return nil }
+        return TextGeometry(layout, text: content.text, origin: origin)?.pillRects(for: range).first
+    }
+}
+
+extension View {
+    func remembered(by drawn: DrawnText) -> some View {
+        backgroundPreferenceValue(Text.LayoutKey.self) { texts in
+            if let text = texts.first {
+                GeometryReader { geometry in
+                    Color.clear.onChange(of: text.layout, initial: true) { (drawn.layout, drawn.origin) = (text.layout, geometry[text.origin]) }
+                }
+            }
         }
     }
 }
@@ -467,8 +514,10 @@ final class MessageTextSelection {
         self.press = nil
         if head == nil { anchor = nil }
         guard press.isClick, let table else { return }
-        let url = press.view.link(at: press.view.convert(press.point, from: table))
-        if let url, url == press.view.link(at: press.view.convert(point, from: table)) { press.view.openLink(url) }
+        let start = press.view.convert(press.point, from: table)
+        if let url = press.view.link(at: start), url == press.view.link(at: press.view.convert(point, from: table)) {
+            press.view.open(url, at: start)
+        }
     }
 
     /// Called before a selection appears, for the list to give up its own.

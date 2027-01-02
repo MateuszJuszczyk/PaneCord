@@ -480,6 +480,8 @@ private struct MessageRow: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var showsAuthor = false
     @State private var mentionedUser: MentionProfileTarget?
+    /// Stays as it is when the card closes, which would otherwise jump on its way out.
+    @State private var mentionPlace = PopoverAttachmentAnchor.rect(.bounds)
     @State private var hovering = false
     @State private var inlineEmoji: CustomEmoji?
 
@@ -509,10 +511,13 @@ private struct MessageRow: View {
                         bodyView
                     } else {
                         bodyView
-                            .environment(\.openMentionProfile, { id in
-                                if actions?.loadProfile != nil { mentionedUser = MentionProfileTarget(id: id) }
+                            .coordinateSpace(.messageBody)
+                            .environment(\.openMentionProfile, { id, place in
+                                guard actions?.loadProfile != nil else { return }
+                                mentionPlace = .rect(place.map { .rect($0) } ?? .bounds)
+                                mentionedUser = MentionProfileTarget(id: id)
                             })
-                            .popover(item: $mentionedUser) { target in
+                            .popover(item: $mentionedUser, attachmentAnchor: mentionPlace) { target in
                                 if let actions {
                                     MentionProfilePopover(id: target.id, actions: actions, developerMode: context.developerMode, canMessage: target.id != context.meID)
                                 }
@@ -993,10 +998,13 @@ private struct SystemMessageRow: View {
     var context: RowContext
     var actions: RowActions?
     @State private var member: MentionProfileTarget?
+    @State private var memberPlace = PopoverAttachmentAnchor.rect(.bounds)
+    @State private var drawn = DrawnText()
     private var metrics: DensityMetrics { DensityMetrics(context.density) }
 
     var body: some View {
-        let notice = Text(SystemMessageNotice.text(message, names: context.displayNames, links: actions?.loadProfile != nil))
+        let text = SystemMessageNotice.text(message, names: context.displayNames, links: actions?.loadProfile != nil)
+        let notice = Text(text)
             .font(.system(size: 14)).foregroundStyle(.secondary)
         let time = Text(message.timestamp.localized(date: .omitted, time: .shortened))
             .font(.system(size: 11)).foregroundStyle(.secondary)
@@ -1007,15 +1015,17 @@ private struct SystemMessageRow: View {
                 .frame(width: metrics.avatar)
                 .accessibilityHidden(true)
             Text("\(notice)  \(time)")
+                .remembered(by: drawn)
                 .environment(\.openURL, OpenURLAction { url in
                     for id in [message.author.id, message.systemRecipient?.id].compactMap({ $0 })
                         where url == SystemMessageNotice.profileURL(id) && actions?.loadProfile != nil {
+                        memberPlace = .rect(drawn.place(of: url, in: text).map { .rect($0) } ?? .bounds)
                         member = MentionProfileTarget(id: id)
                         return .handled
                     }
                     return .discarded
                 })
-                .popover(item: $member) { target in
+                .popover(item: $member, attachmentAnchor: memberPlace) { target in
                     if let actions { MentionProfilePopover(id: target.id, actions: actions, developerMode: context.developerMode, canMessage: target.id != context.meID) }
                 }
         }

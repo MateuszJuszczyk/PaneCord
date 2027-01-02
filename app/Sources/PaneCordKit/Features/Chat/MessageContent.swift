@@ -42,7 +42,7 @@ private struct OpenDiscordLinkKey: EnvironmentKey {
 }
 
 private struct OpenMentionProfileKey: EnvironmentKey {
-    static var defaultValue: (@MainActor (Snowflake) -> Void)? { nil }
+    static var defaultValue: (@MainActor (Snowflake, CGRect?) -> Void)? { nil }
 }
 
 extension EnvironmentValues {
@@ -52,7 +52,8 @@ extension EnvironmentValues {
         set { self[OpenDiscordLinkKey.self] = newValue }
     }
 
-    var openMentionProfile: (@MainActor (Snowflake) -> Void)? {
+    /// Opens the card of a mentioned user. The rectangle is the mention in `.messageBody`.
+    var openMentionProfile: (@MainActor (Snowflake, CGRect?) -> Void)? {
         get { self[OpenMentionProfileKey.self] }
         set { self[OpenMentionProfileKey.self] = newValue }
     }
@@ -1077,7 +1078,7 @@ struct RichTextView: View {
                     }
                 }
             }
-            .modifier(SelectableText(source: .rich(text, marker: marker), openLink: { open($0, in: text) },
+            .modifier(SelectableText(source: .rich(text, marker: marker), openLink: { open($0, in: text, at: $1) },
                                      hasPills: inList && text.parts.contains { $0.runs.contains { $0.swiftUI.backgroundColor != nil } }))
             .environment(\.openURL, OpenURLAction { url in
                 open(url, in: text)
@@ -1087,13 +1088,13 @@ struct RichTextView: View {
     }
 
     /// Follows a link of the drawn text.
-    private func open(_ url: URL, in text: RichText) {
+    private func open(_ url: URL, in text: RichText, at place: CGRect? = nil) {
         if let index = self.text.segments.indices.first(where: { RichText.revealURL($0) == url }),
            self.text.segments[index].concealed {
             if let context = spoilerContext { context.state.reveal(context.key(self.text, segment: index)) }
             else { localRevealed.insert(index) }
         } else if let id = text.mentionedUser(at: url) {
-            openMentionProfile?(id)
+            openMentionProfile?(id, place)
         } else if let id = text.mentionedChannel(at: url) {
             openDiscordLink?(.mentionedChannel(id))
         } else if let page = text.mentionedPage(at: url) {
