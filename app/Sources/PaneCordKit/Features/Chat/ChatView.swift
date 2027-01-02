@@ -503,6 +503,7 @@ struct Composer: View {
     var editState: EditComposerState
     @State private var draft = ""
     @State private var input = ComposerInput()
+    @State private var field = ComposerFieldMemory()
     @State private var attachmentDraft = AttachmentDraftStore()
     @State private var isDropTarget = false
     @State private var picker: NSOpenPanel?
@@ -564,8 +565,8 @@ struct Composer: View {
         .accessibilityHint(editState.message == nil ? LocalizedString.string("chat.composer.sendHint") : "")
     }
 
-    private static func excerpt(_ text: String) -> String {
-        SpoilerParser.preview(text, mayBeTruncated: true).replacingOccurrences(of: "\n", with: " ")
+    private func excerpt(_ text: String) -> String {
+        SpoilerParser.preview(mentionText(text).shown, mayBeTruncated: true).replacingOccurrences(of: "\n", with: " ")
     }
 
     private var canSend: Bool {
@@ -580,11 +581,11 @@ struct Composer: View {
         VStack(alignment: .leading, spacing: 6) {
             if editState.message == nil { attachmentBar }
             if let message = editState.message {
-                ComposerNote(icon: "pencil", title: LocalizedString.string("chat.composer.editing"), excerpt: Self.excerpt(message.content),
+                ComposerNote(icon: "pencil", title: LocalizedString.string("chat.composer.editing"), excerpt: excerpt(message.content),
                              cancelLabel: LocalizedString.string("chat.common.cancel"), open: { editState.reveal() }, cancel: { editState.cancel() })
             } else if let reply = replyState.reply {
                 ComposerNote(icon: "arrowshape.turn.up.left", title: LocalizedString.string("chat.composer.replyingTo", reply.author.displayName),
-                             excerpt: reply.excerpt.isEmpty && reply.hasMedia ? LocalizedString.string("chat.composer.attachmentPreview") : Self.excerpt(reply.excerpt),
+                             excerpt: reply.excerpt.isEmpty && reply.hasMedia ? LocalizedString.string("chat.composer.attachmentPreview") : excerpt(reply.excerpt),
                              cancelLabel: LocalizedString.string("chat.composer.cancelReply"), cancel: { replyState.cancel() })
             }
             if let notice = model.interactionNotice, notice.channel == channelID { noticeBanner(notice).transition(.opacity.combined(with: .move(edge: .bottom))) }
@@ -632,6 +633,7 @@ struct Composer: View {
                     .font(Typography.shared.style.text(size: 14.5))
                     .lineLimit(1...6)
                     .focused($focused)
+                    .background(mentionHighlight.padding(.horizontal, -ComposerMentionHighlight.overhang))
                     .background(ComposerPasteMonitor(isActive: focused && acceptsAttachments) { paste($0) })
                     .background(ComposerTextWidth())
                     // Never disabled while sending: a disabled field resigns first responder and
@@ -675,6 +677,11 @@ struct Composer: View {
                         autocomplete.move(1)
                         return .handled
                     }
+                    // ⌫ arrives as the character it types, which is not the one `.delete` stands for.
+                    .onKeyPress(keys: [.delete, "\u{7F}", .deleteForward], phases: [.down, .repeat]) { press in
+                        guard press.modifiers.isDisjoint(with: [.command, .control]) else { return .ignored }
+                        return deleteName(forward: press.key == .deleteForward) ? .handled : .ignored
+                    }
                     .onKeyPress(.tab) {
                         if slash.isVisible { acceptSlashCommand(); return .handled }
                         guard autocomplete.isVisible else { return .ignored }
@@ -689,6 +696,7 @@ struct Composer: View {
                     }
                     .onChange(of: activeText) { refreshAutocomplete() }
                     .onChange(of: caretOffset) { refreshAutocomplete() }
+                    .onChange(of: input.selectedOffsets(in: activeText, context: inputContext), initial: true) { field.selection = $1 }
                     .onSubmit(send)
                 expressionTools
             }
@@ -772,6 +780,7 @@ struct Composer: View {
             stagingTask?.cancel()
             voiceRecorder.stopForInterruption()
             input.reset()
+            field.names = [:]
             if editState.message != nil {
                 showsFavoriteGIFs = false
                 focused = true
@@ -1099,25 +1108,74 @@ struct Composer: View {
 
     private func clearSpentDraft(_ original: String) {
         guard draft == original else { return }
+        field.names = [:]
         draft = ""
         model.clearDraft(ifMatching: original, for: channelID)
     }
 
     private var activeText: String { editState.message == nil ? draft : editState.draft }
 
+    /// The draft as the field shows it: with names instead of ids.
+    private func mentionText(_ draft: String) -> ComposerMentionText {
+        ComposerMentionText(draft) { field.ref($0, $1, in: model, orFrom: editState.message) }
+    }
+
+    /// ⌫ and ⌦ take a whole name. The field would take one letter first, and ⌘Z would then bring
+    /// the name back letter by letter.
+    private func deleteName(forward: Bool) -> Bool {
+        let text = mentionText(activeText), caret = input.selectedOffsets(in: activeText, context: inputContext)
+        guard caretOffset != nil, caret.isEmpty,
+              (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() != true,
+              let name = text.mentions.first(where: { (forward ? $0.draft.lowerBound : $0.draft.upperBound) == caret.lowerBound }) else { return false }
+        field.names.merge(text.names) { $0.union($1) }
+        return input.replace(name.draft, with: "", compose: &composerDraft, edit: &editState.draft,
+                             editing: editState.message != nil, context: inputContext)
+    }
+
+    private var mentionHighlight: some View {
+        let text = mentionText(activeText), accent = model.appearance.accent.color
+        return ComposerMentionHighlight(text: text.shown, marks: text.mentions.map {
+            .init(range: $0.shown, color: NSColor($0.ref.color.map { Color(rgb: $0) } ?? accent))
+        }, focused: focused, memory: field)
+    }
+
     private var activeDraft: Binding<String> {
-        Binding(get: { activeText }, set: { value in
-            input.reset()
-            if editState.message == nil { editDraft(value) } else { editState.draft = value }
+        Binding(get: { mentionText(activeText).shown }, set: { value in
+            let text = mentionText(activeText)
+            guard !value.utf16.elementsEqual(text.shown.utf16) else { return }
+            field.early = nil
+            let reported = ComposerInput.offsets(of: field.reported, in: value)
+            let edit = text.edited(to: value, replacing: field.selection, caret: reported?.upperBound,
+                                   // A name from another channel only counts if it is one here as well.
+                                   names: field.names.filter { name, ids in ids.allSatisfy { mentionText($0).shown == name } })
+            field.names.merge(text.names) { $0.union($1) }
+            if editState.message == nil { editDraft(edit.draft) } else { editState.draft = edit.draft }
+            // The field shows its own edit already. Only a text that came out different, like one
+            // where a whole name went, needs its caret put in place.
+            let next = mentionText(edit.draft)
+            let selection = next.shown.utf16.elementsEqual(value.utf16)
+                ? reported.map { next.draftRange($0, from: nil, pointing: false) } : edit.caret..<edit.caret
+            input.select(selection, in: edit.draft, context: inputContext)
+            // The next edit can come before this one is drawn.
+            field.selection = selection
         })
     }
 
     private var activeSelection: Binding<TextSelection?> {
         let context = inputContext
-        return Binding(get: { input.selection(in: activeText, context: context) }, set: {
+        return Binding(get: {
+            let text = mentionText(activeText)
+            if let early = field.early, early.draft == text.draft { return early.selection }
+            return input.selection(in: activeText, context: context, shown: text.shown, map: text.shownRange)
+        }, set: {
             // Ignore selection writes from a previous channel or edit session.
             guard inputContext == context else { return }
-            input.select($0, in: activeText, context: context)
+            let text = mentionText(activeText), offsets = ComposerInput.offsets(of: $0, in: text.shown)
+            field.reported = $0
+            field.early = offsets != nil && field.isAhead(of: text.shown) ? (text.draft, $0) : nil
+            let pointing = [.leftMouseDown, .leftMouseDragged, .leftMouseUp].contains(NSApp.currentEvent?.type)
+            input.select(offsets.map { text.draftRange($0, from: field.selection, pointing: pointing) },
+                         in: activeText, context: context)
         })
     }
 

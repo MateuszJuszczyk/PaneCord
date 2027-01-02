@@ -8,8 +8,12 @@ struct ComposerInput {
     private var storedOffsets: Range<Int>?
 
     func selection(in text: String, context: String) -> TextSelection? {
-        guard let offsets = offsets(in: text, context: context) else { return nil }
-        return TextSelection(range: range(offsets, in: text))
+        selection(in: text, context: context, shown: text) { $0 }
+    }
+
+    /// The selection for a field that shows `shown` instead of `text`.
+    func selection(in text: String, context: String, shown: String, map: (Range<Int>) -> Range<Int>) -> TextSelection? {
+        offsets(in: text, context: context).map { TextSelection(range: range(map($0), in: shown)) }
     }
 
     func caretOffset(in text: String, context: String) -> Int? {
@@ -17,13 +21,21 @@ struct ComposerInput {
     }
 
     mutating func select(_ selection: TextSelection?, in text: String, context: String) {
+        select(Self.offsets(of: selection, in: text), in: text, context: context)
+    }
+
+    mutating func select(_ offsets: Range<Int>?, in text: String, context: String) {
         self.text = text
         self.context = context
-        storedOffsets = nil
+        storedOffsets = offsets
+    }
+
+    /// The UTF-16 offsets a native selection means in `text`, or nil when it is not one of `text`.
+    static func offsets(of selection: TextSelection?, in text: String) -> Range<Int>? {
         guard let selection, case let .selection(range) = selection.indices,
-              let lower = Self.utf16Offset(of: range.lowerBound, in: text),
-              let upper = Self.utf16Offset(of: range.upperBound, in: text), lower <= upper else { return }
-        storedOffsets = lower..<upper
+              let lower = utf16Offset(of: range.lowerBound, in: text),
+              let upper = utf16Offset(of: range.upperBound, in: text), lower <= upper else { return nil }
+        return lower..<upper
     }
 
     /// The UTF-16 offset of an index the native field reported, or nil when it lies outside `text`.

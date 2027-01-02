@@ -1742,6 +1742,19 @@ public final class AppModel {
         return rolesByGuild[gid] ?? []
     }
 
+    /// The name a mention is shown with, or nil when this account does not know the user, role or channel.
+    func mentionRef(_ kind: MentionRef.Kind, _ id: Snowflake) -> MentionRef? {
+        switch kind {
+        case .user:
+            (member(id)?.displayName ?? knownUser(id)?.displayName).map { MentionRef(kind: .user, id: id, name: $0) }
+        case .role:
+            mentionableRoles.first { $0.id == id }.map { MentionRef(kind: .role, id: id, name: $0.name, color: $0.color) }
+        case .channel:
+            (mentionableChannels.first { $0.id == id } ?? channelsByGuild.values.lazy.flatMap { $0 }.first { $0.id == id })
+                .map { MentionRef(kind: .channel, id: id, name: $0.name) }
+        }
+    }
+
     /// The guild-scoped choices a message's select menus resolve from. Discord sends no
     /// options for the user, role, mentionable and channel kinds, so the client builds them
     /// from the guild it already has loaded. A DM has no guild, so every list is empty.
