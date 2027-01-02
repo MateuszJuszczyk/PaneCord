@@ -246,6 +246,7 @@ struct ShopQuestsContent: View {
 
     @ViewBuilder
     private func shop(_ collections: [ShopCollection]) -> some View {
+        openButton(ExternalHandoff.shopURL)
         ForEach(collections) { collection in
             VStack(alignment: .leading, spacing: 2) {
                 Text(collection.name).font(.title3.bold())
@@ -253,11 +254,17 @@ struct ShopQuestsContent: View {
             }
             .padding(.top, 8)
             ForEach(collection.items) { item in
-                card(title: item.name, lines: item.summary.isEmpty ? [] : [item.summary],
-                     page: ExternalHandoff.shopURL)
+                HStack(spacing: 12) {
+                    ShopArtwork(cosmetics: item.cosmetics)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(item.name).font(.headline)
+                        if !item.summary.isEmpty { Text(item.summary).font(.callout).foregroundStyle(.secondary) }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .modifier(ShopCard())
             }
         }
-        openButton(ExternalHandoff.shopURL)
     }
 
     @ViewBuilder
@@ -284,9 +291,48 @@ struct ShopQuestsContent: View {
             if let progress { ProgressView(value: Double(progress), total: 100).accessibilityHidden(true) }
             openButton(page)
         }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
-        .accessibilityElement(children: .contain)
+        .modifier(ShopCard())
+    }
+}
+
+private struct ShopCard: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
+            .accessibilityElement(children: .contain)
+    }
+}
+
+/// What an item looks like: its picture, or the first few of a bundle's.
+private struct ShopArtwork: View {
+    var cosmetics: [ShopCosmetic]
+    private static let size: CGFloat = 64
+
+    var body: some View {
+        let pictures = cosmetics.compactMap(\.thumbnail)
+        // Two to a row, so a bundle takes the room of a single item.
+        let side = pictures.count > 1 ? (Self.size - 4) / 2 : Self.size
+        let grid = [GridItem(.fixed(side), spacing: 4), GridItem(.fixed(side), spacing: 4)]
+        Group {
+            if pictures.isEmpty {
+                Image(systemName: "bag").font(.title2).foregroundStyle(.tertiary)
+            } else if pictures.count == 1 {
+                picture(pictures[0], side: side)
+            } else {
+                LazyVGrid(columns: grid, spacing: 4) {
+                    ForEach(Array(pictures.prefix(4).enumerated()), id: \.offset) { picture($1, side: side) }
+                }
+            }
+        }
+        .frame(width: Self.size, height: Self.size)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+        .accessibilityHidden(true)
+    }
+
+    private func picture(_ url: URL, side: CGFloat) -> some View {
+        RemoteImage(request: MediaRequest(url: url, maxPixel: Int(Self.size * mediaScale), animated: false), fill: false, cornerRadius: 6)
+            .frame(width: side, height: side)
     }
 }
