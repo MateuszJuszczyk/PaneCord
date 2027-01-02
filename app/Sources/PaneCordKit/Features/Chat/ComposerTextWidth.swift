@@ -29,7 +29,7 @@ struct ComposerTextWidth: NSViewRepresentable {
 
         func sync() {
             guard let editor = window?.firstResponder as? NSTextView, editor.isFieldEditor,
-                  let edited = editor.delegate as? NSTextField, isBehind(edited) else { return }
+                  let edited = editor.delegate as? NSTextField, edited.sits(on: self) else { return }
             if edited !== field { follow(edited) }
             fit()
         }
@@ -51,13 +51,15 @@ struct ComposerTextWidth: NSViewRepresentable {
                   abs(container.size.width - field.bounds.width) > 0.5 else { return }
             container.size.width = field.bounds.width
         }
+    }
+}
 
-        /// Every field in the window is edited by the same editor, so match on position. AppKit's
-        /// field is a few points larger than the space SwiftUI gives it.
-        private func isBehind(_ field: NSTextField) -> Bool {
-            guard field.window === window else { return false }
-            let other = field.convert(field.bounds, to: nil), own = convert(bounds, to: nil)
-            return abs(other.minX - own.minX) < 6 && other.intersects(own)
-        }
+extension NSTextField {
+    /// Every field in a window is edited by the same editor, so a view behind one finds it by
+    /// position. AppKit's field is a few points larger than the space SwiftUI gives it.
+    func sits(on view: NSView) -> Bool {
+        guard let window, window === view.window else { return false }
+        let own = convert(bounds, to: nil), other = view.convert(view.bounds, to: nil)
+        return abs(own.minX - other.minX) < 6 && own.intersects(other)
     }
 }
