@@ -177,7 +177,7 @@ struct WebhooksView: View {
                 if let owner = webhook.owner {
                     Text(owner.displayName)
                         .font(.system(size: 10.5))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
             }
@@ -187,12 +187,13 @@ struct WebhooksView: View {
                     .controlSize(.small)
             }
             Button(role: .destructive) { confirming = webhook } label: {
-                Image(systemName: "trash")
+                Image(systemName: "trash").foregroundStyle(.red).frame(width: 24, height: 24).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .controlSize(.small)
             .disabled(model.isLoadingWebhooks)
             .help(LocalizedString.string("sidebar.webhooks.delete"))
+            .padding(.leading, 8)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
