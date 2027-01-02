@@ -38,7 +38,7 @@ struct JoinServerView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 10) {
                         MediaImage(url: preview.guildIconURL, size: 44, initials: initials(preview.guildName))
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: LayoutMetrics.innerRadius(LayoutMetrics.cardRadius, inset: 12), style: .continuous))
                         VStack(alignment: .leading, spacing: 2) {
                             Text(preview.guildName ?? LocalizedString.string("invite.card.unknownServer")).font(.headline)
                             if let channel = preview.channelName {
@@ -69,7 +69,7 @@ struct JoinServerView: View {
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.primary.opacity(0.05)))
+                .background(RoundedRectangle(cornerRadius: LayoutMetrics.cardRadius, style: .continuous).fill(.primary.opacity(0.05)))
             }
             if let error {
                 Text(error).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
