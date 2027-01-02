@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Testing
 @testable import PaneCordKit
@@ -18,6 +19,21 @@ import Testing
         await pipeline.waitForDiskOperations()
         #expect(!FileManager.default.fileExists(atPath: lease.url.path))
         pipeline.endAccount()
+    }
+
+    /// The file has no extension, and no video played because nothing told the player what it is.
+    @MainActor @Test func aLeasedVideoCanBePlayed() async throws {
+        let movie = try #require(await MockMedia.videoFile(for: URL(string: "panecord-mock://video/lease?w=64&h=36")!))
+        let bytes = try Data(contentsOf: movie)
+        let pipeline = MediaPipeline(diskCache: false, downloader: { _, _ in bytes })
+        pipeline.beginAccount()
+        defer { pipeline.endAccount() }
+        let owner = try #require(pipeline.sessionID)
+        let lease = try #require(await pipeline.playbackLease(for: url, owner: owner))
+        #expect(lease.url.pathExtension.isEmpty)
+        let asset = AVPlayerItem(leased: lease.url).asset
+        #expect(try await asset.load(.isPlayable))
+        #expect(try await asset.loadTracks(withMediaType: .video).count == 1)
     }
 
     @Test func logoutPurgesLeasedFileAndRejectsOldOwner() async throws {
