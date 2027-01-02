@@ -13,7 +13,7 @@ import SwiftUI
 ///   while letting the desktop tint the entire column.
 ///
 /// Reduce Transparency makes every veil fully opaque; Increase Contrast thickens them.
-enum SurfaceLevel {
+public enum SurfaceLevel {
     case sidebar, panel, content
 
     func themeColor(in palette: ThemePalette?, scheme: ColorScheme) -> Color? {
@@ -41,7 +41,7 @@ enum SurfaceLevel {
         let nearBlack = scheme == .dark && !themed
         let base: Double
         switch self {
-        case .sidebar: base = increased ? (nearBlack ? 0.90 : 0.50) : (nearBlack ? 0.42 : 0)
+        case .sidebar: base = increased ? (nearBlack ? 0.90 : 0.50) : (nearBlack ? 0.24 : 0)
         case .panel: base = increased ? 0.96 : (nearBlack ? 0.30 : (scheme == .dark ? 0.88 : 0.90))
         case .content: base = increased ? 0.99 : (nearBlack ? 0.68 : (scheme == .dark ? 0.94 : 0.95))
         }
@@ -148,6 +148,37 @@ struct BehindWindowMaterial: NSViewRepresentable {
 
     func updateNSView(_ view: NSVisualEffectView, context: Context) {
         if view.material != material { view.material = material }
+    }
+}
+
+// MARK: - Shared window chrome
+
+/// The main window's material and reading veil for a window that has no account model to ask,
+/// such as Downloads or the sign-in screens. It follows the appearance that was last saved.
+private struct TranslucentWindow: ViewModifier {
+    let level: SurfaceLevel
+    @AppStorage(AppearanceSettings.defaultsKey) private var saved = Data()
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        let appearance = AppearanceSettings(saved: saved)
+        content.background {
+            ZStack {
+                WindowBackground(style: appearance.background)
+                SurfaceVeil(level: level)
+            }
+            .ignoresSafeArea()
+            .environment(\.backgroundStylePreference, appearance.background)
+            .environment(\.windowTransparencyPreference, appearance.transparency)
+            .environment(\.communityThemePalette, appearance.communityTheme?.palette(for: scheme, contrast: contrast))
+        }
+    }
+}
+
+public extension View {
+    func translucentWindow(level: SurfaceLevel = .content) -> some View {
+        modifier(TranslucentWindow(level: level))
     }
 }
 

@@ -10,7 +10,9 @@ The window is lightly translucent: its background is a real behind-window materi
 - Member list inspector: light veil (window background color, about 35%).
 - Chat: reading veil (text background color, about 70%). Translucent, but clearly less than the sidebar, so message text stays readable. The AppKit message list draws no fills of its own.
 
-Veils are neutral: system colors in light mode, near-black in dark mode (chat 68% black, sidebar 42%), so text contrast is high and Liquid Glass stands out while the wallpaper still tints the window, also when it is inactive. No gradients, no tinted glass except the accent send button. Reduce Transparency makes the veils opaque (the system material also goes opaque); Increase Contrast thickens them to about 90%. Presence dots are true cut-outs so they read on any surface.
+Veils are neutral: system colors in light mode, near-black in dark mode (chat 68% black, sidebar 24%), so text contrast is high and Liquid Glass stands out while the wallpaper still tints the window, also when it is inactive. No gradients, no tinted glass except the accent send button. Reduce Transparency makes the veils opaque and puts the solid window background in place of the material; Increase Contrast thickens them to about 90%. Presence dots are true cut-outs so they read on any surface.
+
+Settings has the same material with the same two veils. Windows that have no account model, such as Downloads, Report a Problem, Keyboard Shortcuts and the sign-in screens, use `.translucentWindow(level:)`, which follows the appearance that was saved last. Each window has one behind-window view, and its content runs under its own buttons.
 
 ## Sidebar header and finder
 

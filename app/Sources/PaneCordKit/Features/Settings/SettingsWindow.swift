@@ -25,8 +25,16 @@ public final class SettingsWindow: NSObject, NSWindowDelegate {
     public func prepare() {
         guard window == nil, let content else { return }
         let host = NSHostingController(rootView: makeRoot(content))
-        let window = PanelWindow(contentViewController: host)
-        window.styleMask = [.titled, .closable, .miniaturizable]
+        // The sidebar material runs under the window's buttons. The style has to come before the
+        // content: changed later, it leaves the content lying over the buttons.
+        let window = PanelWindow(contentRect: .zero, styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
+                                 backing: .buffered, defer: true)
+        window.contentViewController = host
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.titlebarSeparatorStyle = .none
         window.isReleasedWhenClosed = false
         window.animationBehavior = .none
         window.collectionBehavior.insert(.fullScreenAuxiliary)
