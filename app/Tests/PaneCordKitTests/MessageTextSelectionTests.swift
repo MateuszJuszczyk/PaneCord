@@ -167,7 +167,7 @@ import Testing
         try await list.show(["Look at https://example.com/page now", "Another"])
         let view = try #require(list.texts().first)
         var opened: [URL] = []
-        view.openLink = { opened.append($0) }
+        view.openLink = { url, _ in opened.append(url) }
         let link = try list.point(before: "example")
         // A drag that starts on a link selects it.
         list.select(from: link, to: try list.point(before: "now"))
@@ -192,6 +192,75 @@ import Testing
         let text = try #require(list.texts().first), frame = text.convert(text.bounds, to: list.table)
         // Between the avatar, which opens the profile, and the text.
         #expect(list.selection.cursor(at: NSPoint(x: frame.minX - 3, y: frame.midY)) == nil)
+    }
+
+    /// A channel mention was only coloured text.
+    @Test func aChannelMentionIsAHandAndOpensItsChannel() async throws {
+        let list = HostedList()
+        defer { list.close() }
+        var opened: [DeepLink] = []
+        list.controller.actions.openLink = { opened.append($0) }
+        try await list.show(["See <#102> for pictures"])
+        let mention = try list.point(before: "unknown")
+        #expect(list.selection.cursor(at: mention) == .pointingHand)
+        #expect(list.selection.cursor(at: try list.point(before: "pictures")) == .iBeam)
+        list.selection.begin(at: mention)
+        list.selection.end(at: mention)
+        #expect(opened == [.mentionedChannel(102)])
+    }
+
+    /// The card of a mentioned user pointed at the middle of the message instead of at the name.
+    @Test func aMentionOpensItsCardWhereItIsDrawn() async throws {
+        let list = HostedList()
+        defer { list.close() }
+        let names = [MentionRef(kind: .user, id: 7, name: "Ana"), MentionRef(kind: .user, id: 8, name: "Maximilian " + String(repeating: "Longname ", count: 30))]
+        try await list.show(["**First** paragraph\n- an item for <@7> here\n- and <@8>"], mentions: names)
+        let texts = list.texts()
+        try #require(texts.count == 3)
+        // The places count from the top left of the message's body, where its first text is.
+        let body = texts[0].convert(NSPoint.zero, to: list.table)
+        func click(_ view: SelectableTextView, _ offset: Int) throws -> (clicked: CGRect, opened: CGRect) {
+            var places: [CGRect?] = []
+            view.openLink = { url, place in if url.host == "user" { places.append(place) } }
+            let letter = try #require(view.geometry?.rect(of: offset))
+            let point = view.convert(NSPoint(x: letter.midX, y: letter.midY), to: list.table)
+            list.selection.begin(at: point)
+            list.selection.end(at: point)
+            #expect(places.count == 1)
+            let corner = view.convert(letter.origin, to: list.table)
+            return (CGRect(x: corner.x - body.x, y: corner.y - body.y, width: letter.width, height: letter.height), try #require(places.last ?? nil))
+        }
+        func around(_ letter: CGRect, _ place: CGRect) -> Bool { place.insetBy(dx: -1, dy: -1).contains(letter) }
+        let short = texts[1].content.text as NSString
+        let first = try click(texts[1], short.range(of: "na").location)
+        #expect(around(first.clicked, first.opened))
+        #expect(first.opened.minY > 10 && first.opened.width < 60, "only the name, in its own paragraph")
+        // A name on several lines: the line that was clicked.
+        let long = texts[2].content.text as NSString
+        let start = try click(texts[2], long.range(of: "Maximilian").location), end = try click(texts[2], long.length - 3)
+        #expect(around(start.clicked, start.opened) && around(end.clicked, end.opened))
+        #expect(end.opened.minY > start.opened.minY + 10)
+    }
+
+    /// The same for the names in "Ana added Luka to the group."
+    @Test func aNameInASystemMessageIsFoundWhereItIsDrawn() async throws {
+        var message = Message(id: 1, channelID: 9, author: User(id: 5, username: "ana", displayName: "Ana", avatarHue: 0), content: "",
+                              timestamp: Date(timeIntervalSince1970: 1_700_000_000))
+        message.kind = 1
+        message.systemRecipient = MentionRef(kind: .user, id: 6, name: "Luka")
+        let notice = SystemMessageNotice.text(message, names: [:], links: true), drawn = DrawnText()
+        let time = Text("16:06").font(.system(size: 11))
+        let host = NSHostingView(rootView: Text("\(Text(notice).font(.system(size: 14)))  \(time)").remembered(by: drawn))
+        host.frame = NSRect(origin: .zero, size: host.fittingSize)
+        let first = try #require(SystemMessageNotice.profileURL(5)), second = try #require(SystemMessageNotice.profileURL(6))
+        for _ in 0..<50 where drawn.place(of: first, in: notice) == nil {
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let ana = try #require(drawn.place(of: first, in: notice)), luka = try #require(drawn.place(of: second, in: notice))
+        #expect(abs(ana.minX) < 2 && ana.width > 15 && ana.width < 40)
+        #expect(luka.minX > ana.maxX + 20 && luka.width < 50 && luka.maxX < host.bounds.width)
+        #expect(drawn.place(of: try #require(URL(string: "https://example.com")), in: notice) == nil)
     }
 
     /// The list sets the pointer at every move, so what is clickable in a row says where it is.
