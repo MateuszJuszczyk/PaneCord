@@ -633,7 +633,7 @@ struct Composer: View {
                     .lineLimit(1...6)
                     .focused($focused)
                     .background(ComposerPasteMonitor(isActive: focused && acceptsAttachments) { paste($0) })
-                    .background(ComposerTextWidth())
+                    .background(ComposerTextWidth(session: inputContext) { activeDraft.wrappedValue = $0 })
                     // Never disabled while sending: a disabled field resigns first responder and
                     // the next message would need a click. `canSend` already blocks a double send.
                     .padding(.vertical, 6)
