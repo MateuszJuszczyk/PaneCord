@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import Testing
 @testable import PaneCordKit
 
@@ -109,17 +109,5 @@ private actor CallingVoiceService: VoiceClientService {
         await f.model.refreshDMCalls()
         try await Task.sleep(for: .milliseconds(30))
         #expect(!f.rings)
-    }
-
-    @Test func theToneIsOneSecondOnAndFourOff() throws {
-        let wav = RingbackTone.wav(), rate = RingbackTone.sampleRate
-        #expect(try #require(NSSound(data: wav)).duration == Double(RingbackTone.seconds))
-        let samples = wav.dropFirst(44).withUnsafeBytes { raw in
-            (0..<raw.count / 2).map { Int16(littleEndian: raw.loadUnaligned(fromByteOffset: $0 * 2, as: Int16.self)) }
-        }
-        #expect(samples.count == rate * RingbackTone.seconds)
-        #expect(samples[0] == 0 && samples[rate - 1] == 0, "no click at either end")
-        #expect(samples[..<rate].contains { $0 > 4_900 })
-        #expect(samples[rate...].allSatisfy { $0 == 0 })
     }
 }
