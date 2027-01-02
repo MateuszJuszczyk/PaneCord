@@ -61,18 +61,24 @@ private struct Probe: View {
 }
 
 /// SwiftUI makes the other windows and their content first. The material then changes the style.
-@Test @MainActor func otherTranslucentWindowsKeepTheirButtons() async throws {
+/// Reduce Transparency has no material, so there the window keeps its own title bar.
+@Test(arguments: [false, true]) @MainActor func otherTranslucentWindowsKeepTheirButtons(reduced: Bool) async throws {
+    let suite = "PaneCordTests.translucentWindow.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
     let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 420, height: 300),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.alphaValue = 0
-    window.contentViewController = NSHostingController(rootView: DownloadsView())
+    window.contentViewController = NSHostingController(rootView: DownloadsView()
+        .defaultAppStorage(defaults)
+        .environment(\._accessibilityReduceTransparency, reduced))
     window.orderBack(nil)
     defer { window.orderOut(nil); window.contentViewController = nil }
-    for _ in 0..<100 where !window.styleMask.contains(.fullSizeContentView) {
+    for _ in 0..<100 where reduced || !window.styleMask.contains(.fullSizeContentView) {
         window.layoutIfNeeded(); try await Task.sleep(for: .milliseconds(5))
     }
-    try #require(window.styleMask.contains(.fullSizeContentView))
+    #expect(window.styleMask.contains(.fullSizeContentView) != reduced)
     let frame = try #require(window.contentView?.superview), button = try #require(window.standardWindowButton(.closeButton))
     frame.layoutSubtreeIfNeeded()
     let center = frame.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), from: button)
