@@ -95,7 +95,7 @@ struct SlashCommandFormView: View {
                             }
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.plainHand)
                         .padding(.vertical, 3)
                         .padding(.horizontal, 6)
                     }

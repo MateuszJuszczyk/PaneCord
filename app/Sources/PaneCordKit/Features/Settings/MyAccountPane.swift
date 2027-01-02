@@ -340,7 +340,7 @@ struct MyAccountPane: View {
             } label: {
                 Image(systemName: "chevron.up")
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.borderless).handPointer()
             .disabled(badge.id == 22 || hidden || (position ?? 0) == 0)
             .accessibilityLabel(LocalizedString.string("settings.account.badgeMoveUp", badge.title))
             Button {
@@ -348,7 +348,7 @@ struct MyAccountPane: View {
             } label: {
                 Image(systemName: "chevron.down")
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.borderless).handPointer()
             .disabled(badge.id == 22 || hidden || position == nil
                       || position == model.badgeSettings.order.count - 1)
             .accessibilityLabel(LocalizedString.string("settings.account.badgeMoveDown", badge.title))

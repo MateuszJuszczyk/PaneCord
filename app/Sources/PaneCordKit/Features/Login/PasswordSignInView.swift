@@ -117,7 +117,7 @@ public struct PasswordSignInView: View {
                 .onSubmit { submit() }
                 .frame(maxWidth: 320)
             Button(LocalizedString.string("signIn.submit"), action: submit)
-                .buttonStyle(.glass).controlSize(.large)
+                .buttonStyle(.glass).handPointer().controlSize(.large)
                 .keyboardShortcut(.defaultAction)
                 .disabled(!form.canSubmit || isBusy)
                 .padding(.top, 6)
@@ -145,7 +145,7 @@ public struct PasswordSignInView: View {
                 .frame(maxWidth: 320)
                 .accessibilityLabel(Self.codeLabel(form.method))
             Button(LocalizedString.string("signIn.codeSubmit"), action: submitCode)
-                .buttonStyle(.glass).controlSize(.large)
+                .buttonStyle(.glass).handPointer().controlSize(.large)
                 .keyboardShortcut(.defaultAction)
                 .disabled(!form.canSubmitCode || isBusy)
             if prompt.sms {

@@ -19,7 +19,7 @@ struct PollComposerView: View {
             ForEach(answers.indices, id: \.self) { index in
                 HStack {
                     TextField(LocalizedString.string("chat.poll.answer", index + 1), text: $answers[index])
-                    if answers.count > 2 { Button { answers.remove(at: index) } label: { Image(systemName: "minus.circle") }.buttonStyle(.plain).accessibilityLabel(LocalizedString.string("chat.poll.removeAnswer", index + 1)) }
+                    if answers.count > 2 { Button { answers.remove(at: index) } label: { Image(systemName: "minus.circle") }.buttonStyle(.plainHand).accessibilityLabel(LocalizedString.string("chat.poll.removeAnswer", index + 1)) }
                 }
             }
             Button(LocalizedString.string("chat.poll.addAnswer")) { answers.append("") }.disabled(answers.count >= 10)

@@ -142,7 +142,7 @@ struct JoinRequestsView: View {
                     if expanded.contains(request.id) { expanded.remove(request.id) }
                     else { expanded.insert(request.id) }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plainHand)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .padding(.leading, 36)

@@ -124,7 +124,7 @@ private struct DownloadRow: View {
 
     private func button(_ symbol: String, _ key: String, action: @escaping () -> Void) -> some View {
         Button(action: action) { Image(systemName: symbol).font(.system(size: 17)) }
-            .buttonStyle(.borderless)
+            .buttonStyle(.borderless).handPointer()
             .transition(.opacity)
             .help(LocalizedString.string(key))
             .accessibilityLabel(LocalizedString.string(key))
@@ -179,7 +179,7 @@ struct DownloadButton: View {
                     .transition(.opacity)
             }
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.borderless).handPointer()
         .paneMotion(value: phaseKey, duration: 0.15)
         .frame(width: 24, height: 24)
     }

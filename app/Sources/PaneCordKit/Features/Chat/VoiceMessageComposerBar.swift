@@ -90,7 +90,7 @@ struct VoiceMessageComposerBar: View {
                     .frame(width: 30, height: 30)
                     .background(Circle().fill(Color.red))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plainHand)
             .help(LocalizedString.string("chat.voiceMessage.stop"))
             .accessibilityLabel(LocalizedString.string("chat.voiceMessage.stop"))
         }
@@ -108,7 +108,7 @@ struct VoiceMessageComposerBar: View {
                     .frame(width: 30, height: 30)
                     .background(Circle().fill(Color.secondary.opacity(0.65)))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plainHand)
             .help(LocalizedString.string(recorder.isPreviewPlaying ? "chat.voiceMessage.pause" : "chat.voiceMessage.play"))
             .accessibilityLabel(LocalizedString.string(recorder.isPreviewPlaying ? "chat.voiceMessage.pause" : "chat.voiceMessage.play"))
 
@@ -142,7 +142,7 @@ struct VoiceMessageComposerBar: View {
                     .frame(width: 30, height: 30)
                     .background(Circle().fill(accent))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plainHand)
             .disabled(!canSend)
             .help(LocalizedString.string("chat.voiceMessage.send"))
             .accessibilityLabel(LocalizedString.string("chat.voiceMessage.send"))
@@ -158,7 +158,7 @@ struct VoiceMessageComposerBar: View {
                 .foregroundStyle(.secondary)
                 .frame(width: 28, height: 28)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plainHand)
         .help(LocalizedString.string("chat.voiceMessage.cancel"))
         .accessibilityLabel(LocalizedString.string("chat.voiceMessage.cancel"))
     }

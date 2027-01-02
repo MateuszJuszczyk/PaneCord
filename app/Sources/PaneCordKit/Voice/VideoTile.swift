@@ -84,7 +84,7 @@ struct ScreenStreamControlsView: View {
                     .foregroundStyle(controls.isPinned ? Color.yellow : Color.white)
                     .frame(width: 20, height: 20)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plainHand)
             .help(pinLabel)
             .accessibilityLabel(pinLabel)
 
@@ -95,7 +95,7 @@ struct ScreenStreamControlsView: View {
                     .foregroundStyle(controls.isMuted ? Color.red : Color.white)
                     .frame(width: 20, height: 20)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plainHand)
             .help(muteLabel)
             .accessibilityLabel(muteLabel)
 
@@ -106,7 +106,7 @@ struct ScreenStreamControlsView: View {
                     .foregroundStyle(.white)
                     .frame(width: 20, height: 20)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plainHand)
             .help(volumeLabel)
             .accessibilityLabel(volumeLabel)
             .popover(isPresented: $showsVolume, arrowEdge: .bottom) {
@@ -134,7 +134,7 @@ struct ScreenStreamControlsView: View {
                     .foregroundStyle(.white)
                     .frame(width: 20, height: 20)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plainHand)
             .help(closeLabel)
             .accessibilityLabel(closeLabel)
         }

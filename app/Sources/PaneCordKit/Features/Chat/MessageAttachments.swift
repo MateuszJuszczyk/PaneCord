@@ -408,7 +408,7 @@ private struct ReactionUsersList: View {
                             Button(loadingMore
                                    ? LocalizedString.string("chat.reaction.loadingMore")
                                    : LocalizedString.string("chat.reaction.loadMore")) { onLoadMore() }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.plainHand)
                                 .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
                                 .disabled(loadingMore)

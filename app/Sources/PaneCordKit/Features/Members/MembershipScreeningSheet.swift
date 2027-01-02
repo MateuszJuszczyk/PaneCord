@@ -106,7 +106,7 @@ struct MembershipScreeningSheet: View {
                 } label: {
                     Image(systemName: "minus.circle")
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plainHand)
                 .accessibilityLabel(LocalizedString.string("members.screening.removeField"))
             }
             if field.wrappedValue.kind == .textInput {

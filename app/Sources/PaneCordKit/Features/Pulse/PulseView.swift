@@ -106,7 +106,7 @@ private struct PulseHeader: View {
             .background(.primary.opacity(0.07), in: Capsule())
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plainHand)
         .accessibilityHint(LocalizedString.string("sidebar.finder.hint"))
     }
 

@@ -116,7 +116,7 @@ private struct ToastRow: View {
                 Button(title) { center.perform(toast) }.buttonStyle(.link)
             }
             Button { center.dismiss(toast.id) } label: { Image(systemName: "xmark") }
-                .buttonStyle(.plain).foregroundStyle(.secondary)
+                .buttonStyle(.plainHand).foregroundStyle(.secondary)
                 .accessibilityLabel(LocalizedString.string("common.dismiss"))
         }
         .padding(.horizontal, 14).padding(.vertical, 10)

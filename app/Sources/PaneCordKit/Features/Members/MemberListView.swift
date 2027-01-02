@@ -88,7 +88,7 @@ struct MemberListView: View {
                         Image(systemName: "xmark.circle.fill")
                             .foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plainHand)
                     .transition(.opacity)
                 } else {
                     if model.memberPresentation?.isPartial == true && results == nil {
@@ -110,7 +110,7 @@ struct MemberListView: View {
                             .frame(width: 24, height: 24)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plainHand)
                     .help(LocalizedString.string("members.list.searchPlaceholder"))
                     .accessibilityLabel(LocalizedString.string("members.list.searchPlaceholder"))
                     .transition(.opacity)
@@ -125,7 +125,7 @@ struct MemberListView: View {
                             .frame(width: 24, height: 24)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plainHand)
                     .foregroundStyle(selecting ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                     .help(LocalizedString.string(selecting ? "members.list.endSelection" : "members.list.startSelection"))
                     .accessibilityLabel(LocalizedString.string(selecting ? "members.list.endSelection" : "members.list.startSelection"))
@@ -660,7 +660,7 @@ private struct MemberRow: View {
                 }
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plainHand)
         .paneMotion(value: selecting, duration: 0.18)
         .paneMotion(value: isSelected, duration: 0.12)
         .popover(isPresented: $showingProfile, arrowEdge: .trailing) {

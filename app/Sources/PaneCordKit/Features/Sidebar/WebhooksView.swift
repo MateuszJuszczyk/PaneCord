@@ -54,7 +54,7 @@ struct WebhookTokenRow: View {
                     .frame(width: 20, height: 18)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plainHand)
             .imageScale(.small)
         }
     }
@@ -189,7 +189,7 @@ struct WebhooksView: View {
             Button(role: .destructive) { confirming = webhook } label: {
                 Image(systemName: "trash")
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plainHand)
             .controlSize(.small)
             .disabled(model.isLoadingWebhooks)
             .help(LocalizedString.string("sidebar.webhooks.delete"))

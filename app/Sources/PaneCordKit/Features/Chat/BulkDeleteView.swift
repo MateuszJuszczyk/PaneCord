@@ -109,7 +109,7 @@ struct BulkDeleteView: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plainHand)
         .disabled(deleting)
     }
 

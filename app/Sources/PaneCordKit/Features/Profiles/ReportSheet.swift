@@ -347,7 +347,7 @@ struct ReportSheet: View {
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .background(.quaternary, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.plainHand)
                                 .disabled(flow.isSubmitting)
                             }
                         }
@@ -499,7 +499,7 @@ struct ReportSheet: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(.quaternary, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.plainHand)
                         .disabled(flow.isSubmitting)
                     }
                 }

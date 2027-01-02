@@ -20,7 +20,7 @@ struct ChannelNotificationsView: View {
                          (1, "members.notifications.level.mentions"), (2, "members.notifications.level.nothing")], id: \.0) { level, title in
                     Button { Task { await model.save(level: level) } } label: {
                         HStack { Text(LocalizedString.string(title)); Spacer(); if (settings.messageNotifications ?? 3) == level { Image(systemName: "checkmark") } }
-                    }.buttonStyle(.plain).disabled(model.saving)
+                    }.buttonStyle(.plainHand).disabled(model.saving)
                 }
                 if let level = settings.messageNotifications, level > 3 {
                     Text(LocalizedString.string("chat.notifications.unknownLevel", String(level))).foregroundStyle(.secondary)
@@ -37,11 +37,11 @@ struct ChannelNotificationsView: View {
                 ForEach(ChannelMuteDuration.all) { option in
                     Button { Task { await model.mute(for: option) } } label: {
                         HStack { Text(option.title); Spacer(); if isSelected(option, settings) { Image(systemName: "checkmark") } }
-                    }.buttonStyle(.plain).disabled(model.saving)
+                    }.buttonStyle(.plainHand).disabled(model.saving)
                 }
                 Button { Task { await model.useServerDefault() } } label: {
                     HStack { Text(LocalizedString.string("chat.notifications.useServerDefault")); Spacer(); if usesServerDefault(settings) { Image(systemName: "checkmark") } }
-                }.buttonStyle(.plain).disabled(model.saving)
+                }.buttonStyle(.plainHand).disabled(model.saving)
                 if let window = settings.muteWindow, isMuted(settings) {
                     Text(windowDescription(window)).font(.caption).foregroundStyle(.secondary)
                 }

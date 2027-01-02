@@ -69,7 +69,7 @@ struct SoundboardPicker: View {
             .padding(.horizontal, 2)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plainHand)
         .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
         .overlay(alignment: .topTrailing) {
             if preview.phase(of: sound.id) == .loading { ProgressView().controlSize(.mini) }

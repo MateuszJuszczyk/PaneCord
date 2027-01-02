@@ -169,7 +169,7 @@ private struct ResultList: View {
                         }
                         .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.glass).handPointer()
                     .disabled(search.isLoadingMore)
                     .padding(.top, 6)
                 }
@@ -239,7 +239,7 @@ struct ResultRow: View {
             }
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plainHand)
         .onHover { hovering = $0 }
         .paneMotion(value: hovering, duration: 0.12)
         .help(LocalizedString.string("chat.pins.jump"))
@@ -320,7 +320,7 @@ private struct FilterControls: View {
             pill(query.sortBy?.title ?? LocalizedString.string("search.sortPill"), symbol: sortSymbol, active: query.sortBy != nil || query.sortOrder != nil)
         }
         .menuIndicator(.hidden)
-        .buttonStyle(.plain)
+        .buttonStyle(.plainHand)
         .fixedSize()
         .help(LocalizedString.string("search.sort"))
         .accessibilityLabel(LocalizedString.string("search.sort"))
@@ -344,7 +344,7 @@ private struct FilterControls: View {
             pill(LocalizedString.string("search.date"), symbol: "calendar", active: active)
         }
         .menuIndicator(.hidden)
-        .buttonStyle(.plain)
+        .buttonStyle(.plainHand)
         .fixedSize()
         .help(LocalizedString.string("search.date"))
         .accessibilityLabel(LocalizedString.string("search.date"))
@@ -386,7 +386,7 @@ private struct FilterControls: View {
         Button(action: action) {
             pill(title, symbol: symbol, active: active)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plainHand)
         .help(help)
         .accessibilityLabel(title)
         .accessibilityAddTraits(active ? .isSelected : [])
@@ -464,7 +464,7 @@ private struct FilterChips: View {
                             .frame(width: 16, height: 16)
                             .contentShape(Circle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plainHand)
                     .accessibilityLabel(LocalizedString.string("search.removeFilter", filter.token))
                 }
                 .font(.subheadline)
@@ -489,7 +489,7 @@ private struct CloseButton: View {
                 .background(Circle().fill(.primary.opacity(hovering ? 0.08 : 0)))
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plainHand)
         .onHover { hovering = $0 }
         .help(LocalizedString.string("search.close"))
         .accessibilityLabel(LocalizedString.string("search.closeLabel"))

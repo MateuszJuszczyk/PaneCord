@@ -129,7 +129,7 @@ private struct CategoryHeader: View {
             .padding(.bottom, 4)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plainHand)
         .channelReorder(category, onChannel: .endOf(category: category.id), onCategory: .before(category.id))
         .contextMenu { CategoryMenuItems(model: model, category: category) }
         .accessibilityLabel(LocalizedString.string(collapsed ? "sidebar.category.collapsed" : "sidebar.category.expanded", category.name))
@@ -275,7 +275,7 @@ private struct ChannelRow: View {
             }
             .opacity(muted && !selected ? 0.5 : 1)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plainHand)
         .channelReorder(channel, onChannel: .before(channel.id), onCategory: .before(channel.id), enabled: reorderable)
         .contextMenu { ChannelMenuItems(model: model, channel: channel) }
         .accessibilityLabel(ChannelAnnouncement.text(for: channel))
@@ -292,7 +292,7 @@ private struct ChannelRow: View {
                         .background(.regularMaterial, in: Circle())
                         .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plainHand)
                 .padding(.trailing, 6)
                 .help(LocalizedString.string("voice.chat.open"))
                 .accessibilityLabel(LocalizedString.string("voice.chat.open"))
@@ -336,7 +336,7 @@ struct DirectMessageList: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .modifier(SidebarRowChrome(selected: model.showingFriends, height: metrics.sidebarRow))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plainHand)
                     .accessibilityAddTraits(model.showingFriends ? .isSelected : [])
                     Button { composing = true } label: {
                         HStack(spacing: 8) {
@@ -353,7 +353,7 @@ struct DirectMessageList: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .modifier(SidebarRowChrome(selected: false, height: metrics.sidebarRow))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plainHand)
                     let conversations = model.favouriteAndOtherConversations
                     if !conversations.favourites.isEmpty {
                         SidebarHeading(title: LocalizedString.string("sidebar.favourites"))
@@ -422,7 +422,7 @@ struct DirectMessageList: View {
             .modifier(SidebarRowChrome(selected: selected, height: LayoutMetrics.sidebarRow))
             .opacity(muted && !selected ? 0.55 : 1)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plainHand)
         .paneMotion(value: dm.mentionCount, duration: 0.15)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .contextMenu { ConversationMenuItems(model: model, conversation: dm) }
@@ -531,7 +531,7 @@ private struct MessageRequestSection: View {
                 .padding(.bottom, 4)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plainHand)
             .accessibilityLabel(LocalizedString.string(expanded ? "sidebar.dm.requestsExpanded" : "sidebar.dm.requestsCollapsed"))
             if expanded {
                 ForEach(model.messageRequests) { dm in
@@ -553,7 +553,7 @@ private struct MessageRequestSection: View {
                         }
                         .modifier(SidebarRowChrome(selected: selected, height: LayoutMetrics.sidebarRow))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plainHand)
                     .transition(.opacity)
                     .accessibilityAddTraits(selected ? .isSelected : [])
                 }
@@ -599,7 +599,7 @@ struct UserPanel: View {
                     }
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plainHand)
                 .help(LocalizedString.string("sidebar.panel.setStatus"))
                 .layoutPriority(1)
                 .accessibilityLabel(me.displayName)
@@ -671,7 +671,7 @@ struct UserPanel: View {
                 AccountSwitcherSection(session: accountSession) { showingStatusMenu = false }
             }
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.borderless).handPointer()
         .padding(12)
     }
 
@@ -714,7 +714,7 @@ private struct PanelButton: View {
                 .background(Circle().fill(.primary.opacity(hovering ? 0.1 : 0)))
                 .contentTransition(.symbolEffect(.replace))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plainHand)
         // The 26pt frame is the hit target; without it on the button itself the
         // accessibility frame collapses to the symbol glyph alone.
         .frame(width: 26, height: 26)

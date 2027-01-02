@@ -121,7 +121,7 @@ struct PulseAnswerField: View {
             Button(action: send) {
                 Image(systemName: "arrow.up").font(.caption.weight(.bold)).frame(width: 24, height: 24).contentShape(Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plainHand)
             .background(.primary.opacity(isEmpty ? 0 : 0.12), in: Circle())
             .disabled(isEmpty)
             .help(LocalizedString.string("common.send"))
@@ -255,7 +255,7 @@ struct PulseVoiceSection: View {
                             .padding(.leading, PulseMetrics.icon + 12)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plainHand)
                     .foregroundStyle(.secondary)
                 }
             }
@@ -445,7 +445,7 @@ struct PulseFooter: View {
             .frame(height: 32)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plainHand)
         .accessibilityValue(expanded ? LocalizedString.string("pulse.a11y.expanded") : LocalizedString.string("pulse.a11y.collapsed"))
     }
 
@@ -459,7 +459,7 @@ struct PulseFooter: View {
             Button { editingNicknames = true } label: {
                 Image(systemName: "person.text.rectangle").font(.callout).frame(width: 28, height: 28).contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plainHand)
             .help(LocalizedString.string("pulse.nicknames.title"))
             .accessibilityLabel(LocalizedString.string("pulse.nicknames.title"))
             .popover(isPresented: $editingNicknames, arrowEdge: .bottom) { PulseNicknamesEditor() }

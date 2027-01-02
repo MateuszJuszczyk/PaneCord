@@ -199,7 +199,7 @@ struct ThemeEditorSheet: View {
                     } label: {
                         Image(systemName: "arrow.uturn.backward")
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.borderless).handPointer()
                     .opacity(value == nil ? 0 : 1)
                     .disabled(value == nil)
                     .help(LocalizedString.string("themeEditor.useDefault", title))

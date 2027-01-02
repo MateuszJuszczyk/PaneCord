@@ -117,7 +117,7 @@ struct OnboardingView: View {
                         defaultChannels.remove(at: index)
                     }
                     .labelStyle(.iconOnly)
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plainHand)
                     .help(LocalizedString.string("members.onboarding.removeChannelHelp"))
                 }
             }
@@ -168,7 +168,7 @@ struct OnboardingView: View {
                     prompts.removeAll { $0.id == prompt.wrappedValue.id }
                 }
                 .labelStyle(.iconOnly)
-                .buttonStyle(.plain)
+                .buttonStyle(.plainHand)
                 .help(LocalizedString.string("members.onboarding.removePromptHelp"))
             }
             HStack(spacing: 12) {
@@ -204,7 +204,7 @@ struct OnboardingView: View {
                     removeOption(option.wrappedValue.id, from: prompt)
                 }
                 .labelStyle(.iconOnly)
-                .buttonStyle(.plain)
+                .buttonStyle(.plainHand)
                 .help(LocalizedString.string("members.onboarding.removeOptionHelp"))
             }
             TextField(LocalizedString.string("members.onboarding.optionDescriptionField"),

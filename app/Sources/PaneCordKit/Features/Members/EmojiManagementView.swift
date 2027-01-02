@@ -163,7 +163,7 @@ struct EmojiManagementView: View {
                     Image(systemName: "ellipsis.circle")
                 }
                 .menuStyle(.button)
-                .buttonStyle(.plain)
+                .buttonStyle(.plain).handPointer()
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .disabled(busy != nil || uploading)

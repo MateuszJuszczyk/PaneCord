@@ -25,24 +25,41 @@ private struct ReadableLabel: ViewModifier {
 }
 
 private struct ReadableButtonStyle: PrimitiveButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
     func makeBody(configuration: Configuration) -> some View {
         Button(role: configuration.role, action: configuration.trigger) {
             configuration.label.modifier(ReadableLabel())
         }
+        .handPointer(isEnabled)
     }
+}
+
+/// `.plain` with the hand pointer. macOS shows the hand only where a view asks for it, and a
+/// button without a border has nothing else that says it can be clicked.
+struct PlainHandButtonStyle: PrimitiveButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    func makeBody(configuration: Configuration) -> some View {
+        Button(configuration).buttonStyle(.plain).handPointer(isEnabled)
+    }
+}
+
+extension PrimitiveButtonStyle where Self == PlainHandButtonStyle {
+    static var plainHand: PlainHandButtonStyle { PlainHandButtonStyle() }
 }
 
 private struct ReadableMenuStyle: MenuStyle {
     @Environment(\.plainLabels) private var plain
+    @Environment(\.isEnabled) private var isEnabled
     func makeBody(configuration: Configuration) -> some View {
-        if plain { Menu(configuration).tint(.primary) } else { Menu(configuration) }
+        Group { if plain { Menu(configuration).tint(.primary) } else { Menu(configuration) } }.handPointer(isEnabled)
     }
 }
 
 private struct ReadableBordered: ViewModifier {
     @Environment(\.plainLabels) private var plain
+    @Environment(\.isEnabled) private var isEnabled
     func body(content: Content) -> some View {
-        if plain { content.buttonStyle(.bordered).tint(.primary) } else { content.buttonStyle(.bordered) }
+        Group { if plain { content.buttonStyle(.bordered).tint(.primary) } else { content.buttonStyle(.bordered) } }.handPointer(isEnabled)
     }
 }
 
@@ -52,7 +69,7 @@ struct MainActionButtonStyle: PrimitiveButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     func makeBody(configuration: Configuration) -> some View {
         if isEnabled {
-            Button(configuration).buttonStyle(.borderedProminent)
+            Button(configuration).buttonStyle(.borderedProminent).handPointer()
         } else {
             // The window fills its default button even while that is disabled.
             Button(configuration).buttonStyle(.bordered).tint(.primary).keyboardShortcut(nil)

@@ -45,13 +45,13 @@ struct StagedAttachmentView: View {
                     Image(systemName: file.isSpoiler ? "eye.slash.fill" : "eye.slash")
                         .foregroundStyle(file.isSpoiler ? Color.accentColor : Color.secondary)
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.borderless).handPointer()
                 .help(LocalizedString.string("chat.composer.markSpoiler"))
                 .accessibilityLabel(LocalizedString.string("chat.composer.markSpoiler"))
                 .accessibilityAddTraits(file.isSpoiler ? .isSelected : [])
             }
             Button(action: remove) { Image(systemName: "xmark.circle") }
-                .buttonStyle(.borderless)
+                .buttonStyle(.borderless).handPointer()
                 .accessibilityLabel(LocalizedString.string("chat.composer.removeAttachment", file.filename))
         }
         .font(.caption)

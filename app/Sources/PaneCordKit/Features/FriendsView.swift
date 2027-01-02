@@ -154,7 +154,7 @@ struct FriendsView: View {
                 }
             }
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.borderless).handPointer()
         .disabled(busy)
 
         if kind != nil || model.developerMode {

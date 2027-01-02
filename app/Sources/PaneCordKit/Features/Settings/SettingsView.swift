@@ -99,7 +99,7 @@ public struct SettingsView: View {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plainHand)
                 .help(clearTitle)
                 .accessibilityLabel(clearTitle)
             }

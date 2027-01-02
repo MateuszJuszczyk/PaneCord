@@ -117,7 +117,7 @@ struct ConversationCallView: View {
                                     Label(toggleLabel, systemImage: voice.screenLayoutMode == .focus ? "square.grid.2x2" : "rectangle.inset.filled")
                                         .font(.system(size: 11, weight: .medium))
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.plainHand)
                                 .foregroundStyle(.secondary)
                                 .help(toggleLabel)
                                 .accessibilityLabel(toggleLabel)
@@ -442,7 +442,7 @@ private struct CallBannerIconButton: View {
                 )
                 .opacity(disabled ? 0.4 : 1)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plainHand)
         .onHover { hovering = $0 }
         .disabled(disabled)
         .help(label)
@@ -475,7 +475,7 @@ private struct CallBannerActionButton: View {
                         .fill(hovering ? fill.opacity(0.86) : fill)
                 )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plainHand)
         .onHover { hovering = $0 }
         .help(label)
         .accessibilityLabel(label)
@@ -514,7 +514,7 @@ private struct CallBannerPillButton: View {
             )
             .opacity(disabled ? 0.4 : 1)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plainHand)
         .onHover { hovering = $0 }
         .disabled(disabled)
         .help(title)

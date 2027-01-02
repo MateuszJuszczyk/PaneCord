@@ -99,7 +99,7 @@ struct MemberOnboardingSheet: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plainHand)
         .accessibilityAddTraits(picked ? [.isSelected] : [])
     }
 

@@ -292,7 +292,7 @@ public struct RootView: View {
                                 } icon: { Image(systemName: suggestion.symbol) }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.plainHand)
                             .padding(6)
                         }
                     }

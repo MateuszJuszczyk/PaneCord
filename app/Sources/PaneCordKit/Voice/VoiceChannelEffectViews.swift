@@ -38,7 +38,7 @@ struct VoiceEffectPicker: View {
         .menuIndicator(.hidden)
         // A borderless menu draws only the symbol, in the accent, and drops the button around it.
         .menuStyle(.button)
-        .buttonStyle(.plain)
+        .buttonStyle(.plain).handPointer()
         .fixedSize()
         .onHover { hovering = $0 }
         .help(LocalizedString.string("voice.effect.send"))

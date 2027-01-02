@@ -59,7 +59,7 @@ struct GIFStarButton: View {
                 Button(action: star.action) { icon }
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plainHand)
         .disabled(star.isDisabled)
         .help(star.label)
         .accessibilityLabel(star.label)
