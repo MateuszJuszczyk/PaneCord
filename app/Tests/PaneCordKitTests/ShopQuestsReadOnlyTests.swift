@@ -88,6 +88,23 @@ import Testing
         }
     }
 
+    /// A bundle shows several pictures in the room of one, and an item without any keeps that room.
+    @Test @MainActor func anItemIsAsTallWhateverPicturesItHas() {
+        func height(_ pictures: Int) -> CGFloat {
+            let cosmetics = (0..<pictures).map { ShopCosmetic.effect(sku: Snowflake($0), preview: MockMedia.url("emoji", "\($0)", [:])) }
+            let shop = [ShopCollection(id: 1, name: "Fantasy", summary: "", items: (1...9).map {
+                ShopItem(id: $0, name: "Halo", summary: "", cosmetics: cosmetics)
+            })]
+            let host = NSHostingView(rootView: ShopQuestsContent(tab: .constant(.shop), state: ShopQuestsState(shop: .loaded(shop)), retry: {}, open: { _ in })
+                .frame(width: 560).fixedSize(horizontal: false, vertical: true))
+            host.layoutSubtreeIfNeeded()
+            return host.fittingSize.height
+        }
+        let single = height(1)
+        #expect(single > 9 * 64)
+        for pictures in [0, 2, 4, 7] { #expect(height(pictures) == single, "\(pictures) pictures") }
+    }
+
     /// Buying, claiming and enrolling have no code here: the core module only ever sends `GET`,
     /// and no source file names a purchase or billing route for these pages.
     @Test func noWriteOrPaymentRouteExists() throws {
