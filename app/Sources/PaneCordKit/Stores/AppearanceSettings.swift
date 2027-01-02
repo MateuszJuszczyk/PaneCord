@@ -105,9 +105,11 @@ public struct AppearanceSettings: Equatable, Codable, Sendable {
 
     static let defaultsKey = "PaneCord.appearance"
     public static func load(from defaults: UserDefaults = .standard) -> AppearanceSettings {
-        guard let data = defaults.data(forKey: defaultsKey),
-              let value = try? JSONDecoder().decode(AppearanceSettings.self, from: data) else { return AppearanceSettings() }
-        return value
+        AppearanceSettings(saved: defaults.data(forKey: defaultsKey) ?? Data())
+    }
+    /// The appearance `save(to:)` stored, or the standard one when there is none.
+    init(saved data: Data) {
+        self = (try? JSONDecoder().decode(AppearanceSettings.self, from: data)) ?? AppearanceSettings()
     }
     public func save(to defaults: UserDefaults = .standard) {
         if let data = try? JSONEncoder().encode(self) { defaults.set(data, forKey: Self.defaultsKey) }

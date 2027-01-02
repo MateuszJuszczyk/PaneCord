@@ -23,6 +23,7 @@ public struct DownloadsView: View {
                         DownloadRow(download: download, center: center)
                     }
                     .listStyle(.inset)
+                    .scrollContentBackground(.hidden)
                     .transition(.opacity)
                 }
             }
@@ -37,6 +38,7 @@ public struct DownloadsView: View {
         }
         .animation(reduceMotion ? nil : .paneStandard, value: center.downloads.map(\.id))
         .frame(minWidth: 360, minHeight: 260)
+        .translucentWindow(level: .content)
     }
 }
 

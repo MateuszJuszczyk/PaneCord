@@ -54,7 +54,7 @@ public struct AccountSwitchingView: View {
         }
         .padding(48)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .translucentWindow(level: .content)
         .accessibilityElement(children: .combine)
     }
 }
@@ -79,7 +79,7 @@ public struct SessionRestoringView: View {
         }
         .padding(48)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .translucentWindow(level: .content)
         .accessibilityElement(children: .combine)
     }
 }

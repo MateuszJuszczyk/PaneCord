@@ -25,18 +25,27 @@ public struct SettingsView: View {
     }
 
     public var body: some View {
-        let palette = model?.appearance.communityTheme?.palette(for: scheme, contrast: contrast)
-        let accent = model?.appearance.accent ?? .monochrome
+        // Before signing in there is no model, only what the last one saved.
+        let appearance = model?.appearance ?? .load()
+        let palette = appearance.communityTheme?.palette(for: scheme, contrast: contrast)
         HStack(spacing: 0) {
-            sidebar.frame(width: 218)
+            sidebar
+                .frame(width: 218)
+                .surface(.sidebar)
 
             Divider()
 
             detail(for: currentPane)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .surface(.content)
+                .scrollContentBackground(.hidden)
         }
         .frame(width: 780, height: 540)
-        .accentTint(accent, palette: palette, scheme: scheme)
+        .background { WindowBackground(style: appearance.background) }
+        .environment(\.backgroundStylePreference, appearance.background)
+        .environment(\.windowTransparencyPreference, appearance.transparency)
+        .environment(\.communityThemePalette, palette)
+        .accentTint(appearance.accent, palette: palette, scheme: scheme)
         .onChange(of: availablePanes) { _, panes in
             if !panes.contains(selection) { selection = .account }
         }
@@ -50,15 +59,19 @@ public struct SettingsView: View {
 
             List(selection: sidebarSelection) {
                 ForEach(visibleGroups) { group in
-                    Section(group.title) {
+                    Section {
                         ForEach(panesByGroup[group, default: []]) { pane in
                             Label(pane.title, systemImage: pane.symbol)
                                 .tag(pane)
                         }
+                    } header: {
+                        // The system's header grey is too faint over the desktop.
+                        Text(group.title).foregroundStyle(.primary.opacity(0.75))
                     }
                 }
             }
             .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
             .accessibilityLabel(LocalizedString.string("sidebar.panel.settings"))
             .overlay(alignment: .top) {
                 if visibleGroups.isEmpty {

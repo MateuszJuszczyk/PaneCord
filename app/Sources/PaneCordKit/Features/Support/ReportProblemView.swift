@@ -40,6 +40,7 @@ public struct ReportProblemView: View {
         }
         .padding(20)
         .frame(minWidth: 520, minHeight: 320)
+        .translucentWindow(level: .content)
         .task(id: session?.navigationAttempt) {
             copied = false
             preview = nil

@@ -95,7 +95,7 @@ public struct PasswordSignInView: View {
                 .font(.footnote).foregroundStyle(.secondary).padding(.top, 14)
         }
         .padding(48).frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .translucentWindow(level: .content)
         .paneMotion(value: prompt != nil, duration: 0.2)
         .paneMotion(value: error != nil, duration: 0.2)
         .frame(minWidth: 580, minHeight: 680)
