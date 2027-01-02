@@ -530,6 +530,18 @@ enum SpoilerPresentation {
     }, current: { owner in owner == nil || MediaPipeline.shared.isCurrent(owner) }, teardown: teardown)
 }
 
+extension AVPlayerItem {
+    /// A video the pipeline put on disk. The name of its file has no extension, and AVFoundation
+    /// opens no such file, whatever is in it, unless it is told the kind. Told that it is an MP4, it
+    /// looks inside and opens a QuickTime movie as well.
+    convenience init(leased file: URL) {
+        self.init(asset: AVURLAsset(url: file, options: [
+            AVURLAssetOverrideMIMETypeKey: "video/mp4",
+            AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue,
+        ]))
+    }
+}
+
 /// Plays the short silent video of a GIF once, and again while the pointer is over it. Between
 /// the rounds there is no player, which takes far more memory than the picture behind this view.
 final class PlayerLayerNSView: NSView, PointerWatching {
@@ -619,7 +631,7 @@ final class PlayerLayerNSView: NSView, PointerWatching {
         }
         let player = AVQueuePlayer(); player.isMuted = true
         player.preventsDisplaySleepDuringVideoPlayback = false
-        let looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: file))
+        let looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(leased: file))
         self.looper = looper
         itemObservation = looper.observe(\.status, options: [.initial, .new]) { [weak self] looper, _ in
             guard looper.status == .failed else { return }
@@ -730,7 +742,7 @@ struct InlinePlayer: NSViewRepresentable {
         let owner = url.scheme == MediaPipeline.mockScheme ? nil : MediaPipeline.shared.sessionID
         coordinator.ownership.load(url, owner: owner) { [weak view] local in
             guard let local, let view else { status(false); return }
-            let item = AVPlayerItem(url: local)
+            let item = AVPlayerItem(leased: local)
             coordinator.observation = item.observe(\.status, options: [.initial, .new]) { item, _ in
                 let state = item.status
                 Task { @MainActor in
@@ -759,14 +771,12 @@ struct VideoBox: View {
         AspectFitLayout(natural: natural, maxSize: maxSize) {
             ZStack {
                 RemoteImage(request: poster, cornerRadius: cornerRadius)
-                if playing, let video {
+                if playing, status == false {
+                    PlaybackFailure(video: video) { status = nil }
+                } else if playing, let video {
                     InlinePlayer(url: video) { result in status = result }
                         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                     if status == nil { ProgressView().controlSize(.small) }
-                    if status == false {
-                        Button(LocalizedString.string("chat.media.playbackFailed")) { playing = false; status = nil; DispatchQueue.main.async { playing = true } }
-                            .padding(8).background(.regularMaterial, in: Capsule())
-                    }
                 } else if openExternally != nil || canPlay {
                     Button {
                         if let openExternally { ExternalURLRouter.shared.open(openExternally) }
@@ -780,6 +790,40 @@ struct VideoBox: View {
             }
         }
         .onChange(of: video) { _, _ in playing = false; status = nil }
+    }
+}
+
+/// What a video shows that could not be played. Trying again does not help with a format
+/// AVFoundation does not know, like WebM, but a browser plays it.
+struct PlaybackFailure: View {
+    var video: URL?
+    var retry: () -> Void
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { buttons }
+            VStack(spacing: 8) { buttons }
+        }
+    }
+
+    @ViewBuilder private var buttons: some View {
+        button("chat.media.playbackFailed", action: retry)
+        if let video, video.scheme == "https" {
+            button("chat.media.openInBrowser") { ExternalURLRouter.shared.open(video) }
+        }
+    }
+
+    private func button(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(LocalizedString.string(title))
+                .font(.callout.weight(.medium))
+                .padding(.horizontal, 12)
+                .frame(minHeight: 28)
+                .background(.regularMaterial, in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .handPointer()
     }
 }
 
