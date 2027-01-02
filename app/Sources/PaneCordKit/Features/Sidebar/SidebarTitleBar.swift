@@ -21,7 +21,7 @@ struct SidebarHeader: View {
                     .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(.primary.opacity(finderHover ? 0.08 : 0)))
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plainHand)
             .onHover { finderHover = $0 }
             .help(LocalizedString.string("sidebar.finder.help"))
             .accessibilityLabel(LocalizedString.string("sidebar.finder.placeholder"))
@@ -164,7 +164,7 @@ private struct SidebarMoreMenu: View {
             .accessibilityAddTraits(.isHeader)
         }
         .menuStyle(.button)
-        .buttonStyle(.plain)
+        .buttonStyle(.plain).handPointer()
         .menuIndicator(.hidden)
         .onHover { hovering = $0 }
         .help(title)

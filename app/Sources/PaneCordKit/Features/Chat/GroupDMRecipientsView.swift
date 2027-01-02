@@ -93,7 +93,7 @@ struct GroupDMRecipientsView: View {
             } label: {
                 Image(systemName: "minus.circle")
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plainHand)
             .controlSize(.small)
             .disabled(pending != nil)
             .help(LocalizedString.string("chat.recipients.removeHelp", user.displayName))

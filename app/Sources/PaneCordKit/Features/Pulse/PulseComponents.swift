@@ -119,7 +119,7 @@ struct PulseRow<Content: View, Trailing: View, Actions: View, Menu: View>: View 
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plainHand)
             // Over the row's own text, so the button after it stays where it is.
             .overlay(alignment: .trailing) {
                 if Actions.self != EmptyView.self { hoverActions }
@@ -172,7 +172,7 @@ struct PulseHoverButton: View {
         Button(action: action) {
             Image(systemName: symbol).font(.caption.weight(.semibold)).frame(width: 24, height: 24).contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plainHand)
         .foregroundStyle(.secondary)
         .help(title)
         .accessibilityLabel(title)
@@ -210,7 +210,7 @@ struct PulseSidebarRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .modifier(SidebarRowChrome(selected: selected, height: rowHeight))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plainHand)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
@@ -256,7 +256,7 @@ private struct FlowChips: View {
                     HStack(spacing: 4) {
                         Text(name).font(.callout).lineLimit(1)
                         Button { remove(name) } label: { Image(systemName: "xmark").font(.caption2.weight(.bold)) }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.plainHand)
                             .foregroundStyle(.secondary)
                             .accessibilityLabel(LocalizedString.string("pulse.nicknames.remove", name))
                     }

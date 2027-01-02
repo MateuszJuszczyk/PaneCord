@@ -103,7 +103,7 @@ struct IntegrationsView: View {
                     Image(systemName: "trash")
                 }
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.borderless).handPointer()
             .controlSize(.small)
             .disabled(deleting != nil)
             .help(LocalizedString.string("members.integrations.remove"))

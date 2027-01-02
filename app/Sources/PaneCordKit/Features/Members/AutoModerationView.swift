@@ -118,7 +118,7 @@ struct AutoModerationView: View {
                     Image(systemName: "ellipsis.circle")
                 }
                 .menuStyle(.button)
-                .buttonStyle(.plain)
+                .buttonStyle(.plain).handPointer()
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .disabled(busy != nil)
@@ -379,7 +379,7 @@ private struct TokenListEditor: View {
                     Button { tokens.remove(at: index) } label: {
                         Image(systemName: "minus.circle")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plainHand)
                     .help(LocalizedString.string("members.automod.removeToken"))
                 }
             }

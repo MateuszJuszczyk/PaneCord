@@ -50,7 +50,7 @@ struct ThreadsView: View {
                                 Button(thread.name) {
                                     Task { await model.openThread(thread, parent: list.parent, guild: list.guild) }
                                     isPresented = false
-                                }.buttonStyle(.plain).frame(maxWidth: .infinity, alignment: .leading)
+                                }.buttonStyle(.plainHand).frame(maxWidth: .infinity, alignment: .leading)
                                 if model.threadActions[thread.id] == .pending {
                                     ProgressView().controlSize(.mini).accessibilityLabel(LocalizedString.string("chat.threads.updating"))
                                 }

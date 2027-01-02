@@ -37,7 +37,7 @@ struct UserProfileButton: View {
             AvatarView(user: user, size: size, showsStatus: showsStatus, statusRing: statusRing,
                        animatesDecoration: animatesDecoration)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plainHand)
         .accessibilityLabel(member.map {
             LocalizedString.string("profile.showForWithStatus", $0.displayName, user.status.label)
         } ?? LocalizedString.string("profile.showFor", user.displayName))
@@ -258,7 +258,7 @@ struct UserProfileView: View {
             }
             .menuStyle(.button)
             .menuIndicator(.hidden)
-            .buttonStyle(.borderless)
+            .buttonStyle(.borderless).handPointer()
             .glassEffect(.regular, in: .circle)
             .padding(10)
         }
@@ -296,7 +296,7 @@ struct UserProfileView: View {
                         .background(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(.separator))
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plainHand)
                     .disabled(extras?.viewBadges == nil)
                     .accessibilityElement(children: .ignore)
                     .accessibilityAddTraits(.isButton)
@@ -355,7 +355,7 @@ struct UserProfileView: View {
                 }
                 .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plainHand)
             .help(LocalizedString.string(showsDetails ? "profile.hideDetails" : "profile.showDetails"))
         }
     }
@@ -473,7 +473,7 @@ struct UserProfileView: View {
                         noteFailure = nil
                         editingNote = true
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plainHand)
                     .font(.caption)
                 }
             }

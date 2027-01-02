@@ -146,7 +146,7 @@ struct ChannelPermissionsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.borderless).handPointer()
             .padding(.horizontal, 18)
             .padding(.vertical, 14)
             .help(LocalizedString.string("sidebar.permissions.addOverwriteHint"))
@@ -404,7 +404,7 @@ struct PermissionStateControl: View {
                         .background(selected ? fill(option) : .clear)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plainHand)
                 .focusable(false)
                 .help(title(option))
                 if option != Self.order.last { Divider().frame(height: 22) }
@@ -551,6 +551,6 @@ struct ChannelPermissionTargetPicker: View {
             .padding(.vertical, 5)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plainHand)
     }
 }

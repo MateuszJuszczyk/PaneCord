@@ -160,7 +160,7 @@ struct SoundboardManagementView: View {
                         Image(systemName: "ellipsis.circle")
                     }
                     .menuStyle(.button)
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).handPointer()
                     .menuIndicator(.hidden)
                     .fixedSize()
                     .disabled(busy != nil || uploading)
@@ -195,7 +195,7 @@ struct SoundboardManagementView: View {
             .frame(width: 22, height: 22)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plainHand)
         .disabled(muted)
         .help(label)
         .accessibilityLabel(label)

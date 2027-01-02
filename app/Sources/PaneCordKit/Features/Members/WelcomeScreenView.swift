@@ -93,7 +93,7 @@ struct WelcomeScreenView: View {
                     remove(row.wrappedValue.id)
                 }
                 .labelStyle(.iconOnly)
-                .buttonStyle(.plain)
+                .buttonStyle(.plainHand)
                 .help(LocalizedString.string("members.welcome.removeHelp"))
             }
             HStack(spacing: 6) {

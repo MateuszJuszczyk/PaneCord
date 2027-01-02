@@ -102,7 +102,7 @@ private struct DetailsCopyRows: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plainHand)
                 .padding(.vertical, 3).padding(.horizontal, 6)
             }
         }

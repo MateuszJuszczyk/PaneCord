@@ -63,7 +63,7 @@ struct GuildNotificationsView: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plainHand)
             .disabled(model.isLoadingGuildNotifications)
         }
         if let raw = settings.messageNotifications, GuildNotificationLevel.named(raw) == nil {
@@ -101,7 +101,7 @@ struct GuildNotificationsView: View {
                     }
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plainHand)
                 .disabled(model.isLoadingGuildNotifications)
             }
             if let window = settings.muteWindow {

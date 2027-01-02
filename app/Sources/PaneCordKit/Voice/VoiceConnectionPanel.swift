@@ -228,7 +228,7 @@ struct VoiceConnectionPanel: View {
                                 .clipShape(RoundedRectangle(cornerRadius: LayoutMetrics.rowRadius, style: .continuous))
                                 .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.plainHand)
                             .help(LocalizedString.string("voice.screen.enlarge"))
                             .accessibilityLabel(LocalizedString.string("voice.screen.enlarge"))
 
@@ -611,7 +611,7 @@ private struct VoiceHeaderIconButton: View {
                         .fill(backgroundColor)
                 )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plainHand)
         .onHover { hovering = $0 }
         .help(label)
         .accessibilityLabel(label)
@@ -643,7 +643,7 @@ private struct VoiceActionSquareButton: View {
                         .fill(active ? Color.accentColor : Color.primary.opacity(hovering ? 0.16 : 0.10))
                 )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plainHand)
         .onHover { hovering = $0 }
         .help(label)
         .accessibilityLabel(label)
@@ -714,7 +714,7 @@ private struct CameraControlGroup: View {
                     .contentShape(Rectangle())
                     .opacity(broadcastDisabled ? 0.38 : 1)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plainHand)
             .onHover { hoveringButton = $0 }
             .help(broadcastAction)
             .accessibilityLabel(broadcastAction)
@@ -756,7 +756,7 @@ private struct CameraControlGroup: View {
             }
             // A borderless menu draws only the symbol, in the accent, and drops the button around it.
             .menuStyle(.button)
-            .buttonStyle(.plain)
+            .buttonStyle(.plain).handPointer()
             .menuIndicator(.hidden)
             .fixedSize()
             .onHover { hoveringMenu = $0 }
@@ -802,7 +802,7 @@ private struct ScreenControlGroup: View {
                             .fill(.primary.opacity(hoveringMenu ? 0.16 : 0.10))
                     )
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plainHand)
             .popover(isPresented: $showsPreviewOptions) {
                 previewOptions
             }
@@ -1211,7 +1211,7 @@ private struct CallWorkspaceButton: View {
                 )
                 .opacity(disabled ? 0.38 : 1)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plainHand)
         .onHover { hovering = $0 }
         .disabled(disabled)
         .help(label)
@@ -1269,7 +1269,7 @@ private struct VoiceParticipantRow: View {
                         .padding(.vertical, 3)
                         .background(Capsule(style: .continuous).fill(Color.green))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plainHand)
                 .help(watchTitle)
                 .accessibilityLabel(watchTitle)
             } else if participant.streaming {
@@ -1303,7 +1303,7 @@ private struct VoiceParticipantRow: View {
                             .fill(.primary.opacity(showsAudio ? 0.14 : (hovering ? 0.10 : 0)))
                     )
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plainHand)
             .help(isMe ? LocalizedString.string("settings.voice.inputVolume") : LocalizedString.string("voice.panel.volumeHint", name))
             .accessibilityLabel(isMe ? LocalizedString.string("settings.voice.inputVolume") : LocalizedString.string("voice.panel.audioSettings", name))
             .popover(isPresented: $showsAudio, arrowEdge: .bottom) {

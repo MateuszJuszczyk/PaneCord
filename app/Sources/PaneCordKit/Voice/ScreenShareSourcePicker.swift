@@ -60,7 +60,7 @@ struct ScreenShareButton: View {
                     .labelStyle(.iconOnly)
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plainHand)
         .onHover { hovering = $0 }
         .help(title)
         .accessibilityLabel(title)

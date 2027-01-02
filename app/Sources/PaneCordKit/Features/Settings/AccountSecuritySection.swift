@@ -41,7 +41,7 @@ struct AccountSecuritySection: View {
                         .redacted(reason: status == nil ? .placeholder : [])
                         .textSelection(.enabled)
                     Button(LocalizedString.string(emailRevealed ? "security.hide" : "security.reveal")) { emailRevealed.toggle() }
-                        .buttonStyle(.plain).foregroundStyle(.tint)
+                        .buttonStyle(.plainHand).foregroundStyle(.tint)
                     Button(LocalizedString.string("security.change")) { open(.email, security) }
                 }
             }

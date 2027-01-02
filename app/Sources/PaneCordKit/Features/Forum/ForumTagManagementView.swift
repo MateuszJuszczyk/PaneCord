@@ -185,7 +185,7 @@ struct ForumTagManagementSheet: View {
                 } label: {
                     Image(systemName: "chevron.up")
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plainHand)
                 .disabled(saving || !ForumTagOrder.canMove(index, in: rows.count, up: true))
                 .help(LocalizedString.string("forum.tags.moveUp"))
                 .accessibilityLabel(LocalizedString.string("forum.tags.moveUp"))
@@ -194,7 +194,7 @@ struct ForumTagManagementSheet: View {
                 } label: {
                     Image(systemName: "chevron.down")
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plainHand)
                 .disabled(saving || !ForumTagOrder.canMove(index, in: rows.count, up: false))
                 .help(LocalizedString.string("forum.tags.moveDown"))
                 .accessibilityLabel(LocalizedString.string("forum.tags.moveDown"))
@@ -217,7 +217,7 @@ struct ForumTagManagementSheet: View {
             } label: {
                 Image(systemName: "trash")
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plainHand)
             .controlSize(.small)
             .disabled(saving)
             .help(LocalizedString.string("forum.tags.remove"))

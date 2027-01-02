@@ -72,7 +72,7 @@ struct QuickSwitcher: View {
                                     selectedFill: model.appearance.accent.selectionFill
                                 )
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.plainHand)
                             .id(index)
                         }
                     }

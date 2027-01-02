@@ -110,7 +110,7 @@ public struct LoginView: View {
                     .padding(.top, 20)
             } else {
                 Button(LocalizedString.string(approvalUsername == nil ? "login.retry" : "login.restartApproval"), systemImage: "arrow.clockwise", action: onRetry)
-                    .buttonStyle(.glass).controlSize(.large)
+                    .buttonStyle(.glass).handPointer().controlSize(.large)
                     .keyboardShortcut("r", modifiers: [.command])
                     .disabled(isBusy && qrCode == nil && approvalUsername == nil && error == nil && !hasShownQr)
                     .padding(.top, onUseSavedLogin == nil ? 24 : 12)

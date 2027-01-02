@@ -327,7 +327,7 @@ struct EmojiPickerView: View {
             if let onConvertLinks {
                 Divider()
                 Button(LocalizedString.string("chat.emoji.convertLinks"), action: onConvertLinks)
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plainHand)
                     .font(.caption)
                     .disabled(!canConvertLinks)
                     .help(LocalizedString.string("chat.emoji.convertLinksHint"))
@@ -420,7 +420,7 @@ struct EmojiPickerView: View {
                 .frame(width: 36, height: 30)
                 .hoverHighlight(cornerRadius: 5, isSelected: selected, selectedFill: Color.secondary.opacity(0.18))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plainHand)
         .help(title)
         .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -524,7 +524,7 @@ struct EmojiPickerView: View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 8)], spacing: 8) {
             ForEach(list) { sticker in
                 Button { send(sticker) } label: { StickerCell(sticker: sticker, sending: sending == sticker.id) }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plainHand)
                     .disabled(sending != nil)
                     .help(sticker.name)
                     .accessibilityLabel(LocalizedString.string("chat.emoji.stickerLabel", sticker.name))
@@ -545,7 +545,7 @@ struct EmojiPickerView: View {
             onEmoji(emoji)
             if onSticker != nil { Task { await model.recordEmojiUse(emoji.id.description, reaction: false) } }
         } label: { EmojiCell(emoji: emoji, enabled: isPickable(emoji)) }
-            .buttonStyle(.plain)
+            .buttonStyle(.plainHand)
             .disabled(!isPickable(emoji))
             .onHover { hover(.custom(emoji), $0) }
             .help(isPickable(emoji) ? ":\(emoji.name):" : LocalizedString.string("common.unavailableNamed", ":\(emoji.name):"))
@@ -558,7 +558,7 @@ struct EmojiPickerView: View {
             onUnicodeEmoji(entry.character)
             if onSticker != nil { Task { await model.recordEmojiUse(entry.name, reaction: false) } }
         } label: { UnicodeEmojiCell(character: entry.character) }
-            .buttonStyle(.plain)
+            .buttonStyle(.plainHand)
             .onHover { hover(.unicode(entry), $0) }
             .help(":\(entry.name):")
             .accessibilityLabel(LocalizedString.string("chat.emoji.emojiLabel", entry.name))

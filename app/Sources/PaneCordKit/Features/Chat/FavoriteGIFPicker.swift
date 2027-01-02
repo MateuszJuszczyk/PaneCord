@@ -296,7 +296,7 @@ struct GIFCell: View {
                 .overlay { shape.strokeBorder(.tint, lineWidth: 2).opacity(isHovered && canSend ? 1 : 0) }
                 .contentShape(shape)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plainHand)
         .disabled(!canSend)
         .help(label)
         .accessibilityLabel(label)

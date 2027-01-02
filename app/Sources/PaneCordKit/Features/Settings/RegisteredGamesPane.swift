@@ -140,7 +140,7 @@ private struct RegisteredGameRow: View {
             } label: {
                 Image(systemName: "trash")
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.borderless).handPointer()
             .help(LocalizedString.string("games.remove", game.name))
             .accessibilityLabel(LocalizedString.string("games.remove", game.name))
         }

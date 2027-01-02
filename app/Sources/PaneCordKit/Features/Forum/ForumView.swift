@@ -165,7 +165,7 @@ struct ForumView: View {
         } label: {
             label()
         }
-        .buttonStyle(.plain).accessibilityHint(LocalizedString.string("forum.openDiscussionHint"))
+        .buttonStyle(.plainHand).accessibilityHint(LocalizedString.string("forum.openDiscussionHint"))
         .contextMenu {
             ForumPostMenuItems(forum: forum, post: post, isPinned: forum.list.pinnedThreadIDs.contains(post.id),
                                onRetag: { retagging = post }, onRename: { renaming = post },
@@ -214,7 +214,7 @@ struct ForumView: View {
                             .background(on ? AnyShapeStyle(.tint.opacity(0.22)) : AnyShapeStyle(.secondary.opacity(0.12)), in: Capsule())
                             .overlay(Capsule().strokeBorder(on ? AnyShapeStyle(.tint) : AnyShapeStyle(.clear), lineWidth: 1))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plainHand)
                     .paneMotion(value: on, duration: 0.15)
                     .accessibilityLabel(tag.name)
                     .accessibilityValue(LocalizedString.string(on ? "forum.tagSelected" : "forum.tagNotSelected"))
@@ -222,7 +222,7 @@ struct ForumView: View {
                 }
                 if forum.isFiltering {
                     Button(LocalizedString.string("common.clear")) { forum.clearTags() }
-                        .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
+                        .buttonStyle(.plainHand).font(.caption).foregroundStyle(.secondary)
                         .accessibilityHint(LocalizedString.string("forum.showAllPostsHint"))
                 }
             }
@@ -273,7 +273,7 @@ struct ForumView: View {
                                     } label: {
                                         Image(systemName: "xmark.circle.fill").font(.caption)
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(.plainHand)
                                     .accessibilityLabel(LocalizedString.string("forum.removeAttachment", file.filename))
                                 }
                             }

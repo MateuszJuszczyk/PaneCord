@@ -64,7 +64,7 @@ private struct AppearanceModeButton: View {
             }
             .contentShape(.rect(cornerRadius: 9))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plainHand)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

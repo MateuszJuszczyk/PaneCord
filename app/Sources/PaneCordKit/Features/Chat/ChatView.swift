@@ -554,7 +554,7 @@ struct Composer: View {
                 .frame(width: shape.width, height: shape.height)
                 .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plainHand)
         .composerGlass(in: Capsule(), tint: tint, rim: shape.content)
         .frame(width: SendDrop.diameter, height: SendDrop.diameter)
         .allowsHitTesting(shape.content > 0.9)
@@ -1140,7 +1140,7 @@ struct Composer: View {
             }
             Spacer(minLength: 8)
             Button { model.dismissInteractionNotice() } label: { Image(systemName: "xmark") }
-                .buttonStyle(.plain)
+                .buttonStyle(.plainHand)
                 .help(LocalizedString.string("chat.composer.dismiss"))
                 .accessibilityLabel(LocalizedString.string("chat.composer.dismissNotice"))
         }
@@ -1423,7 +1423,7 @@ struct Composer: View {
                     .background(index == slash.selected ? model.appearance.accent.selectionFill : .clear)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plainHand)
                 .accessibilityLabel(LocalizedString.string("chat.composer.commandLabel", command.name, command.description))
             }
         }
@@ -1488,7 +1488,7 @@ struct Composer: View {
                     .background(index == autocomplete.selected ? model.appearance.accent.selectionFill : .clear)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plainHand)
                 .accessibilityLabel(accessibilityLabel(for: suggestion))
             }
         }
@@ -1563,6 +1563,7 @@ private struct ComposerToolStyle: ButtonStyle {
                 }
                 .contentShape(Rectangle())
                 .onHover { isHovered = $0 }
+                .handPointer(isEnabled)
         }
     }
 }
@@ -1973,14 +1974,14 @@ struct ComposerNote: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            if let open { Button(action: open) { label }.buttonStyle(.plain) } else { label }
+            if let open { Button(action: open) { label }.buttonStyle(.plainHand) } else { label }
             Button(action: cancel) {
                 Image(systemName: "xmark").font(.system(size: 11, weight: .semibold))
                     .frame(width: 24, height: 24)
                     .background(.primary.opacity(0.08), in: Circle())
                     .contentShape(Circle())
             }
-            .buttonStyle(.plain).help(cancelLabel).accessibilityLabel(cancelLabel)
+            .buttonStyle(.plainHand).help(cancelLabel).accessibilityLabel(cancelLabel)
         }
         .padding(.leading, 14).padding(.trailing, 12)
         .transition(.opacity.combined(with: .move(edge: .bottom)))
@@ -2015,6 +2016,6 @@ struct NewestMessageButton: View {
             .frame(height: LayoutMetrics.control)
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plainHand)
     }
 }

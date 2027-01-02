@@ -48,7 +48,7 @@ struct VoiceConnectionInfoButton: View {
                 .frame(width: 18, height: 16)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plainHand)
         .help(pingText)
         .accessibilityLabel(LocalizedString.string("voice.connection.title"))
         .accessibilityValue(pingText)

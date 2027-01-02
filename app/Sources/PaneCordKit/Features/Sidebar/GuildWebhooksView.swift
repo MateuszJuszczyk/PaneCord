@@ -101,14 +101,14 @@ struct GuildWebhooksView: View {
             } label: {
                 Image(systemName: "pencil")
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plainHand)
             .controlSize(.small)
             .disabled(model.isLoadingWebhooks)
             .help(LocalizedString.string("sidebar.guildWebhooks.edit"))
             Button(role: .destructive) { confirming = webhook } label: {
                 Image(systemName: "trash")
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plainHand)
             .controlSize(.small)
             .disabled(model.isLoadingWebhooks)
             .help(LocalizedString.string("sidebar.guildWebhooks.delete"))

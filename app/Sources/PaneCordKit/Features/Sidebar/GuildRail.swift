@@ -145,7 +145,7 @@ private struct RailItem<Icon: View>: View {
                 }
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plainHand)
         .frame(maxWidth: .infinity)
         .overlay(alignment: .leading) {
             Capsule()
@@ -309,12 +309,12 @@ private struct GuildFolderEditorSheet: View {
                                     }
                                 }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.plainHand)
                         .help(LocalizedString.string(GuildFolderEditorRequest.colorKey(rgb)))
                         .accessibilityLabel(LocalizedString.string(GuildFolderEditorRequest.colorKey(rgb)))
                     }
                     Button(LocalizedString.string("rail.folder.noColor")) { request.color = nil }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.plainHand)
                         .font(.caption)
                 }
             }

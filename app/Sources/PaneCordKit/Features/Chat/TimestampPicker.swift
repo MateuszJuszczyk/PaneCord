@@ -75,7 +75,7 @@ struct TimestampPickerView: View {
                             .background(style == item ? AnyShapeStyle(.tint.opacity(0.22)) : AnyShapeStyle(.clear), in: RoundedRectangle(cornerRadius: LayoutMetrics.rowRadius))
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.plainHand)
                         .accessibilityAddTraits(style == item ? .isSelected : [])
                     }
                 }

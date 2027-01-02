@@ -132,7 +132,7 @@ struct LocalCosmeticsCatalog: View {
                     Section {
                         ForEach(section.choices) { choice in
                             Button { pick(choice.cosmetic); dismiss() } label: { label(choice) }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.plainHand)
                                 .help(choice.name)
                         }
                     } header: {

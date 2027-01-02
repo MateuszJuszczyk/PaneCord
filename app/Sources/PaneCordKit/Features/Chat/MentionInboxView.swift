@@ -13,7 +13,7 @@ struct MentionInboxView: View {
                 Spacer()
                 if model.unreadMentions > 0 {
                     Button(LocalizedString.string("chat.inbox.markAllRead")) { model.inbox.markAllRead() }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.plainHand)
                         .font(.caption)
                         .foregroundStyle(model.appearance.accent.color)
                 }
@@ -46,7 +46,7 @@ struct MentionInboxView: View {
                 Text("\(model.inboxEntries.count) of \(MentionInboxStore.limit)")
                 Spacer()
                 Button(LocalizedString.string("common.clear")) { model.inbox.clear() }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plainHand)
                     .disabled(model.inboxEntries.isEmpty)
             }
             .font(.caption)
@@ -95,7 +95,7 @@ struct MentionInboxView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .hoverHighlight(cornerRadius: LayoutMetrics.rowRadius)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plainHand)
         .contextMenu {
             Button(LocalizedString.string("common.open")) { open(entry) }
             Button(LocalizedString.string("common.dismiss"), role: .destructive) { model.inbox.dismiss(entry.message) }

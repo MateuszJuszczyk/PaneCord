@@ -157,11 +157,11 @@ struct RolesView: View {
             if recolorable && renaming != role.id {
                 if editable {
                     Button { move(role, by: -1) } label: { Image(systemName: "chevron.up") }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.plainHand)
                         .disabled(busy != nil || !canMove(role, by: -1))
                         .help(LocalizedString.string("members.roles.moveUp"))
                     Button { move(role, by: 1) } label: { Image(systemName: "chevron.down") }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.plainHand)
                         .disabled(busy != nil || !canMove(role, by: 1))
                         .help(LocalizedString.string("members.roles.moveDown"))
                 }
@@ -205,7 +205,7 @@ struct RolesView: View {
                     Image(systemName: "ellipsis.circle")
                 }
                 .menuStyle(.button)
-                .buttonStyle(.plain)
+                .buttonStyle(.plain).handPointer()
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .disabled(busy != nil)
